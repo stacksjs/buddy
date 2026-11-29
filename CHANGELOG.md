@@ -1,5 +1,37 @@
 # Changelog
 
+[Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.20...v0.11.21)
+
+## ✨ Features
+
+- **desktop**: add Buddy for macOS ([26dad00](https://github.com/stacksjs/buddy/commit/26dad00)) _(by [Chris <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+
+## 🐛 Bug Fixes
+
+- preserve lockfiles when refreshing dependency branches ([05abd20](https://github.com/stacksjs/buddy/commit/05abd20)) _(by Chris <chrisbreuer93@gmail.com>)_
+- **deps**: require lockfiles for Buddy manifest updates ([9f1d44e](https://github.com/stacksjs/buddy/commit/9f1d44e)) _(by Chris <chris@stacksjs.com>)_
+- preserve lockfiles when refreshing dependency branches ([bf44410](https://github.com/stacksjs/buddy/commit/bf44410)) _(by Chris <chris@stacksjs.com>)_
+- retain npm updates for each declaring manifest ([2df6e55](https://github.com/stacksjs/buddy/commit/2df6e55)) _(by Chris <chris@stacksjs.com>)_
+- normalize Pantry constraints for OSV advisory lookups ([4e3b4cd](https://github.com/stacksjs/buddy/commit/4e3b4cd)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## ✅ Tests
+
+- isolate Git lease and lockfile concurrency ([b405321](https://github.com/stacksjs/buddy/commit/b405321)) _(by Chris <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- release v0.11.21 ([2cb2e7f](https://github.com/stacksjs/buddy/commit/2cb2e7f)) _(by [Chris <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- align the branch lease fix with current Buddy main ([59d8499](https://github.com/stacksjs/buddy/commit/59d8499)) _(by Chris <chris@stacksjs.com>)_
+
+## 🎉 Miscellaneous
+
+- Merge pull request #1469 from stacksjs/codex/update-all-npm-manifests ([4b97662](https://github.com/stacksjs/buddy/commit/4b97662)) _(by Chris <chrisbreuer93@gmail.com>)_ ([#1469](https://github.com/stacksjs/buddy/issues/1469), [#1469](https://github.com/stacksjs/buddy/issues/1469))
+
+## Contributors
+
+- _Chris Breuer <chris@stacksjs.com>_
+- _[Chris <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot])_
+
 [Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.19...v0.11.20)
 
 ## ✨ Features
