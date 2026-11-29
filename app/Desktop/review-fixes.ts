@@ -1,0 +1,106 @@
+import { mkdirSync, mkdtempSync, rmdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { redact } from '../../src/ai/redact'
+import { parseReviewState } from '../../src/review/marker'
+import { renderProposedFix, type ProposedFix, type ReviewFixPreview } from '../../src/review/preview'
+import { normalizeRepositoryPath } from '../../src/utils/file-changes'
+import { command, desktopEnvironment, type Checkout } from './workspace'
+
+const shaPattern = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/
+const repositoryPattern = /^[\w.-]+\/[\w.-]+$/
+
+function validFix(fix: ProposedFix): boolean {
+  if (!fix || typeof fix.path !== 'string' || !fix.path || /[\x00-\x1F\x7F\\]/.test(fix.path)) return false
+  try {
+    if (normalizeRepositoryPath(fix.path) !== fix.path || fix.path.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) return false
+  }
+  catch { return false }
+  return Number.isSafeInteger(fix.line) && fix.line > 0
+    && typeof fix.original === 'string' && fix.original.length <= 8_000 && !/[\x00\r\n]/.test(fix.original)
+    && typeof fix.replacement === 'string' && !!fix.replacement.trim() && fix.replacement.length <= 8_000
+    && !/[\x00\r]/.test(fix.replacement) && !/^\s*```/.test(fix.replacement) && fix.original !== fix.replacement
+    && ![fix.original, fix.replacement].some(text => /\[REDACTED[^\]]*\]/i.test(text) || redact(text) !== text)
+}
+
+/** Keep only patches that can be displayed and applied byte for byte. */
+export function availableFixes(value: unknown): ReviewFixPreview | undefined {
+  const preview = value as Partial<ReviewFixPreview> | null
+  if (typeof preview?.headSha !== 'string' || !shaPattern.test(preview.headSha) || !Array.isArray(preview.fixes)) return undefined
+  return { headSha: preview.headSha, fixes: preview.fixes.filter(validFix) }
+}
+
+/** Earlier Buddy builds saved only the rendered single-hunk diffs in Runs. */
+export function recoverReviewFixes(output: string, number?: number): ReviewFixPreview | undefined {
+  const headSha = parseReviewState(output)?.reviewedSha
+  if (!headSha || !shaPattern.test(headSha) || !number) return undefined
+  const heading = `\nFix preview for PR #${number} at ${headSha.slice(0, 12)}\n\n`
+  const start = output.lastIndexOf(heading)
+  if (start < 0) return undefined
+  const content = output.slice(start + heading.length).split(/\n[^\n]*Would post \d+ finding\(s\)\./, 1)[0]
+  const fixes = content.split('\n\n').map((patch): ProposedFix | null => {
+    const match = patch.match(/^--- a\/([^\n]+)\n\+\+\+ b\/\1\n@@ -(\d+),1 \+\2,(\d+) @@\n-([^\n]*)\n((?:\+[^\n]*(?:\n|$))+)$/)
+    if (!match) return null
+    const [, path, line, count, original, additions] = match
+    const lines = additions.replace(/\n$/, '').split('\n')
+    if (lines.length !== Number(count)) return null
+    return { path, line: Number(line), original, replacement: lines.map(line => line.slice(1)).join('\n') }
+  })
+  if (fixes.some(fix => !fix)) return undefined
+  return availableFixes({ headSha, fixes })
+}
+
+const gitEnvironment = {
+  ...Object.fromEntries(Object.entries(desktopEnvironment).filter(([name]) => !name.startsWith('GIT_'))),
+  GIT_TERMINAL_PROMPT: '0',
+}
+
+export function reviewGit(cwd: string, args: string[], options: { overrides?: string[], input?: string } = {}): ReturnType<typeof command> {
+  return command(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', ...(options.overrides ?? []), ...args], { cwd, env: gitEnvironment, timeout: 120_000, input: options.input })
+}
+
+/** Apply exactly one reviewed replacement in a new detached worktree. */
+export async function applyReviewFix(checkout: Checkout, number: number, headSha: string, fix: ProposedFix, root: string): Promise<string> {
+  if (!validFix(fix) || !shaPattern.test(headSha) || !repositoryPattern.test(checkout.repository) || !Number.isSafeInteger(number) || number < 1)
+    throw new Error('The saved patch is invalid. Run the preview again.')
+
+  const overrides: string[] = []
+  const git = (args: string[], cwd = checkout.path, input?: string) => reviewGit(cwd, args, { overrides, input })
+  if ((await git(['cat-file', '-t', headSha])).output.trim() !== 'commit') {
+    const repositoryUrl = 'https://github.com/' + checkout.repository + '.git'
+    const fetch = await git(['-c', 'credential.https://github.com.helper=!gh auth git-credential', 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', repositoryUrl, headSha])
+    if (fetch.code !== 0 || (await git(['cat-file', '-t', headSha])).output.trim() !== 'commit')
+      throw new Error('Buddy could not fetch the reviewed commit. Verify GitHub access and try again.')
+  }
+
+  const [entry, blob, filters] = await Promise.all([
+    git(['--literal-pathspecs', 'ls-tree', headSha, '--', fix.path]),
+    git(['cat-file', 'blob', headSha + ':' + fix.path]),
+    git(['config', '--name-only', '--get-regexp', '^filter\\.']),
+  ])
+  if (entry.code !== 0 || !/^100(?:644|755) blob /.test(entry.output) || blob.code !== 0 || blob.output.split('\n')[fix.line - 1] !== fix.original)
+    throw new Error('The saved diff does not match the reviewed commit. Run the preview again.')
+
+  // A checkout from a PR can select filters in .gitattributes. Keep the local
+  // Git config from running a filter program during this preview operation.
+  const filterNames = new Set(filters.output.split('\n').flatMap(key => key.match(/^filter\.(.+)\.(?:process|smudge|clean|required)$/)?.[1] ?? []))
+  for (const name of filterNames)
+    overrides.push('-c', `filter.${name}.process=`, '-c', `filter.${name}.smudge=`, '-c', `filter.${name}.clean=`, '-c', `filter.${name}.required=false`)
+
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  const path = mkdtempSync(join(root, checkout.repository.split('/').join('-') + '-pr-' + number + '-'))
+  const created = await git(['worktree', 'add', '--detach', '--', path, headSha])
+  if (created.code !== 0) {
+    try { rmdirSync(path) } catch {}
+    throw new Error('Git could not create the fix worktree. ' + created.error.trim())
+  }
+  const patch = renderProposedFix(fix) + '\n'
+  try {
+    const result = await git(['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], path, patch)
+    if (result.code !== 0) throw new Error('Git could not apply the saved fix. ' + result.error.trim())
+    return path
+  }
+  catch (failure) {
+    await git(['worktree', 'remove', '--', path]).catch(() => {})
+    throw failure
+  }
+}

@@ -1,0 +1,20 @@
+<script client>
+import { shortDate, statusLabel, workAppearance } from '../model'
+
+const item = useReactiveProp('item', null)
+const active = useReactiveProp('active', false)
+const colors = useReactiveProp('colors', {})
+const emit = defineEmits(['select'])
+const appearance = derived(() => item() ? workAppearance(item()) : null)
+</script>
+<Pressable class="flex-row items-start gap-[10px] px-[20px] py-[11px] min-h-[58px] border-b" :class="active() ? '' : 'hover:bg-[' + colors().surface + ']'" :style="{backgroundColor: active() ? colors().select : 'transparent', borderColor: colors().line}" :accessibilityLabel="item()?.title + ', ' + item()?.repository + ' #' + item()?.number" :accessibilityState="{selected: active()}" accessibilityRole="button" @click="emit('select', item())">
+  <Icon :symbol="appearance()?.icon" class="w-[15px] h-[15px] mt-[1px] shrink-0" :style="{color: colors()[appearance()?.text]}" />
+  <View class="flex-1 min-w-0 gap-[4px]">
+    <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :numberOfLines="2" :text="item()?.title" />
+    <Text class="text-[11px]" :style="{color: colors().muted}" :numberOfLines="1" :text="item()?.repository + ' #' + item()?.number + (item()?.author ? ' · @' + item()?.author : '')" />
+  </View>
+  <View class="items-end gap-[4px] shrink-0">
+    <Text class="text-[11px]" :style="{color: colors().muted}" :text="shortDate(item()?.updatedAt)" />
+    <Text :if="item()?.state !== 'open'" class="text-[11px] font-medium" :style="{color: colors()[appearance()?.text]}" :text="statusLabel(item()?.state)" />
+  </View>
+</Pressable>

@@ -27,6 +27,21 @@ export interface ParsedDiff {
 const FILE_HEADER = /^diff --git a\/(.+?) b\/(.+)$/
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/
 
+/** Read the exact head-side text at an anchor without consulting a local checkout. */
+export function headLineText(file: DiffFile, line: number): string | undefined {
+  let head: number | undefined
+  for (const entry of file.patch.split('\n')) {
+    const hunk = entry.match(HUNK_HEADER)
+    if (hunk) {
+      head = Number(hunk[1])
+      continue
+    }
+    if (head === undefined || (!entry.startsWith('+') && !entry.startsWith(' '))) continue
+    if (head === line) return entry.slice(1)
+    head++
+  }
+}
+
 /**
  * Parse a unified diff into files and commentable line numbers.
  *

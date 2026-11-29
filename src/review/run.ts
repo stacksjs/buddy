@@ -16,6 +16,7 @@ import { reviewSkipReason } from './filters'
 import { needsReview, parseReviewState, upsertReviewState } from './marker'
 import type { PreparedReview } from './poster'
 import { prepareReview } from './poster'
+import { previewReviewFixes, renderProposedFix, type ReviewFixPreview } from './preview'
 
 /** Inputs to a full review of a pull request. */
 export interface RunReviewOptions {
@@ -32,6 +33,8 @@ export interface RunReviewOptions {
   profile?: ReviewProfile
   /** Report what would be posted without posting it */
   dryRun?: boolean
+  /** Include proposed patches based on the reviewed diff. Implies a dry run. */
+  previewFixes?: boolean
   /**
    * Client to review with; omitted means build one from config.
    *
@@ -67,6 +70,7 @@ export interface ReviewOutcome {
   status: string
   /** The review, when one was computed — absent when skipped, paused or empty */
   result?: ReviewResult
+  fixPreview?: ReviewFixPreview
 }
 
 /**
@@ -83,6 +87,7 @@ export interface ReviewOutcome {
 export async function reviewPullRequest(options: RunReviewOptions): Promise<ReviewOutcome> {
   const logger = options.logger ?? getDefaultLogger()
   const { config, provider, prNumber } = options
+  const dryRun = options.dryRun || options.previewFixes
 
   const prs = await provider.getPullRequests('open')
   const pr = prs.find(candidate => candidate.number === prNumber)
@@ -101,6 +106,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   if (state?.paused && !options.full)
     return { status: 'Reviews are paused on this pull request. Say `@buddy resume` to restart them.' }
 
+  const previewHead = options.previewFixes ? await provider.getPullRequestHeadSha(prNumber) : undefined
   const diff = await provider.getPullRequestDiff(prNumber)
   if (!diff.trim())
     return { status: 'There are no changes to review.' }
@@ -108,6 +114,8 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const parsed = parseUnifiedDiff(diff)
   const changedFiles = parsed.files.map(file => file.path)
   const headSha = await provider.getPullRequestHeadSha(prNumber)
+  if (options.previewFixes && (!previewHead || previewHead !== headSha))
+    throw new Error('The pull request head changed while loading the diff. Run the preview again.')
 
   if (options.skipIfReviewed && !needsReview(state, headSha)) {
     logger.info(`🔍 PR #${prNumber} already reviewed at ${headSha}`)
@@ -131,11 +139,11 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
 
   if (!ai) {
     if (analysis.findings.length === 0)
-      return { status: 'No AI provider configured and static analysis found nothing to report.' }
+      return { status: 'Static analysis found nothing to report.' }
 
     const prepared = prepareReview(
       {
-        summary: 'Static analysis only — no AI provider is configured.',
+        summary: 'Static analysis only.',
         walkthrough: [],
         findings: analysis.findings,
         effort: 1,
@@ -149,14 +157,14 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     )
 
     const staticResult: ReviewResult = {
-      summary: 'Static analysis only — no AI provider is configured.',
+      summary: 'Static analysis only.',
       walkthrough: [],
       findings: analysis.findings,
       effort: 1,
       omittedFiles: [],
     }
 
-    if (options.dryRun) {
+    if (dryRun) {
       reportDryRun(prepared, logger)
       return { status: `Would post ${analysis.findings.length} static-analysis finding(s).`, result: staticResult }
     }
@@ -198,20 +206,28 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     analyzerFindings: analysis.findings,
     // A full review deliberately forgets what was already reported, which is
     // the only way to get a dismissed finding back.
-    seenFingerprints: options.full ? [] : state?.fingerprints ?? [],
+    seenFingerprints: options.full || options.previewFixes ? [] : state?.fingerprints ?? [],
     logger,
   })
 
   const prepared = prepareReview(result, {
     headSha,
     requestChangesOn: config.ai?.review?.requestChangesOn,
-    seenFingerprints: options.full ? [] : state?.fingerprints ?? [],
+    seenFingerprints: options.full || options.previewFixes ? [] : state?.fingerprints ?? [],
     suggestions: provider.capabilities().reviewSuggestions,
   })
 
-  if (options.dryRun) {
+  if (dryRun) {
     reportDryRun(prepared, logger)
-    return { status: `Would post ${result.findings.length} finding(s).`, result }
+    let fixPreview: ReviewFixPreview | undefined
+    if (options.previewFixes) {
+      const fixes = await previewReviewFixes(ai, parsed, result.findings)
+      fixPreview = { headSha, fixes }
+      logger.info(fixes.length
+        ? `\nFix preview for PR #${prNumber} at ${headSha.slice(0, 12)}\n\n${fixes.map(renderProposedFix).join('\n\n')}`
+        : '\nFix preview: the review had no line replacement to propose.')
+    }
+    return { status: `Would post ${result.findings.length} finding(s).`, result, ...(fixPreview ? { fixPreview } : {}) }
   }
 
   assertSupports(provider, 'inlineReviewComments', 'createReview', 'posting a review')

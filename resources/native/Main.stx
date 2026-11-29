@@ -1,0 +1,627 @@
+<script client>
+import { actions } from './actions'
+import { craft, openGitHub, request, theme, valueOf } from './bridge'
+import { addedDiffLines, fileName, gitHubUrl, labelRows, shortDate, statusAppearance, statusLabel, visibleItems, workAppearance, workKey } from './model'
+import { testResultLabel } from './report'
+
+const defaults = { tab: 'issues', project: '', status: 'open', search: '', other: true, bots: true, key: '', page: 1, offset: 0, run: '' }
+let saved
+try { saved = craft().storage.getSync('buddy.workspace') } catch {}
+const initial = { ...defaults, ...(saved || {}) }
+const tabs = [{ id: 'issues', title: 'Issues', icon: 'smallcircle.filled.circle' }, { id: 'pulls', title: 'Pull Requests', icon: 'arrow.triangle.pull' }, { id: 'tools', title: 'Tools', icon: 'wrench.and.screwdriver' }, { id: 'runs', title: 'Runs', icon: 'clock' }]
+const statuses = [{ value: 'open', label: 'Open' }, { value: 'closed', label: 'Closed' }, { value: 'all', label: 'All' }]
+const tab = state(tabs.some(item => item.id === initial.tab) ? initial.tab : 'issues')
+const project = state(initial.project)
+const projectQuery = state('')
+const status = state(statuses.some(item => item.value === initial.status) ? initial.status : 'open')
+const search = state(initial.search)
+const other = state(initial.other)
+const bots = state(initial.bots)
+const selectedKey = state(initial.key)
+const page = state(Number.isSafeInteger(initial.page) && initial.page > 0 ? initial.page : 1)
+let offset = Number.isFinite(initial.offset) && initial.offset > 0 ? initial.offset : 0
+const scroll = state({ key: 0, y: offset })
+const waiting = state(page() > 1 || offset > 0)
+const pageSize = 45
+const feed = state(null)
+const pending = state(false)
+const error = state('')
+const itemDetail = state(null)
+const detailKey = state('')
+const detailError = state('')
+const runs = state([])
+const runId = state(initial.run)
+const shownFix = state('')
+const shownTestOutput = state('')
+const commitForm = state(null)
+const copyFeedback = state(null)
+const applyingFix = state('')
+const fixError = state(null)
+const confirmation = state(null)
+const failureOpen = state(false)
+const moreActions = state(false)
+const dark = state(craft().appearance.colorScheme() === 'dark')
+const colors = derived(() => theme(dark()))
+const itemView = derived(() => tab() === 'issues' || tab() === 'pulls')
+const currentCheckout = derived(() => feed()?.projects.find(item => item.id === project()) ?? null)
+const shownProjects = derived(() => {
+  const query = projectQuery().trim().toLowerCase()
+  return (feed()?.projects ?? []).filter(item => !query || (item.name + ' ' + item.repository).toLowerCase().includes(query))
+})
+const filtered = derived(() => visibleItems(feed()?.items ?? [], {
+  kind: tab() === 'pulls' ? 'pull' : 'issue', repository: currentCheckout()?.repository,
+  query: search(), otherAuthors: tab() === 'issues' && other(), hideBots: tab() === 'issues' && bots(),
+}))
+const shown = derived(() => waiting() ? [] : filtered().slice((page() - 1) * pageSize, page() * pageSize))
+const selected = derived(() => filtered().find(item => workKey(item) === selectedKey()) ?? null)
+const inspection = derived(() => detailKey() === selectedKey() ? itemDetail() : null)
+const actionProject = derived(() => currentCheckout() ?? feed()?.projects.find(item => item.repository === selected()?.repository) ?? null)
+const pickedRun = derived(() => runs().find(item => item.id === runId()) ?? runs()[0] ?? null)
+const runStyle = derived(() => statusAppearance(pickedRun()?.status || ''))
+const itemStyle = derived(() => selected() ? workAppearance(selected()) : null)
+const workTitle = derived(() => tab() === 'pulls' ? 'Pull requests' : 'Issues')
+const proposedFixes = derived(() => (pickedRun()?.fixPreview?.fixes ?? []).map((fix, index) => ({
+  ...fix, index, runId: pickedRun().id, key: pickedRun().id + '/' + index, worktree: pickedRun().appliedFixes?.[index],
+  check: pickedRun().fixChecks?.[index], commit: pickedRun().fixCommits?.[index], head: pickedRun().fixPreview.headSha,
+  checkStyle: statusAppearance(pickedRun().fixChecks?.[index]?.status || ''),
+})))
+const busyRuns = derived(() => runs().filter(item => item.status === 'running' || Object.values(item.fixChecks ?? {}).some(check => check.status === 'running')).length)
+const projectActions = [
+  { title: 'Review', ids: ['review-local', 'fix-local'] },
+  { title: 'Dependencies', ids: ['scan', 'preview-update', 'update', 'dashboard', 'report'] },
+  { title: 'Repository maintenance', ids: ['audit', 'branches', 'cleanup', 'doctor'] },
+].map(group => ({ title: group.title, entries: group.ids.map(id => ({ id, ...actions[id] })) }))
+const primaryAction = derived(() => selected()?.kind === 'pull' ? 'preview-pr-fixes' : 'preview-issue')
+const itemActions = derived(() => Object.entries(actions).filter(([id, item]) => id !== primaryAction() && id !== 'review-pr' && item.requires === selected()?.kind && (!item.writes || selected()?.state === 'open')))
+const working = derived(() => pending() || !!feed()?.loading)
+const paginated = derived(() => filtered().length > pageSize)
+const matchingCount = derived(() => filtered().length <= pageSize
+  ? filtered().length + (filtered().length === 1 ? ' result' : ' results')
+  : (page() - 1) * pageSize + 1 + '–' + Math.min(page() * pageSize, filtered().length) + ' of ' + filtered().length)
+
+let feedSequence = 0
+let detailSequence = 0
+let lastList = initial.tab === 'pulls' ? 'pulls' : 'issues'
+function save() {
+  try { craft().storage.setSync('buddy.workspace', { tab: tab(), project: project(), status: status(), search: search(), other: other(), bots: bots(), key: selectedKey(), page: page(), offset, run: runId() }) } catch {}
+}
+function resetScroll() {
+  offset = 0
+  scroll.set({ key: scroll().key + 1, y: 0 })
+}
+function resetList() {
+  page.set(1)
+  waiting.set(false)
+  selectedKey.set('')
+  itemDetail.set(null)
+  detailError.set('')
+  resetScroll()
+}
+function chooseTab(value) {
+  if (tab() === value) return
+  if (value === 'issues' || value === 'pulls') {
+    if (lastList !== value) resetList()
+    lastList = value
+  }
+  tab.set(value)
+  if (value === 'runs') loadRuns()
+  save()
+}
+function chooseProject(value) {
+  if (project() === value) return
+  project.set(value)
+  resetList()
+  save()
+}
+function filterProjects(event) {
+  const query = valueOf(event)
+  if (typeof query === 'string') projectQuery.set(query)
+}
+function chooseStatus(value) {
+  if (status() === value || !statuses.some(item => item.value === value)) return
+  status.set(value)
+  resetList()
+  if (feed()) feed.set({ ...feed(), items: [], failures: [], completed: 0, loading: false })
+  save()
+  loadFeed()
+}
+function chooseSearch(event) {
+  const value = valueOf(event)
+  if (typeof value !== 'string' || search() === value) return
+  search.set(value)
+  resetList()
+  save()
+}
+function toggleOther(event) {
+  other.set(valueOf(event) === true)
+  resetList()
+  save()
+}
+function toggleBots(event) {
+  bots.set(valueOf(event) === true)
+  resetList()
+  save()
+}
+function movePage(value) {
+  if (value < 1 || value > Math.ceil(filtered().length / pageSize) || value === page()) return
+  page.set(value)
+  resetScroll()
+  save()
+}
+function rememberScroll(event) {
+  const scrollEvent = event?.nativeEvent
+  const y = scrollEvent?.contentOffset?.y
+  if (!Number.isFinite(y) || scrollEvent?.scrollPositionKey !== scroll().key || waiting()) return
+  const next = Math.max(0, Math.min(y, scrollEvent.contentSize.height - scrollEvent.layoutMeasurement.height))
+  if (next === offset) return
+  offset = next
+  save()
+}
+async function loadFeed(refresh = false) {
+  const sequence = ++feedSequence
+  const current = status()
+  pending.set(true)
+  error.set('')
+  try {
+    const next = await request('/api/workspace?state=' + current + (refresh ? '&refresh=1' : ''))
+    if (sequence !== feedSequence) return
+    feed.set(next)
+    if (!next.loading) {
+      if (page() > Math.max(1, Math.ceil(filtered().length / pageSize))) {
+        page.set(Math.max(1, Math.ceil(filtered().length / pageSize)))
+        resetScroll()
+      }
+      waiting.set(false)
+      if (selected() && selectedKey() !== detailKey()) loadDetails(selected())
+    }
+  }
+  catch (failure) { if (sequence === feedSequence) error.set(failure?.message || 'Could not sync with GitHub.') }
+  finally { if (sequence === feedSequence) pending.set(false) }
+}
+async function loadDetails(item) {
+  const key = workKey(item)
+  const sequence = ++detailSequence
+  detailKey.set(key)
+  itemDetail.set(null)
+  detailError.set('')
+  try {
+    const detail = await request('/api/item?repo=' + encodeURIComponent(item.repository) + '&kind=' + item.kind + '&number=' + item.number)
+    if (sequence === detailSequence && key === selectedKey()) itemDetail.set(detail)
+  }
+  catch (failure) { if (sequence === detailSequence && key === selectedKey()) detailError.set(failure?.message || 'Could not load details.') }
+}
+function selectItem(item) {
+  if (selectedKey() !== workKey(item)) moreActions.set(false)
+  selectedKey.set(workKey(item))
+  save()
+  loadDetails(item)
+}
+function openRelated(item) {
+  const kind = item.kind
+  const target = visibleItems(feed()?.items ?? [], {
+    kind, repository: currentCheckout()?.repository, query: search(),
+    otherAuthors: kind === 'issue' && other(), hideBots: kind === 'issue' && bots(),
+  }).findIndex(candidate => workKey(candidate) === workKey(item))
+  if (target < 0) {
+    openGitHub(gitHubUrl(item))
+    return
+  }
+  tab.set(kind === 'pull' ? 'pulls' : 'issues')
+  lastList = tab()
+  waiting.set(false)
+  page.set(Math.floor(target / pageSize) + 1)
+  resetScroll()
+  selectItem(item)
+}
+function pickRun(id) {
+  runId.set(id)
+  save()
+}
+async function loadRuns() {
+  try { runs.set(await request('/api/runs')) }
+  catch {}
+}
+async function manageFix(fix, action) {
+  if (applyingFix() || (action === 'apply' && shownFix() !== fix.key)) return
+  applyingFix.set(fix.key)
+  fixError.set(null)
+  try {
+    await request('/api/runs/' + action + '-fix', { runId: fix.runId, fixIndex: fix.index, confirmed: true, message: action === 'commit' ? commitForm()?.message : undefined })
+    if (action === 'commit') commitForm.set(null)
+    await loadRuns()
+  }
+  catch (failure) { fixError.set({ key: fix.key, message: failure?.message || 'Buddy could not finish this action.' }) }
+  finally { applyingFix.set('') }
+}
+function startFixCommit(fix) {
+  commitForm.set({ key: fix.key, message: 'fix: apply review suggestion to ' + fileName(fix.path) })
+}
+function editFixCommit(event) {
+  const message = valueOf(event)
+  if (typeof message === 'string' && commitForm()) commitForm.set({ ...commitForm(), message })
+}
+async function copyWorktree(fix) {
+  try {
+    await craft().clipboard.write(fix.worktree)
+    copyFeedback.set({ key: fix.key, text: 'Copied' })
+  }
+  catch { fixError.set({ key: fix.key, message: 'Could not copy the worktree path.' }) }
+}
+function askAction(id) {
+  if (confirmation()) return
+  const spec = actions[id]
+  const checkout = spec?.requires === 'project' ? currentCheckout() : actionProject()
+  if (!checkout || !spec) return
+  const item = spec.requires === 'project' ? null : selected()
+  const payload = { action: id, project: checkout.id, repository: checkout.repository, ...(item ? { kind: item.kind, number: item.number } : {}) }
+  if (!spec.writes) return runAction(payload)
+  confirmation.set({ spec, payload })
+}
+function confirmAction() {
+  const pending = confirmation()
+  if (!pending) return
+  confirmation.set(null)
+  return runAction(pending.payload)
+}
+async function runAction(payload) {
+  error.set('')
+  try {
+    const run = await request('/api/runs', { ...payload, confirmed: true })
+    pickRun(run.id)
+    chooseTab('runs')
+    await loadRuns()
+  }
+  catch (failure) { error.set(failure?.message || 'Buddy could not start this action.') }
+}
+onMount(() => {
+  loadFeed()
+  loadRuns()
+  const stop = craft().desktop?.onCommand((id) => {
+    if (id === 'appearance') dark.set(craft().appearance.colorScheme() === 'dark')
+    if (id === 'refresh') loadFeed(true)
+    if (id === 'find') {
+      if (tab() === 'runs') chooseTab(lastList)
+      craft().desktop?.focus(itemView() ? 'work-search' : 'project-search')
+    }
+    if (id.startsWith('show:')) chooseTab(id.slice(5))
+  })
+  const timer = setInterval(() => {
+    if (feed()?.loading && !pending()) loadFeed()
+    if (tab() === 'runs' || busyRuns()) loadRuns()
+  }, 1800)
+  onDestroy(() => { stop?.(); clearInterval(timer) })
+  craft().desktop?.setMenus([{ label: 'View', items: [
+    { id: 'refresh', label: 'Sync GitHub', shortcut: 'cmd+r' },
+    { id: 'find', label: 'Search', shortcut: 'cmd+f' },
+    ...tabs.map((item, index) => ({ id: 'show:' + item.id, label: item.title, shortcut: 'cmd+' + (index + 1) })),
+  ] }]).catch(() => {})
+})
+</script>
+
+<View class="flex-1 flex-col min-w-0" :style="{backgroundColor: colors().body}" testID="buddy-workspace">
+  <View class="h-[56px] flex-row items-center pl-[88px] pr-[16px] border-b shrink-0" :style="{backgroundColor: colors().header, borderColor: colors().line}">
+    <View class="flex-row items-center gap-[7px] w-[104px] shrink-0">
+      <Icon symbol="point.3.connected.trianglepath.dotted" class="w-[18px] h-[18px] shrink-0" :style="{color: colors().accent}" />
+      <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="'Buddy'" />
+    </View>
+    <View class="flex-1 flex-row items-center justify-center gap-[4px]">
+      <View :for="link in tabs" :key="link.id" class="h-[32px] px-[5px] justify-center rounded-[7px]" :style="{backgroundColor: tab() === link.id ? colors().select : 'transparent'}">
+        <Button appearance="mac" variant="ghost" class="text-[13px] font-semibold" :style="{color: tab() === link.id ? colors().accent : colors().muted}" :title="link.title + (link.id === 'runs' && busyRuns() ? ' (' + busyRuns() + ')' : '')" :symbol="link.icon" :accessibilityState="{selected: tab() === link.id}" :testID="'tab-' + link.id" @click="chooseTab(link.id)" />
+      </View>
+    </View>
+    <View class="w-[104px] flex-row justify-end shrink-0">
+      <Button :title="working() ? 'Syncing…' : 'Sync GitHub'" appearance="mac" :disabled="working()" testID="sync-github" @click="loadFeed(true)" />
+    </View>
+  </View>
+
+  <View :if="error()" class="px-[20px] py-[10px] flex-row items-center gap-[8px]" :style="{backgroundColor: colors().errorFill}">
+    <Icon symbol="exclamationmark.circle" class="w-[15px] h-[15px] shrink-0" :style="{color: colors().error}" />
+    <Text class="flex-1 text-[12px]" :style="{color: colors().error}" :text="error()" testID="workspace-error" />
+    <Button title="Dismiss" appearance="mac" @click="error.set('')" />
+  </View>
+
+  <View class="flex-1 flex-row min-w-0">
+    <View :if="tab() !== 'runs'" class="w-[200px] shrink-0 flex-col border-r" :style="{backgroundColor: colors().sidebar, borderColor: colors().line}">
+      <View class="px-[12px] pt-[16px] pb-[8px] gap-[10px]">
+        <View class="px-[4px] flex-row items-center gap-[8px]">
+          <Text class="flex-1 text-[13px] font-semibold" :style="{color: colors().text}" :text="'Projects'" />
+          <Text :if="feed()" class="text-[11px] font-medium" :style="{color: colors().muted}" :text="String(feed().projects.length)" testID="project-count" />
+        </View>
+        <TextInput type="search" class="h-[28px]" :value="projectQuery()" placeholder="Find a project" accessibilityLabel="Find a project" testID="project-search" @input="filterProjects($event)" />
+        <Pressable class="flex-row items-center gap-[8px] px-[8px] h-[30px] rounded-[6px]" :class="project() ? 'hover:bg-[' + colors().subtle + ']' : ''" :style="{backgroundColor: project() === '' ? colors().select : 'transparent'}" accessibilityRole="button" accessibilityLabel="All projects" :accessibilityState="{selected: project() === ''}" testID="all-projects" @click="chooseProject('')">
+          <Icon symbol="tray.2" class="w-[14px] h-[14px] shrink-0" :style="{color: project() === '' ? colors().accent : colors().muted}" />
+          <Text class="text-[12px] font-semibold" :style="{color: project() === '' ? colors().accent : colors().text}" :text="'All projects'" />
+        </Pressable>
+      </View>
+      <ScrollView class="flex-1">
+        <View class="px-[12px] pb-[12px] gap-[2px]">
+          <Pressable :for="checkout in shownProjects()" :key="checkout.id" class="flex-row items-center gap-[8px] px-[8px] h-[28px] rounded-[6px]" :class="project() === checkout.id ? '' : 'hover:bg-[' + colors().subtle + ']'" :style="{backgroundColor: project() === checkout.id ? colors().select : 'transparent'}" :accessibilityLabel="checkout.name" accessibilityRole="button" :accessibilityState="{selected: project() === checkout.id}" @click="chooseProject(checkout.id)">
+            <Icon :symbol="project() === checkout.id ? 'folder.fill' : 'folder'" class="w-[14px] h-[14px] shrink-0" :style="{color: project() === checkout.id ? colors().accent : colors().muted}" />
+            <Text class="flex-1 text-[12px]" :style="{color: project() === checkout.id ? colors().accent : colors().text}" :numberOfLines="1" :text="checkout.name" />
+          </Pressable>
+          <Text :if="feed() && !shownProjects().length" class="p-[8px] text-[12px]" :style="{color: colors().muted}" :text="'No matching projects'" />
+        </View>
+      </ScrollView>
+      <View class="px-[16px] py-[12px] gap-[8px] border-t shrink-0" :style="{borderColor: colors().line}">
+        <View class="flex-row items-center gap-[6px]">
+          <Icon :symbol="feed()?.authenticated ? 'checkmark.circle.fill' : 'circle'" class="w-[12px] h-[12px] shrink-0" :style="{color: feed()?.authenticated ? colors().success : colors().muted}" />
+          <Text class="text-[11px] font-medium" :style="{color: colors().muted}" :text="!feed() ? 'Reading local projects…' : feed().authenticated ? 'GitHub connected' : 'GitHub sign-in needed'" />
+        </View>
+        <Text :if="feed() && !feed().authenticated" class="text-[11px]" :style="{color: colors().muted}" :text="'Run gh auth login for private projects.'" />
+        <Pressable :if="feed()?.failures.length" class="flex-row items-center gap-[6px] min-h-[20px]" accessibilityRole="button" :accessibilityLabel="failureOpen() ? 'Hide sync errors' : 'Show sync errors'" @click="failureOpen.set(!failureOpen())">
+          <Icon :symbol="failureOpen() ? 'chevron.down' : 'chevron.right'" class="w-[12px] h-[12px] shrink-0" :style="{color: colors().warning}" />
+          <Text class="text-[11px] font-medium" :style="{color: colors().warning}" :text="feed().failures.length + (feed().failures.length === 1 ? ' sync error' : ' sync errors')" />
+        </Pressable>
+        <ScrollView :if="failureOpen() && feed()?.failures.length" class="max-h-[112px]">
+          <View class="gap-[6px]"><Text :for="failure in feed().failures" :key="failure.repository" class="text-[11px]" :style="{color: colors().warning}" :text="failure.repository + ' · ' + failure.message" /></View>
+        </ScrollView>
+      </View>
+    </View>
+
+    <View :if="itemView()" class="flex-1 flex-row min-w-0">
+      <View class="flex-1 flex-col min-w-0">
+        <View class="px-[20px] pt-[20px] pb-[14px] gap-[12px] shrink-0">
+          <View class="gap-[4px]">
+            <Text class="text-[12px] font-medium" :style="{color: colors().muted}" :text="currentCheckout()?.repository || 'All projects'" :numberOfLines="1" />
+            <Text class="text-[25px] font-bold" :style="{color: colors().text, letterSpacing: -0.5}" :text="workTitle()" testID="view-title" />
+          </View>
+          <TextInput type="search" class="h-[28px]" :value="search()" placeholder="Search title, author, or #number" accessibilityLabel="Search GitHub work" testID="work-search" @input="chooseSearch($event)" />
+          <View :if="tab() === 'issues'" class="flex-row items-center gap-[16px]">
+            <View class="flex-row items-center gap-[6px]">
+              <input type="checkbox" class="w-[16px] h-[16px] shrink-0" :checked="other()" aria-label="Other authors" testID="other-authors" @change="toggleOther($event)" />
+              <Text class="text-[12px]" :style="{color: colors().muted}" :text="'Other authors'" @click="toggleOther(!other())" />
+            </View>
+            <View class="flex-row items-center gap-[6px]">
+              <input type="checkbox" class="w-[16px] h-[16px] shrink-0" :checked="bots()" aria-label="Hide bots" testID="hide-bots" @change="toggleBots($event)" />
+              <Text class="text-[12px]" :style="{color: colors().muted}" :text="'Hide bots'" @click="toggleBots(!bots())" />
+            </View>
+          </View>
+        </View>
+        <View class="h-[42px] px-[16px] flex-row items-center gap-[12px] border-t border-b shrink-0" :style="{backgroundColor: colors().surface, borderColor: colors().line}">
+          <View class="flex-1 flex-row items-center gap-[4px]" testID="status-filter">
+            <View :for="option in statuses" :key="option.value" class="h-[28px] px-[6px] justify-center rounded-[5px]" :style="{backgroundColor: status() === option.value ? colors().subtle : 'transparent'}">
+              <Button appearance="mac" variant="ghost" class="text-[12px] font-semibold" :style="{color: status() === option.value ? colors().text : colors().muted}" :title="option.label" :accessibilityState="{selected: status() === option.value}" :testID="'status-' + option.value" @click="chooseStatus(option.value)" />
+            </View>
+          </View>
+          <Text :if="feed() && !waiting() && (!working() || filtered().length)" class="text-[11px]" :style="{color: colors().muted}" :text="matchingCount()" testID="result-count" />
+        </View>
+
+        <ScrollView :if="shown().length" class="flex-1" :scrollPosition="scroll()" testID="work-list" @scroll="rememberScroll($event)">
+          <View>
+            <WorkRow :for="item in shown()" :key="workKey(item)" :item="item" :active="selectedKey() === workKey(item)" :colors="colors()" @select="selectItem($event)" />
+          </View>
+        </ScrollView>
+        <View :if="!shown().length" class="flex-1 items-center justify-center p-[24px] gap-[8px]">
+          <Icon :symbol="working() ? 'arrow.triangle.2.circlepath' : 'magnifyingglass'" class="w-[24px] h-[24px] shrink-0" :style="{color: colors().muted}" />
+          <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="working() ? 'Syncing GitHub' : 'No matching ' + workTitle().toLowerCase()" />
+          <Text class="text-[12px] text-center" :style="{color: colors().muted}" :text="working() ? (feed() ? feed().completed + ' of ' + feed().total + ' repositories checked' : 'Reading your project list…') : 'Try a different search or status.'" />
+        </View>
+        <View :if="paginated()" class="h-[40px] px-[16px] flex-row items-center justify-end gap-[8px] border-t shrink-0" :style="{backgroundColor: colors().surface, borderColor: colors().line}">
+          <Text class="flex-1 text-[11px]" :style="{color: colors().muted}" :text="'Page ' + page() + ' of ' + Math.ceil(filtered().length / pageSize)" />
+          <Button symbol="chevron.left" accessibilityLabel="Previous page" :disabled="page() <= 1" appearance="mac" @click="movePage(page() - 1)" />
+          <Button symbol="chevron.right" accessibilityLabel="Next page" :disabled="page() * pageSize >= filtered().length" appearance="mac" @click="movePage(page() + 1)" />
+        </View>
+      </View>
+
+      <View class="flex-1 min-w-[344px] max-w-[452px] flex-col border-l" :style="{backgroundColor: colors().body, borderColor: colors().line}" testID="inspector">
+        <View class="h-[44px] px-[20px] flex-row items-center gap-[8px] border-b shrink-0" :style="{backgroundColor: colors().surface, borderColor: colors().line}">
+          <Icon symbol="sidebar.right" class="w-[14px] h-[14px] shrink-0" :style="{color: colors().muted}" />
+          <Text class="flex-1 text-[12px] font-semibold" :style="{color: colors().text}" :text="'Details'" />
+          <Button :if="selected()" title="Open on GitHub" symbol="arrow.up.right" class="text-[12px]" appearance="mac" testID="open-on-github" @click="openGitHub(gitHubUrl(selected()))" />
+        </View>
+        <View :if="!selected()" class="flex-1 justify-center items-center gap-[8px] p-[24px]">
+          <Icon symbol="sidebar.right" class="w-[24px] h-[24px] shrink-0" :style="{color: colors().muted}" />
+          <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="tab() === 'pulls' ? 'Select a pull request' : 'Select an issue'" />
+          <Text class="text-[12px] text-center" :style="{color: colors().muted}" :text="tab() === 'pulls' ? 'View its details or start a review.' : 'View its details or preview triage.'" />
+        </View>
+
+        <ScrollView :if="selected()" :key="selectedKey()" class="flex-1">
+          <View class="p-[20px] gap-[20px]">
+            <View class="gap-[10px]">
+              <Text class="text-[12px] font-semibold" :style="{color: colors().accent}" :text="selected().repository + ' #' + selected().number" :numberOfLines="1" />
+              <Text class="text-[22px] font-bold" :style="{color: colors().text, letterSpacing: -0.45, lineHeight: 27}" :text="selected().title" testID="selected-title" />
+              <View class="flex-row items-center gap-[8px]">
+                <View class="flex-row items-center gap-[5px] px-[8px] h-[23px] rounded-[11px] shrink-0" :style="{backgroundColor: colors()[itemStyle().fill]}">
+                  <Icon :symbol="itemStyle().icon" class="w-[12px] h-[12px] shrink-0" :style="{color: colors()[itemStyle().text]}" />
+                  <Text class="text-[11px] font-semibold" :style="{color: colors()[itemStyle().text]}" :text="statusLabel(selected().state)" />
+                </View>
+                <Text class="flex-1 text-[12px]" :style="{color: colors().muted}" :text="(selected().author ? '@' + selected().author + ' · ' : '') + 'Updated ' + shortDate(selected().updatedAt)" :numberOfLines="1" />
+              </View>
+              <View :if="selected().labels.length" class="gap-[4px]">
+                <View :for="row in labelRows(selected().labels)" :key="row[0]" class="flex-row gap-[4px]">
+                  <View :for="label in row" :key="label" class="px-[8px] py-[3px] rounded-[9px] max-w-[98px]" :style="{backgroundColor: colors().subtle}">
+                    <Text class="text-[11px]" :style="{color: colors().muted}" :text="label" :numberOfLines="1" :accessibilityLabel="label" />
+                  </View>
+                </View>
+              </View>
+            </View>
+
+            <View class="rounded-[8px] border" :style="{backgroundColor: colors().surface, borderColor: colors().line}">
+              <View class="flex-row items-center gap-[8px] px-[12px] py-[10px] border-b" :style="{borderColor: colors().line}">
+                <Icon :symbol="selected().kind === 'pull' ? 'text.magnifyingglass' : 'checklist'" class="w-[14px] h-[14px] shrink-0" :style="{color: colors().muted}" />
+                <Text class="flex-1 text-[13px] font-semibold" :style="{color: colors().text}" :text="selected().kind === 'pull' ? 'Code review' : 'Issue triage'" />
+                <Button :if="itemActions().length" :title="moreActions() ? 'Fewer actions' : 'More actions'" appearance="mac" testID="more-item-actions" @click="moreActions.set(!moreActions())" />
+              </View>
+              <View class="p-[12px] gap-[10px]" :style="{backgroundColor: colors().body}">
+                <Text class="text-[12px]" :style="{color: colors().muted}" :text="selected().kind === 'pull' ? 'See findings and proposed patches in Runs.' : 'See which configured issue actions Buddy would run.'" />
+                <View class="flex-row items-center gap-[8px]">
+                  <Button :title="selected().kind === 'pull' ? 'Review & suggest fixes' : 'Preview triage'" appearance="mac" variant="primary" testID="primary-work-action" @click="askAction(primaryAction())" />
+                  <Button :if="selected().kind === 'pull'" title="Review only" appearance="mac" testID="review-only" @click="askAction('review-pr')" />
+                </View>
+              </View>
+              <View :if="moreActions() && itemActions().length">
+                <ActionRow :for="entry in itemActions()" :key="entry[0]" :action="entry[1]" :colors="colors()" @run="askAction(entry[0])" />
+              </View>
+            </View>
+
+            <View class="gap-[8px]">
+              <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :text="'Description'" />
+              <Text :if="detailError()" class="text-[12px]" :style="{color: colors().error}" :text="detailError()" />
+              <Text :if="inspection()?.body" class="text-[13px]" :style="{color: colors().text, lineHeight: 19}" :text="inspection().body" selectable="true" />
+              <Text :if="!detailError() && !inspection()?.body" class="text-[12px]" :style="{color: colors().muted}" :text="inspection() ? 'No description provided.' : 'Loading details…'" />
+            </View>
+            <View :if="inspection()?.related.length" class="gap-[8px] pt-[16px] border-t" :style="{borderColor: colors().line}">
+              <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :text="'Linked issues and PRs'" />
+              <Pressable :for="linked in inspection().related.slice(0, 12)" :key="workKey(linked)" class="flex-row items-center gap-[8px] min-h-[26px]" accessibilityRole="button" :accessibilityLabel="'#' + linked.number + ' ' + linked.title" @click="openRelated(linked)">
+                <Icon :symbol="workAppearance(linked).icon" class="w-[14px] h-[14px] shrink-0" :style="{color: colors()[workAppearance(linked).text]}" />
+                <Text class="flex-1 text-[12px]" :style="{color: colors().accent}" :numberOfLines="2" :text="'#' + linked.number + '  ' + linked.title" />
+              </Pressable>
+            </View>
+          </View>
+        </ScrollView>
+      </View>
+    </View>
+
+    <View :if="tab() === 'tools'" class="flex-1 flex-col min-w-0">
+      <View class="px-[24px] py-[16px] flex-row justify-center border-b" :style="{borderColor: colors().line}">
+        <View class="flex-1 max-w-[760px] gap-[4px]">
+          <Text class="text-[12px] font-medium" :style="{color: colors().muted}" :text="currentCheckout()?.repository || 'All projects'" :numberOfLines="1" />
+          <Text class="text-[25px] font-bold" :style="{color: colors().text, letterSpacing: -0.5}" :text="'Project tools'" />
+          <Text :if="currentCheckout()" class="text-[12px]" :style="{color: colors().muted}" :text="currentCheckout().path" :numberOfLines="1" selectable="true" />
+        </View>
+      </View>
+      <View :if="!currentCheckout()" class="flex-1 items-center justify-center p-[24px] gap-[8px]">
+        <Icon symbol="wrench.and.screwdriver" class="w-[24px] h-[24px] shrink-0" :style="{color: colors().muted}" />
+        <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="'Select a project'" />
+        <Text class="text-[12px] text-center" :style="{color: colors().muted}" :text="'Choose a local checkout for review, dependency, or diagnostics tools.'" />
+      </View>
+      <ScrollView :if="currentCheckout()" class="flex-1">
+        <View class="px-[24px] py-[20px] flex-row justify-center">
+          <View class="flex-1 max-w-[760px] gap-[20px]">
+            <View :for="group in projectActions" :key="group.title" class="rounded-[8px] border" :style="{backgroundColor: colors().body, borderColor: colors().line}">
+              <View class="px-[14px] py-[10px]" :style="{backgroundColor: colors().surface}">
+                <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :text="group.title" />
+              </View>
+              <View :for="entry in group.entries" :key="entry.id">
+                <ActionRow :action="entry" :colors="colors()" @run="askAction(entry.id)" />
+              </View>
+            </View>
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+
+    <View :if="tab() === 'runs'" class="flex-1 flex-row min-w-0">
+      <View class="w-[244px] shrink-0 flex-col border-r" :style="{backgroundColor: colors().sidebar, borderColor: colors().line}">
+        <View class="px-[16px] pt-[20px] pb-[12px] gap-[4px]">
+          <Text class="text-[25px] font-bold" :style="{color: colors().text, letterSpacing: -0.5}" :text="'Runs'" />
+          <Text class="text-[12px]" :style="{color: colors().muted}" :text="runs().length === 1 ? '1 recent run' : runs().length + ' recent runs'" />
+        </View>
+        <ScrollView class="flex-1">
+          <View class="px-[12px] pb-[12px] gap-[2px]">
+            <Pressable :for="run in runs()" :key="run.id" class="min-h-[50px] px-[8px] py-[8px] rounded-[6px] flex-row items-center gap-[8px]" :class="run.id === pickedRun()?.id ? '' : 'hover:bg-[' + colors().subtle + ']'" :style="{backgroundColor: run.id === pickedRun()?.id ? colors().select : 'transparent'}" accessibilityRole="button" :accessibilityState="{selected: run.id === pickedRun()?.id}" :accessibilityLabel="actions[run.action]?.title + ', ' + run.repository + (run.number ? ' #' + run.number : '') + ', ' + run.status" @click="pickRun(run.id)">
+              <Icon :symbol="statusAppearance(run.status).icon" class="w-[15px] h-[15px] shrink-0" :style="{color: colors()[statusAppearance(run.status).text]}" />
+              <View class="flex-1 min-w-0 gap-[3px]">
+                <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :text="actions[run.action]?.title" :numberOfLines="1" />
+                <Text class="text-[11px]" :style="{color: colors().muted}" :text="run.repository + (run.number ? ' #' + run.number : '')" :numberOfLines="1" />
+              </View>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </View>
+
+      <View :if="!pickedRun()" class="flex-1 items-center justify-center p-[24px] gap-[8px]">
+        <Icon symbol="clock" class="w-[24px] h-[24px] shrink-0" :style="{color: colors().muted}" />
+        <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="'No runs yet'" />
+        <Text class="text-[12px] text-center" :style="{color: colors().muted}" :text="'Start a review, triage an issue, or run a project tool to see the result here.'" />
+      </View>
+      <ScrollView :if="pickedRun()" :key="pickedRun().id" class="flex-1" testID="run-output">
+        <View class="px-[24px] pt-[24px] pb-[32px] flex-row justify-center">
+          <View class="flex-1 max-w-[816px] gap-[20px]">
+            <View class="gap-[6px] pb-[16px] border-b" :style="{borderColor: colors().line}">
+              <View class="flex-row items-center gap-[10px]">
+                <Text class="flex-1 text-[12px] font-semibold" :style="{color: colors().accent}" :text="pickedRun().repository + (pickedRun().number ? ' #' + pickedRun().number : '')" />
+                <View class="flex-row items-center gap-[5px] px-[8px] h-[24px] rounded-[12px]" :style="{backgroundColor: colors()[runStyle().fill]}">
+                  <Icon :symbol="runStyle().icon" class="w-[13px] h-[13px]" :style="{color: colors()[runStyle().text]}" />
+                  <Text class="text-[11px] font-semibold" :style="{color: colors()[runStyle().text]}" :text="statusLabel(pickedRun().status)" />
+                </View>
+              </View>
+              <Text class="text-[26px] font-bold" :style="{color: colors().text, letterSpacing: -0.5}" :text="actions[pickedRun().action]?.title" testID="run-title" />
+              <Text class="text-[12px]" :style="{color: colors().muted}" :text="shortDate(pickedRun().startedAt)" />
+            </View>
+
+            <View :if="proposedFixes().length" class="gap-[8px]">
+              <Text class="text-[16px] font-semibold" :style="{color: colors().text}" :text="proposedFixes().length === 1 ? 'Proposed fix' : proposedFixes().length + ' proposed fixes'" />
+              <View :for="fix in proposedFixes()" :key="fix.key" class="rounded-[8px] border" :style="{backgroundColor: colors().body, borderColor: colors().line}">
+                <View class="flex-row items-center gap-[10px] px-[14px] py-[12px]" :style="{backgroundColor: colors().surface}">
+                  <Icon symbol="doc.text" class="w-[16px] h-[16px] shrink-0" :style="{color: colors().muted}" />
+                  <View class="flex-1 min-w-0 gap-[3px]">
+                    <Text class="text-[14px] font-semibold" :style="{color: colors().text}" :text="fileName(fix.path) + ':' + fix.line" />
+                    <Text class="text-[11px]" :style="{color: colors().muted}" :text="fix.path" :numberOfLines="1" selectable="true" />
+                  </View>
+                  <Button :title="shownFix() === fix.key ? 'Hide diff' : 'Review diff'" appearance="mac" :testID="'review-fix-' + fix.index" @click="shownFix.set(shownFix() === fix.key ? '' : fix.key)" />
+                </View>
+
+                <View :if="shownFix() === fix.key" class="p-[14px] gap-[8px] border-t" :style="{borderColor: colors().line}">
+                  <Text class="text-[11px] font-medium" :style="{color: colors().muted}" :text="'Reviewed commit ' + fix.head.slice(0, 12)" />
+                  <View class="gap-[2px]">
+                    <View class="px-[11px] py-[9px] rounded-[6px]" :style="{backgroundColor: colors().errorFill}">
+                      <Text class="text-[12px]" :style="{color: colors().error, fontFamily: 'Menlo'}" :text="'- ' + fix.original" selectable="true" />
+                    </View>
+                    <View class="px-[11px] py-[9px] rounded-[6px]" :style="{backgroundColor: colors().successFill}">
+                      <Text class="text-[12px]" :style="{color: colors().success, fontFamily: 'Menlo'}" :text="addedDiffLines(fix.replacement)" selectable="true" />
+                    </View>
+                  </View>
+                  <View :if="!fix.worktree" class="flex-row items-center gap-[12px] pt-[3px]">
+                    <Text class="flex-1 text-[11px]" :style="{color: colors().muted}" :text="'Apply the patch to a separate local worktree.'" />
+                    <Button :title="applyingFix() === fix.key ? 'Applying…' : 'Apply in new worktree'" appearance="mac" variant="primary" :disabled="!!applyingFix()" :testID="'apply-fix-' + fix.index" @click="manageFix(fix, 'apply')" />
+                  </View>
+                </View>
+
+                <View :if="fix.worktree" class="px-[14px] py-[12px] gap-[8px] border-t" :style="{borderColor: colors().line}">
+                  <View class="flex-row items-center gap-[9px]">
+                    <Icon :symbol="fix.commit ? 'checkmark.seal.fill' : 'folder'" class="w-[15px] h-[15px] shrink-0" :style="{color: fix.commit ? colors().success : colors().accent}" />
+                    <Text class="flex-1 text-[13px] font-semibold" :style="{color: colors().text}" :text="fix.commit ? 'Committed locally · ' + fix.commit.sha.slice(0, 12) : 'Applied to local worktree'" :testID="'applied-fix-' + fix.index" />
+                    <Button :title="copyFeedback()?.key === fix.key ? copyFeedback().text : 'Copy path'" appearance="mac" accessibilityLabel="Copy worktree path" :testID="'worktree-path-' + fix.index" @click="copyWorktree(fix)" />
+                  </View>
+                  <Text :if="fix.commit?.message" class="text-[12px]" :style="{color: colors().text}" :text="fix.commit.message" selectable="true" />
+                  <Text class="text-[11px]" :style="{color: colors().muted}" :text="fix.worktree" selectable="true" />
+
+                  <View class="flex-row items-center gap-[8px] pt-[8px] border-t" :style="{borderColor: colors().line}">
+                    <View class="flex-1 flex-row items-center min-w-0 gap-[6px]">
+                      <Icon :symbol="fix.check ? fix.checkStyle.icon : 'checkmark.circle'" class="w-[14px] h-[14px] shrink-0" :style="{color: colors()[fix.checkStyle.text]}" />
+                      <Text class="text-[12px] font-semibold" :style="{color: colors()[fix.checkStyle.text]}" :text="testResultLabel(fix.check?.status || '', fix.check?.output || '')" :testID="'fix-test-status-' + fix.index" />
+                    </View>
+                    <Button :if="fix.check?.output" :title="shownTestOutput() === fix.key ? 'Hide output' : 'Test output'" appearance="mac" :testID="'fix-test-output-' + fix.index" @click="shownTestOutput.set(shownTestOutput() === fix.key ? '' : fix.key)" />
+                    <Button :if="!fix.commit" :title="fix.check?.status === 'running' ? 'Running…' : fix.check ? 'Rerun tests' : 'Run tests'" appearance="mac" :variant="fix.check?.status === 'passed' ? 'default' : 'primary'" :disabled="!!applyingFix() || fix.check?.status === 'running'" :testID="'test-fix-' + fix.index" @click="manageFix(fix, 'test')" />
+                    <Button :if="!fix.commit && fix.check?.status === 'passed'" title="Commit fix…" appearance="mac" variant="primary" :disabled="!!applyingFix()" :testID="'edit-fix-commit-' + fix.index" @click="startFixCommit(fix)" />
+                  </View>
+                  <Text :if="fix.check?.files.length" class="text-[11px]" :style="{color: colors().muted}" :text="fix.check.files.map(fileName).join(' · ')" />
+                  <View :if="shownTestOutput() === fix.key && fix.check?.output" class="p-[10px] rounded-[6px]" :style="{backgroundColor: colors().surface}">
+                    <Text class="text-[11px]" :style="{color: colors().text, fontFamily: 'Menlo'}" :text="fix.check.output" selectable="true" />
+                  </View>
+                  <View :if="commitForm()?.key === fix.key && !fix.commit" class="flex-row items-center gap-[8px] pt-[4px]">
+                    <View class="flex-1 min-w-0"><TextInput class="h-[28px]" :value="commitForm()?.message" placeholder="Commit message" :testID="'fix-commit-message-' + fix.index" @input="editFixCommit($event)" /></View>
+                    <Button title="Cancel" appearance="mac" @click="commitForm.set(null)" />
+                    <Button title="Commit locally" appearance="mac" variant="primary" :disabled="!!applyingFix() || fix.check?.status !== 'passed' || !commitForm()?.message.trim()" :testID="'commit-fix-' + fix.index" @click="manageFix(fix, 'commit')" />
+                  </View>
+                </View>
+                <View :if="fixError()?.key === fix.key" class="px-[15px] py-[9px]" :style="{backgroundColor: colors().errorFill}">
+                  <Text class="text-[12px]" :style="{color: colors().error}" :text="fixError().message" />
+                </View>
+              </View>
+            </View>
+
+            <View :if="pickedRun().status === 'running' && !pickedRun().output" class="flex-row items-center gap-[9px] p-[12px] rounded-[8px]" :style="{backgroundColor: colors().warningFill}">
+              <Icon symbol="clock" class="w-[16px] h-[16px]" :style="{color: colors().warning}" />
+              <Text class="text-[13px]" :style="{color: colors().warning}" :text="'Buddy is working…'" />
+            </View>
+            <RunReport :key="pickedRun().id" :output="pickedRun().output" :colors="colors()" />
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  </View>
+
+  <Modal :if="confirmation()" title="Confirm Buddy action" testID="confirm-action">
+    <View class="p-[20px] gap-[12px]">
+      <Text class="text-[17px] font-bold" :style="{color: colors().text}" :text="confirmation()?.spec.title" />
+      <Text class="text-[13px]" :style="{color: colors().text}" :text="confirmation()?.spec.detail" />
+      <Text class="text-[12px]" :style="{color: colors().muted}" :text="confirmation()?.payload.repository + (confirmation()?.payload.number ? ' #' + confirmation().payload.number : '')" />
+      <View class="flex-row justify-end gap-[8px]">
+        <Button title="Cancel" appearance="mac" testID="confirm-cancel" @click="confirmation.set(null)" />
+        <Button title="Run action" appearance="mac" variant="primary" testID="confirm-run" @click="confirmAction()" />
+      </View>
+    </View>
+  </Modal>
+</View>

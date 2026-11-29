@@ -7,6 +7,8 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { reviewPullRequest, runReviewForPR } from '../src/review/run'
+import { parseUnifiedDiff } from '../src/review/diff'
+import { previewReviewFixes } from '../src/review/preview'
 import { NO_CAPABILITIES } from '../src/git/provider'
 import { Logger } from '../src/utils/logger'
 
@@ -121,6 +123,52 @@ describe('reviewing a pull request', () => {
     await runReviewForPR({ config, provider, prNumber: 7, ai: recordingAi(seen), logger: Logger.silent() })
 
     expect(seen.reviews).toHaveLength(1)
+  })
+
+  it('previews a patch from the reviewed diff and skips publication', async () => {
+    const { provider, seen } = stub()
+    const ai: AiClient = {
+      ...recordingAi(seen),
+      complete: async () => ({
+        text: '',
+        json: {
+          summary: 'A line needs a replacement.',
+          findings: [{ path: 'src/app.ts', line: 1, severity: 'major', category: 'correctness', message: 'Use the updated value.', suggestion: 'const a = 2' }],
+        },
+        model: 'fixture',
+        toolCalls: [],
+        usage: { inputTokens: 0, outputTokens: 0 },
+        stopReason: 'end',
+      }),
+    }
+    const lines: string[] = []
+    const logger = Logger.silent()
+    logger.info = (line) => { lines.push(String(line)) }
+
+    const outcome = await reviewPullRequest({ config, provider, prNumber: 7, ai, previewFixes: true, logger })
+
+    expect(seen.reviews).toHaveLength(0)
+    expect(lines.join('\n')).toContain('@@ -1,1 +1,1 @@\n-const a = 1\n+const a = 2')
+    expect(outcome.fixPreview?.fixes).toEqual([{ path: 'src/app.ts', line: 1, original: 'const a = 1', replacement: 'const a = 2' }])
+  })
+
+  it('asks for a fix when an anchored review finding has no suggestion', async () => {
+    const { seen } = stub()
+    const ai: AiClient = {
+      ...recordingAi(seen),
+      complete: async () => ({
+        text: '',
+        json: { replacements: [{ finding: 40, replacement: 'unrelated' }, { finding: 0, replacement: 'const a = 3' }] },
+        model: 'fixture',
+        toolCalls: [],
+        usage: { inputTokens: 0, outputTokens: 0 },
+        stopReason: 'end',
+      }),
+    }
+    const patches = await previewReviewFixes(ai, parseUnifiedDiff(DIFF), [
+      { path: 'src/app.ts', line: 1, severity: 'major', category: 'correctness', message: 'Use the updated value.' },
+    ])
+    expect(patches).toEqual([{ path: 'src/app.ts', line: 1, original: 'const a = 1', replacement: 'const a = 3' }])
   })
 
   it('success case - a dry run reports without posting', async () => {

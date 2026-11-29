@@ -1,0 +1,50 @@
+<script client>
+import { reviewReport } from '../report'
+import { fileName, statusLabel } from '../model'
+
+const output = useReactiveProp('output', '')
+const colors = useReactiveProp('colors', {})
+const rawOpen = state(false)
+const filesOpen = state(false)
+const report = derived(() => reviewReport(output()))
+</script>
+
+<View :if="output()" class="gap-[12px]">
+  <View :if="report()" class="gap-[12px]">
+    <View class="flex-row items-center gap-[8px]">
+      <Text class="flex-1 text-[16px] font-semibold" :style="{color: colors().text}" :text="'Review summary'" />
+      <Text class="text-[11px] font-medium" :style="{color: colors().muted}" :text="report().counts + ' · Effort ' + report().effort" />
+    </View>
+    <Text class="text-[14px]" :style="{color: colors().text, lineHeight: 21}" :text="report().summary" selectable="true" testID="review-summary" />
+    <View :if="report().findings.length" class="gap-[8px]">
+      <View :for="finding in report().findings" :key="finding.location + '/' + finding.category" class="p-[12px] gap-[8px] rounded-[8px] border" :style="{backgroundColor: colors().warningFill, borderColor: colors().line}">
+        <View class="flex-row items-center gap-[8px]">
+          <Icon symbol="exclamationmark.circle" class="w-[14px] h-[14px] shrink-0" :style="{color: colors().warning}" />
+          <Text class="flex-1 text-[12px] font-semibold" :style="{color: colors().warning}" :text="statusLabel(finding.severity) + ' · ' + finding.category" />
+          <Text class="text-[11px]" :style="{color: colors().warning, fontFamily: 'Menlo'}" :text="fileName(finding.location)" />
+        </View>
+        <Text class="text-[13px]" :style="{color: colors().text}" :text="finding.description" selectable="true" />
+      </View>
+    </View>
+    <View :if="report().walkthrough.length || report().omitted.length" class="gap-[8px]">
+      <View class="flex-row items-center gap-[8px]">
+        <Text class="flex-1 text-[12px] font-semibold" :style="{color: colors().muted}" :text="report().walkthrough.length + ' files in walkthrough' + (report().omitted.length ? ' · ' + report().omitted.length + ' skipped' : '')" />
+        <Button :title="filesOpen() ? 'Hide files' : 'Review files'" appearance="mac" testID="review-files" @click="filesOpen.set(!filesOpen())" />
+      </View>
+      <View :if="filesOpen()" class="gap-[4px]">
+        <View :for="entry in report().walkthrough" :key="entry.path" class="py-[6px] border-t gap-[3px]" :style="{borderColor: colors().line}">
+          <Text class="text-[12px] font-semibold" :style="{color: colors().text}" :text="entry.path" selectable="true" />
+          <Text class="text-[12px]" :style="{color: colors().muted}" :text="entry.description" />
+        </View>
+        <Text :for="path in report().omitted" :key="path" class="text-[11px]" :style="{color: colors().warning}" :text="'Skipped · ' + path" />
+      </View>
+    </View>
+  </View>
+
+  <View :if="report() && output()" class="flex-row justify-start pt-[4px]">
+    <Button :title="rawOpen() ? 'Hide run log' : 'Show run log'" appearance="mac" testID="run-log" @click="rawOpen.set(!rawOpen())" />
+  </View>
+  <View :if="output() && (!report() || rawOpen())" class="p-[12px] rounded-[8px] border" :style="{backgroundColor: colors().surface, borderColor: colors().line}">
+    <Text class="text-[12px]" :style="{color: colors().text, fontFamily: 'Menlo'}" :text="output()" selectable="true" />
+  </View>
+</View>

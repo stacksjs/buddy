@@ -1,0 +1,13 @@
+<script client>
+const action = useReactiveProp('action', null)
+const colors = useReactiveProp('colors', {})
+const emit = defineEmits(['run'])
+</script>
+<Pressable class="flex-row items-center gap-[10px] px-[14px] py-[8px] min-h-[52px] border-t" :class="'hover:bg-[' + colors().surface + ']'" :style="{backgroundColor: colors().body, borderColor: colors().line}" accessibilityRole="button" :accessibilityLabel="action()?.title" @click="emit('run')">
+  <Icon :symbol="action()?.icon" class="w-[16px] h-[16px] shrink-0" :style="{color: action()?.writes ? colors().warning : colors().muted}" />
+  <View class="flex-1 min-w-0 gap-[3px]">
+    <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :text="action()?.title" />
+    <Text class="text-[12px]" :style="{color: colors().muted}" :numberOfLines="2" :text="action()?.detail" />
+  </View>
+  <Icon symbol="chevron.right" class="w-[12px] h-[12px] shrink-0" :style="{color: colors().muted}" />
+</Pressable>

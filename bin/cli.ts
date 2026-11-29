@@ -1593,6 +1593,7 @@ cli
   .option('--summary-only', 'Post only the summary, without inline findings')
   .option('--auto', 'Treat this as an automatic trigger, honouring the ai.review filters')
   .option('--dry-run', 'Print the review instead of posting it')
+  .option('--preview-fixes', 'Print the PR review and proposed patches without applying or posting them')
   .example('buddy review 42')
   .example('buddy review --staged --light')
   .example('buddy review --format agent | claude')
@@ -1608,6 +1609,7 @@ cli
     profile?: 'chill' | 'assertive'
     summaryOnly?: boolean
     dryRun?: boolean
+    previewFixes?: boolean
   }) => {
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
     const config = await resolveConfig(options.config)
@@ -1622,14 +1624,24 @@ cli
     // document or an agent prompt breaks whatever is consuming it.
     const quiet = format !== 'pretty'
     const log = quiet ? Logger.silent() : logger
+    const dryRun = Boolean(options.dryRun || options.previewFixes)
+
+    if (options.previewFixes && (!prNumber || options.light || options.fix || format !== 'pretty')) {
+      logger.error('--preview-fixes requires a PR number and the default review format. It cannot be combined with --light or --fix.')
+      process.exit(1)
+    }
 
     try {
       const { createAiClient } = await import('../src/ai')
-      const ai = createAiClient(config, log)
+      let ai = options.light ? null : createAiClient(config, log)
+      const desktopFallback = !!prNumber && process.env.BUDDY_DESKTOP_CODEX === '1' && config.ai?.enabled !== false && !config.ai?.provider
+      if (!ai && !options.light && desktopFallback) {
+        const { createCodexCliClient } = await import('../src/ai/providers/codex-cli')
+        ai = createCodexCliClient()
+        if (ai) logger.info('Using the signed-in Codex CLI for this review.')
+      }
 
-      // Local review runs without a key when only analyzers are wanted. A PR
-      // review needs the model — analyzers alone cannot write a summary.
-      if (!ai && (prNumber || !options.light)) {
+      if (!ai && !options.light) {
         logger.error('❌ AI review needs an API key, or use --light for analyzers only. See https://buddy.sh/ai/providers')
         process.exit(1)
       }
@@ -1647,7 +1659,7 @@ cli
         const gitProvider = await providerFor(config, 'reviewing a pull request', log)
         const { reviewPullRequest } = await import('../src/review/run')
 
-        const { status, result } = await reviewPullRequest({
+        const { status, result, fixPreview } = await reviewPullRequest({
           config,
           provider: gitProvider,
           prNumber: Number.parseInt(prNumber, 10),
@@ -1659,16 +1671,24 @@ cli
           // changes. A person re-running the command still gets their review.
           ...(options.auto ? { skipIfReviewed: true } : {}),
           logger: log,
-          dryRun: Boolean(options.dryRun),
+          dryRun: dryRun || Boolean(options.light),
+          previewFixes: options.previewFixes,
+          ai,
           ...(options.summaryOnly ? { summaryOnly: true } : {}),
           ...(options.profile ? { profile: options.profile as 'chill' | 'assertive' } : {}),
         })
 
+        const previewFile = process.env.BUDDY_DESKTOP_REVIEW_PREVIEW_FILE
+        if (fixPreview && previewFile && process.env.BUDDY_DESKTOP_CODEX === '1')
+          fs.writeFileSync(previewFile, JSON.stringify(fixPreview), { mode: 0o600 })
+
         logger.success(`✅ ${status}`)
-        await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'review.completed', {
-          number: Number.parseInt(prNumber, 10),
-          findings: result?.findings.length ?? 0,
-        })
+        if (!dryRun && !options.light) {
+          await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'review.completed', {
+            number: Number.parseInt(prNumber, 10),
+            findings: result?.findings.length ?? 0,
+          })
+        }
 
         // `--format` and `--fail-on` were accepted on this path and applied
         // only on the local one, so a pull request review could not be
@@ -1772,7 +1792,8 @@ cli
     }
     catch (error) {
       logger.error('Review failed:', error)
-      await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'run.failed', { command: 'review', error: error instanceof Error ? error.message : String(error) })
+      if (!dryRun && !options.light)
+        await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'run.failed', { command: 'review', error: error instanceof Error ? error.message : String(error) })
       process.exit(1)
     }
   })

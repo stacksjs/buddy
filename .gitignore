@@ -23,3 +23,7 @@ test-package.json
 .cursor
 .claude
 pantry
+
+# Local native app build output
+/storage/framework/desktop/
+/.stx/

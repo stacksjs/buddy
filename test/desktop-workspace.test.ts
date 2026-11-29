@@ -1,0 +1,160 @@
+import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import handleNativeRequest from '../app/Desktop/Agent'
+import { commitAppliedFix, testAppliedFix } from '../app/Desktop/fix-verification'
+import { applyReviewFix, recoverReviewFixes } from '../app/Desktop/review-fixes'
+import { command, github, githubRepository } from '../app/Desktop/workspace'
+import { parseCodexReview } from '../src/ai/providers/codex-cli'
+import { addedDiffLines, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
+import { reviewReport, testResultLabel } from '../resources/native/report'
+
+const issue: WorkItem = {
+  kind: 'issue', repository: 'stacksjs/stacks', number: 42, title: 'Refresh the queue', state: 'open',
+  updatedAt: '2026-11-28', author: 'octocat', bot: false, labels: ['performance'],
+}
+
+test('uses repository-qualified GitHub issue and pull request identities', () => {
+  expect(githubRepository('git@github.com:StacksJS/Stacks.git')).toBe('stacksjs/stacks')
+  expect(githubRepository('https://github.com/stacksjs/stx/')).toBe('stacksjs/stx')
+  expect(githubRepository('https://example.com/stacksjs/stacks')).toBeNull()
+  expect(githubRepository('https://github.com/stacksjs/..')).toBeNull()
+  expect(workKey(issue)).toBe('stacksjs/stacks#42')
+  expect(gitHubUrl(issue)).toBe('https://github.com/stacksjs/stacks/issues/42')
+  expect(gitHubUrl({ ...issue, kind: 'pull' })).toBe('https://github.com/stacksjs/stacks/pull/42')
+})
+
+test('filters by repository, issue kind, text, author and bot identity', () => {
+  const items: WorkItem[] = [
+    issue,
+    { ...issue, number: 43, author: 'ChrisBBreuer' },
+    { ...issue, number: 44, author: 'glennmichael123' },
+    { ...issue, number: 45, author: 'github-actions[bot]', bot: true },
+    { ...issue, number: 46, kind: 'pull' },
+    { ...issue, repository: 'stacksjs/stx' },
+  ]
+  const filters = { kind: 'issue' as const, repository: issue.repository, query: ' PERFORMANCE ', otherAuthors: true, hideBots: true }
+  expect(visibleItems(items, filters)).toEqual([issue])
+  expect(visibleItems(items, { ...filters, kind: 'pull' }).map(item => item.number)).toEqual([46])
+  expect(visibleItems(items, { ...filters, query: '#44', otherAuthors: false }).map(item => item.number)).toEqual([44])
+})
+
+test('rejects free-form commands and invalid item identifiers in the native agent', async () => {
+  const action = await handleNativeRequest(new Request('http://localhost/api/runs', {
+    method: 'POST', body: JSON.stringify({ action: 'constructor', project: 'local' }),
+  }))
+  expect(action.status).toBe(400)
+  const details = await handleNativeRequest(new Request('http://localhost/api/item?repo=stacksjs%2Fstacks&kind=pull&number=1.2'))
+  expect(details.status).toBe(400)
+  const fix = await handleNativeRequest(new Request('http://localhost/api/runs/apply-fix', {
+    method: 'POST', body: JSON.stringify({ runId: 'saved-run', fixIndex: 0 }),
+  }))
+  expect(fix.status).toBe(409)
+  const commit = await handleNativeRequest(new Request('http://localhost/api/runs/commit-fix', {
+    method: 'POST', body: JSON.stringify({ runId: 'saved-run', fixIndex: 0, message: 'fix: test' }),
+  }))
+  expect(commit.status).toBe(409)
+})
+
+test('recovers the exact proposed fix from an earlier saved preview', () => {
+  const headSha = 'a'.repeat(40)
+  const output = `<!-- buddy:review v1\n{"reviewedSha":"${headSha}"}\n-->\n\nFix preview for PR #42 at ${headSha.slice(0, 12)}\n\n--- a/app.ts\n+++ b/app.ts\n@@ -2,1 +2,2 @@\n-  before()\n+  first()\n+  second()\n✓ ✅ Would post 1 finding(s).`
+  expect(recoverReviewFixes(output, 42)).toEqual({
+    headSha, fixes: [{ path: 'app.ts', line: 2, original: '  before()', replacement: '  first()\n  second()' }],
+  })
+  expect(recoverReviewFixes(output.replace('+++ b/app.ts', '+++ b/elsewhere.ts'), 42)).toBeUndefined()
+  expect(addedDiffLines('  first()\n  second()')).toBe('+   first()\n+   second()')
+})
+
+test('presents saved PR reviews without hiding the finding or dropped files', () => {
+  const output = [
+    '## 🔍 Review', '', 'A review summary.', '', '**Review effort:** ●●○○○ (2/5)', '',
+    '**Findings:** 1 (1 major) — see the inline comments.', '',
+    '<details><summary>Walkthrough</summary>', '| `x.ts` | Describes the change. |', '</details>',
+    '<details><summary>1 file(s) not reviewed</summary>', '- `y.ts`', '</details>',
+    '<!-- buddy:review v1', '{"reviewedSha":"fixture"}', '-->', '',
+    'x.ts:12', '**🟠 major** · `correctness`', '', 'A finding to address.', '',
+    '```suggestion', 'change()', '```', '', 'Fix preview for PR #42',
+  ].join('\n')
+  expect(reviewReport(output)).toEqual({
+    summary: 'A review summary.', effort: '2/5', counts: '1 finding · 1 major',
+    findings: [{ location: 'x.ts:12', severity: 'major', category: 'correctness', description: 'A finding to address.' }],
+    walkthrough: [{ path: 'x.ts', description: 'Describes the change.' }], omitted: ['y.ts'],
+  })
+  expect(reviewReport('A non-review command log')).toBeNull()
+  expect(testResultLabel('passed', ' 21 pass\n 0 fail')).toBe('21 tests passed')
+})
+
+test('applies, tests and commits only the reviewed patch in a detached worktree', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'buddy-fix-test-'))
+  const source = join(directory, 'source')
+  const worktrees = join(directory, 'worktrees')
+  const filename = 'with spaces.ts'
+  const testFile = 'with spaces.test.ts'
+  const git = async (args: string[], cwd = source) => {
+    const result = await command(['git', ...args], { cwd })
+    if (result.code !== 0) throw new Error(result.error)
+    return result.output.trim()
+  }
+  try {
+    mkdirSync(source)
+    await git(['init', '-q'])
+    await git(['config', 'user.name', 'Buddy Test'])
+    await git(['config', 'user.email', 'buddy@example.com'])
+    writeFileSync(join(source, filename), 'start\nbefore\nend\n')
+    writeFileSync(join(source, testFile), `import { expect, test } from 'bun:test'\ntest('reads the patched file', async () => expect(await Bun.file('./${filename}').text()).toContain('after'))\n`)
+    await git(['add', '--', filename, testFile])
+    await git(['commit', '-qm', 'Fixture'])
+    const headSha = await git(['rev-parse', 'HEAD'])
+    writeFileSync(join(source, filename), 'dirty source\n')
+
+    const checkout = { id: 'fixture', name: 'fixture', path: source, repository: 'owner/repo' }
+    const fix = { path: filename, line: 2, original: 'before', replacement: 'after\nadded' }
+    await expect(applyReviewFix(checkout, 42, headSha, { ...fix, line: 3 }, worktrees)).rejects.toThrow('does not match')
+    const worktree = await applyReviewFix(checkout, 42, headSha, fix, worktrees)
+    expect(await git(['rev-parse', 'HEAD'], worktree)).toBe(headSha)
+    expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'], worktree)).toBe('HEAD')
+    expect(await git(['diff', '--cached', '--name-only'], worktree)).toBe('')
+    expect(readFileSync(join(worktree, filename), 'utf8')).toBe('start\nafter\nadded\nend\n')
+    expect(readFileSync(join(source, filename), 'utf8')).toBe('dirty source\n')
+
+    const result = await testAppliedFix(worktree, worktrees, source, headSha, fix, (files) => { expect(files).toEqual([testFile]) })
+    expect(result.status).toBe('passed')
+    expect(result.output).toContain('1 pass')
+    writeFileSync(join(worktree, filename), 'changed after testing\n')
+    await expect(commitAppliedFix(worktree, worktrees, headSha, fix, 'fix: change fixture')).rejects.toThrow('file has changed')
+    writeFileSync(join(worktree, filename), 'start\nafter\nadded\nend\n')
+    const commit = await commitAppliedFix(worktree, worktrees, headSha, fix, 'fix: change fixture')
+    expect(await git(['rev-parse', 'HEAD'], worktree)).toBe(commit.sha)
+    expect(await git(['rev-parse', 'HEAD^'], worktree)).toBe(headSha)
+    expect(await git(['diff-tree', '--no-commit-id', '--name-only', '-r', commit.sha], worktree)).toBe(filename)
+    expect(await git(['status', '--porcelain'], worktree)).toBe('')
+    expect(await git(['rev-parse', 'HEAD'])).toBe(headSha)
+  }
+  finally { rmSync(directory, { recursive: true, force: true }) }
+}, 30_000)
+
+test('reads renamed repositories while keeping API requests on GitHub', async () => {
+  const requests: string[] = []
+  const fetcher = async (url: URL) => {
+    requests.push(String(url))
+    if (requests.length === 1) return new Response(null, { status: 301, headers: { location: 'https://api.github.com/repositories/42/issues' } })
+    return Response.json([{ number: 42 }])
+  }
+  expect(await github<Array<{ number: number }>>('/repos/owner/old/issues', 'test-token', fetcher)).toEqual([{ number: 42 }])
+  expect(requests).toEqual(['https://api.github.com/repos/owner/old/issues', 'https://api.github.com/repositories/42/issues'])
+
+  const outside = async () => new Response(null, { status: 302, headers: { location: 'https://example.com/collect' } })
+  await expect(github('/repos/owner/old/issues', 'test-token', outside)).rejects.toThrow('unexpected endpoint')
+})
+
+test('accepts a completed Codex response and rejects a tool action in preview', () => {
+  const message = { type: 'item.completed', item: { type: 'agent_message', text: '{"summary":"Reviewed"}' } }
+  const completed = { type: 'turn.completed', usage: { input_tokens: 20, output_tokens: 8 } }
+  const events = (...items: object[]) => items.map(item => JSON.stringify(item)).join('\n')
+  const result = parseCodexReview(events(message, completed), 0, '', 'fixture', true)
+  expect(result.json).toEqual({ summary: 'Reviewed' })
+  expect(result.usage.outputTokens).toBe(8)
+  expect(() => parseCodexReview(events({ type: 'item.started', item: { type: 'command_execution' } }, message, completed), 0, '', 'fixture', true)).toThrow('unexpected tool action')
+})
