@@ -25,10 +25,12 @@ const waiting = state(page() > 1 || offset > 0)
 const pageSize = 45
 const feed = state(null)
 const pending = state(false)
+const refreshing = state(false)
 const error = state('')
 const itemDetail = state(null)
 const detailKey = state('')
 const detailError = state('')
+const detailLoading = state(false)
 const runs = state([])
 const runId = state(initial.run)
 const shownFix = state('')
@@ -55,6 +57,7 @@ const filtered = derived(() => visibleItems(feed()?.items ?? [], {
 const shown = derived(() => waiting() ? [] : filtered().slice((page() - 1) * pageSize, page() * pageSize))
 const selected = derived(() => filtered().find(item => workKey(item) === selectedKey()) ?? null)
 const inspection = derived(() => detailKey() === selectedKey() ? itemDetail() : null)
+const inspectionLabels = derived(() => labelRows(selected()?.labels ?? []))
 const actionProject = derived(() => currentCheckout() ?? feed()?.projects.find(item => item.repository === selected()?.repository) ?? null)
 const pickedRun = derived(() => runs().find(item => item.id === runId()) ?? runs()[0] ?? null)
 const runStyle = derived(() => statusAppearance(pickedRun()?.status || ''))
@@ -73,7 +76,7 @@ const projectActions = [
 ].map(group => ({ title: group.title, entries: group.ids.map(id => ({ id, ...actions[id] })) }))
 const primaryAction = derived(() => selected()?.kind === 'pull' ? 'preview-pr-fixes' : 'preview-issue')
 const itemActions = derived(() => Object.entries(actions).filter(([id, item]) => id !== primaryAction() && id !== 'review-pr' && item.requires === selected()?.kind && (!item.writes || selected()?.state === 'open')))
-const working = derived(() => pending() || !!feed()?.loading)
+const working = derived(() => pending() || refreshing() || !!feed()?.loading)
 const paginated = derived(() => filtered().length > pageSize)
 const matchingCount = derived(() => filtered().length <= pageSize
   ? filtered().length + (filtered().length === 1 ? ' result' : ' results')
@@ -81,9 +84,17 @@ const matchingCount = derived(() => filtered().length <= pageSize
 
 let feedSequence = 0
 let detailSequence = 0
+const recentDetails = new Map()
+let saveTimer
 let lastList = initial.tab === 'pulls' ? 'pulls' : 'issues'
 function save() {
+  clearTimeout(saveTimer)
+  saveTimer = undefined
   try { craft().storage.setSync('buddy.workspace', { tab: tab(), project: project(), status: status(), search: search(), other: other(), bots: bots(), key: selectedKey(), page: page(), offset, run: runId() }) } catch {}
+}
+function scheduleSave() {
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(save, 200)
 }
 function resetScroll() {
   offset = 0
@@ -93,8 +104,12 @@ function resetList() {
   page.set(1)
   waiting.set(false)
   selectedKey.set('')
+  ++detailSequence
+  detailKey.set('')
   itemDetail.set(null)
   detailError.set('')
+  detailLoading.set(false)
+  moreActions.set(false)
   resetScroll()
 }
 function chooseTab(value) {
@@ -117,9 +132,15 @@ function filterProjects(event) {
   const query = valueOf(event)
   if (typeof query === 'string') projectQuery.set(query)
 }
+function submitProject(event) {
+  filterProjects(event)
+  if (!projectQuery().trim()) chooseProject('')
+  else if (shownProjects()[0]) chooseProject(shownProjects()[0].id)
+}
 function chooseStatus(value) {
   if (status() === value || !statuses.some(item => item.value === value)) return
   status.set(value)
+  refreshing.set(false)
   resetList()
   if (feed()) feed.set({ ...feed(), items: [], failures: [], completed: 0, loading: false })
   save()
@@ -130,7 +151,11 @@ function chooseSearch(event) {
   if (typeof value !== 'string' || search() === value) return
   search.set(value)
   resetList()
-  save()
+  scheduleSave()
+}
+function submitSearch(event) {
+  chooseSearch(event)
+  if (shown()[0]) selectItem(shown()[0])
 }
 function toggleOther(event) {
   other.set(valueOf(event) === true)
@@ -155,40 +180,66 @@ function rememberScroll(event) {
   const next = Math.max(0, Math.min(y, scrollEvent.contentSize.height - scrollEvent.layoutMeasurement.height))
   if (next === offset) return
   offset = next
-  save()
+  scheduleSave()
 }
 async function loadFeed(refresh = false) {
   const sequence = ++feedSequence
   const current = status()
+  if (refresh && feed()) refreshing.set(true)
   pending.set(true)
   error.set('')
   try {
     const next = await request('/api/workspace?state=' + current + (refresh ? '&refresh=1' : ''))
     if (sequence !== feedSequence) return
+    if (refreshing() && next.loading) return
+    const replaced = refreshing() || refresh
     feed.set(next)
+    refreshing.set(false)
     if (!next.loading) {
+      if (replaced) recentDetails.clear()
       if (page() > Math.max(1, Math.ceil(filtered().length / pageSize))) {
         page.set(Math.max(1, Math.ceil(filtered().length / pageSize)))
         resetScroll()
       }
       waiting.set(false)
-      if (selected() && selectedKey() !== detailKey()) loadDetails(selected())
+      const item = selected()
+      if (item && (replaced || selectedKey() !== detailKey())) loadDetails(item, replaced)
     }
   }
-  catch (failure) { if (sequence === feedSequence) error.set(failure?.message || 'Could not sync with GitHub.') }
+  catch (failure) {
+    if (sequence !== feedSequence) return
+    refreshing.set(false)
+    error.set(failure?.message || 'Could not sync with GitHub.')
+  }
   finally { if (sequence === feedSequence) pending.set(false) }
 }
-async function loadDetails(item) {
+async function loadDetails(item, force = false) {
   const key = workKey(item)
+  const sameItem = key === detailKey()
+  if (!force && sameItem && detailLoading()) return
   const sequence = ++detailSequence
-  detailKey.set(key)
-  itemDetail.set(null)
+  if (!sameItem) {
+    detailKey.set(key)
+    itemDetail.set(null)
+  }
   detailError.set('')
+  const cached = recentDetails.get(key)
+  if (!force && cached && cached.updatedAt === item.updatedAt && cached.until > Date.now()) {
+    itemDetail.set(cached.detail)
+    detailLoading.set(false)
+    return
+  }
+  detailLoading.set(true)
   try {
     const detail = await request('/api/item?repo=' + encodeURIComponent(item.repository) + '&kind=' + item.kind + '&number=' + item.number)
-    if (sequence === detailSequence && key === selectedKey()) itemDetail.set(detail)
+    if (sequence !== detailSequence) return
+    recentDetails.delete(key)
+    recentDetails.set(key, { updatedAt: item.updatedAt, detail, until: Date.now() + 60_000 })
+    if (recentDetails.size > 32) recentDetails.delete(recentDetails.keys().next().value)
+    itemDetail.set(detail)
   }
-  catch (failure) { if (sequence === detailSequence && key === selectedKey()) detailError.set(failure?.message || 'Could not load details.') }
+  catch (failure) { if (sequence === detailSequence) detailError.set(failure?.message || 'Could not load details.') }
+  finally { if (sequence === detailSequence) detailLoading.set(false) }
 }
 function selectItem(item) {
   if (selectedKey() !== workKey(item)) moreActions.set(false)
@@ -278,7 +329,7 @@ onMount(() => {
   loadRuns()
   const stop = craft().desktop?.onCommand((id) => {
     if (id === 'appearance') dark.set(craft().appearance.colorScheme() === 'dark')
-    if (id === 'refresh') loadFeed(true)
+    if (id === 'refresh' && !working()) loadFeed(true)
     if (id === 'find') {
       if (tab() === 'runs') chooseTab(lastList)
       craft().desktop?.focus(itemView() ? 'work-search' : 'project-search')
@@ -286,10 +337,10 @@ onMount(() => {
     if (id.startsWith('show:')) chooseTab(id.slice(5))
   })
   const timer = setInterval(() => {
-    if (feed()?.loading && !pending()) loadFeed()
+    if ((refreshing() || feed()?.loading) && !pending()) loadFeed()
     if (tab() === 'runs' || busyRuns()) loadRuns()
   }, 1800)
-  onDestroy(() => { stop?.(); clearInterval(timer) })
+  onDestroy(() => { stop?.(); clearInterval(timer); if (saveTimer !== undefined) save() })
   craft().desktop?.setMenus([{ label: 'View', items: [
     { id: 'refresh', label: 'Sync GitHub', shortcut: 'cmd+r' },
     { id: 'find', label: 'Search', shortcut: 'cmd+f' },
@@ -327,7 +378,7 @@ onMount(() => {
           <Text class="flex-1 text-[13px] font-semibold" :style="{color: colors().text}" :text="'Projects'" />
           <Text :if="feed()" class="text-[11px] font-medium" :style="{color: colors().muted}" :text="String(feed().projects.length)" testID="project-count" />
         </View>
-        <TextInput type="search" class="h-[28px]" :value="projectQuery()" placeholder="Find a project" accessibilityLabel="Find a project" testID="project-search" @input="filterProjects($event)" />
+        <TextInput type="search" class="h-[28px]" :value="projectQuery()" placeholder="Find a project" accessibilityLabel="Find a project" testID="project-search" @input="filterProjects($event)" @submit="submitProject($event)" />
         <Pressable class="flex-row items-center gap-[8px] px-[8px] h-[30px] rounded-[6px]" :class="project() ? 'hover:bg-[' + colors().subtle + ']' : ''" :style="{backgroundColor: project() === '' ? colors().select : 'transparent'}" accessibilityRole="button" accessibilityLabel="All projects" :accessibilityState="{selected: project() === ''}" testID="all-projects" @click="chooseProject('')">
           <Icon symbol="tray.2" class="w-[14px] h-[14px] shrink-0" :style="{color: project() === '' ? colors().accent : colors().muted}" />
           <Text class="text-[12px] font-semibold" :style="{color: project() === '' ? colors().accent : colors().text}" :text="'All projects'" />
@@ -365,7 +416,7 @@ onMount(() => {
             <Text class="text-[12px] font-medium" :style="{color: colors().muted}" :text="currentCheckout()?.repository || 'All projects'" :numberOfLines="1" />
             <Text class="text-[25px] font-bold" :style="{color: colors().text, letterSpacing: -0.5}" :text="workTitle()" testID="view-title" />
           </View>
-          <TextInput type="search" class="h-[28px]" :value="search()" placeholder="Search title, author, or #number" accessibilityLabel="Search GitHub work" testID="work-search" @input="chooseSearch($event)" />
+          <TextInput type="search" class="h-[28px]" :value="search()" placeholder="Search title, author, or #number" accessibilityLabel="Search GitHub work" testID="work-search" @input="chooseSearch($event)" @submit="submitSearch($event)" />
           <View :if="tab() === 'issues'" class="flex-row items-center gap-[16px]">
             <View class="flex-row items-center gap-[6px]">
               <input type="checkbox" class="w-[16px] h-[16px] shrink-0" :checked="other()" aria-label="Other authors" testID="other-authors" @change="toggleOther($event)" />
@@ -392,7 +443,8 @@ onMount(() => {
           </View>
         </ScrollView>
         <View :if="!shown().length" class="flex-1 items-center justify-center p-[24px] gap-[8px]">
-          <Icon :symbol="working() ? 'arrow.triangle.2.circlepath' : 'magnifyingglass'" class="w-[24px] h-[24px] shrink-0" :style="{color: colors().muted}" />
+          <ActivityIndicator :if="working()" class="w-[24px] h-[24px] shrink-0" accessibilityLabel="Syncing GitHub" testID="feed-progress" />
+          <Icon :if="!working()" symbol="magnifyingglass" class="w-[24px] h-[24px] shrink-0" :style="{color: colors().muted}" />
           <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="working() ? 'Syncing GitHub' : 'No matching ' + workTitle().toLowerCase()" />
           <Text class="text-[12px] text-center" :style="{color: colors().muted}" :text="working() ? (feed() ? feed().completed + ' of ' + feed().total + ' repositories checked' : 'Reading your project list…') : 'Try a different search or status.'" />
         </View>
@@ -427,8 +479,8 @@ onMount(() => {
                 </View>
                 <Text class="flex-1 text-[12px]" :style="{color: colors().muted}" :text="(selected().author ? '@' + selected().author + ' · ' : '') + 'Updated ' + shortDate(selected().updatedAt)" :numberOfLines="1" />
               </View>
-              <View :if="selected().labels.length" class="gap-[4px]">
-                <View :for="row in labelRows(selected().labels)" :key="row[0]" class="flex-row gap-[4px]">
+              <View :if="inspectionLabels().length" class="gap-[4px]">
+                <View :for="row in inspectionLabels()" :key="row[0]" class="flex-row gap-[4px]">
                   <View :for="label in row" :key="label" class="px-[8px] py-[3px] rounded-[9px] max-w-[98px]" :style="{backgroundColor: colors().subtle}">
                     <Text class="text-[11px]" :style="{color: colors().muted}" :text="label" :numberOfLines="1" :accessibilityLabel="label" />
                   </View>
@@ -456,9 +508,16 @@ onMount(() => {
 
             <View class="gap-[8px]">
               <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :text="'Description'" />
-              <Text :if="detailError()" class="text-[12px]" :style="{color: colors().error}" :text="detailError()" />
+              <View :if="detailError()" class="flex-row items-center gap-[8px]">
+                <Text class="flex-1 text-[12px]" :style="{color: colors().error}" :text="detailError()" />
+                <Button title="Retry" appearance="mac" testID="retry-details" @click="loadDetails(selected(), true)" />
+              </View>
               <Text :if="inspection()?.body" class="text-[13px]" :style="{color: colors().text, lineHeight: 19}" :text="inspection().body" selectable="true" />
-              <Text :if="!detailError() && !inspection()?.body" class="text-[12px]" :style="{color: colors().muted}" :text="inspection() ? 'No description provided.' : 'Loading details…'" />
+              <View :if="detailLoading() && !inspection()" class="flex-row items-center gap-[8px]">
+                <ActivityIndicator class="w-[16px] h-[16px] shrink-0" accessibilityLabel="Loading details" testID="detail-progress" />
+                <Text class="text-[12px]" :style="{color: colors().muted}" :text="'Loading details…'" />
+              </View>
+              <Text :if="inspection() && !inspection().body" class="text-[12px]" :style="{color: colors().muted}" :text="'No description provided.'" />
             </View>
             <View :if="inspection()?.related.length" class="gap-[8px] pt-[16px] border-t" :style="{borderColor: colors().line}">
               <Text class="text-[13px] font-semibold" :style="{color: colors().text}" :text="'Linked issues and PRs'" />
