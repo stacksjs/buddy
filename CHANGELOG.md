@@ -1,5 +1,19 @@
 # Changelog
 
+[Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.21...v0.11.22)
+
+## 🐛 Bug Fixes
+
+- **desktop**: smooth native search, sync, and inspection ([044d7b6](https://github.com/stacksjs/buddy/commit/044d7b6)) _(by [Chris <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+
+## 🔧 Chores
+
+- release v0.11.22 ([39eb08c](https://github.com/stacksjs/buddy/commit/39eb08c)) _(by [Chris <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+
+## Contributors
+
+- _[Chris <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot])_
+
 [Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.20...v0.11.21)
 
 ## ✨ Features
