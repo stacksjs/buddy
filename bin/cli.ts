@@ -2849,19 +2849,23 @@ cli
     } = await import('../src/utils/security-format')
 
     const validSeverities = ['low', 'moderate', 'high', 'critical'] as const
-    const severity = (options.severity ?? 'low').toLowerCase()
-    if (!validSeverities.includes(severity as any)) {
+    type AuditSeverityArg = typeof validSeverities[number]
+    const isSeverity = (val: string): val is AuditSeverityArg => (validSeverities as readonly string[]).includes(val)
+
+    const rawSeverity = (options.severity ?? 'low').toLowerCase()
+    if (!isSeverity(rawSeverity)) {
       process.stderr.write(`Unknown --severity ${options.severity}. Use low | moderate | high | critical.\n`)
       process.exit(2)
       return
     }
 
-    const failOn = (options.failOn ?? 'moderate').toLowerCase()
-    if (failOn !== 'none' && !validSeverities.includes(failOn as any)) {
+    const rawFailOn = (options.failOn ?? 'moderate').toLowerCase()
+    if (rawFailOn !== 'none' && !isSeverity(rawFailOn)) {
       process.stderr.write(`Unknown --fail-on ${options.failOn}. Use low | moderate | high | critical | none.\n`)
       process.exit(2)
       return
     }
+    const failOn: AuditSeverityArg | 'none' = rawFailOn
 
     const rootDir = resolve(path ?? process.cwd())
     const logger = new Logger(options.verbose ?? false)
@@ -2870,7 +2874,7 @@ cli
     // without paying for full Dockerfile/Zig multi-pass scans.
     const report = await auditRepositoryVulnerabilities({
       rootDir,
-      minimumSeverity: severity as any,
+      minimumSeverity: rawSeverity,
       directOnly: options.directOnly ?? false,
       includeLockfiles: true,
       logger,
@@ -2920,7 +2924,7 @@ cli
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${formatAuditMarkdown(report)}\n`, 'utf-8')
     }
 
-    process.exit(exceedsSeverityThreshold(report, failOn as any) ? 1 : 0)
+    process.exit(exceedsSeverityThreshold(report, failOn) ? 1 : 0)
   })
 
 cli
