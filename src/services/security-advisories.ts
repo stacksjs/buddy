@@ -57,15 +57,105 @@ interface OsvBatchResponse {
 interface OsvVulnerability {
   id: string
   withdrawn?: string
+  published?: string
+  modified?: string
   aliases?: string[]
   summary?: string
   details?: string
   severity?: Array<{ type?: string, score?: string }>
-  database_specific?: { severity?: string }
+  database_specific?: {
+    severity?: string
+    cwe_ids?: string[]
+  }
   affected?: Array<{
     package?: { name?: string, ecosystem?: string }
-    ranges?: Array<{ type?: string, events?: Array<{ introduced?: string, fixed?: string }> }>
+    ranges?: Array<{ type?: string, events?: Array<{ introduced?: string, fixed?: string, last_affected?: string }> }>
   }>
+}
+
+/**
+ * Compute the official FIRST.org CVSS v3.0 / v3.1 base score (0.0 - 10.0)
+ * from a standard vector string such as `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`.
+ */
+export function calculateCvss3BaseScore(vector: string): number | null {
+  if (!/^CVSS:3\.[01]\//.test(vector))
+    return null
+
+  const metrics: Record<string, string> = {}
+  for (const part of vector.split('/').slice(1)) {
+    const idx = part.indexOf(':')
+    if (idx > 0)
+      metrics[part.slice(0, idx)] = part.slice(idx + 1)
+  }
+
+  const avMap: Record<string, number> = { N: 0.85, A: 0.62, L: 0.55, P: 0.2 }
+  const acMap: Record<string, number> = { L: 0.77, H: 0.44 }
+  const uiMap: Record<string, number> = { N: 0.85, R: 0.62 }
+  const ciaMap: Record<string, number> = { H: 0.56, L: 0.22, N: 0 }
+
+  const av = avMap[metrics.AV]
+  const ac = acMap[metrics.AC]
+  const ui = uiMap[metrics.UI]
+  const scope = metrics.S
+  const c = ciaMap[metrics.C]
+  const i = ciaMap[metrics.I]
+  const a = ciaMap[metrics.A]
+
+  if (av === undefined || ac === undefined || ui === undefined || (scope !== 'U' && scope !== 'C') || c === undefined || i === undefined || a === undefined)
+    return null
+
+  const prMap = scope === 'C'
+    ? { N: 0.85, L: 0.68, H: 0.5 }
+    : { N: 0.85, L: 0.62, H: 0.27 }
+  const pr = prMap[metrics.PR as keyof typeof prMap]
+  if (pr === undefined)
+    return null
+
+  const iss = 1 - (1 - c) * (1 - i) * (1 - a)
+  const impact = scope === 'U'
+    ? 6.42 * iss
+    : 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15
+
+  if (impact <= 0)
+    return 0
+
+  const exploitability = 8.22 * av * ac * pr * ui
+  const raw = scope === 'U'
+    ? Math.min(impact + exploitability, 10)
+    : Math.min(1.08 * (impact + exploitability), 10)
+
+  // Official CVSS v3.1 Roundup function (round up to 1 decimal place)
+  const intInput = Math.round(raw * 100000)
+  if ((intInput % 10000) === 0)
+    return intInput / 100000
+  return (Math.floor(intInput / 10000) + 1) / 10
+}
+
+/**
+ * Extract numeric CVSS score and vector from an OSV record.
+ */
+export function extractCvss(vuln: OsvVulnerability): { score?: number, vector?: string } {
+  const entry = vuln.severity?.find(item => item.type?.startsWith('CVSS') && item.score)
+  if (!entry?.score)
+    return {}
+
+  const raw = entry.score.trim()
+  const direct = Number(raw)
+  if (Number.isFinite(direct) && direct >= 0 && direct <= 10)
+    return { score: Math.round(direct * 10) / 10 }
+
+  const computed = calculateCvss3BaseScore(raw)
+  if (computed !== null)
+    return { score: computed, vector: raw }
+
+  const trailing = raw.match(/\/([0-9](?:\.[0-9])?)$/)
+  if (trailing) {
+    const parsed = Number(trailing[1])
+    if (Number.isFinite(parsed))
+      return { score: parsed, vector: raw }
+  }
+
+  return { vector: raw }
 }
 
 /**
@@ -84,58 +174,92 @@ export function normalizeSeverity(vuln: OsvVulnerability): VulnerabilitySeverity
   if (raw === 'medium')
     return 'moderate'
 
-  const cvss = vuln.severity?.find(entry => entry.type?.startsWith('CVSS'))?.score
-  if (cvss) {
-    const score = parseCvssBaseScore(cvss)
-    if (score !== null) {
-      if (score >= 9)
-        return 'critical'
-      if (score >= 7)
-        return 'high'
-      if (score >= 4)
-        return 'moderate'
-      return 'low'
-    }
+  const { score } = extractCvss(vuln)
+  if (score !== undefined) {
+    if (score >= 9)
+      return 'critical'
+    if (score >= 7)
+      return 'high'
+    if (score >= 4)
+      return 'moderate'
+    return 'low'
   }
 
   return 'moderate'
 }
 
 /**
- * Extract a numeric base score from an OSV `severity.score` value, which may
- * be either a bare number or a full CVSS vector string.
+ * Find the affected range and corresponding `fixed` version matching
+ * `installedVersion` (when supplied), avoiding false picks from an earlier
+ * major branch in multi-branch advisories.
  */
-function parseCvssBaseScore(score: string): number | null {
-  const direct = Number(score)
-  if (Number.isFinite(direct))
-    return direct
+function extractAffectedInfo(
+  vuln: OsvVulnerability,
+  packageName: string,
+  installedVersion?: string,
+): { fixedVersion?: string, vulnerableRange?: string } {
+  let fallbackFixed: string | undefined
+  let fallbackRange: string | undefined
 
-  // Vector strings carry no base score; approximate from the impact metrics
-  // only when an explicit score is absent.
-  const match = score.match(/\/([0-9](?:\.[0-9])?)$/)
-  if (match) {
-    const parsed = Number(match[1])
-    return Number.isFinite(parsed) ? parsed : null
-  }
-
-  return null
-}
-
-/**
- * Pull the first `fixed` event out of an advisory's affected ranges for a
- * given package, which is the version users need to reach.
- */
-function extractFixedVersion(vuln: OsvVulnerability, packageName: string): string | undefined {
   for (const affected of vuln.affected ?? []) {
     if (affected.package?.name !== packageName)
       continue
     for (const range of affected.ranges ?? []) {
+      let introduced: string | undefined
       for (const event of range.events ?? []) {
-        if (event.fixed)
-          return event.fixed
+        if (event.introduced !== undefined) {
+          introduced = event.introduced
+          continue
+        }
+
+        const fixed = event.fixed
+        const lastAffected = event.last_affected
+        if (!fixed && !lastAffected)
+          continue
+
+        const rangeLabel = formatRangeLabel(introduced, fixed, lastAffected)
+        if (!fallbackFixed && fixed)
+          fallbackFixed = fixed
+        if (!fallbackRange && rangeLabel)
+          fallbackRange = rangeLabel
+
+        if (installedVersion) {
+          const aboveIntro = !introduced || introduced === '0' || isAtLeast(installedVersion, introduced)
+          const belowFix = fixed
+            ? isLessThan(installedVersion, fixed)
+            : (lastAffected ? isAtLeast(lastAffected, installedVersion) : true)
+
+          if (aboveIntro && belowFix)
+            return { fixedVersion: fixed, vulnerableRange: rangeLabel }
+        }
       }
+
+      // Open-ended range (introduced without fix)
+      if (introduced && !fallbackRange)
+        fallbackRange = introduced === '0' ? '>= 0' : `>= ${introduced}`
     }
   }
+
+  return { fixedVersion: fallbackFixed, vulnerableRange: fallbackRange }
+}
+
+function formatRangeLabel(introduced?: string, fixed?: string, lastAffected?: string): string | undefined {
+  const parts: string[] = []
+  if (introduced && introduced !== '0')
+    parts.push(`>= ${introduced}`)
+  if (fixed)
+    parts.push(`< ${fixed}`)
+  else if (lastAffected)
+    parts.push(`<= ${lastAffected}`)
+  return parts.length > 0 ? parts.join(', ') : undefined
+}
+
+function resolveGhsaUrl(vuln: OsvVulnerability): string | undefined {
+  if (vuln.id.startsWith('GHSA-'))
+    return `https://github.com/advisories/${vuln.id}`
+  const ghsaAlias = vuln.aliases?.find(alias => alias.startsWith('GHSA-'))
+  if (ghsaAlias)
+    return `https://github.com/advisories/${ghsaAlias}`
   return undefined
 }
 
@@ -204,7 +328,10 @@ export class SecurityAdvisoryService {
     }
 
     for (const [key, ids] of idsByQuery) {
-      const packageName = key.slice(key.indexOf(':') + 1, key.lastIndexOf('@'))
+      const colonIdx = key.indexOf(':')
+      const atIdx = key.lastIndexOf('@')
+      const packageName = key.slice(colonIdx + 1, atIdx)
+      const installedVersion = key.slice(atIdx + 1)
       const advisories: SecurityAdvisory[] = []
 
       for (const id of ids) {
@@ -212,18 +339,33 @@ export class SecurityAdvisoryService {
         if (!vuln)
           continue
 
+        const cvss = extractCvss(vuln)
+        const affected = extractAffectedInfo(vuln, packageName, installedVersion)
+        const ghsaUrl = resolveGhsaUrl(vuln)
+        const cweIds = vuln.database_specific?.cwe_ids?.filter(Boolean)
+
         advisories.push({
           id: vuln.id,
           aliases: vuln.aliases ?? [],
           summary: vuln.summary ?? vuln.details?.split('\n')[0] ?? 'No summary provided',
           severity: normalizeSeverity(vuln),
           url: `https://osv.dev/vulnerability/${vuln.id}`,
-          fixedVersion: extractFixedVersion(vuln, packageName),
+          ...(ghsaUrl ? { ghsaUrl } : {}),
+          fixedVersion: affected.fixedVersion,
+          ...(affected.vulnerableRange ? { vulnerableRange: affected.vulnerableRange } : {}),
+          ...(cvss.score !== undefined ? { cvssScore: cvss.score } : {}),
+          ...(cvss.vector ? { cvssVector: cvss.vector } : {}),
+          ...(cweIds && cweIds.length > 0 ? { cweIds } : {}),
+          ...(vuln.published ? { publishedAt: vuln.published } : {}),
+          ...(vuln.modified ? { modifiedAt: vuln.modified } : {}),
         })
       }
 
       if (advisories.length > 0) {
-        advisories.sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity])
+        advisories.sort((a, b) =>
+          (SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity])
+          || ((b.cvssScore ?? -1) - (a.cvssScore ?? -1)),
+        )
         result.set(key, advisories)
       }
     }
@@ -387,6 +529,17 @@ function isAtLeast(version: string, target: string): boolean {
     return false
   try {
     return Bun.semver.order(version, target) >= 0
+  }
+  catch {
+    return false
+  }
+}
+
+function isLessThan(version: string, target: string): boolean {
+  if (!version || !target)
+    return false
+  try {
+    return Bun.semver.order(version, target) < 0
   }
   catch {
     return false

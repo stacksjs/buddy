@@ -1,7 +1,6 @@
 /* eslint-disable no-cond-assign, ts/no-require-imports */
 import type { GitProvider } from './git/provider'
 import type { Drift } from './scanner/resolution-drift'
-import type { AdvisoryQuery } from './services/security-advisories'
 import type {
   BuddyConfig,
   DashboardData,
@@ -32,7 +31,8 @@ import { applyTemplate, templateTokensForGroup } from './pr/templates'
 import { RegistryClient } from './registry/registry-client'
 import { PackageScanner } from './scanner/package-scanner'
 import { DeprecatedDependenciesChecker } from './services/deprecated-dependencies-checker'
-import { advisoryKey, advisoryVersion, SecurityAdvisoryService, toOsvEcosystem } from './services/security-advisories'
+import { SecurityAdvisoryService } from './services/security-advisories'
+import { auditRepositoryVulnerabilities } from './services/vulnerability-audit'
 import { getGitHubServerUrl } from './utils/endpoints'
 import { GitHubApiError } from './utils/errors'
 import { getUpdateType, groupUpdates, sortUpdatesByPriority } from './utils/helpers'
@@ -3610,53 +3610,15 @@ export class Buddy {
     if (this.config.security?.enabled === false)
       return []
 
-    const queries: AdvisoryQuery[] = []
-    const sources = new Map<string, { name: string, currentVersion: string, ecosystem: string, file: string }>()
-
-    for (const file of packageFiles) {
-      for (const dependency of file.dependencies) {
-        const ecosystem = toOsvEcosystem(dependency.type)
-        if (!ecosystem)
-          continue
-
-        const version = advisoryVersion(dependency.currentVersion)
-        if (!version)
-          continue
-
-        const query: AdvisoryQuery = { name: dependency.name, version, ecosystem }
-        const key = advisoryKey(query)
-        if (sources.has(key))
-          continue
-
-        sources.set(key, { name: dependency.name, currentVersion: dependency.currentVersion, ecosystem, file: file.path })
-        queries.push(query)
-      }
-    }
-
-    if (queries.length === 0)
-      return []
-
     try {
-      const service = new SecurityAdvisoryService(this.logger)
-      const advisoriesByKey = await service.findAdvisories(queries)
-
-      const minimum = this.config.security?.minimumSeverity ?? 'low'
-      const rank: Record<string, number> = { low: 0, moderate: 1, high: 2, critical: 3 }
-
-      const vulnerable: VulnerableDependency[] = []
-      for (const [key, advisories] of advisoriesByKey) {
-        const source = sources.get(key)
-        if (!source)
-          continue
-
-        const relevant = advisories.filter(advisory => rank[advisory.severity] >= rank[minimum])
-        if (relevant.length > 0)
-          vulnerable.push({ ...source, advisories: relevant })
-      }
-
-      // Most severe first, so the dashboard table leads with what matters.
-      vulnerable.sort((a, b) => rank[b.advisories[0].severity] - rank[a.advisories[0].severity])
-      return vulnerable
+      const report = await auditRepositoryVulnerabilities({
+        rootDir: this.projectPath,
+        packageFiles,
+        minimumSeverity: this.config.security?.minimumSeverity ?? 'low',
+        includeLockfiles: true,
+        logger: this.logger,
+      })
+      return report.vulnerabilities
     }
     catch (error) {
       this.logger.warn('Vulnerability check failed, dashboard will omit it:', error)

@@ -147,11 +147,33 @@ export { Scheduler } from './scheduler/scheduler'
 export { ReleaseNotesFetcher } from './services/release-notes-fetcher'
 export {
   advisoryKey,
+  calculateCvss3BaseScore,
+  extractCvss,
   normalizeSeverity,
   SecurityAdvisoryService,
   toOsvEcosystem,
 } from './services/security-advisories'
 export type { AdvisoryQuery } from './services/security-advisories'
+export {
+  parseBunLock,
+  parseCargoLock,
+  parseComposerLock,
+  parseGoSum,
+  parseJsonc,
+  parsePackageLock,
+  parsePnpmLock,
+  parseYarnLock,
+  scanLockfilePackages,
+  splitNpmSpec,
+} from './services/lockfile-graph'
+export type { LockfilePackage, LockfileScanResult } from './services/lockfile-graph'
+export {
+  applyTransitiveSecurityOverrides,
+  auditRepositoryVulnerabilities,
+  exceedsSeverityThreshold,
+  highestFixedVersion,
+} from './services/vulnerability-audit'
+export type { AppliedSecurityOverride, VulnerabilityAuditOptions } from './services/vulnerability-audit'
 
 export { GitHubActionsTemplate } from './templates/github-actions'
 
@@ -197,7 +219,15 @@ export {
 } from './utils/http'
 export type { HttpRequestOptions } from './utils/http'
 
-export { formatSecurityAdvisorySection } from './utils/security-format'
+export {
+  buildSuggestedOverrides,
+  formatAuditJson,
+  formatAuditMarkdown,
+  formatAuditPretty,
+  formatAuditSarif,
+  formatSecurityAdvisorySection,
+  formatVulnerableDependenciesTable,
+} from './utils/security-format'
 
 export {
   detectRequiredPackageManagers,

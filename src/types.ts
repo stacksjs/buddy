@@ -624,8 +624,22 @@ export interface SecurityAdvisory {
   severity: VulnerabilitySeverity
   /** Advisory detail page */
   url?: string
+  /** Direct GitHub Security Advisory URL when a GHSA identifier is present */
+  ghsaUrl?: string
   /** First version that is not affected, when the advisory states one */
   fixedVersion?: string
+  /** Human-readable affected version range, e.g. `>= 4.0.0, < 4.13.24` */
+  vulnerableRange?: string
+  /** Numeric CVSS v3 base score (0.0 - 10.0) when available */
+  cvssScore?: number
+  /** Raw CVSS vector string when available */
+  cvssVector?: string
+  /** Associated CWE identifiers, e.g. `['CWE-352']` */
+  cweIds?: string[]
+  /** ISO-8601 publication timestamp */
+  publishedAt?: string
+  /** ISO-8601 last-modified timestamp */
+  modifiedAt?: string
 }
 
 export interface PackageMetadata {
@@ -879,14 +893,47 @@ export interface DashboardData {
 export interface VulnerableDependency {
   /** Package name */
   name: string
-  /** Version currently declared in the repository */
+  /** Version currently declared or resolved in the repository */
   currentVersion: string
   /** Ecosystem the advisory database matched, e.g. `npm` */
   ecosystem: string
-  /** File where the dependency is declared */
+  /** File where the dependency is declared or locked */
   file: string
   /** Advisories affecting {@link currentVersion} */
   advisories: SecurityAdvisory[]
+  /** Whether the dependency is pulled in transitively via a lockfile */
+  isTransitive?: boolean
+  /** Dependency chain from a direct dependency to this package, e.g. `['@modelcontextprotocol/sdk@1.32.2', 'hono@4.13.23']` */
+  dependencyPath?: string[]
+  /** Minimum version that resolves all fixable advisories for this package */
+  recommendedVersion?: string
+  /** Actionable remediation guidance */
+  remediation?: string
+}
+
+/** Aggregated counts across a repository vulnerability audit. */
+export interface VulnerabilityAuditSummary {
+  totalVulnerabilities: number
+  vulnerablePackages: number
+  critical: number
+  high: number
+  moderate: number
+  low: number
+  directPackages: number
+  transitivePackages: number
+  fixableVulnerabilities: number
+  unfixableVulnerabilities: number
+  scannedPackages: number
+  scannedLockfiles: string[]
+}
+
+/** Full result of a repository-wide dependency security audit. */
+export interface VulnerabilityAuditReport {
+  auditedAt: string
+  rootDir: string
+  minimumSeverity: VulnerabilitySeverity
+  summary: VulnerabilityAuditSummary
+  vulnerabilities: VulnerableDependency[]
 }
 
 export interface DeprecatedDependency {

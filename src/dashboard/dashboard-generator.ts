@@ -1,13 +1,6 @@
 import type { Drift } from '../scanner/resolution-drift'
 import type { DashboardData, DeprecatedDependency, PackageFile, PullRequest, VulnerableDependency } from '../types'
-
-/** Badge per advisory severity, matching the PR body rendering. */
-const SEVERITY_BADGE: Record<string, string> = {
-  critical: '🔴 Critical',
-  high: '🟠 High',
-  moderate: '🟡 Moderate',
-  low: '⚪ Low',
-}
+import { buildSuggestedOverrides, formatVulnerableDependenciesTable } from '../utils/security-format'
 
 export class DashboardGenerator {
   /**
@@ -415,24 +408,50 @@ The following updates have all been created. To force a retry/rebase of any, cli
    * outstanding advisories before any routine version bump.
    */
   private generateVulnerableDependenciesSection(vulnerable: VulnerableDependency[]): string {
-    const total = vulnerable.reduce((sum, entry) => sum + entry.advisories.length, 0)
-
-    let section = `> [!CAUTION]
-> ${total} known ${total === 1 ? 'vulnerability affects' : 'vulnerabilities affect'} ${vulnerable.length} ${vulnerable.length === 1 ? 'dependency' : 'dependencies'} in this repository.
-
-| Severity | Package | Current | Advisory | Fixed in |
-|----------|---------|---------|----------|----------|
-`
+    let critical = 0
+    let high = 0
+    let moderate = 0
+    let low = 0
+    let direct = 0
+    let transitive = 0
 
     for (const entry of vulnerable) {
-      for (const advisory of entry.advisories) {
-        const badge = SEVERITY_BADGE[advisory.severity] ?? advisory.severity
-        const link = advisory.url ? `[${advisory.id}](${advisory.url})` : advisory.id
-        section += `| ${badge} | \`${entry.name}\` | \`${entry.currentVersion}\` | ${link} | \`${advisory.fixedVersion ?? 'n/a'}\` |\n`
+      if (entry.isTransitive)
+        transitive++
+      else
+        direct++
+      for (const adv of entry.advisories) {
+        if (adv.severity === 'critical')
+          critical++
+        else if (adv.severity === 'high')
+          high++
+        else if (adv.severity === 'moderate')
+          moderate++
+        else
+          low++
       }
     }
 
-    section += '\n'
+    const total = critical + high + moderate + low
+    const breakdown = [
+      critical > 0 ? `🔴 ${critical} critical` : null,
+      high > 0 ? `🟠 ${high} high` : null,
+      moderate > 0 ? `🟡 ${moderate} moderate` : null,
+      low > 0 ? `⚪ ${low} low` : null,
+    ].filter(Boolean).join(' · ')
+
+    let section = `> [!CAUTION]\n`
+    section += `> ${total} known ${total === 1 ? 'vulnerability affects' : 'vulnerabilities affect'} ${vulnerable.length} ${vulnerable.length === 1 ? 'dependency' : 'dependencies'} (${breakdown}; ${direct} direct, ${transitive} transitive).\n\n`
+    section += formatVulnerableDependenciesTable(vulnerable)
+
+    const snippet = buildSuggestedOverrides(vulnerable)
+    if (Object.keys(snippet).length > 0) {
+      section += `<details>\n<summary>Suggested transitive remediation (<code>package.json</code> overrides)</summary>\n\n`
+      section += `\`\`\`json\n${JSON.stringify({ overrides: snippet }, null, 2)}\n\`\`\`\n\n`
+      section += `Or run \`buddy audit --fix\` to apply these overrides automatically.\n`
+      section += `</details>\n\n`
+    }
+
     return section
   }
 

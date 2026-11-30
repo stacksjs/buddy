@@ -2810,6 +2810,120 @@ cli
   })
 
 cli
+  .command('audit [path]', '🔒 Audit direct and transitive dependencies for known security vulnerabilities (Dependabot parity+)')
+  .alias('advisories')
+  .option('-f, --format <format>', 'Output format (pretty | markdown | json | sarif). Default: pretty')
+  .option('--severity <level>', 'Minimum severity to report (low | moderate | high | critical). Default: low')
+  .option('--fail-on <level>', 'Exit with code 1 when advisories at or above this severity exist (low | moderate | high | critical | none). Default: moderate')
+  .option('--direct-only', 'Only audit direct dependencies declared in manifests (skip transitive lockfile deps)')
+  .option('--fix', 'Automatically add minimal package.json overrides for fixable transitive npm vulnerabilities')
+  .option('-o, --output <file>', 'Write formatted report to a file (e.g. buddy-audit.sarif)')
+  .option('--github-summary', 'Also append the Markdown audit report to $GITHUB_STEP_SUMMARY')
+  .option('--verbose, -v', 'Enable verbose logging')
+  .example('buddy audit')
+  .example('buddy audit --format markdown --github-summary')
+  .example('buddy audit --format sarif --output buddy-audit.sarif --fail-on high')
+  .example('buddy audit --fix')
+  .action(async (path: string | undefined, options: {
+    format?: string
+    severity?: string
+    failOn?: string
+    directOnly?: boolean
+    fix?: boolean
+    output?: string
+    githubSummary?: boolean
+    verbose?: boolean
+  }) => {
+    const { resolve } = await import('node:path')
+    const { appendFileSync, writeFileSync } = await import('node:fs')
+    const {
+      applyTransitiveSecurityOverrides,
+      auditRepositoryVulnerabilities,
+      exceedsSeverityThreshold,
+    } = await import('../src/services/vulnerability-audit')
+    const {
+      formatAuditJson,
+      formatAuditMarkdown,
+      formatAuditPretty,
+      formatAuditSarif,
+    } = await import('../src/utils/security-format')
+
+    const validSeverities = ['low', 'moderate', 'high', 'critical'] as const
+    const severity = (options.severity ?? 'low').toLowerCase()
+    if (!validSeverities.includes(severity as any)) {
+      process.stderr.write(`Unknown --severity ${options.severity}. Use low | moderate | high | critical.\n`)
+      process.exit(2)
+      return
+    }
+
+    const failOn = (options.failOn ?? 'moderate').toLowerCase()
+    if (failOn !== 'none' && !validSeverities.includes(failOn as any)) {
+      process.stderr.write(`Unknown --fail-on ${options.failOn}. Use low | moderate | high | critical | none.\n`)
+      process.exit(2)
+      return
+    }
+
+    const rootDir = resolve(path ?? process.cwd())
+    const logger = new Logger(options.verbose ?? false)
+
+    // Fast manifest discovery for workflows + direct manifests when lockfiles are absent,
+    // without paying for full Dockerfile/Zig multi-pass scans.
+    const report = await auditRepositoryVulnerabilities({
+      rootDir,
+      minimumSeverity: severity as any,
+      directOnly: options.directOnly ?? false,
+      includeLockfiles: true,
+      logger,
+    })
+
+    if (options.fix) {
+      const applied = applyTransitiveSecurityOverrides(rootDir, report)
+      if (applied.length > 0) {
+        process.stderr.write(`Applied ${applied.length} transitive security override(s) in package.json:\n`)
+        for (const item of applied)
+          process.stderr.write(`  - ${item.packageName}: ${item.previousVersion} -> ${item.overrideRange}\n`)
+        process.stderr.write('Run your package manager install (e.g. bun install) to update the lockfile.\n\n')
+      }
+      else {
+        process.stderr.write('No fixable transitive npm overrides to apply.\n\n')
+      }
+    }
+
+    const format = (options.format ?? 'pretty').toLowerCase()
+    let formatted: string
+    switch (format) {
+      case 'pretty':
+        formatted = formatAuditPretty(report)
+        break
+      case 'markdown':
+      case 'md':
+        formatted = formatAuditMarkdown(report)
+        break
+      case 'json':
+        formatted = formatAuditJson(report)
+        break
+      case 'sarif':
+        formatted = formatAuditSarif(report)
+        break
+      default:
+        process.stderr.write(`Unknown --format ${options.format}. Use pretty | markdown | json | sarif.\n`)
+        process.exit(2)
+        return
+    }
+
+    if (options.output)
+      writeFileSync(resolve(options.output), formatted, 'utf-8')
+    else
+      process.stdout.write(formatted)
+
+    if (options.githubSummary && process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${formatAuditMarkdown(report)}\n`, 'utf-8')
+    }
+
+    process.exit(exceedsSeverityThreshold(report, failOn as any) ? 1 : 0)
+  })
+
+cli
   .command('security [path]', '🛡  Static-analyse GitHub Actions workflows for supply-chain footguns')
   .option('-f, --format <format>', 'Reporter (pretty | json | github). Defaults to github on a runner, pretty otherwise.')
   .option('--ignore <ids>', 'Comma-separated rule ids to skip (e.g. missing-timeout,unpinned-action)')

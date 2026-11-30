@@ -1,4 +1,4 @@
-import type { PackageUpdate } from '../types'
+import type { PackageUpdate, SecurityAdvisory, VulnerabilityAuditReport, VulnerableDependency } from '../types'
 
 /** Badge per advisory severity, so scanning the table conveys urgency. */
 const SEVERITY_BADGE: Record<string, string> = {
@@ -8,21 +8,64 @@ const SEVERITY_BADGE: Record<string, string> = {
   low: '⚪ Low',
 }
 
+const SARIF_LEVEL: Record<string, 'error' | 'warning' | 'note'> = {
+  critical: 'error',
+  high: 'error',
+  moderate: 'warning',
+  low: 'note',
+}
+
+function escapeTableCell(value: string): string {
+  return value.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim()
+}
+
+/** Compute highest recommended override per transitive npm package. */
+export function buildSuggestedOverrides(vulnerabilities: readonly VulnerableDependency[]): Record<string, string> {
+  const best = new Map<string, string>()
+  for (const item of vulnerabilities) {
+    if (item.ecosystem !== 'npm' || !item.isTransitive || !item.recommendedVersion)
+      continue
+    const existing = best.get(item.name)
+    if (!existing) {
+      best.set(item.name, item.recommendedVersion)
+      continue
+    }
+    try {
+      if (Bun.semver.order(item.recommendedVersion, existing) > 0)
+        best.set(item.name, item.recommendedVersion)
+    }
+    catch {
+      // Keep existing
+    }
+  }
+  const snippet: Record<string, string> = {}
+  for (const [name, version] of best)
+    snippet[name] = `>=${version}`
+  return snippet
+}
+
+function formatAdvisoryIdentifiers(advisory: SecurityAdvisory): string {
+  const primaryUrl = advisory.ghsaUrl ?? advisory.url
+  const primaryLink = primaryUrl ? `[${advisory.id}](${primaryUrl})` : advisory.id
+  if (advisory.aliases.length === 0)
+    return primaryLink
+
+  const formattedAliases = advisory.aliases.map((alias) => {
+    if (alias.startsWith('CVE-'))
+      return `[${alias}](https://nvd.nist.gov/vuln/detail/${alias})`
+    if (alias.startsWith('GHSA-'))
+      return `[${alias}](https://github.com/advisories/${alias})`
+    return alias
+  })
+  return `${primaryLink} (${formattedAliases.join(', ')})`
+}
+
 /**
  * Render the vulnerability section for updates that resolve known advisories.
  *
  * Lives in its own module because both the PR generator and the plain-text
  * body formatter need it, and importing one from the other would close a
  * cycle.
- *
- * @param updates - Updates included in the pull request
- * @returns Markdown section, or an empty string when no update resolves an advisory
- * @example
- * ```ts
- * const section = formatSecurityAdvisorySection(group.updates)
- * if (section)
- *   body += section
- * ```
  */
 export function formatSecurityAdvisorySection(updates: readonly PackageUpdate[]): string {
   const affected = updates.filter(update => (update.securityAdvisories?.length ?? 0) > 0)
@@ -34,19 +77,224 @@ export function formatSecurityAdvisorySection(updates: readonly PackageUpdate[])
   let section = `## 🔒 Security Advisories\n\n`
   section += `This PR resolves ${advisoryCount} known ${advisoryCount === 1 ? 'vulnerability' : 'vulnerabilities'} `
   section += `across ${affected.length} ${affected.length === 1 ? 'package' : 'packages'}.\n\n`
-  section += `| Package | Severity | Advisory | Fixed in | Summary |\n`
-  section += `|---|---|---|---|---|\n`
+  section += `| Package | Severity | CVSS | Advisory | Fixed in | Summary |\n`
+  section += `|---|---|---|---|---|---|\n`
 
   for (const update of affected) {
     for (const advisory of update.securityAdvisories ?? []) {
       const severity = SEVERITY_BADGE[advisory.severity] ?? advisory.severity
+      const cvss = advisory.cvssScore !== undefined ? `\`${advisory.cvssScore.toFixed(1)}\`` : '-'
       const link = advisory.url ? `[${advisory.id}](${advisory.url})` : advisory.id
       const aliases = advisory.aliases.length > 0 ? ` (${advisory.aliases.join(', ')})` : ''
-      // Pipes and newlines would break the table row.
-      const summary = advisory.summary.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim()
-      section += `| \`${update.name}\` | ${severity} | ${link}${aliases} | \`${advisory.fixedVersion ?? 'n/a'}\` | ${summary} |\n`
+      const summary = escapeTableCell(advisory.summary)
+      section += `| \`${update.name}\` | ${severity} | ${cvss} | ${link}${aliases} | \`${advisory.fixedVersion ?? 'n/a'}\` | ${summary} |\n`
     }
   }
 
   return `${section}\n`
+}
+
+/**
+ * Render a Dependabot-grade+ terminal audit report with severity summary,
+ * direct vs. transitive paths, CVSS scores, CWEs, affected ranges, patched
+ * versions, clickable URLs, and copy-pasteable remediation.
+ */
+export function formatAuditPretty(report: VulnerabilityAuditReport): string {
+  const { summary, vulnerabilities } = report
+  const lines: string[] = []
+
+  if (summary.totalVulnerabilities === 0) {
+    lines.push(`✅ No known vulnerabilities found across ${summary.scannedPackages} scanned package(s).`)
+    if (summary.scannedLockfiles.length > 0)
+      lines.push(`   Lockfiles checked: ${summary.scannedLockfiles.join(', ')}`)
+    return `${lines.join('\n')}\n`
+  }
+
+  const breakdown = [
+    summary.critical > 0 ? `${summary.critical} critical` : null,
+    summary.high > 0 ? `${summary.high} high` : null,
+    summary.moderate > 0 ? `${summary.moderate} moderate` : null,
+    summary.low > 0 ? `${summary.low} low` : null,
+  ].filter(Boolean).join(', ')
+
+  lines.push(
+    `🔒 Buddy found ${summary.totalVulnerabilities} ${summary.totalVulnerabilities === 1 ? 'vulnerability' : 'vulnerabilities'} (${breakdown}) across ${summary.vulnerablePackages} ${summary.vulnerablePackages === 1 ? 'package' : 'packages'} (${summary.directPackages} direct, ${summary.transitivePackages} transitive)`,
+  )
+  lines.push(
+    `   Scanned ${summary.scannedPackages} packages${summary.scannedLockfiles.length > 0 ? ` (${summary.scannedLockfiles.join(', ')})` : ''} | ${summary.fixableVulnerabilities} fixable, ${summary.unfixableVulnerabilities} unfixable`,
+  )
+  lines.push('')
+
+  for (const vuln of vulnerabilities) {
+    const scopeTag = vuln.isTransitive ? 'transitive' : 'direct'
+    lines.push(`  ${vuln.name}@${vuln.currentVersion} [${vuln.ecosystem}, ${scopeTag}] (${vuln.file})`)
+    if (vuln.isTransitive && vuln.dependencyPath && vuln.dependencyPath.length > 0)
+      lines.push(`    Path:        ${vuln.dependencyPath.join(' -> ')}`)
+
+    for (const adv of vuln.advisories) {
+      const badge = SEVERITY_BADGE[adv.severity] ?? adv.severity
+      const cvss = adv.cvssScore !== undefined ? ` (CVSS ${adv.cvssScore.toFixed(1)})` : ''
+      const aliases = adv.aliases.length > 0 ? ` [${adv.aliases.join(', ')}]` : ''
+      const cwes = adv.cweIds && adv.cweIds.length > 0 ? ` {${adv.cweIds.join(', ')}}` : ''
+      lines.push(`    ${badge}${cvss}  ${adv.id}${aliases}${cwes}`)
+      lines.push(`      Summary:   ${adv.summary.replace(/\s*\n\s*/g, ' ').trim()}`)
+      if (adv.vulnerableRange || adv.fixedVersion) {
+        const rangePart = adv.vulnerableRange ? `Affected: ${adv.vulnerableRange}` : ''
+        const fixedPart = adv.fixedVersion ? `Patched: ${adv.fixedVersion}` : 'Patched: none'
+        lines.push(`      Versions:  ${[rangePart, fixedPart].filter(Boolean).join(' | ')}`)
+      }
+      const advisoryLink = adv.ghsaUrl ?? adv.url
+      if (advisoryLink)
+        lines.push(`      More info: ${advisoryLink}`)
+    }
+
+    if (vuln.remediation)
+      lines.push(`    Fix:         ${vuln.remediation}`)
+    lines.push('')
+  }
+
+  const snippet = buildSuggestedOverrides(vulnerabilities)
+  if (Object.keys(snippet).length > 0) {
+    lines.push('Suggested package.json overrides (or run `buddy audit --fix`):')
+    lines.push(JSON.stringify({ overrides: snippet }, null, 2))
+    lines.push('')
+  }
+
+  return `${lines.join('\n')}`
+}
+
+/**
+ * Render a Dependabot-grade+ Markdown report suitable for GitHub Actions
+ * `$GITHUB_STEP_SUMMARY`, PR comments, and the Dependency Dashboard.
+ */
+export function formatAuditMarkdown(report: VulnerabilityAuditReport): string {
+  const { summary, vulnerabilities } = report
+
+  if (summary.totalVulnerabilities === 0) {
+    const lockNote = summary.scannedLockfiles.length > 0
+      ? ` (lockfiles: ${summary.scannedLockfiles.map(f => `\`${f}\``).join(', ')})`
+      : ''
+    return `## ✅ Dependency Security Audit\n\nNo known vulnerabilities found across **${summary.scannedPackages}** scanned packages${lockNote}.\n`
+  }
+
+  const breakdown = [
+    summary.critical > 0 ? `🔴 **${summary.critical}** critical` : null,
+    summary.high > 0 ? `🟠 **${summary.high}** high` : null,
+    summary.moderate > 0 ? `🟡 **${summary.moderate}** moderate` : null,
+    summary.low > 0 ? `⚪ **${summary.low}** low` : null,
+  ].filter(Boolean).join(' · ')
+
+  let md = `## 🔒 Dependency Security Audit\n\n`
+  md += `> [!CAUTION]\n`
+  md += `> Found **${summary.totalVulnerabilities}** known ${summary.totalVulnerabilities === 1 ? 'vulnerability' : 'vulnerabilities'} (${breakdown}) across **${summary.vulnerablePackages}** ${summary.vulnerablePackages === 1 ? 'package' : 'packages'} (${summary.directPackages} direct, ${summary.transitivePackages} transitive; ${summary.fixableVulnerabilities} fixable).\n\n`
+  md += formatVulnerableDependenciesTable(vulnerabilities)
+
+  const snippet = buildSuggestedOverrides(vulnerabilities)
+  if (Object.keys(snippet).length > 0) {
+    md += `<details>\n<summary>Suggested transitive remediation (<code>package.json</code> overrides)</summary>\n\n`
+    md += `\`\`\`json\n${JSON.stringify({ overrides: snippet }, null, 2)}\n\`\`\`\n\n`
+    md += `Or run \`buddy audit --fix\` to apply these overrides automatically.\n`
+    md += `</details>\n\n`
+  }
+
+  return md
+}
+
+/**
+ * Shared Dependabot-parity+ Markdown table used by both `buddy audit --format markdown`
+ * and the Dependency Dashboard's vulnerable dependencies section.
+ */
+export function formatVulnerableDependenciesTable(vulnerable: readonly VulnerableDependency[]): string {
+  let table = `| Severity | CVSS | Package | Scope / Path | Advisory | Affected | Patched | Summary |\n`
+  table += `|----------|------|---------|--------------|----------|----------|---------|---------|\n`
+
+  for (const entry of vulnerable) {
+    const scope = entry.isTransitive
+      ? (entry.dependencyPath && entry.dependencyPath.length > 0
+          ? `transitive via \`${escapeTableCell(entry.dependencyPath.slice(0, -1).join(' -> ') || entry.file)}\``
+          : `transitive (\`${escapeTableCell(entry.file)}\`)`)
+      : `direct (\`${escapeTableCell(entry.file)}\`)`
+
+    for (const advisory of entry.advisories) {
+      const badge = SEVERITY_BADGE[advisory.severity] ?? advisory.severity
+      const cvss = advisory.cvssScore !== undefined ? `\`${advisory.cvssScore.toFixed(1)}\`` : '-'
+      const ids = formatAdvisoryIdentifiers(advisory)
+      const affected = advisory.vulnerableRange ? `\`${escapeTableCell(advisory.vulnerableRange)}\`` : '-'
+      const patched = advisory.fixedVersion ? `\`${escapeTableCell(advisory.fixedVersion)}\`` : 'none'
+      const summary = escapeTableCell(advisory.summary)
+      table += `| ${badge} | ${cvss} | \`${escapeTableCell(entry.name)}@${escapeTableCell(entry.currentVersion)}\` | ${scope} | ${ids} | ${affected} | ${patched} | ${summary} |\n`
+    }
+  }
+
+  return `${table}\n`
+}
+
+/** Structured JSON output for CI scripts and automation. */
+export function formatAuditJson(report: VulnerabilityAuditReport): string {
+  return `${JSON.stringify(report, null, 2)}\n`
+}
+
+/**
+ * SARIF 2.1.0 output so GitHub Code Scanning / Security tab can natively
+ * ingest Buddy Bot vulnerability findings alongside or instead of Dependabot.
+ */
+export function formatAuditSarif(report: VulnerabilityAuditReport): string {
+  const rulesMap = new Map<string, Record<string, unknown>>()
+  const results: Array<Record<string, unknown>> = []
+
+  for (const vuln of report.vulnerabilities) {
+    for (const adv of vuln.advisories) {
+      if (!rulesMap.has(adv.id)) {
+        rulesMap.set(adv.id, {
+          id: adv.id,
+          name: adv.id,
+          shortDescription: { text: adv.summary },
+          fullDescription: { text: adv.summary },
+          helpUri: adv.ghsaUrl ?? adv.url,
+          properties: {
+            tags: ['security', 'dependency', vuln.ecosystem, ...(adv.cweIds ?? [])],
+            'security-severity': adv.cvssScore !== undefined ? adv.cvssScore.toFixed(1) : (
+              adv.severity === 'critical' ? '9.5' : adv.severity === 'high' ? '7.5' : adv.severity === 'moderate' ? '5.0' : '2.5'
+            ),
+          },
+        })
+      }
+
+      const pathText = vuln.isTransitive && vuln.dependencyPath && vuln.dependencyPath.length > 0
+        ? ` (transitive via ${vuln.dependencyPath.join(' -> ')})`
+        : ''
+      const fixText = adv.fixedVersion ? ` Patched in ${adv.fixedVersion}.` : ' No patched version published yet.'
+
+      results.push({
+        ruleId: adv.id,
+        level: SARIF_LEVEL[adv.severity] ?? 'warning',
+        message: {
+          text: `${vuln.name}@${vuln.currentVersion}${pathText}: ${adv.summary}.${fixText}`,
+        },
+        locations: [{
+          physicalLocation: {
+            artifactLocation: { uri: vuln.file },
+            region: { startLine: 1 },
+          },
+        }],
+      })
+    }
+  }
+
+  const sarif = {
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    version: '2.1.0',
+    runs: [{
+      tool: {
+        driver: {
+          name: 'Buddy Bot Security Audit',
+          informationUri: 'https://github.com/stacksjs/buddy',
+          rules: [...rulesMap.values()],
+        },
+      },
+      results,
+    }],
+  }
+
+  return `${JSON.stringify(sarif, null, 2)}\n`
 }
