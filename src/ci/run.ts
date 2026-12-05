@@ -116,7 +116,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   }
 
   const priorAttempts = parseFixAttempts(pullRequest?.body)?.attempts ?? 0
-  const baseBranch = config.repository?.baseBranch ?? 'main'
+  const baseBranch = pullRequest?.base || config.repository?.baseBranch || 'main'
 
   // Capability-gated rather than assumed: a provider that cannot read a run
   // history still gets the full diagnosis, it just cannot tell an inherited
@@ -131,6 +131,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     priorAttempts,
     workspace,
     baseBranch,
+    ...(pullRequest?.head ? { branch: pullRequest.head } : {}),
     // The agent edits files. Where there is no branch to edit, it must not run
     // at all rather than run against whatever happens to be checked out.
     ai: options.analysisOnly ? null : createAiClient(config, logger),

@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util'
+
 /** What kind of failure a CI log describes. */
 export type FailureKind =
   /** Lock file out of step with its manifest; fixable mechanically */
@@ -30,6 +32,11 @@ interface Signature {
   patterns: RegExp[]
 }
 
+/** Strip ANSI color codes and GitHub Actions ISO timestamps from a log line. */
+function cleanLogLine(line: string): string {
+  return stripVTControlCharacters(line).replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+/, '')
+}
+
 /**
  * Failure signatures, most specific first.
  *
@@ -45,8 +52,14 @@ const SIGNATURES: Signature[] = [
       /lockfile had changes, but lockfile is frozen/i,
       /your lockfile does not satisfy your workspace/i,
       /the lockfile (?:is|was) out of date/i,
+      /ERR_PNPM_OUTDATED_LOCKFILE/,
+      /YN0028:.*lockfile would have been modified/i,
       /npm ci can only install packages when your package\.json and package-lock\.json .* are in sync/i,
       /composer\.lock is not up to date/i,
+      /pantry\.lock.*(?:out of date|frozen)/i,
+      /Cargo\.lock needs to be updated/i,
+      /updates to go\.mod needed/i,
+      /lockfile .* needs to be updated/i,
     ],
   },
   {
@@ -77,24 +90,30 @@ const SIGNATURES: Signature[] = [
       /error TS\d{4}:/,
       /\berror\[E\d+\]:/,
       /Type '.*' is not assignable to type/,
+      /\b(?:BuildMessage|ResolveMessage):/,
     ],
   },
   {
     kind: 'test-failure',
     mechanical: false,
     patterns: [
-      /\d+ (?:tests? )?fail(?:ed|ing)\b/i,
+      /\b[1-9]\d* (?:tests? )?fail(?:ed|ing)?\b/i,
       /\(fail\)/,
       /AssertionError|expect\(received\)/,
       /● .* › /,
+      /^--- FAIL:/,
+      /^FAILED\s+\S+/,
+      /test result: FAILED\./,
     ],
   },
   {
     kind: 'lint',
     mechanical: false,
     patterns: [
-      /\b\d+ problems? \(\d+ errors?/i,
-      /eslint|pickier|biome|oxlint/i,
+      /\b[1-9]\d* problems? \([1-9]\d* errors?/i,
+      /✖\s+[1-9]\d*\s+problems?/i,
+      /Code style issues found/i,
+      /\b(?:eslint|pickier|biome|oxlint|ruff|golangci-lint)\b.*(?:error|problem|violation|failed|exited with code)/i,
     ],
   },
 ]
@@ -119,7 +138,7 @@ export function classifyFailure(log: string): ClassifiedFailure {
   if (!log.trim())
     return { kind: 'unknown', mechanical: false, evidence: [] }
 
-  const lines = log.split('\n')
+  const lines = log.split('\n').map(cleanLogLine)
 
   for (const signature of SIGNATURES) {
     const evidence: string[] = []

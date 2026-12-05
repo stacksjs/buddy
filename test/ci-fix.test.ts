@@ -72,6 +72,14 @@ describe('failure classification', () => {
     for (const log of [LOCKFILE_LOG, FLAKE_LOG, TYPE_ERROR_LOG, TEST_LOG, ''])
       expect(describeFailure(classifyFailure(log)).length).toBeGreaterThan(10)
   })
+
+  it('edge case - strips ANSI codes and Actions timestamps, ignores 0 failed and linter install lines', () => {
+    expect(classifyFailure('2026-12-05T10:00:00.000Z \x1B[31mERR_PNPM_OUTDATED_LOCKFILE\x1B[0m').kind).toBe('lockfile-drift')
+    expect(classifyFailure('2026-12-05T10:00:00.000Z  10 pass\n2026-12-05T10:00:01.000Z  0 fail\n2026-12-05T10:00:02.000Z  + eslint@9.0.0\nFATAL: deploy failed').kind).toBe('unknown')
+    expect(classifyFailure(' 3 fail\n').kind).toBe('test-failure')
+    expect(classifyFailure('--- FAIL: TestAuth (0.01s)').kind).toBe('test-failure')
+    expect(classifyFailure('test result: FAILED. 1 passed; 1 failed').kind).toBe('test-failure')
+  })
 })
 
 describe('error line extraction', () => {
