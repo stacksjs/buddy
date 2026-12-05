@@ -125,11 +125,17 @@ export function formatGithub(result: ReviewResult): string {
       const level = finding.severity === 'critical' || finding.severity === 'major' ? 'error' : 'warning'
       // Newlines and the characters that delimit a workflow command have to be
       // escaped or the annotation is truncated at the first one.
+      const escapeProp = (value: string): string => value
+        .replace(/%/g, '%25')
+        .replace(/\r/g, '%0D')
+        .replace(/\n/g, '%0A')
+        .replace(/:/g, '%3A')
+        .replace(/,/g, '%2C')
       const message = finding.message
         .replace(/%/g, '%25')
         .replace(/\r/g, '%0D')
         .replace(/\n/g, '%0A')
-      return `::${level} file=${finding.path},line=${finding.line}::${message}`
+      return `::${level} file=${escapeProp(finding.path)},line=${finding.line}::${message}`
     })
     .join('\n')
 }
@@ -222,6 +228,12 @@ export function applySuggestion(content: string, line: number, suggestion: strin
   return lines.join('\n')
 }
 
+const VALID_SEVERITIES: ReviewFinding['severity'][] = ['critical', 'major', 'minor', 'nit']
+
+export function isValidSeverity(value: string): value is ReviewFinding['severity'] {
+  return (VALID_SEVERITIES as string[]).includes(value)
+}
+
 /**
  * Whether a review's findings should fail a command.
  *
@@ -229,8 +241,12 @@ export function applySuggestion(content: string, line: number, suggestion: strin
  * @param threshold - Lowest severity that counts as a failure
  */
 export function shouldFail(findings: ReviewFinding[], threshold: ReviewFinding['severity'] = 'major'): boolean {
-  const order: ReviewFinding['severity'][] = ['critical', 'major', 'minor', 'nit']
-  const limit = order.indexOf(threshold)
+  const limit = VALID_SEVERITIES.indexOf(threshold)
+  if (limit === -1)
+    return false
 
-  return findings.some(finding => order.indexOf(finding.severity) <= limit)
+  return findings.some((finding) => {
+    const rank = VALID_SEVERITIES.indexOf(finding.severity)
+    return rank !== -1 && rank <= limit
+  })
 }

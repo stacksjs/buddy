@@ -11,6 +11,7 @@ import { reviewDiff } from './engine'
 import { composeInstructions, loadGuidelines } from './guidelines'
 import type { ReviewProfile } from './engine'
 import type { ReviewResult } from './findings'
+import { dedupeFindings, validateFindings } from './findings'
 import type { ReviewTrigger } from './filters'
 import { reviewSkipReason } from './filters'
 import { needsReview, parseReviewState, upsertReviewState } from './marker'
@@ -113,6 +114,9 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
 
   const parsed = parseUnifiedDiff(diff)
   const changedFiles = parsed.files.map(file => file.path)
+  const analyzableFiles = parsed.files
+    .filter(file => file.status !== 'deleted')
+    .map(file => file.path)
   const headSha = await provider.getPullRequestHeadSha(prNumber)
   if (options.previewFixes && (!previewHead || previewHead !== headSha))
     throw new Error('The pull request head changed while loading the diff. Run the preview again.')
@@ -129,7 +133,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const analysis = config.analysis?.enabled === false
     ? { findings: [], ran: [], skipped: [] }
     : await runAnalyzers({
-        files: changedFiles,
+        files: analyzableFiles,
         root: process.cwd(),
         ...(config.analysis?.tools ? { enabled: config.analysis.tools } : {}),
         logger,
@@ -138,35 +142,35 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     logger.info(`⏭️  Skipped ${analysis.skipped.length} analyzer(s): ${analysis.skipped.map(entry => entry.name).join(', ')}`)
 
   if (!ai) {
-    if (analysis.findings.length === 0)
+    const anchors = new Map(parsed.files.map(file => [file.path, file.commentableLines]))
+    const seen = options.full ? new Set<string>() : new Set(state?.fingerprints ?? [])
+    const { valid: anchored } = validateFindings(analysis.findings, anchors)
+    const findings = dedupeFindings(anchored, seen)
+
+    if (findings.length === 0)
       return { status: 'Static analysis found nothing to report.' }
 
+    const staticResult: ReviewResult = {
+      summary: 'Static analysis only.',
+      walkthrough: [],
+      findings,
+      effort: 1,
+      omittedFiles: [],
+    }
+
     const prepared = prepareReview(
-      {
-        summary: 'Static analysis only.',
-        walkthrough: [],
-        findings: analysis.findings,
-        effort: 1,
-        omittedFiles: [],
-      },
+      staticResult,
       {
         headSha,
+        seenFingerprints: options.full ? [] : state?.fingerprints,
         requestChangesOn: config.ai?.review?.requestChangesOn,
         suggestions: provider.capabilities().reviewSuggestions,
       },
     )
 
-    const staticResult: ReviewResult = {
-      summary: 'Static analysis only.',
-      walkthrough: [],
-      findings: analysis.findings,
-      effort: 1,
-      omittedFiles: [],
-    }
-
     if (dryRun) {
       reportDryRun(prepared, logger)
-      return { status: `Would post ${analysis.findings.length} static-analysis finding(s).`, result: staticResult }
+      return { status: `Would post ${findings.length} static-analysis finding(s).`, result: staticResult }
     }
 
     assertSupports(provider, 'inlineReviewComments', 'createReview', 'posting a review')
@@ -176,7 +180,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
 
     await persistReviewState(provider, prNumber, pr.body, prepared.state, state?.paused, logger)
     return {
-      status: `Posted ${analysis.findings.length} static-analysis finding(s).${placementNote(submission, prepared, logger)}`,
+      status: `Posted ${findings.length} static-analysis finding(s).${placementNote(submission, prepared, logger)}`,
       result: staticResult,
     }
   }

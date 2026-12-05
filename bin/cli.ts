@@ -1648,7 +1648,7 @@ cli
       if (!ai && !options.light && desktopFallback) {
         const { createCodexCliClient } = await import('../src/ai/providers/codex-cli')
         ai = createCodexCliClient()
-        if (ai) logger.info('Using the signed-in Codex CLI for this review.')
+        if (ai) log.info('Using the signed-in Codex CLI for this review.')
       }
 
       if (!ai && !options.light) {
@@ -1657,8 +1657,13 @@ cli
       }
 
       const { composeInstructions, reviewDiff } = await import('../src/review')
-      const { collectLocalDiff, formatReview, shouldFail } = await import('../src/review/local')
+      const { collectLocalDiff, formatReview, isValidSeverity, shouldFail } = await import('../src/review/local')
       const { runAnalyzers } = await import('../src/analysis')
+
+      if (options.failOn && !isValidSeverity(options.failOn)) {
+        logger.error(`❌ Unknown --fail-on severity: "${options.failOn}". Use one of: critical, major, minor, nit.`)
+        process.exit(2)
+      }
 
       // A pull request review goes through the shared path, which is also what
       // `@buddy review` uses. It used to be reimplemented here and had drifted:
@@ -1692,7 +1697,7 @@ cli
         if (fixPreview && previewFile && process.env.BUDDY_DESKTOP_CODEX === '1')
           fs.writeFileSync(previewFile, JSON.stringify(fixPreview), { mode: 0o600 })
 
-        logger.success(`✅ ${status}`)
+        log.success(`✅ ${status}`)
         if (!dryRun && !options.light) {
           await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'review.completed', {
             number: Number.parseInt(prNumber, 10),
