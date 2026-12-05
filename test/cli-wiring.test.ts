@@ -24,6 +24,7 @@ describe('cli wiring', () => {
     it('success case - registers exactly the documented commands', () => {
       const names = (cli as any).commands.map((c: any) => c.name).sort()
       expect(names).toEqual([
+        'audit',
         'check',
         'cleanup',
         'compare',

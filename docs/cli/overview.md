@@ -69,6 +69,7 @@ Use [`buddy stacks`](/cli/stacks) to run Stacks commands and manage background g
 |---------|-------------|
 | [`dashboard`](/features/dependency-dashboard) | Create or update the dependency dashboard issue |
 | [`review`](/cli/review) | Review local changes, or a pull request |
+| [`audit`](/cli/overview#available-commands) | Audit direct and transitive dependencies for security vulnerabilities |
 | [`security`](/features/workflow-security) | Static-analyse GitHub Actions workflows |
 | [`doctor`](/cli/review#diagnosing-setup) | Diagnose credentials, git state and analyzer tooling |
 
