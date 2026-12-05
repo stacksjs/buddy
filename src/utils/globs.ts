@@ -25,21 +25,52 @@ export interface PathMatcher {
  * matcher.matches('src/generated/api.ts') // false
  * ```
  */
+/** Normalize path separators, leading `./`, and leading `/` consistently. */
+function normalizePath(input: string): string {
+  return input.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+}
+
+/** Normalize a glob pattern, turning trailing `/` into `/**` (gitignore directory semantics). */
+function normalizePattern(raw: string): string {
+  const normalized = normalizePath(raw.trim())
+  if (!normalized)
+    return ''
+  return normalized.endsWith('/') ? `${normalized}**` : normalized
+}
+
+function compileGlob(pattern: string): Glob | null {
+  try {
+    return new Glob(pattern)
+  }
+  catch {
+    return null
+  }
+}
+
 export function createPathMatcher(patterns?: string[]): PathMatcher {
   if (!patterns || patterns.length === 0)
     return { matches: () => true }
 
-  const compiled = patterns.map((raw) => {
-    const negated = raw.startsWith('!')
-    const pattern = negated ? raw.slice(1) : raw
-    return { negated, glob: new Glob(pattern), pattern }
-  })
+  const compiled = patterns
+    .map((raw) => {
+      const trimmed = raw.trim()
+      const negated = trimmed.startsWith('!')
+      const pattern = normalizePattern(negated ? trimmed.slice(1) : trimmed)
+      if (!pattern)
+        return null
+      const glob = compileGlob(pattern)
+      return glob ? { negated, glob, pattern } : null
+    })
+    .filter((entry): entry is { negated: boolean, glob: Glob, pattern: string } => entry !== null)
+
+  if (compiled.length === 0)
+    return { matches: () => true }
 
   const hasInclude = compiled.some(entry => !entry.negated)
 
   return {
     matches(path: string): boolean {
-      const normalized = path.replace(/^\.\//, '')
+      const normalized = normalizePath(path)
       // Absent any positive pattern, everything is included until excluded.
       let included = !hasInclude
 
@@ -72,10 +103,16 @@ export function instructionsForPath(
   if (!instructions?.length)
     return []
 
-  const normalized = path.replace(/^\.\//, '')
+  const normalized = normalizePath(path)
 
   return instructions
-    .filter(entry => safeMatch(new Glob(entry.path), normalized))
+    .filter((entry) => {
+      const pattern = normalizePattern(entry.path)
+      if (!pattern)
+        return false
+      const glob = compileGlob(pattern)
+      return glob ? safeMatch(glob, normalized) : false
+    })
     // Specificity is approximated by pattern length, which orders
     // `src/**` before `src/security/**` without needing a glob parser.
     .sort((a, b) => a.path.length - b.path.length)

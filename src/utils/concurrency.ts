@@ -36,16 +36,24 @@ export async function mapWithConcurrency<T, R>(
   if (items.length === 0)
     return []
 
-  const limit = Math.max(1, Math.min(concurrency, items.length))
+  const safeConcurrency = Number.isFinite(concurrency) ? Math.floor(concurrency) : DEFAULT_CONCURRENCY
+  const limit = Math.max(1, Math.min(safeConcurrency, items.length))
   const results = Array.from({ length: items.length }) as R[]
   let cursor = 0
+  let failed = false
 
   async function runWorker(): Promise<void> {
-    while (true) {
+    while (!failed) {
       const index = cursor++
       if (index >= items.length)
         return
-      results[index] = await worker(items[index], index)
+      try {
+        results[index] = await worker(items[index], index)
+      }
+      catch (error) {
+        failed = true
+        throw error
+      }
     }
   }
 
@@ -61,7 +69,7 @@ export async function mapWithConcurrency<T, R>(
  * @returns Array of chunks, the last possibly shorter than `size`
  */
 export function chunk<T>(items: readonly T[], size: number): T[][] {
-  const step = Math.max(1, size)
+  const step = Number.isFinite(size) ? Math.max(1, Math.floor(size)) : 1
   const chunks: T[][] = []
   for (let i = 0; i < items.length; i += step)
     chunks.push(items.slice(i, i + step))
@@ -89,8 +97,11 @@ export class AsyncMemo<T> {
     if (existing)
       return existing
 
-    const pending = factory().catch((error: unknown) => {
-      this.entries.delete(key)
+    let pending!: Promise<T>
+    pending = factory().catch((error: unknown) => {
+      // Only evict if this exact promise is still stored (avoids racing with clear()).
+      if (this.entries.get(key) === pending)
+        this.entries.delete(key)
       throw error
     })
 

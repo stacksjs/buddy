@@ -53,23 +53,32 @@ export function formatError(error: unknown, maxLength = 2000): string {
     : message
 }
 
-function extractMessage(error: unknown): string {
+function extractMessage(error: unknown, seen = new Set<unknown>()): string {
   if (error instanceof Error) {
+    if (seen.has(error))
+      return error.message || error.name
+    seen.add(error)
+
+    let base = error.message
+    if (!base && error instanceof AggregateError && error.errors.length > 0)
+      base = error.errors.map(entry => extractMessage(entry, seen)).join('; ')
+
     const cause = error.cause
     // Only surface a cause when it adds something the message does not already say
     if (cause !== undefined && cause !== null) {
-      const causeMessage = cause instanceof Error ? cause.message : String(cause)
-      if (causeMessage && !error.message.includes(causeMessage))
-        return `${error.message} (cause: ${causeMessage})`
+      const causeMessage = extractMessage(cause, seen)
+      if (causeMessage && !base.includes(causeMessage))
+        return `${base} (cause: ${causeMessage})`
     }
-    return error.message
+    return base
   }
 
   if (typeof error === 'string')
     return error
 
   try {
-    return JSON.stringify(error)
+    const serialized = JSON.stringify(error)
+    return serialized ?? String(error)
   }
   catch {
     return String(error)
