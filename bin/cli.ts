@@ -41,6 +41,7 @@ import {
   validateWorkflowGeneration,
 } from '../src/setup'
 import { applySuggestion, REVIEW_FORMATS } from '../src/review/local'
+import { getGitHubServerUrl } from '../src/utils/endpoints'
 import { formatError } from '../src/utils/errors'
 import { Logger } from '../src/utils/logger'
 import { isBuddyBranch } from '../src/utils/branches'
@@ -138,7 +139,8 @@ async function applyFixes(findings: ReviewFinding[], assumeYes: boolean, logger:
       continue
     }
 
-    let content = await file.text()
+    const original = await file.text()
+    let content = original
 
     for (const finding of [...fileFindings].sort((a, b) => b.line - a.line)) {
       if (!assumeYes) {
@@ -162,7 +164,8 @@ async function applyFixes(findings: ReviewFinding[], assumeYes: boolean, logger:
       applied++
     }
 
-    await Bun.write(path, content)
+    if (content !== original)
+      await Bun.write(path, content)
   }
 
   return applied
@@ -819,7 +822,7 @@ cli
       logger.info('Creating or updating dependency dashboard...')
 
       // Check if repository is configured
-      if (!config.repository) {
+      if (!config.repository?.owner || !config.repository.name) {
         logger.error('❌ Repository configuration required for dashboard')
         logger.info('Configure repository.provider, repository.owner, repository.name in buddy.config.ts')
         process.exit(1)
@@ -855,6 +858,7 @@ cli
   .command('update', 'Update dependencies and create PRs')
   .option('--verbose, -v', 'Enable verbose logging')
   .option('--strategy <type>', 'Update strategy: major|minor|patch|all (default: packages.strategy from config, else all)')
+  .option('--packages <names>', 'Comma-separated list of packages to update')
   .option('--ignore <names>', 'Comma-separated list of packages to ignore')
   .option('--dry-run', 'Preview changes without making them')
   .option('--reviewers <names>', 'Comma-separated reviewers to assign (overrides pullRequest.reviewers)')
@@ -865,9 +869,10 @@ cli
   .example('buddy update')
   .example('buddy update --dry-run')
   .example('buddy update --strategy patch')
+  .example('buddy update --packages react,typescript')
   .example('buddy update --verbose')
   .example('buddy update --no-respect-latest')
-  .action(async (options: CLIOptions) => {
+  .action(async (options: CLIOptions & { packages?: string }) => {
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
     const config = await resolveConfig(options.config)
 
@@ -885,6 +890,7 @@ cli
       // setting, and materialising an empty block would change what runs.
       const splitList = (value?: string): string[] | undefined =>
         value ? value.split(',').map(part => part.trim()).filter(Boolean) : undefined
+      const selectedPackages = splitList(options.packages)
       const reviewers = splitList(options.reviewers)
       const assignees = splitList(options.assignees)
       const labels = splitList(options.labels)
@@ -909,7 +915,23 @@ cli
       }
 
       const buddy = new Buddy(finalConfig)
-      const scanResult = await buddy.scanForUpdates()
+      let scanResult = await buddy.scanForUpdates()
+
+      if (selectedPackages && selectedPackages.length > 0) {
+        const allow = new Set(selectedPackages)
+        const filteredUpdates = scanResult.updates.filter(update => allow.has(update.name))
+        const filteredGroups = scanResult.groups
+          .map(group => ({
+            ...group,
+            updates: group.updates.filter(update => allow.has(update.name)),
+          }))
+          .filter(group => group.updates.length > 0)
+        scanResult = {
+          ...scanResult,
+          updates: filteredUpdates,
+          groups: filteredGroups,
+        }
+      }
 
       if (scanResult.updates.length === 0) {
         logger.success('All dependencies are up to date!')
@@ -1212,12 +1234,18 @@ cli
                 // check would otherwise decline a branch whose updates still
                 // match, however far behind its base it is.
                 const { spawn } = await import('node:child_process')
-                const rebaseProcess = spawn('bunx', ['@buddysh/buddy', 'rebase', pr.number.toString(), '--force'], {
+                const rebaseArgs = ['@buddysh/buddy', 'rebase', pr.number.toString(), '--force']
+                if (options.config)
+                  rebaseArgs.push('--config', options.config)
+                if (options.verbose)
+                  rebaseArgs.push('--verbose')
+                const rebaseProcess = spawn('bunx', rebaseArgs, {
                   stdio: 'inherit',
                   cwd: process.cwd(),
                 })
 
                 await new Promise((resolve, reject) => {
+                  rebaseProcess.on('error', reject)
                   rebaseProcess.on('close', (code) => {
                     if (code === 0) {
                       rebasedCount++
@@ -1512,8 +1540,14 @@ cli
             await runReviewForPR({ config, provider, prNumber, logger, ...reviewOptions }),
           rebase: async (prNumber) => {
             const { spawn } = await import('node:child_process')
+            const rebaseArgs = ['@buddysh/buddy', 'rebase', String(prNumber)]
+            if (options.config)
+              rebaseArgs.push('--config', options.config)
+            if (options.verbose)
+              rebaseArgs.push('--verbose')
             await new Promise<void>((resolve, reject) => {
-              const child = spawn('bunx', ['@buddysh/buddy', 'rebase', String(prNumber)], { stdio: 'inherit' })
+              const child = spawn('bunx', rebaseArgs, { stdio: 'inherit' })
+              child.on('error', reject)
               child.on('close', code => (code === 0 ? resolve() : reject(new Error(`rebase exited ${code}`))))
             })
             return 'Rebased.'
@@ -2412,109 +2446,86 @@ cli
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
     try {
-      const { spawn } = await import('node:child_process')
       const limit = Number.parseInt(options.limit || '10', 10)
+      if (!Number.isSafeInteger(limit) || limit < 1) {
+        logger.error('❌ Invalid --limit value. Must be a positive integer.')
+        process.exit(1)
+      }
 
       console.log(`🔍 Searching for: "${query}"`)
       console.log(`📊 Showing top ${limit} results\n`)
 
-      // Check if npm is available first
-      const checkNpm = spawn('which', ['npm'], { stdio: 'pipe' })
+      const npmPath = Bun.which('npm')
+      if (!npmPath) {
+        // npm not available, use registry API search
+        console.log('📡 Using npm registry API search...')
+        const { RegistryClient } = await import('../src/registry/registry-client')
+        const registryClient = new RegistryClient(process.cwd(), logger, undefined)
+        const results = await registryClient.searchPackages(query, limit)
 
-      checkNpm.on('close', async (code) => {
-        if (code !== 0) {
-          // npm not available, use registry API search
-          console.log('📡 Using npm registry API search...')
-          try {
-            const { RegistryClient } = await import('../src/registry/registry-client')
-            const registryClient = new RegistryClient(process.cwd(), logger, undefined)
-            const results = await registryClient.searchPackages(query, limit)
-
-            if (results.length === 0) {
-              console.log(`❌ No packages found for "${query}"`)
-              console.log('💡 Try different search terms or browse https://www.npmjs.com')
-              return
-            }
-
-            results.forEach((pkg, index) => {
-              console.log(`${index + 1}. 📦 ${pkg.name}@${pkg.version}`)
-              if (pkg.description) {
-                console.log(`   📝 ${pkg.description}`)
-              }
-              if (pkg.keywords && pkg.keywords.length > 0) {
-                console.log(`   🏷️  ${pkg.keywords.slice(0, 3).join(', ')}${pkg.keywords.length > 3 ? '...' : ''}`)
-              }
-              console.log()
-            })
-
-            console.log(`✨ Use 'buddy info <package>' for detailed information`)
-          }
-          catch {
-            console.log('❌ Registry API search failed')
-            console.log('💡 Alternative search options:')
-            console.log(`   • Visit https://www.npmjs.com/search?q=${encodeURIComponent(query)}`)
-            console.log('   • Use: bun add <package-name> to test if a package exists')
-            console.log('   • Use: buddy exists <package-name> to check existence')
-          }
+        if (results.length === 0) {
+          console.log(`❌ No packages found for "${query}"`)
+          console.log('💡 Try different search terms or browse https://www.npmjs.com')
           return
         }
 
-        // npm is available, proceed with search
-        const child = spawn('npm', ['search', query, '--json'], {
-          stdio: 'pipe',
+        results.forEach((pkg, index) => {
+          console.log(`${index + 1}. 📦 ${pkg.name}@${pkg.version}`)
+          if (pkg.description)
+            console.log(`   📝 ${pkg.description}`)
+          if (pkg.keywords && pkg.keywords.length > 0)
+            console.log(`   🏷️  ${pkg.keywords.slice(0, 3).join(', ')}${pkg.keywords.length > 3 ? '...' : ''}`)
+          console.log()
         })
 
-        let output = ''
-        child.stdout?.on('data', (data) => {
-          output += data.toString()
-        })
+        console.log(`✨ Use 'buddy info <package>' for detailed information`)
+        return
+      }
 
-        child.stderr?.on('data', (data) => {
-          if (options.verbose) {
-            logger.warn('npm search stderr:', data.toString())
-          }
-        })
-
-        child.on('close', (code) => {
-          if (code === 0) {
-            try {
-              const results = JSON.parse(output)
-              const limitedResults = results.slice(0, limit)
-
-              if (limitedResults.length === 0) {
-                console.log(`❌ No packages found for "${query}"`)
-                console.log('💡 Try different search terms or browse https://www.npmjs.com')
-                return
-              }
-
-              limitedResults.forEach((pkg: any, index: number) => {
-                console.log(`${index + 1}. 📦 ${pkg.name}@${pkg.version}`)
-                if (pkg.description) {
-                  console.log(`   📝 ${pkg.description}`)
-                }
-                if (pkg.keywords && pkg.keywords.length > 0) {
-                  console.log(`   🏷️  ${pkg.keywords.slice(0, 3).join(', ')}${pkg.keywords.length > 3 ? '...' : ''}`)
-                }
-                console.log()
-              })
-
-              console.log(`✨ Use 'buddy info <package>' for detailed information`)
-            }
-            catch (error) {
-              logger.error('Failed to parse search results:', error)
-              console.log(`💡 Try searching at https://www.npmjs.com/search?q=${encodeURIComponent(query)}`)
-            }
-          }
-          else {
-            console.log('❌ Search failed')
-            console.log(`💡 Try searching at https://www.npmjs.com/search?q=${encodeURIComponent(query)}`)
-          }
-        })
+      // npm is available; pass `--` so queries starting with `-` cannot inject flags.
+      const proc = Bun.spawn([npmPath, 'search', '--json', '--', query], {
+        stdout: 'pipe',
+        stderr: 'pipe',
       })
+      const [output, stderr, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ])
+
+      if (stderr && options.verbose)
+        logger.warn('npm search stderr:', stderr)
+
+      if (code !== 0) {
+        console.log('❌ Search failed')
+        console.log(`💡 Try searching at https://www.npmjs.com/search?q=${encodeURIComponent(query)}`)
+        process.exit(1)
+      }
+
+      const results = JSON.parse(output)
+      const limitedResults = Array.isArray(results) ? results.slice(0, limit) : []
+
+      if (limitedResults.length === 0) {
+        console.log(`❌ No packages found for "${query}"`)
+        console.log('💡 Try different search terms or browse https://www.npmjs.com')
+        return
+      }
+
+      limitedResults.forEach((pkg: any, index: number) => {
+        console.log(`${index + 1}. 📦 ${pkg.name}@${pkg.version}`)
+        if (pkg.description)
+          console.log(`   📝 ${pkg.description}`)
+        if (pkg.keywords && pkg.keywords.length > 0)
+          console.log(`   🏷️  ${pkg.keywords.slice(0, 3).join(', ')}${pkg.keywords.length > 3 ? '...' : ''}`)
+        console.log()
+      })
+
+      console.log(`✨ Use 'buddy info <package>' for detailed information`)
     }
     catch (error) {
       logger.error('Failed to search packages:', error)
       console.log(`💡 Try searching at https://www.npmjs.com/search?q=${encodeURIComponent(query)}`)
+      process.exit(1)
     }
   })
 
@@ -2641,6 +2652,10 @@ cli
       const gitProvider = await providerFor(config, 'branch operations', logger)
 
       const days = Number.parseInt(options.days || '7', 10)
+      if (!Number.isSafeInteger(days) || days < 1) {
+        logger.error('❌ Invalid --days value. Must be a positive integer.')
+        process.exit(1)
+      }
       const cutoffDate = new Date()
       cutoffDate.setDate(cutoffDate.getDate() - days)
 
@@ -2696,9 +2711,10 @@ cli
         console.log()
       })
 
-      // Summary
-      const orphanedCount = branches.filter(branch => !prBranches.has(branch.name)).length
-      const staleCount = branches.filter(branch => branch.lastCommitDate < cutoffDate && !prBranches.has(branch.name)).length
+      // Summary computed from `allBuddyBranches` so `--orphaned-only` / `--stale-only`
+      // filters do not skew the overall totals.
+      const orphanedCount = allBuddyBranches.filter(branch => !prBranches.has(branch.name)).length
+      const staleCount = allBuddyBranches.filter(branch => branch.lastCommitDate < cutoffDate && !prBranches.has(branch.name)).length
 
       console.log('📊 Summary:')
       console.log(`  📋 Total buddy branches: ${allBuddyBranches.length}`)
@@ -2734,26 +2750,24 @@ cli
     const config = await resolveConfig(options.config)
 
     try {
-      const { exec } = await import('node:child_process')
-      const { promisify } = await import('node:util')
-      const execAsync = promisify(exec)
-
       // Try to get repository info from config
       let owner = config.repository?.owner
       let name = config.repository?.name
 
-      // If not in config, try to detect from git remote
+      // If not in config, try to detect from git remote without invoking a shell
       if (!owner || !name) {
         try {
-          const { stdout } = await execAsync('git remote get-url origin')
-          const remoteUrl = stdout.trim()
-
-          // Parse GitHub URL (supports both HTTPS and SSH)
-          const match = remoteUrl.match(/github\.com[/:]([\w-]+)\/([\w-]+)(?:\.git)?/)
-          if (match) {
-            owner = match[1]
-            name = match[2]
-            logger.info(`📡 Detected repository: ${owner}/${name}`)
+          const gitProc = Bun.spawn(['git', 'remote', 'get-url', 'origin'], { stdout: 'pipe', stderr: 'ignore' })
+          const [stdout, exitCode] = await Promise.all([new Response(gitProc.stdout).text(), gitProc.exited])
+          if (exitCode === 0) {
+            const remoteUrl = stdout.trim()
+            // Parse GitHub URL (supports HTTPS, SSH, and dotted repo names)
+            const match = remoteUrl.match(/github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i)
+            if (match) {
+              owner = match[1]
+              name = match[2]
+              logger.info(`📡 Detected repository: ${owner}/${name}`)
+            }
           }
         }
         catch {
@@ -2761,7 +2775,17 @@ cli
         }
       }
 
-      if (!owner || !name) {
+      const validSegment = /^[\w.-]+$/
+      if (
+        !owner
+        || !name
+        || !validSegment.test(owner)
+        || !validSegment.test(name)
+        || owner === '.'
+        || owner === '..'
+        || name === '.'
+        || name === '..'
+      ) {
         logger.warn('⚠️  Could not determine repository information.')
         logger.info('💡 Please configure repository settings in buddy.config.ts or run from a Git repository.')
         logger.info('\nFor manual setup, visit:')
@@ -2770,30 +2794,26 @@ cli
         return
       }
 
-      // Open repository settings page
-      const repoUrl = `https://github.com/${owner}/${name}/settings/actions`
-      const orgUrl = `https://github.com/organizations/${owner}/settings/actions`
+      // Open repository settings page (using configured GHES server URL when applicable)
+      const serverUrl = getGitHubServerUrl(config)
+      const repoUrl = `${serverUrl}/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/settings/actions`
+      const orgUrl = `${serverUrl}/organizations/${encodeURIComponent(owner)}/settings/actions`
 
       logger.info('🔧 Opening GitHub Actions settings pages...')
       logger.info(`📦 Repository: ${owner}/${name}`)
 
-      // Function to open URL cross-platform
+      // Open URL safely via argument array (no shell interpolation)
       const openUrl = async (url: string, description: string) => {
         try {
-          let command: string
-
-          switch (process.platform) {
-            case 'darwin': // macOS
-              command = `open "${url}"`
-              break
-            case 'win32': // Windows
-              command = `start "" "${url}"`
-              break
-            default: // Linux and others
-              command = `xdg-open "${url}"`
-          }
-
-          await execAsync(command)
+          const args = process.platform === 'darwin'
+            ? ['open', url]
+            : process.platform === 'win32'
+              ? ['cmd', '/c', 'start', '', url]
+              : ['xdg-open', url]
+          const proc = Bun.spawn(args, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+          const exitCode = await proc.exited
+          if (exitCode !== 0)
+            throw new Error(`opener exited with ${exitCode}`)
           logger.success(`✅ Opened ${description}: ${url}`)
         }
         catch {
@@ -2807,19 +2827,19 @@ cli
 
       // Organisation settings 404 on a personal account, so they are opened
       // only when asked for, or as the tail of the default `both`.
-      setTimeout(async () => {
-        if (scope !== 'repo') {
-          logger.info('\n🏢 Attempting to open organization settings...')
-          await openUrl(orgUrl, 'organization settings')
-        }
+      if (scope !== 'repo') {
+        if (scope === 'both')
+          await new Promise(resolve => setTimeout(resolve, 1000))
+        logger.info('\n🏢 Attempting to open organization settings...')
+        await openUrl(orgUrl, 'organization settings')
+      }
 
-        logger.info('\n📋 Required Settings:')
-        logger.info('  1. Under "Workflow permissions":')
-        logger.info('     ✅ Select "Read and write permissions"')
-        logger.info('     ✅ Check "Allow GitHub Actions to create and approve pull requests"')
-        logger.info('  2. Click "Save"')
-        logger.info('\n💡 Note: Organization settings may override repository settings.')
-      }, 1000) // Delay to avoid opening both simultaneously
+      logger.info('\n📋 Required Settings:')
+      logger.info('  1. Under "Workflow permissions":')
+      logger.info('     ✅ Select "Read and write permissions"')
+      logger.info('     ✅ Check "Allow GitHub Actions to create and approve pull requests"')
+      logger.info('  2. Click "Save"')
+      logger.info('\n💡 Note: Organization settings may override repository settings.')
     }
     catch (error) {
       logger.error('Failed to open settings:', error)
@@ -3008,6 +3028,10 @@ cli
 
     try {
       const number = Number.parseInt(prNumber, 10)
+      if (!Number.isSafeInteger(number) || number < 1) {
+        logger.error('❌ Invalid PR number')
+        process.exit(1)
+      }
       const provider = await providerFor(config, 'finishing touches', logger)
 
       const prs = await provider.getPullRequests('open')
@@ -3065,7 +3089,22 @@ cli
         return
       }
 
+      // In CI, verify the triggering actor has write access before running write/shell agents.
+      if (process.env.CI || process.env.GITHUB_ACTIONS) {
+        const actorLogin = String(process.env.GITHUB_ACTOR ?? '')
+        const actorIsBot = actorLogin.endsWith('[bot]')
+        const canWrite = !actorIsBot
+          && Boolean(actorLogin)
+          && supports(provider, 'permissionLookup', 'hasWriteAccess')
+          && await provider.hasWriteAccess(actorLogin)
+        if (!canWrite) {
+          logger.warn(`🚫 Refusing finishing touch from @${actorLogin || 'unknown'} without repository write access`)
+          return
+        }
+      }
+
       const { runStackedTouch } = await import('../src/agent/stacked')
+      const testCommandArgs = options.testCommand?.trim().split(/\s+/).filter(Boolean)
 
       for (const name of selected) {
         if (!FINISHING_TOUCHES[name]) {
@@ -3079,7 +3118,7 @@ cli
           touch: getFinishingTouch(name),
           ai,
           workspace: process.cwd(),
-          ...(options.testCommand ? { testCommand: options.testCommand.split(' ') } : {}),
+          ...(testCommandArgs?.length ? { testCommand: testCommandArgs } : {}),
           logger,
         })
 
@@ -3087,14 +3126,15 @@ cli
         logger.success(`✅ ${name}: ${result.mode}`)
       }
 
-      // Cleared afterwards so the next poll does not run them again — the same
-      // reason the dashboard unchecks its own boxes.
-      const cleared = pullRequest.body.replace(
+      // Re-fetch PR body before clearing checkboxes so concurrent edits are not clobbered.
+      const freshPr = (await provider.getPullRequests('open').catch(() => []))
+        .find(candidate => candidate.number === number) ?? pullRequest
+      const cleared = freshPr.body.replace(
         /^(\s*-\s*)\[[xX]\](\s*<!--\s*buddy:touch=)/gm,
         '$1[ ]$2',
       )
 
-      if (cleared !== pullRequest.body)
+      if (cleared !== freshPr.body)
         await provider.updatePullRequest(number, { body: cleared })
     }
     catch (error) {
@@ -3153,6 +3193,10 @@ cli
       }
 
       const provider = await providerFor(config, 'issue quick-links', logger)
+      const commentOnIssue = (num: number, body: string): Promise<void> =>
+        provider.createIssueComment
+          ? provider.createIssueComment(num, body)
+          : provider.createComment(num, body)
       const issues = await provider.getIssues('open')
       const issue = issues.find(candidate => candidate.number === issueNumber)
 
@@ -3170,7 +3214,7 @@ cli
 
       const selection = parseQuickSelection(issue.body)
 
-      // A ticked box is a request; an issue with no comment yet gets the offer.
+      // A ticked box is a request; an issue without quick-links yet gets the offer.
       if (selection.actions.length > 0) {
         logger.info(`🤖 Requested: ${selection.actions.join(', ')}`)
 
@@ -3198,7 +3242,7 @@ cli
         const ai = createAiClient(config, logger)
 
         if (!ai) {
-          await provider.createComment(issueNumber, 'Buddy needs an AI provider configured to act on this. See https://buddy.sh/ai/providers')
+          await commentOnIssue(issueNumber, 'Buddy needs an AI provider configured to act on this. See https://buddy.sh/ai/providers')
           return
         }
 
@@ -3207,17 +3251,11 @@ cli
         await provider.updateIssue(issueNumber, { body: clearQuickSelection(issue.body) })
 
         for (const action of selection.actions) {
-          // The issue title and body belong to whoever opened it, which on a
-          // public repository is anyone. They used to be concatenated into the
-          // task string — the half of the context the model is told to trust —
-          // and for a ticked "build" that task drives an agent holding write,
-          // shell and git tools. Both paths now read the issue through a tool,
-          // so the runner frames it as third-party data.
           if (action === 'plan') {
             const { runPlan } = await import('../src/agent')
             const plan = await runPlan({ config, provider, number: issueNumber, isPullRequest: false, logger })
 
-            await provider.createComment(issueNumber, plan)
+            await commentOnIssue(issueNumber, plan)
             logger.success('✅ Ran plan')
             continue
           }
@@ -3233,7 +3271,7 @@ cli
             logger,
           })
 
-          await provider.createComment(
+          await commentOnIssue(
             issueNumber,
             result.output || `I could not finish that (${result.stopReason}).`,
           )
@@ -3254,15 +3292,21 @@ cli
         ? await collectPackageContext(config, logger)
         : []
 
-      const comment = renderQuickLinks({ body: issue.body, packages })
+      const block = renderQuickLinks({ body: issue.body, packages })
 
       if (options.dryRun) {
-        logger.info(comment)
+        logger.info(block)
         return
       }
 
-      await provider.createComment(issueNumber, comment)
-      logger.success(`✅ Posted quick-links on #${issueNumber}`)
+      // Append quick-links onto the issue body so `QUICK_LINKS_MARKER` dedup,
+      // `parseQuickSelection(issue.body)`, and `clearQuickSelection(issue.body)`
+      // all operate on the same canonical store.
+      const updatedBody = issue.body.trimEnd()
+        ? `${issue.body.trimEnd()}\n\n${block}`
+        : block
+      await provider.updateIssue(issueNumber, { body: updatedBody })
+      logger.success(`✅ Added quick-links on #${issueNumber}`)
     }
     catch (error) {
       logger.error('handle-issue failed:', error)
@@ -3597,15 +3641,19 @@ cli
   .action(async (options: CLIOptions) => {
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
-    // A broken config is exactly what `doctor` exists to report, so loading it
-    // must not be the thing that stops the diagnosis from running.
+    // A broken config is exactly what `doctor` exists to report, so capture the
+    // load error and pass it to `diagnose` rather than silently reporting `valid`.
+    let configLoadError: string | undefined
     const config = await resolveConfig(options.config).catch((error) => {
-      logger.warn(`⚠️ Could not load configuration: ${formatError(error)}`)
+      configLoadError = formatError(error)
+      logger.warn(`⚠️ Could not load configuration: ${configLoadError}`)
       return {} as BuddyConfig
     })
 
     const { diagnose, renderDoctorReport } = await import('../src/doctor')
-    const report = await diagnose(config)
+    const report = await diagnose(config, {
+      ...(configLoadError ? { configLoadError } : {}),
+    })
 
     process.stdout.write(renderDoctorReport(report))
 
