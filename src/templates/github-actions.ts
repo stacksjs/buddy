@@ -116,6 +116,11 @@ concurrency:
   group: buddy-\${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
 jobs:
   dependency-updates:
     runs-on: ubuntu-latest
@@ -129,7 +134,7 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-\${GitHubActionsTemplate.generateComposerSetupSteps()}
+${GitHubActionsTemplate.generateComposerSetupSteps()}
       - name: Install dependencies
         run: bun install
 
@@ -137,10 +142,10 @@ jobs:
         run: bun run build
 
       - name: Run Buddy dependency updates
+        env:
+          STRATEGY: \${{ github.event.inputs.strategy || '${config.strategy || 'all'}' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
         run: |
-          STRATEGY="\${{ github.event.inputs.strategy || '${config.strategy || 'all'}' }}"
-          DRY_RUN="\${{ github.event.inputs.dry_run || 'false' }}"
-
           if [ "\$DRY_RUN" = "true" ]; then
             ./buddy update --strategy "\$STRATEGY" --dry-run --verbose${prFlags}
           else
@@ -263,14 +268,17 @@ jobs:
     steps:
       - name: Determine update strategy
         id: strategy
+        env:
+          INPUT_STRATEGY: \${{ github.event.inputs.strategy }}
+          EVENT_SCHEDULE: \${{ github.event.schedule }}
         run: |
           if [ "\${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "strategy=\${{ github.event.inputs.strategy }}" >> \$GITHUB_OUTPUT
+            echo "strategy=\$INPUT_STRATEGY" >> \$GITHUB_OUTPUT
             echo "auto_merge=false" >> \$GITHUB_OUTPUT
-          elif [ "\${{ github.event.schedule }}" = "0 2 * * *" ]; then
+          elif [ "\$EVENT_SCHEDULE" = "0 2 * * *" ]; then
             echo "strategy=patch" >> \$GITHUB_OUTPUT
             echo "auto_merge=true" >> \$GITHUB_OUTPUT
-          elif [ "\${{ github.event.schedule }}" = "0 2 * * 1,4" ]; then
+          elif [ "\$EVENT_SCHEDULE" = "0 2 * * 1,4" ]; then
             echo "strategy=minor" >> \$GITHUB_OUTPUT
             echo "auto_merge=false" >> \$GITHUB_OUTPUT
           else
@@ -291,7 +299,7 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-\${GitHubActionsTemplate.generateComposerSetupSteps()}
+${GitHubActionsTemplate.generateComposerSetupSteps()}
       - name: Install dependencies
         run: bun install
 
@@ -299,10 +307,10 @@ jobs:
         run: bun run build
 
       - name: Scan for updates
+        env:
+          STRATEGY: \${{ needs.determine-strategy.outputs.strategy }}
+          PACKAGES: \${{ github.event.inputs.packages || '' }}
         run: |
-          STRATEGY="\${{ needs.determine-strategy.outputs.strategy }}"
-          PACKAGES="\${{ github.event.inputs.packages || '' }}"
-
           if [ "\$PACKAGES" != "" ]; then
             ./buddy scan --packages "\$PACKAGES" --verbose
           else
@@ -311,10 +319,10 @@ jobs:
 
       - name: Apply updates
         if: \${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          STRATEGY: \${{ needs.determine-strategy.outputs.strategy }}
+          PACKAGES: \${{ github.event.inputs.packages || '' }}
         run: |
-          STRATEGY="\${{ needs.determine-strategy.outputs.strategy }}"
-          PACKAGES="\${{ github.event.inputs.packages || '' }}"
-
           if [ "\$PACKAGES" != "" ]; then
             ./buddy update --packages "\$PACKAGES" --verbose
           else
@@ -323,11 +331,11 @@ jobs:
 
       - name: Dry run mode
         if: \${{ github.event.inputs.dry_run == 'true' }}
+        env:
+          STRATEGY: \${{ needs.determine-strategy.outputs.strategy }}
+          PACKAGES: \${{ github.event.inputs.packages || '' }}
         run: |
           echo "🔍 Dry run mode - showing what would be updated"
-          STRATEGY="\${{ needs.determine-strategy.outputs.strategy }}"
-          PACKAGES="\${{ github.event.inputs.packages || '' }}"
-
           if [ "\$PACKAGES" != "" ]; then
             ./buddy update --packages "\$PACKAGES" --dry-run --verbose
           else
@@ -356,6 +364,11 @@ on:
 concurrency:
   group: buddy-\${{ github.ref }}
   cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
 
 jobs:
   dependency-updates:
@@ -398,6 +411,11 @@ concurrency:
   group: buddy-\${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
 jobs:
   find-workspaces:
     runs-on: ubuntu-latest
@@ -408,9 +426,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Find workspaces
         id: workspaces
+        env:
+          INPUT_WORKSPACE: \${{ github.event.inputs.workspace }}
         run: |
-          if [ "\${{ github.event.inputs.workspace }}" != "" ]; then
-            echo "workspaces=[\"\${{ github.event.inputs.workspace }}\"]" >> \$GITHUB_OUTPUT
+          if [ "\$INPUT_WORKSPACE" != "" ]; then
+            WORKSPACES=\$(printf '%s' "\$INPUT_WORKSPACE" | jq -R . | jq -s .)
+            echo "workspaces=\$WORKSPACES" >> \$GITHUB_OUTPUT
           else
             # Find all package.json files
             WORKSPACES=\$(find . -name "package.json" -not -path "./node_modules/*" | sed 's|/package.json||' | sed 's|^./||' | jq -R . | jq -s .)
@@ -505,7 +526,7 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-\${GitHubActionsTemplate.generateComposerSetupSteps()}
+${GitHubActionsTemplate.generateComposerSetupSteps()}
       - name: Install dependencies
         run: bun install
 
@@ -513,22 +534,28 @@ jobs:
         run: bun run build
 
       - name: Display test configuration
+        env:
+          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'true' }}
+          PACKAGES: \${{ github.event.inputs.packages || 'all' }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
+          BRANCH: \${{ github.ref_name }}
         run: |
           echo "🧪 **Buddy Testing Mode**"
-          echo "Strategy: \${{ github.event.inputs.strategy || 'patch' }}"
-          echo "Dry Run: \${{ github.event.inputs.dry_run || 'true' }}"
-          echo "Packages: \${{ github.event.inputs.packages || 'all' }}"
-          echo "Verbose: \${{ github.event.inputs.verbose || 'true' }}"
+          echo "Strategy: \$STRATEGY"
+          echo "Dry Run: \$DRY_RUN"
+          echo "Packages: \$PACKAGES"
+          echo "Verbose: \$VERBOSE"
           echo "Triggered by: \${{ github.event_name }}"
           echo "Repository: \${{ github.repository }}"
-          echo "Branch: \${{ github.ref_name }}"
+          echo "Branch: \$BRANCH"
 
       - name: Run Buddy dependency scan
+        env:
+          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
+          PACKAGES: \${{ github.event.inputs.packages }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
         run: |
-          STRATEGY="\${{ github.event.inputs.strategy || 'patch' }}"
-          PACKAGES="\${{ github.event.inputs.packages }}"
-          VERBOSE="\${{ github.event.inputs.verbose || 'true' }}"
-
           echo "🔍 Scanning for dependency updates..."
 
           if [ "\$PACKAGES" != "" ]; then
@@ -547,11 +574,11 @@ jobs:
 
       - name: Run Buddy dependency updates
         if: \${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
+          PACKAGES: \${{ github.event.inputs.packages }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
         run: |
-          STRATEGY="\${{ github.event.inputs.strategy || 'patch' }}"
-          PACKAGES="\${{ github.event.inputs.packages }}"
-          VERBOSE="\${{ github.event.inputs.verbose || 'true' }}"
-
           echo "🚀 Running dependency updates..."
 
           if [ "\$PACKAGES" != "" ]; then
@@ -576,14 +603,19 @@ jobs:
 
       - name: Create test summary
         if: always()
+        env:
+          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'true' }}
+          PACKAGES: \${{ github.event.inputs.packages || 'all' }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
         run: |
           echo "## 🧪 Buddy Testing Summary" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Strategy**: \${{ github.event.inputs.strategy || 'patch' }}" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Strategy**: \$STRATEGY" >> \$GITHUB_STEP_SUMMARY
           echo "- **Triggered by**: \${{ github.event_name }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: \${{ github.event.inputs.dry_run || 'true' }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Packages**: \${{ github.event.inputs.packages || 'all' }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Verbose**: \${{ github.event.inputs.verbose || 'true' }}" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Dry run**: \$DRY_RUN" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Packages**: \$PACKAGES" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Verbose**: \$VERBOSE" >> \$GITHUB_STEP_SUMMARY
           echo "- **Time**: \$(date)" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
 

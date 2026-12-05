@@ -56,4 +56,26 @@ describe('generated workflow: declared inputs and untrusted values', () => {
         expect(step).toBeGreaterThanOrEqual(5)
     }
   })
+
+  it('produces valid YAML with no bash-injection or missing-permissions findings across all GitHubActionsTemplate presets', async () => {
+    const { GitHubActionsTemplate } = await import('../src/templates/github-actions')
+    const { auditParsed, parseWorkflow } = await import('../src/security')
+
+    const templates = [
+      ['default', GitHubActionsTemplate.generateWorkflow({ name: 'Dependency Updates', schedule: '0 2 * * 1', strategy: 'all' })],
+      ['comprehensive', GitHubActionsTemplate.generateComprehensiveWorkflow()],
+      ['docker', GitHubActionsTemplate.generateDockerWorkflow()],
+      ['monorepo', GitHubActionsTemplate.generateMonorepoWorkflow()],
+      ['testing', GitHubActionsTemplate.generateTestingWorkflow()],
+    ] as const
+
+    for (const [label, yaml] of templates) {
+      expect(yaml, label).not.toContain('${GitHubActionsTemplate')
+      const parsed = parseWorkflow(`${label}.yml`, yaml)
+      expect(parsed, `${label} must parse as YAML`).not.toBeNull()
+      const { findings } = auditParsed([parsed!])
+      const criticalRules = findings.filter(f => f.ruleId === 'bash-injection' || f.ruleId === 'excessive-permissions')
+      expect(criticalRules, `${label} security findings`).toEqual([])
+    }
+  })
 })
