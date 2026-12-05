@@ -86,16 +86,54 @@ async function parseEslintJson(stdout: string, root: string): Promise<ReviewFind
  * would anchor it to unrelated code.
  */
 export function offsetToLine(content: string, offset: number): number | null {
-  if (offset < 0 || offset > content.length)
+  const bytes = Buffer.from(content, 'utf8')
+  if (offset < 0 || offset > bytes.length)
     return null
 
   let line = 1
   for (let index = 0; index < offset; index++) {
-    if (content[index] === '\n')
+    if (bytes[index] === 0x0A)
       line++
   }
 
   return line
+}
+
+interface OxlintDiagnostic {
+  filename?: string
+  message?: string
+  code?: string
+  severity?: string
+  labels?: Array<{ span?: { line?: number, offset?: number } }>
+}
+
+interface OxlintReport {
+  diagnostics?: OxlintDiagnostic[]
+}
+
+async function parseOxlintJson(stdout: string, root: string): Promise<ReviewFinding[]> {
+  const parsed = parseToolJson<OxlintReport | unknown[]>(stdout)
+  if (Array.isArray(parsed))
+    return parseEslintJson(stdout, root)
+  if (!parsed?.diagnostics)
+    return []
+
+  const findings: ReviewFinding[] = []
+  for (const diag of parsed.diagnostics) {
+    if (!diag.filename || !diag.message)
+      continue
+    const line = diag.labels?.[0]?.span?.line
+    if (!line || line < 1)
+      continue
+    findings.push({
+      path: relativize(diag.filename, root),
+      line,
+      severity: mapSeverity(diag.severity ?? 'warning'),
+      category: 'lint',
+      message: diag.code ? `${diag.message} (${diag.code})` : diag.message,
+    })
+  }
+  return findings
 }
 
 async function parsePickierJson(stdout: string, root: string): Promise<ReviewFinding[]> {
@@ -176,7 +214,7 @@ async function parseBiomeJson(stdout: string, root: string): Promise<ReviewFindi
 export const LINTER_SPECS: LinterSpec[] = [
   {
     name: 'pickier',
-    configFiles: ['pickier.config.ts', 'pickier.config.js', 'pickier.config.mjs'],
+    configFiles: ['pickier.config.ts', 'pickier.config.js', 'pickier.config.mjs', '.config/pickier.ts', 'config/pickier.ts'],
     args: ['--reporter', 'json'],
     parse: parsePickierJson,
   },
@@ -190,7 +228,7 @@ export const LINTER_SPECS: LinterSpec[] = [
     name: 'oxlint',
     configFiles: ['.oxlintrc.json'],
     args: ['--format=json'],
-    parse: parseEslintJson,
+    parse: parseOxlintJson,
   },
   {
     name: 'eslint',

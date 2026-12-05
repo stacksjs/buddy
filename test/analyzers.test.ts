@@ -446,3 +446,59 @@ jobs:
   })
 })
 
+describe('analyzer edge cases (oxlint, biome UTF-8, shellcheck spans, pickier config)', () => {
+  it('computes Biome byte offsets accurately with multi-byte UTF-8 characters', () => {
+    // '🚀' is 4 bytes in UTF-8 (2 UTF-16 code units).
+    const content = '// 🚀\nconst x = 1\n'
+    const byteOffsetOfConst = Buffer.byteLength('// 🚀\n', 'utf8')
+    expect(offsetToLine(content, byteOffsetOfConst)).toBe(2)
+  })
+
+  it('detects pickier when configured under .config/pickier.ts', async () => {
+    await write('.config/pickier.ts', 'export default {}')
+    expect((await detectLinter(root))?.name).toBe('pickier')
+  })
+
+  it('parses oxlint --format=json diagnostics format', async () => {
+    const oxlintSpec = LINTER_SPECS.find(spec => spec.name === 'oxlint')!
+    const stdout = JSON.stringify({
+      diagnostics: [{
+        filename: `${root}/src/app.ts`,
+        message: 'Unexpected var',
+        code: 'eslint(no-var)',
+        severity: 'error',
+        labels: [{ span: { line: 7, offset: 42 } }],
+      }],
+    })
+
+    const findings = await oxlintSpec.parse(stdout, root)
+    expect(findings).toHaveLength(1)
+    expect(findings[0]).toMatchObject({
+      path: 'src/app.ts',
+      line: 7,
+      severity: 'major',
+      message: 'Unexpected var (eslint(no-var))',
+    })
+  })
+
+  it('reconstructs whole-line ShellCheck suggestions from column-span replacements', async () => {
+    const { reconstructLineSuggestion } = await import('../src/analysis/analyzers/shellcheck')
+    const line = 'echo $foo'
+    const result = reconstructLineSuggestion({
+      file: 'deploy.sh',
+      line: 3,
+      level: 'warning',
+      code: 2086,
+      message: 'Double quote to prevent globbing',
+      fix: {
+        replacements: [
+          { line: 3, endLine: 3, column: 6, endColumn: 6, replacement: '"' },
+          { line: 3, endLine: 3, column: 10, endColumn: 10, replacement: '"' },
+        ],
+      },
+    }, line)
+    expect(result).toEqual({ suggestion: 'echo "$foo"' })
+  })
+})
+
+
