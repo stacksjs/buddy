@@ -111,15 +111,18 @@ export async function regenerateLockFile(
     let stdout = ''
     let stderr = ''
     let killed = false
+    let exited = false
+    let killTimer: ReturnType<typeof setTimeout> | undefined
 
     const timeout = setTimeout(() => {
       killed = true
       getDefaultLogger().warn(`⚠️ ${packageManager} install timed out after ${timeoutMs / 1000}s, sending SIGTERM...`)
       child.kill('SIGTERM')
 
-      // Escalate to SIGKILL after 10 seconds
-      setTimeout(() => {
-        if (!child.killed) {
+      // Escalate to SIGKILL after 10 seconds if the child still has not exited.
+      // (`child.killed` becomes true as soon as SIGTERM is sent, so track `exited` instead.)
+      killTimer = setTimeout(() => {
+        if (!exited) {
           getDefaultLogger().warn(`⚠️ ${packageManager} install did not exit after SIGTERM, sending SIGKILL...`)
           child.kill('SIGKILL')
         }
@@ -135,7 +138,10 @@ export async function regenerateLockFile(
     })
 
     child.on('close', (code) => {
+      exited = true
       clearTimeout(timeout)
+      if (killTimer)
+        clearTimeout(killTimer)
 
       if (killed) {
         resolve({
@@ -167,7 +173,10 @@ export async function regenerateLockFile(
     })
 
     child.on('error', (error) => {
+      exited = true
       clearTimeout(timeout)
+      if (killTimer)
+        clearTimeout(killTimer)
       getDefaultLogger().warn(`⚠️ Failed to run ${command}: ${error.message}`)
       resolve({
         success: false,
@@ -277,7 +286,7 @@ export function nestedLockProjects(updatedFilePaths: string[], cwd: string = pro
   const projects = new Map<string, NestedLockProject>()
   for (const filePath of updatedFilePaths) {
     const clean = filePath.replace(/^\.\//, '')
-    if (!clean.endsWith('package.json') || !clean.includes('/'))
+    if (!clean.endsWith('/package.json'))
       continue
     const dir = clean.slice(0, clean.lastIndexOf('/'))
     if (projects.has(dir))

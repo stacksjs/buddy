@@ -106,7 +106,10 @@ export function resolveRepositoryConfig(
   }
 
   const isMismatch = hasConfigured
-    && (configured.owner !== detected.owner || configured.name !== detected.name)
+    && (
+      configured.owner.toLowerCase() !== detected.owner.toLowerCase()
+      || configured.name.toLowerCase() !== detected.name.toLowerCase()
+    )
 
   if (isMismatch) {
     const stale = `${configured.owner}/${configured.name}`
@@ -129,11 +132,14 @@ export function resolveRepositoryConfig(
   }
 
   if (!hasConfigured) {
-    configured.owner ||= detected.owner
-    configured.name ||= detected.name
+    configured.owner = detected.owner
+    configured.name = detected.name
     configured.provider = detected.provider
     return { owner: detected.owner, name: detected.name, source: 'environment', overrodeConfig: false }
   }
+
+  if (!configured.provider)
+    configured.provider = detected.provider
 
   return { owner: configured.owner, name: configured.name, source: 'config', overrodeConfig: false }
 }

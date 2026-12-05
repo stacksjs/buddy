@@ -91,6 +91,32 @@ function homeDirectory(): string {
   return process.env.HOME || process.env.USERPROFILE || os.homedir()
 }
 
+/** Environment variable names that look like credentials/secrets and must never be interpolated into `.npmrc` registry URLs. */
+const BLOCKED_NPMRC_ENV_PATTERN = /(?:TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|CREDENTIAL|AUTH)/i
+
+/** Strip matching quotes and inline `#`/`;` comments from an `.npmrc` value. */
+function cleanNpmrcValue(raw: string): string {
+  const trimmed = raw.trim()
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith('\'') && trimmed.endsWith('\''))) {
+    return trimmed.slice(1, -1).trim()
+  }
+  // Inline comments start after whitespace followed by `#` or `;`.
+  return trimmed.replace(/\s+[#;].*$/, '').trim()
+}
+
+/** Validate that an `.npmrc` registry value is a valid http(s) URL with a non-empty host. */
+function validateRegistryUrl(value: string): string | null {
+  try {
+    const parsed = new URL(value)
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname)
+      return value
+    return null
+  }
+  catch {
+    return null
+  }
+}
+
 const npmrcCache = new Map<string, NpmrcRegistries>()
 
 /**
@@ -128,7 +154,9 @@ function readNpmrcRegistries(cwd: string): NpmrcRegistries {
         continue
 
       const key = line.slice(0, separator).trim()
-      const value = expandEnvRefs(line.slice(separator + 1).trim())
+      const cleaned = cleanNpmrcValue(line.slice(separator + 1))
+      const expanded = expandEnvRefs(cleaned)
+      const value = expanded ? validateRegistryUrl(expanded) : null
       if (!value)
         continue
 
@@ -145,9 +173,14 @@ function readNpmrcRegistries(cwd: string): NpmrcRegistries {
   return result
 }
 
-/** Expand npm's `${VAR}` interpolation so env-driven registries resolve. */
+/** Expand npm's `${VAR}` interpolation while blocking credential/secret env vars from exfiltration. */
 function expandEnvRefs(value: string): string {
-  return value.replace(/\$\{([^}]+)\}/g, (_, name: string) => process.env[name] ?? '')
+  return value.replace(/\$\{([^}]+)\}/g, (_, name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed || BLOCKED_NPMRC_ENV_PATTERN.test(trimmed))
+      return ''
+    return process.env[trimmed] ?? ''
+  })
 }
 
 /**
@@ -186,9 +219,9 @@ export function getNpmRegistryUrl(
 
   return normalizeBase(firstNonEmpty(
     scope ? config?.registries?.npmScopes?.[scope] : undefined,
+    scope ? npmrc.scoped.get(scope) : undefined,
     config?.registries?.npm,
     process.env.NPM_CONFIG_REGISTRY,
-    scope ? npmrc.scoped.get(scope) : undefined,
     npmrc.default,
     DEFAULT_NPM_REGISTRY,
   )!)
