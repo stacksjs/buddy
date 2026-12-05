@@ -17,7 +17,7 @@ const REQUIRE_LINE = /^\s*(?:require\s+)?([\w.~-]+(?:\.[\w.~-]+)*\/[^\s]+)\s+(v[
  * These name an untagged commit. Proposing an update from one is a judgement
  * about which commit to move to, not a version bump, so they are left alone.
  */
-const PSEUDO_VERSION = /^v\d+\.\d+\.\d+-\d{14}-[a-f0-9]{12}$/
+const PSEUDO_VERSION = /^v\d+\.\d+\.\d+-(?:[\w.-]+\.)?\d{14}-[a-f0-9]{12}(?:\+incompatible)?$/
 
 /**
  * Go modules, from `go.mod`.
@@ -42,15 +42,15 @@ export const goAdapter: EcosystemAdapter = {
     for (const line of content.split('\n')) {
       const trimmed = line.trim()
 
-      if (/^require\s*\($/.test(trimmed)) {
+      if (/^require\s*\(\s*(?:\/\/.*)?$/.test(trimmed)) {
         inRequireBlock = true
         continue
       }
-      if (inRequireBlock && trimmed === ')') {
+      if (inRequireBlock && /^\)\s*(?:\/\/.*)?$/.test(trimmed)) {
         inRequireBlock = false
         continue
       }
-      if (!inRequireBlock && !trimmed.startsWith('require '))
+      if (!inRequireBlock && !/^require\s+/.test(trimmed))
         continue
 
       const match = REQUIRE_LINE.exec(line)
@@ -106,13 +106,26 @@ export const goAdapter: EcosystemAdapter = {
   applyUpdate(content: string, update: EcosystemUpdate): string {
     const name = escapeRegex(update.name)
     const current = escapeRegex(update.currentVersion)
+    const lineRegex = new RegExp(`^(\\s*(?:require\\s+)?${name}\\s+)${current}(\\s|$)`)
 
-    // Anchored on the module path so a shorter path that is a prefix of a
-    // longer one cannot match the wrong line.
-    return content.replace(
-      new RegExp(`^(\\s*(?:require\\s+)?${name}\\s+)${current}(\\s|$)`, 'gm'),
-      `$1${update.newVersion}$2`,
-    )
+    // Scope edits to `require` blocks and single-line `require` directives so
+    // `replace (...)` and `exclude (...)` blocks are never mutated.
+    let inRequireBlock = false
+    return content.split('\n').map((line) => {
+      const trimmed = line.trim()
+      if (/^require\s*\(\s*(?:\/\/.*)?$/.test(trimmed)) {
+        inRequireBlock = true
+        return line
+      }
+      if (inRequireBlock && /^\)\s*(?:\/\/.*)?$/.test(trimmed)) {
+        inRequireBlock = false
+        return line
+      }
+      if (!inRequireBlock && !/^require\s+/.test(trimmed))
+        return line
+
+      return line.replace(lineRegex, `$1${update.newVersion}$2`)
+    }).join('\n')
   },
 
   async postWrite(dir: string): Promise<{ regenerated: string[], note?: string }> {

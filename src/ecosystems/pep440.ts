@@ -146,8 +146,9 @@ export function comparePep440(a: string, b: string): number {
       return left.pre[1] - right.pre[1]
   }
 
-  if ((left.post ?? 0) !== (right.post ?? 0))
-    return (left.post ?? 0) - (right.post ?? 0)
+  // Absent `.post` (-1) precedes `.post0` (0), so `1.0a1 < 1.0a1.post0`.
+  if ((left.post ?? -1) !== (right.post ?? -1))
+    return (left.post ?? -1) - (right.post ?? -1)
 
   // A dev release of the same pre/post precedes the non-dev one.
   const leftDev = left.dev ?? Number.POSITIVE_INFINITY

@@ -105,17 +105,39 @@ export async function regenerateWith(
       continue
     }
 
+    let timedOut = false
+    let killTimer: ReturnType<typeof setTimeout> | undefined
     const proc = Bun.spawn(candidate.command, {
       cwd: dir,
+      stdin: 'ignore',
       stdout: 'ignore',
       stderr: 'ignore',
       env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
     })
 
-    if (await proc.exited === 0)
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true
+      try {
+        proc.kill('SIGTERM')
+      }
+      catch {}
+      killTimer = setTimeout(() => {
+        try {
+          proc.kill('SIGKILL')
+        }
+        catch {}
+      }, 5000)
+    }, 120_000)
+
+    const exitCode = await proc.exited
+    clearTimeout(timeoutTimer)
+    if (killTimer)
+      clearTimeout(killTimer)
+
+    if (!timedOut && exitCode === 0)
       regenerated.push(candidate.lockfile)
     else
-      missing.push(`${candidate.lockfile} (\`${candidate.command.join(' ')}\` failed)`)
+      missing.push(`${candidate.lockfile} (\`${candidate.command.join(' ')}\` ${timedOut ? 'timed out' : 'failed'})`)
   }
 
   return {
@@ -129,12 +151,7 @@ export async function regenerateWith(
 /** Whether a command exists on this runner. */
 export async function commandAvailable(command: string): Promise<boolean> {
   try {
-    const proc = Bun.spawn(['which', command], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-      env: { PATH: process.env.PATH ?? '' },
-    })
-    return await proc.exited === 0
+    return Bun.which(command) !== null
   }
   catch {
     return false
@@ -144,8 +161,9 @@ export async function commandAvailable(command: string): Promise<boolean> {
 /**
  * Compare two dot-separated numeric versions with SemVer-compatible prerelease ordering.
  *
- * Prereleases (`1.0.0-alpha.1`) sort *before* their corresponding final release (`1.0.0`),
- * and build metadata (`+incompatible`, `+build.1`) is ignored during ordering.
+ * Prereleases (`1.0.0-alpha.1`, RubyGems `7.1.0.rc1`) sort *before* their corresponding
+ * final release (`1.0.0`, `7.1.0`), and build metadata (`+incompatible`, `+build.1`) is
+ * ignored during ordering.
  */
 export function compareNumeric(a: string, b: string): number {
   const split = (version: string): { core: number[], pre: string[] } => {
@@ -153,9 +171,15 @@ export function compareNumeric(a: string, b: string): number {
     const dashIndex = withoutBuild.indexOf('-')
     const coreStr = dashIndex === -1 ? withoutBuild : withoutBuild.slice(0, dashIndex)
     const preStr = dashIndex === -1 ? '' : withoutBuild.slice(dashIndex + 1)
+
+    const rawParts = coreStr.split('.')
+    const firstAlphaIdx = rawParts.findIndex(part => /[a-z]/i.test(part))
+    const numericParts = firstAlphaIdx === -1 ? rawParts : rawParts.slice(0, firstAlphaIdx)
+    const dottedPre = firstAlphaIdx === -1 ? [] : rawParts.slice(firstAlphaIdx)
+
     return {
-      core: coreStr.split('.').map(part => Number.parseInt(part, 10) || 0),
-      pre: preStr ? preStr.split('.') : [],
+      core: numericParts.map(part => Number.parseInt(part, 10) || 0),
+      pre: [...dottedPre, ...(preStr ? preStr.split('.') : [])],
     }
   }
 

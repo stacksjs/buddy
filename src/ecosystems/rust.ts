@@ -19,6 +19,7 @@ const DEPENDENCY_TABLES: Array<[RegExp, string]> = [
 interface CratesResponse {
   crate?: {
     max_stable_version?: string
+    max_version?: string
     newest_version?: string
     homepage?: string
     repository?: string
@@ -53,12 +54,12 @@ export const rustAdapter: EcosystemAdapter = {
       const body = nextTable === -1 ? content.slice(start) : content.slice(start, start + nextTable)
 
       for (const entry of body.matchAll(/^\s*([\w-]+)\s*=\s*(.+)$/gm)) {
-        const name = entry[1]
+        const alias = entry[1]
         const value = entry[2].trim()
 
         // `{ version = "1.0", features = [...] }` or a bare `"1.0"`.
-        const inline = /version\s*=\s*["']([^"']+)["']/.exec(value)
-        const plain = /^["']([^"']+)["']/.exec(value)
+        const inline = /version\s*=\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027]/.exec(value)
+        const plain = /^[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027]/.exec(value)
         const version = inline?.[1] ?? plain?.[1]
 
         // A path or git dependency has no registry version to update; leaving
@@ -66,7 +67,18 @@ export const rustAdapter: EcosystemAdapter = {
         if (!version || /\b(?:path|git)\s*=/.test(value))
           continue
 
-        dependencies.push({ name, currentVersion: version, section, file })
+        // Renamed crates: `my_serde = { package = "serde", version = "1.0" }`.
+        // Query crates.io under `serde` while keeping `my_serde` for edits.
+        const pkgMatch = /\bpackage\s*=\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027]/.exec(value)
+        const name = pkgMatch?.[1] ?? alias
+
+        dependencies.push({
+          name,
+          currentVersion: version,
+          section,
+          file,
+          ...(pkgMatch ? { metadata: { alias } } : {}),
+        })
       }
     }
 
@@ -87,11 +99,11 @@ export const rustAdapter: EcosystemAdapter = {
     if (!body?.crate)
       return null
 
-    // `max_stable_version` already excludes pre-releases; `newest_version`
-    // does not, which is exactly the opt-in distinction.
+    // `max_stable_version` excludes pre-releases; `max_version` includes them.
+    // Never fall back to a prerelease when `includePrerelease` is false.
     const latest = options.includePrerelease
-      ? body.crate.newest_version ?? body.crate.max_stable_version
-      : body.crate.max_stable_version ?? body.crate.newest_version
+      ? (body.crate.max_version ?? body.crate.newest_version ?? body.crate.max_stable_version)
+      : body.crate.max_stable_version
 
     if (!latest)
       return null
@@ -112,19 +124,23 @@ export const rustAdapter: EcosystemAdapter = {
   },
 
   applyUpdate(content: string, update: EcosystemUpdate): string {
-    const name = escapeRegex(update.name)
+    const key = escapeRegex(update.metadata?.alias ?? update.name)
     const current = escapeRegex(update.currentVersion)
+    const operatorMatch = /^\s*(\^|~|>=|<=|>|<|=)?\s*/.exec(update.currentVersion)
+    const operator = operatorMatch?.[1] ?? ''
+    const bareNew = update.newVersion.replace(/^\s*(?:\^|~|>=|<=|>|<|=)\s*/, '')
+    const replacement = operator ? `${operator}${bareNew}` : bareNew
 
     return content
       // name = "1.0"
       .replace(
-        new RegExp(`^(\\s*${name}\\s*=\\s*["'])${current}(["'])`, 'gm'),
-        `$1${update.newVersion}$2`,
+        new RegExp(`^(\\s*${key}\\s*=\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gm'),
+        `$1${replacement}$2`,
       )
       // name = { version = "1.0", … }
       .replace(
-        new RegExp(`^(\\s*${name}\\s*=\\s*\\{[^}]*?version\\s*=\\s*["'])${current}(["'])`, 'gm'),
-        `$1${update.newVersion}$2`,
+        new RegExp(`^(\\s*${key}\\s*=\\s*\\{[^}]*?version\\s*=\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gm'),
+        `$1${replacement}$2`,
       )
   },
 

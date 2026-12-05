@@ -2,6 +2,7 @@ import type { PackageUpdate } from '../types'
 import type { Logger } from '../utils/logger'
 import type { EcosystemAdapter } from './types'
 import { join } from 'node:path'
+import { mapWithConcurrency } from '../utils/concurrency'
 import { getDefaultLogger } from '../utils/logger'
 import { BUILTIN_ADAPTERS } from './index'
 
@@ -78,8 +79,13 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
 
       dependenciesByEcosystem[adapter.name] = (dependenciesByEcosystem[adapter.name] ?? 0) + dependencies.length
 
-      const resolved = await Promise.all(dependencies.map(async (dependency) => {
+      const resolved = await mapWithConcurrency(dependencies, async (dependency) => {
         if (ignore.has(dependency.name))
+          return null
+
+        // Upper-bound and exclusion constraints (`!=`, `<`, `<=`) do not specify
+        // a floor version to bump from.
+        if (/^\s*(?:!=|<=|<)/.test(dependency.currentVersion))
           return null
 
         try {
@@ -113,7 +119,7 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
           logger.debug(`${adapter.name}: could not resolve ${dependency.name}: ${error}`)
           return null
         }
-      }))
+      }, 8)
 
       updates.push(...resolved.filter((update): update is PackageUpdate => update !== null))
     }

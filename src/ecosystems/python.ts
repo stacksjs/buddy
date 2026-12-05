@@ -48,8 +48,8 @@ function parseRequirements(file: string, content: string): EcosystemDependency[]
 
 /** Sections of a `pyproject.toml` that hold dependency lists. */
 const PYPROJECT_ARRAYS: Array<[RegExp, string]> = [
-  [/^\s*dependencies\s*=\s*\[/m, 'dependencies'],
-  [/^\s*(?:dev-dependencies|dev)\s*=\s*\[/m, 'devDependencies'],
+  [/^\s*dependencies\s*=\s*\[/gm, 'dependencies'],
+  [/^\s*(?:dev-dependencies|dev)\s*=\s*\[/gm, 'devDependencies'],
 ]
 
 /**
@@ -120,19 +120,25 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
 
   // PEP 621 and uv: string arrays of requirement specifiers.
   for (const [heading, section] of PYPROJECT_ARRAYS) {
-    const match = heading.exec(content)
-    if (!match)
-      continue
+    heading.lastIndex = 0
+    for (const match of content.matchAll(heading)) {
+      const start = match.index + match[0].length
+      const end = findClosingBracket(content, start)
+      if (end === -1)
+        continue
 
-    const start = match.index + match[0].length
-    const end = findClosingBracket(content, start)
-    if (end === -1)
-      continue
-
-    for (const entry of content.slice(start, end).matchAll(/["']([^"']+)["']/g)) {
-      const requirement = REQUIREMENT.exec(entry[1])
-      if (requirement?.[1] && requirement[3])
-        add(requirement[1], requirement[3], section)
+      const slice = content.slice(start, end)
+      // Match paired double- or single-quoted strings while skipping `#` comments outside quotes,
+      // so PEP 508 markers with nested quotes (`"tomli>=2.0.1; python_version < '3.11'"`) parse intact.
+      const entryRegex = /#[^\n]*|\u0022([^\u0022\\]*(?:\\.[^\u0022\\]*)*)\u0022|\u0027([^\u0027]*)\u0027/g
+      for (const entry of slice.matchAll(entryRegex)) {
+        const raw = entry[1] ?? entry[2]
+        if (!raw)
+          continue
+        const requirement = REQUIREMENT.exec(raw)
+        if (requirement?.[1] && requirement[3])
+          add(requirement[1], requirement[3], section)
+      }
     }
   }
 
@@ -209,18 +215,38 @@ export const pythonAdapter: EcosystemAdapter = {
       return null
 
     // PyPI's `info.version` skips pre-releases, so it is already what a caller
-    // wants unless pre-releases were explicitly asked for.
-    let latest = body.info.version
+    // wants unless pre-releases were explicitly asked for — or `info.version`
+    // itself was yanked, in which case we fall back to the highest non-yanked release.
+    let latest: string | undefined = body.info.version
+    const isLatestYanked = Boolean(
+      body.info.yanked
+      || (latest && body.releases?.[latest] && body.releases[latest].length > 0 && body.releases[latest].every(file => file.yanked)),
+    )
 
-    if (options.includePrerelease && body.releases) {
+    if (body.releases && (options.includePrerelease || isLatestYanked)) {
       const candidates = Object.keys(body.releases)
         // A yanked release is one the maintainer withdrew; proposing it would
         // move a repository onto a version its author asked people not to use.
-        .filter(version => !body.releases![version]?.every(file => file.yanked))
+        .filter((version) => {
+          const releaseFiles = body.releases![version]
+          if (!releaseFiles || releaseFiles.length === 0)
+            return false
+          if (releaseFiles.every(file => file.yanked))
+            return false
+          if (!options.includePrerelease && isPep440Prerelease(version))
+            return false
+          return true
+        })
         .sort(comparePep440)
 
-      latest = candidates[candidates.length - 1] ?? latest
+      latest = candidates[candidates.length - 1]
     }
+    else if (isLatestYanked) {
+      latest = undefined
+    }
+
+    if (!latest)
+      return null
 
     const files = body.releases?.[latest]
     const uploaded = files?.find(file => file.upload_time_iso_8601)?.upload_time_iso_8601
@@ -228,14 +254,19 @@ export const pythonAdapter: EcosystemAdapter = {
     return {
       latest,
       ...(uploaded ? { publishedAt: new Date(uploaded) } : {}),
-      ...(body.info.yanked ? { deprecated: true } : {}),
       ...(body.info.project_urls?.Changelog ? { releaseNotesUrl: body.info.project_urls.Changelog } : {}),
       ...(body.info.home_page ? { homepage: body.info.home_page } : {}),
     }
   },
 
   applyUpdate(content: string, update: EcosystemUpdate): string {
-    const { operator } = splitConstraint(update.currentVersion)
+    // When a constraint has multiple comma-separated clauses (e.g. `>=2.28.0,<3.0.0`),
+    // only replace the first comparator so upper bounds are preserved intact.
+    const commaIdx = update.currentVersion.indexOf(',')
+    const firstClause = commaIdx === -1 ? update.currentVersion : update.currentVersion.slice(0, commaIdx)
+    const restClauses = commaIdx === -1 ? '' : update.currentVersion.slice(commaIdx)
+
+    const { operator } = splitConstraint(firstClause)
     const name = escapeRegex(update.name)
     const current = escapeRegex(update.currentVersion)
 
@@ -244,22 +275,23 @@ export const pythonAdapter: EcosystemAdapter = {
     // Any operator on the incoming version is stripped first, so a caller that
     // passes `^2.0` rather than `2.0` cannot produce `^^2.0`.
     const bare = splitConstraint(update.newVersion).version
-    const replacement = operator ? `${operator}${bare}` : bare
+    const replacement = `${operator ? `${operator}${bare}` : bare}${restClauses}`
 
     return content
-      // requirements.txt and PEP 621 arrays: name followed by the constraint.
+      // requirements.txt and PEP 621 arrays: name followed by the constraint,
+      // anchored on a trailing delimiter so `==1.0` cannot corrupt `==1.0.1`.
       .replace(
-        new RegExp(`(^|["'\\s])(${name})(\\[[^\\]]*\\])?\\s*${current}`, 'gim'),
-        (_, prefix, matchedName, extras) => `${prefix}${matchedName}${extras ?? ''}${replacement}`,
+        new RegExp(`(^|[\\u0022\\u0027\\s])(${name})(\\[[^\\]]*\\])?(\\s*)${current}(?=$|[\\s,\\u0022\\u0027;#])`, 'gim'),
+        (_, prefix, matchedName, extras, space) => `${prefix}${matchedName}${extras ?? ''}${space}${replacement}`,
       )
       // Poetry tables: name = "constraint".
       .replace(
-        new RegExp(`^(\\s*${name}\\s*=\\s*["'])${current}(["'])`, 'gim'),
+        new RegExp(`^(\\s*${name}\\s*=\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gim'),
         `$1${replacement}$2`,
       )
       // Poetry inline tables: name = { version = "constraint", … }.
       .replace(
-        new RegExp(`^(\\s*${name}\\s*=\\s*\\{[^}]*version\\s*=\\s*["'])${current}(["'])`, 'gim'),
+        new RegExp(`^(\\s*${name}\\s*=\\s*\\{[^}]*version\\s*=\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gim'),
         `$1${replacement}$2`,
       )
   },

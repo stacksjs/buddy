@@ -8,8 +8,11 @@ import type {
 import { fetchWithTimeout } from '../utils/http'
 import { compareNumeric, detectFiles, escapeRegex, numericUpdateType, regenerateWith } from './shared'
 
-/** `gem 'rails', '~> 7.0'` — the name and its first version constraint. */
-const GEM_LINE = /^\s*gem\s+["']([\w-]+)["']\s*(?:,\s*["']([^"']+)["'])?/
+/** `gem 'rails', '~> 7.0'` — the name (including dotted gems like `aws-sdk-s3` or `net.http`) and its first version constraint. */
+const GEM_LINE = /^\s*gem\s+[\u0022\u0027]([\w.-]+)[\u0022\u0027]\s*(?:,\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027])?/
+
+/** `spec.add_dependency 'rails', '~> 7.0'` / `s.add_development_dependency 'rspec', '~> 3.12'`. */
+const GEMSPEC_LINE = /^\s*\w+\.add_(runtime_|development_)?dependency\s*\(?\s*[\u0022\u0027]([\w.-]+)[\u0022\u0027]\s*(?:,\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027])?/
 
 /**
  * Which `group` a gem line sits inside, when the file uses blocks.
@@ -19,6 +22,7 @@ const GEM_LINE = /^\s*gem\s+["']([\w-]+)["']\s*(?:,\s*["']([^"']+)["'])?/
  * group whose name contains one, `:development` included.
  */
 const GROUP_OPEN = /^\s*group\s+(.+?)\s+do\s*$/
+const OTHER_BLOCK_OPEN = /^\s*(?:(?:if|unless|case|begin|while|until|for)\b|\S.*\bdo\s*(?:\|[^|]*\|\s*)?$)/
 const BLOCK_END = /^\s*end\s*$/
 
 /**
@@ -38,20 +42,49 @@ export const rubyAdapter: EcosystemAdapter = {
 
   async parse(file: string, content: string): Promise<EcosystemDependency[]> {
     const dependencies: EcosystemDependency[] = []
-    const groups: string[] = []
+    const isGemspec = file.endsWith('.gemspec')
+    // Track nested blocks (`group` vs non-group `if`/`unless`/`platforms`/`source`...`end`)
+    // so an inner `end` does not prematurely pop an outer `group`.
+    const blockStack: Array<string | null> = []
+
+    const currentGroup = (): string => {
+      for (let i = blockStack.length - 1; i >= 0; i--) {
+        if (blockStack[i])
+          return blockStack[i]!
+      }
+      return 'dependencies'
+    }
 
     for (const line of content.split('\n')) {
       // Comments first: a commented-out gem line is not a dependency.
       const withoutComment = line.replace(/#.*$/, '')
 
+      if (isGemspec) {
+        const specMatch = GEMSPEC_LINE.exec(withoutComment)
+        if (specMatch?.[2] && specMatch[3]) {
+          dependencies.push({
+            name: specMatch[2],
+            currentVersion: specMatch[3],
+            section: specMatch[1] === 'development_' ? 'devDependencies' : 'dependencies',
+            file,
+          })
+        }
+        continue
+      }
+
       const groupOpen = GROUP_OPEN.exec(withoutComment)
       if (groupOpen) {
-        groups.push(groupOpen[1].replace(/[:'",\s]/g, '') || 'default')
+        blockStack.push(groupOpen[1].replace(/[:\u0027\u0022,\s]/g, '') || 'default')
         continue
       }
 
       if (BLOCK_END.test(withoutComment)) {
-        groups.pop()
+        blockStack.pop()
+        continue
+      }
+
+      if (OTHER_BLOCK_OPEN.test(withoutComment) && !/\bend\s*$/.test(withoutComment)) {
+        blockStack.push(null)
         continue
       }
 
@@ -71,7 +104,7 @@ export const rubyAdapter: EcosystemAdapter = {
       dependencies.push({
         name: match[1],
         currentVersion: match[2],
-        section: groups.length > 0 ? groups[groups.length - 1] : 'dependencies',
+        section: currentGroup(),
         file,
       })
     }
@@ -124,10 +157,15 @@ export const rubyAdapter: EcosystemAdapter = {
     const operator = /^\s*(~>|>=|<=|>|<|=)?\s*/.exec(update.currentVersion)?.[1] ?? ''
     const replacement = operator ? `${operator} ${update.newVersion}` : update.newVersion
 
-    return content.replace(
-      new RegExp(`^(\\s*gem\\s+["']${name}["']\\s*,\\s*["'])${current}(["'])`, 'gm'),
-      `$1${replacement}$2`,
-    )
+    return content
+      .replace(
+        new RegExp(`^(\\s*gem\\s+[\\u0022\\u0027]${name}[\\u0022\\u0027]\\s*,\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gm'),
+        `$1${replacement}$2`,
+      )
+      .replace(
+        new RegExp(`^(\\s*\\w+\\.add_(?:runtime_|development_)?dependency\\s*\\(?\\s*[\\u0022\\u0027]${name}[\\u0022\\u0027]\\s*,\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gm'),
+        `$1${replacement}$2`,
+      )
   },
 
   async postWrite(dir: string): Promise<{ regenerated: string[], note?: string }> {
