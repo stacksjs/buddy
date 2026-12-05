@@ -1,7 +1,7 @@
 import type { ReviewFinding } from '../../review/findings'
 import type { Analyzer } from '../types'
 import { join } from 'node:path'
-import { commandExists, mapSeverity, parseToolJson, relativize, runTool } from './external'
+import { commandExists, mapSeverity, parseToolJson, relativize, runTool, safeToolFiles } from './external'
 
 /** One ShellCheck replacement span (1-based line and column offsets). */
 interface ShellCheckReplacement {
@@ -37,7 +37,7 @@ export const shellcheckAnalyzer: Analyzer = {
   },
 
   async run(files: string[], root: string): Promise<ReviewFinding[]> {
-    const { stdout } = await runTool('shellcheck', ['--format=json', '--severity=warning', '--', ...files], root)
+    const { stdout } = await runTool('shellcheck', ['--format=json', '--severity=warning', '--', ...safeToolFiles(files)], root)
     const comments = parseToolJson<ShellCheckComment[]>(stdout)
     if (!Array.isArray(comments))
       return []
@@ -48,8 +48,13 @@ export const shellcheckAnalyzer: Analyzer = {
     for (const comment of comments) {
       const relPath = relativize(comment.file, root)
       if (!fileLines.has(relPath)) {
-        const file = Bun.file(join(root, relPath))
-        fileLines.set(relPath, await file.exists() ? (await file.text()).split('\n') : null)
+        try {
+          const file = Bun.file(join(root, relPath))
+          fileLines.set(relPath, await file.exists() ? (await file.text()).split(/\r?\n/) : null)
+        }
+        catch {
+          fileLines.set(relPath, null)
+        }
       }
       const lines = fileLines.get(relPath)
       const originalLine = lines && comment.line >= 1 && comment.line <= lines.length
@@ -58,7 +63,7 @@ export const shellcheckAnalyzer: Analyzer = {
 
       findings.push({
         path: relPath,
-        line: comment.line,
+        line: Math.max(1, comment.line),
         severity: mapSeverity(comment.level),
         category: 'shell',
         // The code is what a reader searches for; the wiki page is the real
@@ -108,8 +113,13 @@ export function reconstructLineSuggestion(
   if (!valid)
     return {}
 
-  // Apply from right to left so earlier column offsets remain intact.
+  // Apply from right to left so earlier column offsets remain intact;
+  // reject overlapping spans so we never corrupt the line.
   const sorted = [...replacements].sort((a, b) => (b.column ?? 0) - (a.column ?? 0))
+  for (let i = 1; i < sorted.length; i++) {
+    if ((sorted[i].endColumn ?? 0) > (sorted[i - 1].column ?? 0))
+      return {}
+  }
   let updated = originalLine
   for (const rep of sorted) {
     const start = (rep.column ?? 1) - 1

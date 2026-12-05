@@ -25,15 +25,18 @@ export const SECRET_RULES: SecretRule[] = [
   { id: 'stripe-live-key', pattern: /\bsk_live_[A-Za-z0-9]{24,}\b/, description: 'Stripe live secret key' },
   { id: 'google-key', pattern: /\bAIza[\w-]{35}\b/, description: 'Google API key' },
   { id: 'slack-token', pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/, description: 'Slack token' },
-  { id: 'private-key', pattern: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/, description: 'Private key' },
+  { id: 'private-key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/, description: 'Private key' },
   { id: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/, description: 'npm access token' },
 ]
 
-/** Files whose matches are examples rather than live credentials. */
-const EXAMPLE_PATH = /(?:^|\/)(?:.*\.example|.*\.sample|.*fixtures?\/|.*__(?:mocks|fixtures)__\/)/
+/** Maximum file size scanned for secrets (1 MiB) to prevent OOM on binary/dump files. */
+const MAX_SECRET_SCAN_BYTES = 1_048_576
 
-/** Lines that mark a match as a deliberate placeholder. */
-const PLACEHOLDER = /\b(?:example|placeholder|dummy|fake|redacted|xxx+|your[_-]?key)\b/i
+/** Files whose matches are examples rather than live credentials. */
+const EXAMPLE_PATH = /(?:^|\/)(?:[^/]+\.(?:example|sample)$|.*fixtures?\/|.*__(?:mocks|fixtures)__\/)/
+
+/** Deliberate placeholder markers (excluding generic words like `example` that appear in URLs). */
+const PLACEHOLDER = /\b(?:placeholder|dummy|fake|redacted|xxx+|your[_-]?key|buddy:ignore-secret)\b/i
 
 /**
  * Native secret scanner.
@@ -60,9 +63,21 @@ export const secretsAnalyzer: Analyzer = {
       let content: string
       try {
         const file = Bun.file(resolve(root, path))
-        if (!(await file.exists()))
+        if (!(await file.exists()) || file.size > MAX_SECRET_SCAN_BYTES)
           continue
-        content = await file.text()
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        // Skip binary files (NUL byte in the first 8 KiB).
+        const probeLen = Math.min(bytes.byteLength, 8192)
+        let isBinary = false
+        for (let i = 0; i < probeLen; i++) {
+          if (bytes[i] === 0) {
+            isBinary = true
+            break
+          }
+        }
+        if (isBinary)
+          continue
+        content = new TextDecoder('utf-8').decode(bytes)
       }
       catch {
         continue

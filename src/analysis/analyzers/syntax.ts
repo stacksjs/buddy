@@ -26,7 +26,18 @@ function lineFromError(message: string): number | null {
 
 /** Strip a parser's position prefix so the message reads as prose. */
 function cleanMessage(message: string): string {
-  return message.replace(/^\s*(?:JSON|YAML)\s*(?:Parse\s*)?(?:error|Error)?:?\s*/i, '').trim()
+  return message.replace(/^\s*(?:JSONC?|YAML)\s*(?:Parse\s*)?(?:error|Error)?:?\s*/i, '').trim()
+}
+
+/** Files with `.json` extension that officially allow comments and trailing commas. */
+function isJsoncFile(path: string): boolean {
+  const normalized = path.replaceAll('\\', '/')
+  if (normalized.endsWith('.jsonc'))
+    return true
+  const base = normalized.split('/').pop() ?? ''
+  if (/^(?:ts|js)config(?:\.[^/]+)?\.json$/i.test(base) || base === 'devcontainer.json')
+    return true
+  return /(?:^|\/)\.vscode\/[^/]+\.json$/i.test(normalized)
 }
 
 /**
@@ -63,9 +74,11 @@ export const syntaxAnalyzer: Analyzer = {
       if (!content.trim())
         continue
 
-      const error = path.endsWith('.json') || path.endsWith('.jsonc')
-        ? parseError(() => JSON.parse(stripJsonComments(content, path)))
-        : parseError(() => Bun.YAML.parse(content))
+      const error = isJsoncFile(path)
+        ? parseError(() => Bun.JSONC.parse(content))
+        : path.endsWith('.json')
+          ? parseError(() => JSON.parse(content))
+          : parseError(() => Bun.YAML.parse(content))
 
       if (!error)
         continue
@@ -95,67 +108,4 @@ function parseError(parse: () => unknown): string | null {
   catch (error) {
     return error instanceof Error ? error.message : String(error)
   }
-}
-
-/**
- * Remove comments from a `.jsonc` file so `JSON.parse` can read it.
- *
- * String-aware, because a `//` inside a string literal is data — treating it
- * as a comment would report a syntax error in a file that is perfectly valid.
- */
-function stripJsonComments(content: string, path: string): string {
-  if (!path.endsWith('.jsonc'))
-    return content
-
-  let result = ''
-  let inString = false
-  let escaped = false
-  let index = 0
-
-  while (index < content.length) {
-    const char = content[index]
-
-    if (inString) {
-      result += char
-      if (escaped)
-        escaped = false
-      else if (char === '\\')
-        escaped = true
-      else if (char === '"')
-        inString = false
-      index++
-      continue
-    }
-
-    if (char === '"') {
-      inString = true
-      result += char
-      index++
-      continue
-    }
-
-    if (char === '/' && content[index + 1] === '/') {
-      while (index < content.length && content[index] !== '\n')
-        index++
-      continue
-    }
-
-    if (char === '/' && content[index + 1] === '*') {
-      index += 2
-      // Newlines inside the comment are preserved, so a parse error after a
-      // multi-line comment still reports the line the reader will look at.
-      while (index < content.length && !(content[index] === '*' && content[index + 1] === '/')) {
-        if (content[index] === '\n')
-          result += '\n'
-        index++
-      }
-      index += 2
-      continue
-    }
-
-    result += char
-    index++
-  }
-
-  return result
 }

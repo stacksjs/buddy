@@ -38,13 +38,14 @@ export const githubActionsAnalyzer: Analyzer = {
     const result = await audit(root)
 
     // The auditor scans every workflow in the repository; only report on the
-    // ones this change actually touched.
-    const changed = new Set(files)
+    // ones this change actually touched. Normalize separators and leading `./`.
+    const normalize = (p: string): string => p.replaceAll('\\', '/').replace(/^\.\//, '')
+    const changed = new Set(files.map(normalize))
 
     return result.findings
-      .filter(finding => changed.has(finding.file))
+      .filter(finding => changed.has(normalize(finding.file)))
       .map(finding => ({
-        path: finding.file,
+        path: normalize(finding.file),
         line: finding.line ?? 1,
         severity: toReviewSeverity(finding.severity),
         category: finding.ruleId,
