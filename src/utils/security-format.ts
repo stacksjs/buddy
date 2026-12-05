@@ -1,4 +1,5 @@
 import type { PackageUpdate, SecurityAdvisory, VulnerabilityAuditReport, VulnerableDependency } from '../types'
+import { compareNumeric } from '../ecosystems/shared'
 import { BUDDY_REPOSITORY_URL, getGitHubAdvisoryUrl } from './endpoints'
 
 /** Badge per advisory severity, so scanning the table conveys urgency. */
@@ -31,13 +32,8 @@ export function buildSuggestedOverrides(vulnerabilities: readonly VulnerableDepe
       best.set(item.name, item.recommendedVersion)
       continue
     }
-    try {
-      if (Bun.semver.order(item.recommendedVersion, existing) > 0)
-        best.set(item.name, item.recommendedVersion)
-    }
-    catch {
-      // Keep existing
-    }
+    if (compareNumeric(item.recommendedVersion, existing) > 0)
+      best.set(item.name, item.recommendedVersion)
   }
   const snippet: Record<string, string> = {}
   for (const [name, version] of best)
@@ -245,12 +241,13 @@ export function formatAuditSarif(report: VulnerabilityAuditReport): string {
 
   for (const vuln of report.vulnerabilities) {
     for (const adv of vuln.advisories) {
+      const summaryText = adv.summary?.trim() || adv.id
       if (!rulesMap.has(adv.id)) {
         rulesMap.set(adv.id, {
           id: adv.id,
           name: adv.id,
-          shortDescription: { text: adv.summary },
-          fullDescription: { text: adv.summary },
+          shortDescription: { text: summaryText },
+          fullDescription: { text: summaryText },
           helpUri: adv.ghsaUrl ?? adv.url,
           properties: {
             tags: ['security', 'dependency', vuln.ecosystem, ...(adv.cweIds ?? [])],
@@ -270,14 +267,14 @@ export function formatAuditSarif(report: VulnerabilityAuditReport): string {
         ruleId: adv.id,
         level: SARIF_LEVEL[adv.severity] ?? 'warning',
         message: {
-          text: `${vuln.name}@${vuln.currentVersion}${pathText}: ${adv.summary}.${fixText}`,
+          text: `${vuln.name}@${vuln.currentVersion}${pathText}: ${summaryText}.${fixText}`,
         },
         partialFingerprints: {
           primaryLocationLineHash: `${vuln.ecosystem}:${vuln.name}@${vuln.currentVersion}:${adv.id}:${vuln.file}`,
         },
         locations: [{
           physicalLocation: {
-            artifactLocation: { uri: vuln.file },
+            artifactLocation: { uri: vuln.file.replaceAll('\\', '/') },
             region: { startLine: 1 },
           },
         }],

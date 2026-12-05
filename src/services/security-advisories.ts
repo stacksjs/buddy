@@ -1,5 +1,6 @@
 import type { Dependency, PackageUpdate, SecurityAdvisory, VulnerabilitySeverity } from '../types'
 import type { Logger } from '../utils/logger'
+import { compareNumeric } from '../ecosystems/shared'
 import { AsyncMemo, chunk, mapWithConcurrency } from '../utils/concurrency'
 import { getGitHubAdvisoryUrl } from '../utils/endpoints'
 import { fetchWithTimeout } from '../utils/http'
@@ -192,6 +193,14 @@ export function normalizeSeverity(vuln: OsvVulnerability): VulnerabilitySeverity
   return 'moderate'
 }
 
+function normalizeEcosystemPackageName(name: string, ecosystem?: string): string {
+  if (ecosystem === 'PyPI')
+    return name.toLowerCase().replace(/[-_.]+/g, '-')
+  if (ecosystem === 'Packagist' || ecosystem === 'GitHub Actions')
+    return name.toLowerCase()
+  return name
+}
+
 /**
  * Find the affected range and corresponding `fixed` version matching
  * `installedVersion` (when supplied), avoiding false picks from an earlier
@@ -201,18 +210,30 @@ function extractAffectedInfo(
   vuln: OsvVulnerability,
   packageName: string,
   installedVersion?: string,
+  ecosystem?: string,
 ): { fixedVersion?: string, vulnerableRange?: string } {
   let fallbackFixed: string | undefined
   let fallbackRange: string | undefined
+  const normalizedTarget = normalizeEcosystemPackageName(packageName, ecosystem)
 
   for (const affected of vuln.affected ?? []) {
-    if (affected.package?.name !== packageName)
+    if (ecosystem && affected.package?.ecosystem && affected.package.ecosystem !== ecosystem)
       continue
+    if (!affected.package?.name || normalizeEcosystemPackageName(affected.package.name, ecosystem) !== normalizedTarget)
+      continue
+
     for (const range of affected.ranges ?? []) {
+      // Skip GIT commit-SHA ranges; we want ecosystem/semver version ranges.
+      if (range.type === 'GIT')
+        continue
+
       let introduced: string | undefined
+      let closedAfterIntro = false
+
       for (const event of range.events ?? []) {
         if (event.introduced !== undefined) {
           introduced = event.introduced
+          closedAfterIntro = false
           continue
         }
 
@@ -221,6 +242,7 @@ function extractAffectedInfo(
         if (!fixed && !lastAffected)
           continue
 
+        closedAfterIntro = true
         const rangeLabel = formatRangeLabel(introduced, fixed, lastAffected)
         if (!fallbackFixed && fixed)
           fallbackFixed = fixed
@@ -238,9 +260,15 @@ function extractAffectedInfo(
         }
       }
 
-      // Open-ended range (introduced without fix)
-      if (introduced && !fallbackRange)
-        fallbackRange = introduced === '0' ? '>= 0' : `>= ${introduced}`
+      // Open-ended range (introduced without fix/last_affected)
+      if (introduced !== undefined && !closedAfterIntro) {
+        const openLabel = introduced === '0' ? '>= 0' : `>= ${introduced}`
+        if (!fallbackRange)
+          fallbackRange = openLabel
+        if (installedVersion && (introduced === '0' || isAtLeast(installedVersion, introduced))) {
+          return { fixedVersion: undefined, vulnerableRange: openLabel }
+        }
+      }
     }
   }
 
@@ -334,6 +362,7 @@ export class SecurityAdvisoryService {
     for (const [key, ids] of idsByQuery) {
       const colonIdx = key.indexOf(':')
       const atIdx = key.lastIndexOf('@')
+      const ecosystem = key.slice(0, colonIdx)
       const packageName = key.slice(colonIdx + 1, atIdx)
       const installedVersion = key.slice(atIdx + 1)
       const advisories: SecurityAdvisory[] = []
@@ -344,14 +373,14 @@ export class SecurityAdvisoryService {
           continue
 
         const cvss = extractCvss(vuln)
-        const affected = extractAffectedInfo(vuln, packageName, installedVersion)
+        const affected = extractAffectedInfo(vuln, packageName, installedVersion, ecosystem)
         const ghsaUrl = resolveGhsaUrl(vuln)
         const cweIds = vuln.database_specific?.cwe_ids?.filter(Boolean)
 
         advisories.push({
           id: vuln.id,
           aliases: vuln.aliases ?? [],
-          summary: vuln.summary ?? vuln.details?.split('\n')[0] ?? 'No summary provided',
+          summary: vuln.summary?.trim() || vuln.details?.split('\n').find(line => line.trim())?.trim() || 'No summary provided',
           severity: normalizeSeverity(vuln),
           url: `https://osv.dev/vulnerability/${vuln.id}`,
           ...(ghsaUrl ? { ghsaUrl } : {}),
@@ -522,32 +551,29 @@ export function advisoryKey(query: AdvisoryQuery): string {
  * (`>=1.0.0 <2.0.0`, `^1.0.0 || ^2.0.0`) are split to their first comparator.
  */
 export function advisoryVersion(version: string): string {
-  const firstComparator = version.trim().split(/[\s,|]+/)[0] ?? ''
-  return firstComparator.replace(/^[\^~>=<\s]*@?v?(?=\d)/, '').trim()
+  const firstClause = version.trim().split(/[,|]+/)[0]?.trim() ?? ''
+  // Upper-bound-only or exclusion constraints (`<2.0.0`, `<=2.0.0`, `!=1.0.0`)
+  // do not name an installed version to query against OSV.
+  if (/^(?:<=?|!=)/.test(firstClause))
+    return ''
+  const withoutOp = firstClause.replace(/^[\^~>=@\s]*v?(?=\d)/i, '')
+  const token = withoutOp.split(/\s+/)[0]?.trim() ?? ''
+  return /^\d/.test(token) ? token : ''
 }
 
 /**
- * Whether `version` is greater than or equal to `target`, tolerating the
- * non-semver strings that appear in real dependency files.
+ * Whether `version` is greater than or equal to `target`, handling 1-, 2-, 3-,
+ * and 4-part versions accurately (unlike `Bun.semver.order`, which misorders
+ * 1-/2-part versions and throws on 4-part versions).
  */
 function isAtLeast(version: string, target: string): boolean {
   if (!version || !target)
     return false
-  try {
-    return Bun.semver.order(version, target) >= 0
-  }
-  catch {
-    return false
-  }
+  return compareNumeric(version, target) >= 0
 }
 
 function isLessThan(version: string, target: string): boolean {
   if (!version || !target)
     return false
-  try {
-    return Bun.semver.order(version, target) < 0
-  }
-  catch {
-    return false
-  }
+  return compareNumeric(version, target) < 0
 }
