@@ -358,12 +358,22 @@ export class ReleaseNotesFetcher {
         })
       }
 
-      // Releases come back newest-first, so once a page contains something at
-      // or below the installed version there is nothing older worth reading.
-      const reachedFloor = releases.some(release =>
-        this.isVersionBetween(release.tag_name.replace(/^v/, ''), '0.0.0', currentVersion),
-      )
-      if (reachedFloor || releases.length < 100)
+      // Releases come back newest-first, though an LTS backport can appear on
+      // an earlier page. Only stop early when every parseable release on the
+      // page is at or below the installed version.
+      const parsedVersions = releases
+        .map(release => this.getComparableVersion(release.tag_name.replace(/^v/, '')))
+        .filter((version): version is string => version !== null)
+      const cleanCurrent = this.getComparableVersion(currentVersion)
+      const allAtOrBelowFloor = parsedVersions.length > 0 && cleanCurrent !== null && parsedVersions.every((version) => {
+        try {
+          return semver.order(version, cleanCurrent) <= 0
+        }
+        catch {
+          return version <= cleanCurrent
+        }
+      })
+      if (allAtOrBelowFloor || releases.length < 100)
         break
     }
 
@@ -377,26 +387,31 @@ export class ReleaseNotesFetcher {
    */
   private parseGitHubUrl(repositoryUrl: string): { owner: string, repo: string } | null {
     try {
-      // Handle different URL formats
+      // Handle different URL formats, including npm `github:owner/repo` shorthand.
       const cleanUrl = repositoryUrl
+        .trim()
         .replace(/^git\+/, '')
-        .replace(/\.git$/, '')
+        .replace(/^github:/, 'https://github.com/')
         .replace(/^git:\/\//, 'https://')
         .replace(/^ssh:\/\/git@/, 'https://')
         .replace(/^git@github\.com:/, 'https://github.com/')
 
       const url = new URL(cleanUrl)
 
-      if (url.hostname !== 'github.com') {
+      if (url.hostname !== 'github.com' && url.hostname !== 'www.github.com') {
         return null
       }
 
       const pathParts = url.pathname.split('/').filter(Boolean)
       if (pathParts.length >= 2) {
-        return {
-          owner: pathParts[0],
-          repo: pathParts[1],
-        }
+        const owner = pathParts[0]
+        const repo = pathParts[1].replace(/\.git$/, '')
+        const validSegment = /^[A-Z0-9._-]+$/i
+        if (!validSegment.test(owner) || !validSegment.test(repo))
+          return null
+        if (owner === '.' || owner === '..' || repo === '.' || repo === '..')
+          return null
+        return { owner, repo }
       }
 
       return null
@@ -493,42 +508,54 @@ export class ReleaseNotesFetcher {
     const entries: ChangelogEntry[] = []
     const lines = content.split('\n')
 
+    const VALID_SECTIONS: Record<string, keyof ChangelogEntry['changes']> = {
+      added: 'added',
+      changed: 'changed',
+      deprecated: 'deprecated',
+      removed: 'removed',
+      fixed: 'fixed',
+      security: 'security',
+    }
+
     let currentEntry: Partial<ChangelogEntry> | null = null
-    let currentSection: string | null = null
+    let currentSection: keyof ChangelogEntry['changes'] | null = null
 
     for (const line of lines) {
-      // Version headers (## [1.0.0] - 2023-01-01)
-      const versionMatch = line.match(/^##\s*\[?([^\]]+)\]?\s*-?\s*(.*)/)
+      // Check H3 section headers (### Added, ### Fixed, etc.) BEFORE H2 so
+      // `### Added` is not misparsed as a `##` version header.
+      const sectionMatch = line.match(/^###\s+(.+)/)
+      if (sectionMatch && currentEntry) {
+        const normalized = sectionMatch[1].trim().toLowerCase()
+        currentSection = Object.hasOwn(VALID_SECTIONS, normalized)
+          ? VALID_SECTIONS[normalized]
+          : null
+        continue
+      }
+
+      // Version headers (`## [1.0.0] - 2023-01-01` or `## 1.0.0 - 2023-01-01`)
+      const versionMatch = line.match(/^##\s+(?:\[([^\]]+)\]|([^\s-]+))(?:\s*[-–—]\s*|\s+)?(.*)/)
       if (versionMatch) {
         if (currentEntry) {
           entries.push(currentEntry as ChangelogEntry)
         }
         currentEntry = {
-          version: versionMatch[1],
-          date: versionMatch[2].trim(),
+          version: (versionMatch[1] ?? versionMatch[2]).trim(),
+          date: (versionMatch[3] ?? '').trim(),
           changes: {},
         }
         currentSection = null
         continue
       }
 
-      // Section headers (### Added, ### Fixed, etc.)
-      const sectionMatch = line.match(/^###\s*(.+)/)
-      if (sectionMatch && currentEntry) {
-        currentSection = sectionMatch[1].toLowerCase()
-        continue
-      }
-
       // List items
-      const itemMatch = line.match(/^[-*]\s*(.+)/)
+      const itemMatch = line.match(/^[-*]\s+(.+)/)
       if (itemMatch && currentEntry && currentSection) {
         if (!currentEntry.changes)
           currentEntry.changes = {}
-        const sectionKey = currentSection as keyof typeof currentEntry.changes
-        if (!currentEntry.changes[sectionKey]) {
-          currentEntry.changes[sectionKey] = []
+        if (!Object.hasOwn(currentEntry.changes, currentSection)) {
+          currentEntry.changes[currentSection] = []
         }
-        currentEntry.changes[sectionKey]!.push(itemMatch[1])
+        currentEntry.changes[currentSection]!.push(itemMatch[1])
       }
     }
 
@@ -584,7 +611,9 @@ export class ReleaseNotesFetcher {
       if (!match)
         return []
 
-      const [core, prerelease] = match[1].split('-', 2)
+      const dashIndex = match[1].indexOf('-')
+      const core = dashIndex === -1 ? match[1] : match[1].slice(0, dashIndex)
+      const prerelease = dashIndex === -1 ? '' : match[1].slice(dashIndex + 1)
       const parts = core.split('.')
       while (parts.length < 3)
         parts.push('0')
@@ -720,18 +749,20 @@ export class ReleaseNotesFetcher {
   }
 
   /**
-   * Normalize version for badge URLs (remove v prefix, ensure proper format)
+   * Normalize version for badge URLs (strip range operators & v prefix, ensure proper semver format)
    */
   private normalizeVersionForBadges(version: string): string {
-    // Remove v prefix
-    let normalized = version.replace(/^v/, '')
+    const cleaned = version.trim().replace(/^(?:>=|<=|[~^><=])+\s*/, '').replace(/^v/i, '')
+    const dashIndex = cleaned.indexOf('-')
+    const core = dashIndex === -1 ? cleaned : cleaned.slice(0, dashIndex)
+    const prerelease = dashIndex === -1 ? '' : cleaned.slice(dashIndex)
 
-    // If version is just major.minor (e.g., "3.0"), add .0 to make it "3.0.0"
-    const parts = normalized.split('.')
-    if (parts.length === 2) {
-      normalized = `${normalized}.0`
+    // Pad major.minor (e.g. "3.0" or "3.0-alpha") to "3.0.0" / "3.0.0-alpha"
+    const parts = core.split('.')
+    if (parts.length === 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+      return `${core}.0${prerelease}`
     }
 
-    return normalized
+    return cleaned
   }
 }
