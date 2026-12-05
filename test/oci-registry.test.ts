@@ -210,6 +210,8 @@ describe('tag parsing', () => {
     // every newer tag carries a different alpine version.
     expect(sameVariant('alpine3.18', 'alpine3.19')).toBe(true)
     expect(sameVariant('alpine', 'slim')).toBe(false)
+    expect(sameVariant('fpm-alpine', 'fpm-bookworm')).toBe(false)
+    expect(sameVariant('bookworm-slim', 'bookworm')).toBe(false)
     expect(sameVariant('', '')).toBe(true)
   })
 })
@@ -347,6 +349,52 @@ describe('OCI client', () => {
     expect(await new OciClient({ logger: Logger.silent() }).listTags(parseImageRef('quay.io/a/b:1')))
       .toEqual(['1.0', '2.0'])
   })
+
+  it('success case - refreshes an expired cached bearer token on 401', async () => {
+    let tokenCounter = 0
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
+      if (String(url).includes('/token'))
+        return new Response(JSON.stringify({ token: `tok-${++tokenCounter}` }), { status: 200 })
+
+      if (auth === 'Bearer tok-2')
+        return new Response(JSON.stringify({ tags: ['2.0'] }), { status: 200 })
+
+      if (auth === 'Bearer tok-1' && String(url).includes('second')) {
+        return new Response('', {
+          status: 401,
+          headers: { 'www-authenticate': 'Bearer realm="https://auth.test/token",service="registry"' },
+        })
+      }
+
+      if (auth === 'Bearer tok-1')
+        return new Response(JSON.stringify({ tags: ['1.0'] }), { status: 200 })
+
+      return new Response('', {
+        status: 401,
+        headers: { 'www-authenticate': 'Bearer realm="https://auth.test/token",service="registry"' },
+      })
+    }) as unknown as typeof fetch
+
+    const client = new OciClient({ logger: Logger.silent() })
+    const ref = parseImageRef('ghcr.io/org/app:1.0')
+    expect(await client.listTags(ref)).toEqual(['1.0'])
+
+    // Simulate second call after tok-1 expired (401 -> refreshes to tok-2).
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
+      if (String(url).includes('/token'))
+        return new Response(JSON.stringify({ token: 'tok-2' }), { status: 200 })
+      if (auth === 'Bearer tok-2')
+        return new Response(JSON.stringify({ tags: ['2.0'] }), { status: 200 })
+      return new Response('', {
+        status: 401,
+        headers: { 'www-authenticate': 'Bearer realm="https://auth.test/token",service="registry"' },
+      })
+    }) as unknown as typeof fetch
+
+    expect(await client.listTags(ref)).toEqual(['2.0'])
+  })
 })
 
 describe('prerelease and variant separation', () => {
@@ -359,6 +407,8 @@ describe('prerelease and variant separation', () => {
 
   it('success case - a variant survives a prerelease marker', () => {
     expect(parseTag('2.0-rc1-alpine')).toMatchObject({ suffix: 'alpine', prerelease: true })
+    expect(parseTag('2.0.0-rc.1-alpine')).toMatchObject({ suffix: 'alpine', prerelease: true })
+    expect(selectLatestTag('20.11.0-rc1', ['20.11.0'])).toBe('20.11.0')
   })
 
   it('success case - a prerelease upgrade keeps the plain variant', () => {
@@ -429,6 +479,7 @@ describe('base image end of life', () => {
 
   it('failure case - an untracked image has no product', () => {
     expect(productFor('ghcr.io/org/app')).toBeNull()
+    expect(productFor('ghcr.io/company/node')).toBeNull()
   })
 
   it('success case - resolves the cycle a tag belongs to', () => {

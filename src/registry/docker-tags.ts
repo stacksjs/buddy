@@ -17,10 +17,10 @@ export interface ParsedTag {
   prerelease: boolean
 }
 
-// A trailing number is part of the marker, not a boundary: `rc1`, `beta2` and
-// `alpha3` are the forms projects actually publish, and `\b` between `c` and
-// `1` does not exist.
-const PRERELEASE = /(?:^|[-_.])(?:rc|alpha|beta|pre|dev|nightly|canary|snapshot|edge|next)\d*(?:$|[-_.])/i
+// A trailing number (with optional dot/dash separator) is part of the marker,
+// not a boundary: `rc1`, `rc.1`, `beta2`, and `alpha3` are the forms projects
+// actually publish, and `\b` between `c` and `1` does not exist.
+const PRERELEASE = /(?:^|[-_.])(?:rc|alpha|beta|pre|dev|nightly|canary|snapshot|edge|next)(?:[._-]?\d+)?(?=$|[-_.])/i
 
 /**
  * Parse a Docker tag.
@@ -41,12 +41,8 @@ export function parseTag(tag: string): ParsedTag | null {
   const prerelease = PRERELEASE.test(rest)
 
   const suffix = rest
-    .replace(PRERELEASE, (matched) => {
-      // Keep whichever separator the marker consumed, so `-rc1-alpine`
-      // collapses to `-alpine` rather than to `alpine` glued to what precedes.
-      return matched.endsWith('-') || matched.endsWith('_') || matched.endsWith('.') ? '-' : ''
-    })
-    .replace(/^[-_.]/, '')
+    .replace(PRERELEASE, '')
+    .replace(/^[-_.]+/, '')
     .toLowerCase()
 
   return {
@@ -73,14 +69,21 @@ export function compareVersions(a: number[], b: number[]): number {
 /**
  * Whether two suffixes name the same image variant.
  *
- * Compared by their leading word rather than exactly, so `alpine3.18` and
- * `alpine3.19` are the same variant moving forward. Without this a
- * `node:20-alpine3.18` image would never see an update, because every newer
- * tag carries a different alpine version in its suffix.
+ * Compares every dash/underscore-separated variant token while stripping
+ * trailing distro version numbers (so `alpine3.18` and `alpine3.19` match,
+ * while `fpm-alpine` vs `fpm-bookworm` and `bookworm-slim` vs `bookworm` do not).
  */
 export function sameVariant(a: string, b: string): boolean {
-  const word = (value: string): string => /^[a-z]+/.exec(value)?.[0] ?? value
-  return word(a) === word(b)
+  const normalize = (value: string): string =>
+    value
+      .trim()
+      .toLowerCase()
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map(token => token.replace(/\d+(?:\.\d+)*$/, '') || token)
+      .join('-')
+
+  return normalize(a) === normalize(b)
 }
 
 /**
@@ -113,6 +116,16 @@ export function selectLatestTag(
   if (!current)
     return null
 
+  const compareTags = (a: ParsedTag, b: ParsedTag): number => {
+    const versionDiff = compareVersions(a.version, b.version)
+    if (versionDiff !== 0)
+      return versionDiff
+    // Stable beats prerelease at the same numeric version (`2.0.0` > `2.0.0-rc1`).
+    if (a.prerelease !== b.prerelease)
+      return a.prerelease ? -1 : 1
+    return 0
+  }
+
   const candidates = available
     .map(parseTag)
     .filter((tag): tag is ParsedTag => tag !== null)
@@ -121,12 +134,12 @@ export function selectLatestTag(
     // Matching the current tag's precision keeps `18` on `18`/`19` rather than
     // rewriting it to `18.20.4` — the author chose that precision.
     .filter(tag => tag.version.length === current.version.length)
-    .filter(tag => compareVersions(tag.version, current.version) > 0)
+    .filter(tag => compareTags(tag, current) > 0)
 
   if (candidates.length === 0)
     return null
 
-  candidates.sort((a, b) => compareVersions(b.version, a.version))
+  candidates.sort((a, b) => compareTags(b, a))
   return candidates[0].raw
 }
 

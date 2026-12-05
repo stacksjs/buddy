@@ -61,7 +61,10 @@ export function parseImageRef(image: string): ImageRef {
   const first = slash === -1 ? '' : remainder.slice(0, slash)
   const looksLikeHost = first === 'localhost' || first.includes('.') || first.includes(':')
 
-  const registry = looksLikeHost ? first : 'docker.io'
+  const rawRegistry = looksLikeHost ? first : 'docker.io'
+  const registry = rawRegistry === 'index.docker.io' || rawRegistry === DOCKER_HUB_API
+    ? 'docker.io'
+    : rawRegistry
   let path = looksLikeHost ? remainder.slice(slash + 1) : remainder
 
   // The tag separator is the last colon *after* the last slash — a registry
@@ -87,7 +90,9 @@ export function formatImageRef(ref: ImageRef): string {
     ? ref.repository.replace(/^library\//, '')
     : `${ref.registry}/${ref.repository}`
 
-  return ref.digest ? `${path}:${ref.tag}@${ref.digest}` : `${path}:${ref.tag}`
+  if (ref.digest)
+    return ref.tag ? `${path}:${ref.tag}@${ref.digest}` : `${path}@${ref.digest}`
+  return `${path}:${ref.tag}`
 }
 
 /** The API host to talk to for a registry name. */
@@ -160,12 +165,13 @@ export interface AuthChallenge {
  * @returns The challenge, or null when it is not a bearer challenge
  */
 export function parseAuthChallenge(header: string | null): AuthChallenge | null {
-  if (!header?.toLowerCase().startsWith('bearer '))
+  if (!header?.trim().toLowerCase().startsWith('bearer '))
     return null
 
   const params: Record<string, string> = {}
-  for (const match of header.slice(7).matchAll(/(\w+)="([^"]*)"/g))
-    params[match[1]] = match[2]
+  const body = header.trim().slice(7)
+  for (const match of body.matchAll(/(\w+)=(?:\u0022([^\u0022]*)\u0022|([^\s,]+))/g))
+    params[match[1].toLowerCase()] = match[2] ?? match[3] ?? ''
 
   return params.realm
     ? {
@@ -225,10 +231,10 @@ export class OciClient {
    */
   async listTags(ref: ImageRef): Promise<string[]> {
     const host = apiHostFor(ref.registry)
-    const maxPages = this.options.maxPages ?? 10
+    const maxPages = this.options.maxPages ?? 20
     const tags: string[] = []
 
-    let url: string | null = `https://${host}/v2/${ref.repository}/tags/list?n=100`
+    let url: string | null = `https://${host}/v2/${ref.repository}/tags/list?n=1000`
 
     for (let page = 0; page < maxPages && url; page++) {
       const response = await this.authorizedFetch(url, ref)
@@ -277,14 +283,15 @@ export class OciClient {
     return response?.ok ? response.headers.get('docker-content-digest') : null
   }
 
-  /** Fetch with the bearer dance: try, honour a challenge, retry once. */
+  /** Fetch with the bearer/basic dance: try, honour a challenge, refresh expired token once. */
   private async authorizedFetch(
     url: string,
     ref: ImageRef,
     init: { method?: string, headers?: Record<string, string> } = {},
   ): Promise<Response | null> {
+    const key = cacheKey(ref)
     const headers: Record<string, string> = { 'User-Agent': 'buddy', ...init.headers }
-    const cached = this.tokens.get(cacheKey(ref))
+    const cached = this.tokens.get(key)
     if (cached)
       headers.Authorization = `Bearer ${cached}`
 
@@ -292,20 +299,36 @@ export class OciClient {
       fetchWithTimeout(url, { ...init, headers }).catch(() => null)
 
     let response = await request()
-    if (response?.status !== 401 || cached !== undefined)
+    if (response?.status !== 401)
       return response
 
-    const challenge = parseAuthChallenge(response.headers.get('www-authenticate'))
-    if (!challenge)
-      return response
+    // If a cached token expired mid-run, evict it so we can re-authenticate once.
+    if (cached !== undefined) {
+      this.tokens.delete(key)
+      delete headers.Authorization
+    }
 
-    const token = await this.fetchToken(challenge, ref)
-    if (!token)
-      return response
+    const wwwAuth = response.headers.get('www-authenticate')
+    const challenge = parseAuthChallenge(wwwAuth)
+    if (challenge) {
+      const token = await this.fetchToken(challenge, ref)
+      if (!token)
+        return response
 
-    this.tokens.set(cacheKey(ref), token)
-    headers.Authorization = `Bearer ${token}`
-    response = await request()
+      this.tokens.set(key, token)
+      headers.Authorization = `Bearer ${token}`
+      return await request()
+    }
+
+    // Handle HTTP Basic challenges directly for registries that skip bearer tokens.
+    if (wwwAuth?.trim().toLowerCase().startsWith('basic')) {
+      const credentials = resolveCredentials(ref.registry, this.options.registries, this.options.env)
+      if (credentials && 'username' in credentials) {
+        const encoded = Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')
+        headers.Authorization = `Basic ${encoded}`
+        return await request()
+      }
+    }
 
     return response
   }
@@ -318,13 +341,22 @@ export class OciClient {
     if (credentials && 'token' in credentials)
       return credentials.token
 
+    let tokenUrl: string
+    try {
+      tokenUrl = tokenUrlFor(challenge, ref.repository)
+    }
+    catch {
+      this.logger.debug(`Invalid auth realm URL for ${ref.registry}/${ref.repository}: ${challenge.realm}`)
+      return null
+    }
+
     const headers: Record<string, string> = { 'User-Agent': 'buddy' }
     if (credentials) {
       const encoded = Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')
       headers.Authorization = `Basic ${encoded}`
     }
 
-    const response = await fetchWithTimeout(tokenUrlFor(challenge, ref.repository), { headers })
+    const response = await fetchWithTimeout(tokenUrl, { headers })
       .catch(() => null)
 
     if (!response?.ok) {
@@ -347,10 +379,23 @@ export function nextPageUrl(link: string | null, host: string): string | null {
   if (!link)
     return null
 
-  const match = /<([^>]+)>\s*;\s*rel="?next"?/i.exec(link)
-  if (!match)
-    return null
+  for (const part of link.split(',')) {
+    const match = /<([^>]+)>([\s\S]*)/.exec(part.trim())
+    if (!match)
+      continue
+    if (!/;\s*rel\s*=\s*(?:\u0022next\u0022|next)(?:\s*;|\s*$)/i.test(match[2]))
+      continue
 
-  const target = match[1]
-  return target.startsWith('http') ? target : `https://${host}${target}`
+    try {
+      const resolved = new URL(match[1].trim(), `https://${host}`)
+      if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:')
+        return null
+      return resolved.toString()
+    }
+    catch {
+      return null
+    }
+  }
+
+  return null
 }

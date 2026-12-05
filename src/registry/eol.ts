@@ -61,8 +61,10 @@ export const EOL_PRODUCTS: Record<string, string> = {
 
 /** The endoflife.date product slug for an image, when there is one. */
 export function productFor(image: string): string | null {
-  const withoutRegistry = image.replace(/^(?:docker\.io|registry-1\.docker\.io)\//, '')
-  return EOL_PRODUCTS[withoutRegistry] ?? EOL_PRODUCTS[withoutRegistry.split('/').pop() ?? ''] ?? null
+  const withoutRegistry = image
+    .trim()
+    .replace(/^(?:docker\.io|registry-1\.docker\.io|index\.docker\.io)\//, '')
+  return EOL_PRODUCTS[withoutRegistry] ?? null
 }
 
 /** The release cycle a tag belongs to, e.g. `20.11-alpine` → `20`. */
@@ -146,12 +148,13 @@ export async function checkEol(
     return { product, cycle: cycle.cycle, eol: false }
 
   const now = options.now ?? new Date()
-  const daysRemaining = Math.round((eolDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+  const rawDays = Math.round((eolDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+  const daysRemaining = rawDays === 0 ? 0 : rawDays
 
   return {
     product,
     cycle: cycle.cycle,
-    eol: daysRemaining < 0,
+    eol: now.getTime() >= eolDate.getTime(),
     date: cycle.eol,
     daysRemaining,
   }
