@@ -14,10 +14,10 @@ import type {
   VulnerableDependency,
 } from './types'
 import fs from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { DashboardGenerator } from './dashboard/dashboard-generator'
-import { createProvider, supports } from './git/provider'
+import { createProvider, resolveProviderToken, supports } from './git/provider'
 import { formatError } from './utils/errors'
 import { evaluateAutoMerge, evaluateAutoMergeForUpdates, resolveAutoMergeConfig } from './pr/auto-merge'
 import { PullRequestGenerator } from './pr/pr-generator'
@@ -233,13 +233,29 @@ export class Buddy {
         updates = updates.filter(update => !this.config.packages!.ignore!.includes(update.name))
       }
 
+      // Hold pinned packages at their configured version BEFORE strategy/release-age
+      // filters so retargeted pins are evaluated against the actual target version.
+      updates = this.applyPins(updates)
+
+      // Enforce `packages.excludeMajor` across all ecosystems (not just npm/composer).
+      if (this.config.packages?.excludeMajor) {
+        const rules = this.activeRules()
+        updates = updates.filter((update) => {
+          if (update.updateType !== 'major')
+            return true
+          // Allow a package rule that explicitly opts into `strategy: 'all'` or `'major'`.
+          const ruleStrategy = rules.length > 0 ? resolveRuleEffects(update, rules).strategy : undefined
+          return ruleStrategy === 'all' || ruleStrategy === 'major'
+        })
+      }
+
       // Apply update strategy filtering. When a matching package rule declares
       // its own strategy (e.g. `strategy: 'all'` overriding a global `'minor'`),
       // honor the rule's strategy instead of dropping the update prematurely.
       const strategyStartTime = Date.now()
       if (this.config.packages?.strategy) {
         const globalStrategy = this.config.packages.strategy
-        const rules = this.config.packages.rules ?? []
+        const rules = this.activeRules()
         if (rules.some(rule => rule.strategy !== undefined)) {
           updates = updates.filter((update) => {
             const effective = resolveRuleEffects(update, rules).strategy ?? globalStrategy
@@ -257,13 +273,8 @@ export class Buddy {
       updates = await this.filterUpdatesByMinimumReleaseAge(updates)
       this.logger.info(`⏱️  Minimum release age filtering took ${Date.now() - ageFilterStartTime}ms`)
 
-      // Hold pinned packages at their configured version. Applied after all
-      // sources have contributed, so a pin covers every ecosystem rather than
-      // only package.json.
-      updates = this.applyPins(updates)
-
       // Drop updates an `overrides`/`resolutions` entry would defeat at
-      // install time. Applied after pins so both hold-backs are in one place.
+      // install time.
       updates = await this.dropOverriddenUpdates(updates, packageFiles)
 
       // Package rules run last among the filters, so a rule can override what
@@ -509,7 +520,20 @@ export class Buddy {
     if (pins.size === 0)
       return updates
 
+    const NPM_DEPENDENCY_TYPES = new Set([
+      'dependencies',
+      'devDependencies',
+      'peerDependencies',
+      'optionalDependencies',
+      'catalog',
+    ])
+
     return updates.filter((update) => {
+      // `package.json` overrides/resolutions only govern npm/catalog packages,
+      // never Docker images, Python/Rust/Go/Ruby packages, or system deps.
+      if (!NPM_DEPENDENCY_TYPES.has(update.dependencyType))
+        return true
+
       const pin = pins.get(update.name)
       if (!pin)
         return true
@@ -553,7 +577,9 @@ export class Buddy {
         continue
       }
 
-      if (update.currentVersion === pinned) {
+      const normalizedCurrent = update.currentVersion.trim().replace(/^[\^~>=<v\s]+/i, '')
+      const normalizedPin = pinned.trim().replace(/^[\^~>=<v\s]+/i, '')
+      if (update.currentVersion === pinned || (normalizedCurrent && normalizedCurrent === normalizedPin)) {
         this.logger.info(`📌 ${update.name} is pinned to ${pinned}, skipping update to ${update.newVersion}`)
         continue
       }
@@ -630,27 +656,31 @@ export class Buddy {
         return
       }
 
-      // Use GITHUB_TOKEN for all operations — this ensures commits and PRs are
-      // attributed to github-actions[bot] instead of polluting a personal account's
-      // contribution graph. The PAT is only passed separately, for workflow
-      // file updates and for repositories that forbid GITHUB_TOKEN from opening
-      // pull requests. Workflows generated before the rename call it
-      // BUDDY_BOT_TOKEN, so that is read too.
-      const token = process.env.GITHUB_TOKEN
+      // Resolve primary token from explicit config, provider-specific env vars
+      // (GitLab/Bitbucket/GitHub), or legacy BUDDY_BOT_TOKEN.
+      // For GitHub, prefer GITHUB_TOKEN for github-actions[bot] attribution and
+      // keep BUDDY_TOKEN separate for elevated workflow-file permissions.
+      const providerName = this.config.repository.provider || 'github'
       const workflowToken = process.env.BUDDY_TOKEN || process.env.BUDDY_BOT_TOKEN
-      if (!token && !workflowToken) {
-        this.logger.error('❌ GITHUB_TOKEN or BUDDY_TOKEN environment variable required for PR creation')
+      const providerToken = this.config.repository.token?.trim()
+        || resolveProviderToken(providerName)?.token
+        || (providerName === 'github' ? workflowToken : undefined)
+      if (!providerToken) {
+        this.logger.error(
+          providerName === 'github'
+            ? '❌ GITHUB_TOKEN or BUDDY_TOKEN environment variable required for PR creation'
+            : `❌ GITHUB_TOKEN or BUDDY_TOKEN / ${providerName.toUpperCase()}_TOKEN environment variable required for ${providerName} PR creation`,
+        )
         return
       }
 
-      // Use GITHUB_TOKEN as primary (github-actions[bot] attribution), fall back to PAT
-      const primaryToken = token || workflowToken!
+      const primaryToken = providerToken
       const hasWorkflowPermissions = !!workflowToken
 
       if (workflowToken) {
         this.logger.info('✅ BUDDY_TOKEN detected - workflow file permissions enabled')
       }
-      else {
+      else if (providerName === 'github') {
         this.logger.info('ℹ️ No BUDDY_TOKEN — workflow file updates will be skipped')
       }
 
@@ -705,23 +735,8 @@ export class Buddy {
           // nothing to commit. File generation reads the current working tree,
           // so first reset to base in case a previous group iteration left us
           // on its branch.
-          try {
-            const { spawn } = await import('node:child_process')
-            const runGitCommand = (command: string, args: string[]): Promise<void> => {
-              return new Promise((resolve, reject) => {
-                const child = spawn(command, args, { stdio: 'pipe' })
-                child.on('close', code => code === 0 ? resolve() : reject(new Error(`Git command failed with code ${code}`)))
-                child.on('error', reject)
-              })
-            }
-            const baseBranch = this.config.repository.baseBranch || 'main'
-            await runGitCommand('git', ['checkout', baseBranch])
-            await runGitCommand('git', ['reset', '--hard', 'HEAD'])
-            await runGitCommand('git', ['clean', '-fd'])
-          }
-          catch (resetError) {
-            this.logger.warn(`⚠️ Failed to reset to clean state for early file-change check, continuing anyway:`, resetError)
-          }
+          const baseBranch = this.config.repository.baseBranch || 'main'
+          await this.resetWorkingTree(baseBranch, 'early file-change check')
 
           const earlyFileUpdates = await this.generateAllFileUpdates(group.updates)
           if (earlyFileUpdates.length === 0) {
@@ -833,32 +848,9 @@ export class Buddy {
               // Get the existing branch name from the PR
               const existingBranchName = existingPR.head
 
-              // Ensure we're on a clean main branch before generating updates
+              // Ensure we're on a clean base branch before generating updates
               // This prevents reading modified files from previous PR generations
-              try {
-                const { spawn } = await import('node:child_process')
-                const runGitCommand = (command: string, args: string[]): Promise<void> => {
-                  return new Promise((resolve, reject) => {
-                    const child = spawn(command, args, { stdio: 'pipe' })
-                    child.on('close', (code) => {
-                      if (code === 0)
-                        resolve()
-                      else reject(new Error(`Git command failed with code ${code}`))
-                    })
-                    child.on('error', reject)
-                  })
-                }
-
-                // Reset to clean main state before generating file updates
-                await runGitCommand('git', ['checkout', 'main'])
-                await runGitCommand('git', ['reset', '--hard', 'HEAD'])
-                await runGitCommand('git', ['clean', '-fd'])
-
-                this.logger.info(`🧹 Reset to clean main state before updating existing PR ${existingPR.number}`)
-              }
-              catch (error) {
-                this.logger.warn(`⚠️ Failed to reset to clean state, continuing anyway:`, error)
-              }
+              await this.resetWorkingTree(baseBranch, `updating existing PR ${existingPR.number}`)
 
               // Regenerate file updates with latest dependency versions
               const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
@@ -898,7 +890,8 @@ export class Buddy {
                 }
               }
 
-              // Generate dynamic labels for the update
+              // Generate dynamic labels and rule-merged reviewers/assignees
+              const groupEffects = this.groupEffectsFor(group.updates)
               const dynamicLabels = this.labelsFor(group, prGenerator)
 
               // Update existing PR with new content
@@ -906,9 +899,9 @@ export class Buddy {
                 title: prTitle,
                 body: prBody,
                 labels: dynamicLabels,
-                reviewers: this.config.pullRequest?.reviewers,
-            teamReviewers: this.config.pullRequest?.teamReviewers,
-                assignees: this.config.pullRequest?.assignees,
+                reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+                teamReviewers: this.config.pullRequest?.teamReviewers,
+                assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
               })
 
               await this.events.emit('pr.updated', { number: existingPR.number, title: prTitle, url: existingPR.url })
@@ -946,14 +939,15 @@ export class Buddy {
                 await gitProvider.commitChanges(branchName, this.commitMessageFor(group, '(updated)'), packageJsonUpdates, this.config.repository.baseBranch || 'main')
               }
 
+              const groupEffects = this.groupEffectsFor(group.updates)
               const dynamicLabels = this.labelsFor(group, prGenerator)
               await gitProvider.updatePullRequest(existingPRForBranch.number, {
                 title: prTitle,
                 body: prBody,
                 labels: dynamicLabels,
-                reviewers: this.config.pullRequest?.reviewers,
-            teamReviewers: this.config.pullRequest?.teamReviewers,
-                assignees: this.config.pullRequest?.assignees,
+                reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+                teamReviewers: this.config.pullRequest?.teamReviewers,
+                assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
               })
 
               await this.events.emit('pr.updated', { number: existingPRForBranch.number, title: prTitle, url: existingPRForBranch.url })
@@ -993,14 +987,15 @@ export class Buddy {
                 }
 
                 await gitProvider.reopenPullRequest!(recentlyClosed.number)
+                const groupEffects = this.groupEffectsFor(group.updates)
                 const dynamicLabels = this.labelsFor(group, prGenerator)
                 await gitProvider.updatePullRequest(recentlyClosed.number, {
                   title: prTitle,
                   body: prBody,
                   labels: dynamicLabels,
-                  reviewers: this.config.pullRequest?.reviewers,
-            teamReviewers: this.config.pullRequest?.teamReviewers,
-                  assignees: this.config.pullRequest?.assignees,
+                  reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+                  teamReviewers: this.config.pullRequest?.teamReviewers,
+                  assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
                 })
 
                 await this.events.emit('pr.updated', { number: recentlyClosed.number, title: prTitle, url: recentlyClosed.url })
@@ -1053,26 +1048,29 @@ export class Buddy {
             })
 
             if (recentlyClosed) {
-              this.logger.info(`🔄 Found recently-closed PR #${recentlyClosed.number} (branch may have been deleted), recreating branch and reopening...`)
+              const targetBranch = recentlyClosed.head || branchName
+              this.logger.info(`🔄 Found recently-closed PR #${recentlyClosed.number} (branch ${targetBranch}), recreating branch and reopening...`)
 
-              // Recreate the branch and push changes
-              await gitProvider.createBranch(branchName, this.config.repository.baseBranch || 'main')
+              // Recreate the closed PR's own head branch so GitHub allows reopening it
+              if (!(await gitProvider.branchExists(targetBranch))) {
+                await gitProvider.createBranch(targetBranch, baseBranch)
+              }
               const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
               if (packageJsonUpdates.length > 0) {
-                await gitProvider.commitChanges(branchName, this.commitMessageFor(group, '(reopened)'), packageJsonUpdates, this.config.repository.baseBranch || 'main')
+                await gitProvider.commitChanges(targetBranch, this.commitMessageFor(group, '(reopened)'), packageJsonUpdates, baseBranch)
               }
 
               // Reopen and update the existing PR
               await gitProvider.reopenPullRequest!(recentlyClosed.number)
-              // Point the reopened PR at the new branch (in case branch name changed)
+              const groupEffects = this.groupEffectsFor(group.updates)
               const dynamicLabels = this.labelsFor(group, prGenerator)
               await gitProvider.updatePullRequest(recentlyClosed.number, {
                 title: prTitle,
                 body: prBody,
                 labels: dynamicLabels,
-                reviewers: this.config.pullRequest?.reviewers,
-            teamReviewers: this.config.pullRequest?.teamReviewers,
-                assignees: this.config.pullRequest?.assignees,
+                reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+                teamReviewers: this.config.pullRequest?.teamReviewers,
+                assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
               })
 
               await this.events.emit('pr.updated', { number: recentlyClosed.number, title: prTitle, url: recentlyClosed.url })
@@ -1089,34 +1087,11 @@ export class Buddy {
             continue
 
           // Create branch
-          await gitProvider.createBranch(branchName, this.config.repository.baseBranch || 'main')
+          await gitProvider.createBranch(branchName, baseBranch)
 
-          // Ensure we're on a clean main branch before generating updates
+          // Ensure we're on a clean base branch before generating updates
           // This prevents reading modified files from previous PR generations
-          try {
-            const { spawn } = await import('node:child_process')
-            const runGitCommand = (command: string, args: string[]): Promise<void> => {
-              return new Promise((resolve, reject) => {
-                const child = spawn(command, args, { stdio: 'pipe' })
-                child.on('close', (code) => {
-                  if (code === 0)
-                    resolve()
-                  else reject(new Error(`Git command failed with code ${code}`))
-                })
-                child.on('error', reject)
-              })
-            }
-
-            // Reset to clean main state before generating file updates
-            await runGitCommand('git', ['checkout', 'main'])
-            await runGitCommand('git', ['reset', '--hard', 'HEAD'])
-            await runGitCommand('git', ['clean', '-fd'])
-
-            this.logger.info(`🧹 Reset to clean main state before generating updates for ${group.name}`)
-          }
-          catch (error) {
-            this.logger.warn(`⚠️ Failed to reset to clean state, continuing anyway:`, error)
-          }
+          await this.resetWorkingTree(baseBranch, `generating updates for ${group.name}`)
 
           // Update package.json with new versions
           const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
@@ -1131,9 +1106,9 @@ export class Buddy {
           let hasActualChanges = false
           for (const fileUpdate of packageJsonUpdates) {
             try {
-              const fs = await import('node:fs')
-              if (fs.existsSync(fileUpdate.path)) {
-                const currentContent = fs.readFileSync(fileUpdate.path, 'utf-8')
+              const fullPath = isAbsolute(fileUpdate.path) ? fileUpdate.path : join(this.projectPath, fileUpdate.path)
+              if (fs.existsSync(fullPath)) {
+                const currentContent = fs.readFileSync(fullPath, 'utf-8')
                 if (currentContent !== fileUpdate.content) {
                   hasActualChanges = true
                   break
@@ -1226,6 +1201,30 @@ export class Buddy {
     catch (error) {
       this.logger.error('Failed to create pull requests:', error)
       throw error
+    }
+  }
+
+  /**
+   * Reset the local repository working tree to a clean base branch inside `this.projectPath`.
+   */
+  private async resetWorkingTree(baseBranch: string, context: string): Promise<void> {
+    try {
+      const { spawn } = await import('node:child_process')
+      const runGitCommand = (args: string[]): Promise<void> => {
+        return new Promise((resolve, reject) => {
+          const child = spawn('git', args, { cwd: this.projectPath, stdio: 'pipe' })
+          child.on('close', code => code === 0 ? resolve() : reject(new Error(`Git command failed with code ${code}`)))
+          child.on('error', reject)
+        })
+      }
+
+      await runGitCommand(['checkout', baseBranch])
+      await runGitCommand(['reset', '--hard', 'HEAD'])
+      await runGitCommand(['clean', '-fd'])
+      this.logger.info(`🧹 Reset to clean ${baseBranch} state before ${context}`)
+    }
+    catch (error) {
+      this.logger.warn(`⚠️ Failed to reset to clean ${baseBranch} state before ${context}, continuing anyway:`, error)
     }
   }
 
@@ -1375,9 +1374,19 @@ export class Buddy {
         return null
       }
 
+      if (!dep.currentVersion || dep.currentVersion === 'unknown' || this.shouldRespectVersion(dep.currentVersion)) {
+        this.logger.debug(`Skipping ${dep.name}: version "${dep.currentVersion}" should be respected or is unknown`)
+        return null
+      }
+
       const latest = await fetchLatestZigVersion(source, token)
       if (!latest || latest === dep.currentVersion)
         return null
+
+      if (this.compareVersionsSafe(dep.currentVersion, latest) === 'at-or-beyond') {
+        this.logger.debug(`Skipping ${dep.name}: ${latest} is not newer than ${dep.currentVersion}`)
+        return null
+      }
 
       const newUrl = zigUrlForVersion(url, latest)
       const hash = await fetchZigHash(newUrl)
@@ -1425,6 +1434,11 @@ export class Buddy {
       try {
         this.logger.info(`Checking action: ${dep.name}@${dep.currentVersion}`)
 
+        if (!dep.currentVersion || dep.currentVersion === 'unknown' || (!dep.metadata?.pinnedSha && this.shouldRespectVersion(dep.currentVersion))) {
+          this.logger.debug(`Skipping action ${dep.name}@${dep.currentVersion} - version should be respected`)
+          return null
+        }
+
         // Fetch latest version for this action
         const latestVersion = await fetchLatestActionVersion(dep.name)
 
@@ -1437,8 +1451,8 @@ export class Buddy {
             this.logger.info(`Skipping ${dep.name}@${dep.currentVersion}: a SHA pin without a version comment cannot be compared`)
             return null
           }
-          if (sameActionVersion(pinnedVersion, latestVersion)) {
-            this.logger.info(`No update needed for ${dep.name}: already pinned to ${latestVersion}`)
+          if (sameActionVersion(pinnedVersion, latestVersion) || this.isAtOrAheadActionVersion(pinnedVersion, latestVersion)) {
+            this.logger.info(`No update needed for ${dep.name}: already pinned to ${pinnedVersion} (latest: ${latestVersion})`)
             return null
           }
           const sha = await fetchActionTagCommit(dep.name, latestVersion)
@@ -1466,7 +1480,7 @@ export class Buddy {
         if (latestVersion) {
           this.logger.info(`Latest version for ${dep.name}: ${latestVersion}`)
 
-          if (latestVersion !== dep.currentVersion) {
+          if (latestVersion !== dep.currentVersion && !this.isAtOrAheadActionVersion(dep.currentVersion, latestVersion)) {
             // Determine update type
             const updateType = getUpdateType(dep.currentVersion, latestVersion)
 
@@ -1718,29 +1732,85 @@ export class Buddy {
    *   'failed'       — could not compare (non-semver, malformed, etc.)
    */
   /**
-   * Read the version package.json declares for every dependency, keyed by
+   * True when both action tags are numeric (`v4`, `v4.2.1`) and `current` is already
+   * at or ahead of `candidate`, preventing downgrades from LTS/backport releases.
+   */
+  private isAtOrAheadActionVersion(current: string, candidate: string): boolean {
+    const normalize = (v: string): string | null => {
+      const clean = v.trim().replace(/^v/i, '')
+      if (!/^\d+(?:\.\d+){0,2}$/.test(clean))
+        return null
+      const parts = clean.split('.')
+      while (parts.length < 3) parts.push('0')
+      return parts.join('.')
+    }
+    const a = normalize(current)
+    const b = normalize(candidate)
+    if (!a || !b)
+      return false
+    try {
+      return Bun.semver.order(b, a) <= 0
+    }
+    catch {
+      return false
+    }
+  }
+
+  /**
+   * Read declared versions from root and workspace package.json files, keyed by
    * package name. Range prefixes stay in place — compareVersionsSafe strips
-   * them. Returns an empty map when the manifest is missing or unreadable.
+   * them. Returns an empty map when no manifests are readable.
    */
   private readDeclaredNpmVersions(): Map<string, string> {
     const declared = new Map<string, string>()
+    const readManifest = (manifestPath: string): void => {
+      try {
+        if (!fs.existsSync(manifestPath))
+          return
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+        for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+          const block = manifest[section]
+          if (!block || typeof block !== 'object')
+            continue
+          for (const [name, version] of Object.entries(block)) {
+            if (typeof version === 'string' && !declared.has(name))
+              declared.set(name, version)
+          }
+        }
+      }
+      catch (error) {
+        this.logger.debug(`Could not read declared versions from ${manifestPath}:`, error)
+      }
+    }
+
+    const rootManifest = join(this.projectPath, 'package.json')
+    readManifest(rootManifest)
+
+    // Also inspect workspace package.json files when root declares `workspaces`
     try {
-      const fs = require('node:fs')
-      const path = require('node:path')
-      const manifestPath = path.join(this.projectPath, 'package.json')
-      if (!fs.existsSync(manifestPath))
-        return declared
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-      for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
-        for (const [name, version] of Object.entries(manifest[section] ?? {})) {
-          if (typeof version === 'string' && !declared.has(name))
-            declared.set(name, version)
+      if (fs.existsSync(rootManifest)) {
+        const rootPkg = JSON.parse(fs.readFileSync(rootManifest, 'utf8'))
+        const patterns: string[] = Array.isArray(rootPkg.workspaces)
+          ? rootPkg.workspaces
+          : Array.isArray(rootPkg.workspaces?.packages)
+            ? rootPkg.workspaces.packages
+            : []
+        const { Glob } = require('bun')
+        for (const pattern of patterns) {
+          if (typeof pattern !== 'string' || pattern.startsWith('!'))
+            continue
+          const cleanPattern = pattern.replace(/\/+$/, '')
+          const glob = new Glob(`${cleanPattern}/package.json`)
+          for (const rel of glob.scanSync({ cwd: this.projectPath, onlyFiles: true })) {
+            readManifest(join(this.projectPath, rel))
+          }
         }
       }
     }
     catch (error) {
-      this.logger.debug('Could not read declared versions from package.json:', error)
+      this.logger.debug('Could not scan workspace manifests for declared versions:', error)
     }
+
     return declared
   }
 
@@ -1769,7 +1839,8 @@ export class Buddy {
   async generateAllFileUpdates(updates: PackageUpdate[]): Promise<Array<{ path: string, content: string, type: 'update' }>> {
     const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
 
-    // Handle package.json updates - only for actual package.json files, not dependency or GitHub Actions files
+    // Handle package.json updates (merging both dependency and engine edits per file so
+    // an engine update and a dependency update to the same `package.json` never overwrite each other).
     const packageJsonUpdates = updates.filter(update =>
       update.file.endsWith('package.json')
       && update.dependencyType !== 'engines'
@@ -1777,125 +1848,112 @@ export class Buddy {
       && !update.file.includes('.yml')
       && !update.file.includes('.github/workflows/'),
     )
-
-    // Engine constraints live under `engines`, which the dependency-section
-    // loop below never looks in — an engine update sent through it logged
-    // "not found" and wrote nothing.
     const engineUpdates = updates.filter(update => update.dependencyType === 'engines')
-    if (engineUpdates.length > 0) {
-      const { applyEngineUpdates } = await import('./scanner/package-json-extras')
-      const byFile = new Map<string, PackageUpdate[]>()
-      for (const update of engineUpdates)
-        byFile.set(update.file, [...(byFile.get(update.file) ?? []), update])
 
-      for (const [path, fileEngines] of byFile) {
-        try {
-          const original = fs.readFileSync(path, 'utf-8')
-          const content = applyEngineUpdates(original, fileEngines)
-          if (content === original) {
-            this.logger.warn(`⚠️ No engine changes written to ${path}`)
-            continue
-          }
-          fileUpdates.push({ path, content, type: 'update' })
-        }
-        catch (error) {
-          this.logger.warn(`Failed to update engines in ${path}:`, error)
-        }
+    const updatesByPackageFile = new Map<string, { deps: PackageUpdate[], engines: PackageUpdate[] }>()
+    const ensureEntry = (file: string) => {
+      let entry = updatesByPackageFile.get(file)
+      if (!entry) {
+        entry = { deps: [], engines: [] }
+        updatesByPackageFile.set(file, entry)
       }
+      return entry
     }
+    for (const update of packageJsonUpdates)
+      ensureEntry(update.file).deps.push(update)
+    for (const update of engineUpdates)
+      ensureEntry(update.file).engines.push(update)
 
-    // Group package.json updates by file
-    const updatesByPackageFile = new Map<string, PackageUpdate[]>()
-    for (const update of packageJsonUpdates) {
-      if (!updatesByPackageFile.has(update.file)) {
-        updatesByPackageFile.set(update.file, [])
-      }
-      updatesByPackageFile.get(update.file)!.push(update)
-    }
+    const applyEngineUpdatesFn = engineUpdates.length > 0
+      ? (await import('./scanner/package-json-extras')).applyEngineUpdates
+      : null
 
-    // Process each package.json file
-    for (const [packageJsonPath, packageUpdates] of updatesByPackageFile) {
+    // Process each package.json file once, combining dependency and engine edits
+    for (const [packageJsonPath, { deps: packageUpdates, engines: fileEngines }] of updatesByPackageFile) {
       try {
-        // Read current package.json content as string to preserve formatting
-        let packageJsonContent = fs.readFileSync(packageJsonPath, 'utf-8')
+        const resolvedPath = isAbsolute(packageJsonPath)
+          ? packageJsonPath
+          : join(this.projectPath, packageJsonPath)
+        const originalContent = fs.readFileSync(resolvedPath, 'utf-8')
+        let packageJsonContent = originalContent
 
-        // Parse to understand structure
-        const packageJson = JSON.parse(packageJsonContent)
+        if (fileEngines.length > 0 && applyEngineUpdatesFn) {
+          packageJsonContent = applyEngineUpdatesFn(packageJsonContent, fileEngines)
+          if (packageJsonContent === originalContent)
+            this.logger.warn(`⚠️ No engine changes written to ${packageJsonPath}`)
+        }
 
-        // Apply updates using string replacement to preserve formatting
-        for (const update of packageUpdates) {
-          let packageFound = false
+        if (packageUpdates.length > 0) {
+          // Parse to understand structure
+          const packageJson = JSON.parse(packageJsonContent)
 
-          // Clean package name (remove dependency type info like "(dev)")
-          const cleanPackageName = update.name.replace(/\s*\(dev\)$/, '').replace(/\s*\(peer\)$/, '').replace(/\s*\(optional\)$/, '')
+          // Apply updates using string replacement to preserve formatting
+          for (const update of packageUpdates) {
+            let packageFound = false
 
-          // Try to find and update the package in each dependency section
-          const dependencySections = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
+            // Clean package name (remove dependency type info like "(dev)")
+            const cleanPackageName = update.name.replace(/\s*\(dev\)$/, '').replace(/\s*\(peer\)$/, '').replace(/\s*\(optional\)$/, '')
 
-          for (const section of dependencySections) {
-            if (packageJson[section] && packageJson[section][cleanPackageName]) {
-              const currentVersionInFile = packageJson[section][cleanPackageName]
+            // Update the package in EVERY dependency section where it appears
+            const dependencySections = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
 
-              // A workspace, file, link or git range is left as it is.
-              if (typeof currentVersionInFile !== 'string' || isLocationRange(currentVersionInFile)) {
+            for (const section of dependencySections) {
+              if (packageJson[section] && packageJson[section][cleanPackageName]) {
+                const currentVersionInFile = packageJson[section][cleanPackageName]
+
+                // A workspace, file, link, catalog or git range is left as it is.
+                if (typeof currentVersionInFile !== 'string' || isLocationRange(currentVersionInFile)) {
+                  packageFound = true
+                  continue
+                }
+
+                // Extract the original version prefix (^, ~, >=, etc.) without doubling if newVersion carries one
+                const originalPrefix = currentVersionInFile.match(/^((?:>=|<=|[~^><=])v?|v)/i)?.[1] ?? ''
+                const newVersionHasPrefix = /^(?:[\^~>=<]|v\d)/i.test(update.newVersion)
+                const newVersion = newVersionHasPrefix ? update.newVersion : `${originalPrefix}${update.newVersion}`
+
+                // Create a specific regex scoped to the current dependency section
+                const escapedPackageName = cleanPackageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                const escapedSectionName = section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+                const sectionRegex = new RegExp(
+                  `("${escapedSectionName}"\\s*:\\s*\\{[^}]*?)("${escapedPackageName}"\\s*:\\s*")([^"]+)(")([^}]*?\\})`,
+                  'gs',
+                )
+
+                packageJsonContent = packageJsonContent.replace(sectionRegex, `$1$2${newVersion}$4$5`)
                 packageFound = true
-                break
               }
+            }
 
-              // Extract the original version prefix (^, ~, >=, etc.) or lack thereof
-              const versionPrefixMatch = currentVersionInFile.match(/^(\D*)/)
-              const originalPrefix = versionPrefixMatch ? versionPrefixMatch[1] : ''
-
-              // Create a more specific regex that only matches within the current dependency section
-              // This prevents accidentally updating scripts or other sections with the same package name
-              const escapedPackageName = cleanPackageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-              const escapedSectionName = section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-              // Match the section, then find the package within that section
-              const sectionRegex = new RegExp(
-                `("${escapedSectionName}"\\s*:\\s*\\{[^}]*?)("${escapedPackageName}"\\s*:\\s*")([^"]+)(")([^}]*?\\})`,
-                'gs',
-              )
-
-              // Preserve the original prefix when updating to new version
-              const newVersion = `${originalPrefix}${update.newVersion}`
-              packageJsonContent = packageJsonContent.replace(sectionRegex, `$1$2${newVersion}$4$5`)
-              packageFound = true
-              break
+            if (!packageFound) {
+              this.logger.warn(`Package ${cleanPackageName} not found in ${packageJsonPath}`)
             }
           }
-
-          if (!packageFound) {
-            this.logger.warn(`Package ${cleanPackageName} not found in ${packageJsonPath}`)
-          }
         }
 
-        fileUpdates.push({
-          path: packageJsonPath,
-          content: packageJsonContent,
-          type: 'update' as const,
-        })
+        if (packageJsonContent !== originalContent) {
+          fileUpdates.push({
+            path: packageJsonPath,
+            content: packageJsonContent,
+            type: 'update' as const,
+          })
+        }
       }
       catch (error) {
         this.logger.warn(`Failed to update ${packageJsonPath}:`, error)
       }
     }
 
-    // Handle dependency file updates (deps.yaml, dependencies.yaml, etc.)
-    // Only process if we have dependency file updates to avoid unnecessary processing
-    const dependencyFileUpdates = updates.filter((update) => {
-      const fileName = update.file.toLowerCase()
-      const isDependencyFile = fileName.endsWith('deps.yaml')
-        || fileName.endsWith('deps.yml')
-        || fileName.endsWith('dependencies.yaml')
-        || fileName.endsWith('dependencies.yml')
-      return isDependencyFile && !update.file.includes('.github/workflows/')
-    })
+    // Handle dependency file updates (deps.yaml, dependencies.yaml, pkgx.yaml, .deps.yaml, etc.)
+    const { isDependencyFile, generateDependencyFileUpdates } = await import('./utils/dependency-file-parser')
+    const dependencyFileUpdates = updates.filter(update =>
+      isDependencyFile(update.file) && !update.file.includes('.github/workflows/'),
+    )
     if (dependencyFileUpdates.length > 0) {
       try {
-        const { generateDependencyFileUpdates } = await import('./utils/dependency-file-parser')
         // Pass only the dependency file updates to avoid cross-contamination
-        const depFileUpdates = await generateDependencyFileUpdates(dependencyFileUpdates)
+        const depFileUpdates = await generateDependencyFileUpdates(dependencyFileUpdates, this.projectPath)
         fileUpdates.push(...depFileUpdates)
       }
       catch (error) {
@@ -1931,7 +1989,7 @@ export class Buddy {
       try {
         const { generateGitHubActionsUpdates } = await import('./utils/github-actions-parser')
         // Pass only the GitHub Actions updates for this specific group
-        const ghActionsUpdates = await generateGitHubActionsUpdates(githubActionsUpdates)
+        const ghActionsUpdates = await generateGitHubActionsUpdates(githubActionsUpdates, this.projectPath)
         fileUpdates.push(...ghActionsUpdates)
       }
       catch (error) {
@@ -1954,6 +2012,7 @@ export class Buddy {
         const dockerUpdates = await generateDockerfileUpdates(
           dockerfileUpdates,
           this.config.registries?.docker,
+          this.projectPath,
         )
         fileUpdates.push(...dockerUpdates)
       }
@@ -2351,7 +2410,8 @@ export class Buddy {
 
     // Add remaining ungrouped updates as default groups
     if (ungroupedUpdates.length > 0) {
-      const defaultGroups = groupUpdates(ungroupedUpdates)
+      const prioritizeSecurity = this.config.security?.prioritize ?? true
+      const defaultGroups = groupUpdates(ungroupedUpdates, { prioritizeSecurity })
       groups.push(...defaultGroups)
     }
 
@@ -2535,8 +2595,11 @@ export class Buddy {
       }
     }
 
-    // Check if existing PR has the same number of updates (avoid subset matches)
-    return existingUpdates.size === newUpdates.length
+    // Compare against the set of unique package names in `newUpdates` so monorepos
+    // declaring the same package in multiple `package.json` files do not fail the
+    // count check and loop forever force-pushing unchanged PRs.
+    const uniqueNewNames = new Set(newUpdates.map(u => u.name))
+    return existingUpdates.size === uniqueNewNames.size
   }
 
   /**
@@ -2665,32 +2728,31 @@ export class Buddy {
       if (removedFiles.length > 0) {
         this.logger.info(`PR #${existingPR.number} references removed files: ${removedFiles.join(', ')}`)
 
-        // Check if the removed files are outside ignored paths - if so, don't auto-close
-        if (this.config.packages?.ignorePaths && this.config.packages.ignorePaths.length > 0) {
-          const { Glob } = require('bun')
-
-          const filesOutsideIgnoredPaths = removedFiles.filter((filePath) => {
-            return !this.config.packages!.ignorePaths!.some((pattern) => {
-              try {
-                const glob = new Glob(pattern)
-                return glob.match(filePath)
-              }
-              catch (error) {
-                this.logger.warn(`Invalid glob pattern '${pattern}':`, error)
-                return false
-              }
+        // Only consider removed files that are NOT ignored — ignored paths are
+        // already handled by `shouldAutoCloseForIgnorePaths`, whereas removed
+        // tracked manifests make the PR obsolete.
+        const relevantRemovedFiles = this.config.packages?.ignorePaths?.length
+          ? removedFiles.filter((filePath) => {
+              const { Glob } = require('bun')
+              return !this.config.packages!.ignorePaths!.some((pattern) => {
+                try {
+                  return new Glob(pattern).match(filePath)
+                }
+                catch (error) {
+                  this.logger.warn(`Invalid glob pattern '${pattern}':`, error)
+                  return false
+                }
+              })
             })
-          })
+          : removedFiles
 
-          // If any removed files are outside ignored paths, don't auto-close
-          if (filesOutsideIgnoredPaths.length > 0) {
-            this.logger.info(`Some removed files are outside ignored paths - not auto-closing PR #${existingPR.number}`)
-            return false
-          }
+        if (relevantRemovedFiles.length === 0) {
+          this.logger.info(`All removed files are in ignored paths - not auto-closing PR #${existingPR.number} for removed files`)
+          return false
         }
 
         // Special handling for composer files - if composer.json is removed, close all composer-related PRs
-        const hasRemovedComposerJson = removedFiles.some(file => file.endsWith('composer.json'))
+        const hasRemovedComposerJson = relevantRemovedFiles.some(file => file.endsWith('composer.json'))
         if (hasRemovedComposerJson) {
           this.logger.info(`composer.json was removed - PR #${existingPR.number} should be auto-closed`)
           return true
@@ -2699,14 +2761,16 @@ export class Buddy {
         // For other dependency files, check if the PR is specifically about those files
         const prBodyLower = existingPR.body.toLowerCase()
         const isComposerPR = prBodyLower.includes('composer')
-          || removedFiles.some(file => file.includes('composer'))
+          || relevantRemovedFiles.some(file => file.includes('composer'))
         const isPackageJsonPR = prBodyLower.includes('package.json')
-          || removedFiles.some(file => file.includes('package.json'))
-        const isDependencyFilePR = removedFiles.some(file =>
+          || relevantRemovedFiles.some(file => file.includes('package.json'))
+        const isDependencyFilePR = relevantRemovedFiles.some(file =>
           file.endsWith('deps.yaml')
           || file.endsWith('deps.yml')
           || file.endsWith('dependencies.yaml')
-          || file.endsWith('dependencies.yml'),
+          || file.endsWith('dependencies.yml')
+          || file.endsWith('pkgx.yaml')
+          || file.endsWith('pkgx.yml'),
         )
 
         // Auto-close if the PR is specifically about the removed dependency management system
