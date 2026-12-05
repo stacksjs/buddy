@@ -178,6 +178,9 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     if (!submission.posted)
       return { status: 'The review could not be posted.', result: staticResult }
 
+    // A summary-only pass does not run inline review, so do not stamp the head
+  // SHA as reviewed (which would cause a subsequent automatic review to skip).
+  if (!options.summaryOnly)
     await persistReviewState(provider, prNumber, pr.body, prepared.state, state?.paused, logger)
     return {
       status: `Posted ${findings.length} static-analysis finding(s).${placementNote(submission, prepared, logger)}`,
@@ -243,7 +246,10 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   if (!submission.posted)
     return { status: 'The review could not be posted.', result }
 
-  await persistReviewState(provider, prNumber, pr.body, prepared.state, state?.paused, logger)
+  // A summary-only pass does not run inline review, so do not stamp the head
+  // SHA as reviewed (which would cause a subsequent automatic review to skip).
+  if (!options.summaryOnly)
+    await persistReviewState(provider, prNumber, pr.body, prepared.state, state?.paused, logger)
 
   return {
     status: result.findings.length === 0

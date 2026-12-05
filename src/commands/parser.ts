@@ -29,7 +29,7 @@ export const COMMAND_ALIASES: Record<string, string> = {
 }
 
 /** Commands anyone may run; the rest require write access. */
-export const READ_ONLY_COMMANDS: string[] = ['help', 'summary']
+export const READ_ONLY_COMMANDS: string[] = ['help']
 
 /**
  * Strip fenced blocks, inline code and blockquotes.
@@ -80,7 +80,8 @@ export function parseCommand(body: string | null | undefined, mention = '@buddy'
     return { name: 'help', args: '', raw: match[0].trim() }
 
   const [first, ...remainder] = rest.split(/\s+/)
-  const canonical = COMMAND_ALIASES[first.toLowerCase()]
+  const key = first.toLowerCase()
+  const canonical = Object.hasOwn(COMMAND_ALIASES, key) ? COMMAND_ALIASES[key] : undefined
 
   // Anything that is not a known command is a question for the bot, not a typo
   // to reject — refusing free-form text would make the mention useless for the

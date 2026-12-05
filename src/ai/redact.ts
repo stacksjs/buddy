@@ -20,8 +20,11 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bnpm_[A-Za-z0-9]{30,}\b/g,
   // AWS access key IDs
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-  // Slack tokens
+  // Slack tokens & incoming webhook URLs
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  /(https?:\/\/hooks\.slack\.com\/services\/)[^\s\u0022\u0027)]+/gi,
+  // Discord incoming webhook URLs
+  /(https?:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/)[^\s\u0022\u0027)]+/gi,
   // Authorization Bearer / Basic headers
   /\b((?:bearer|basic)\s+)[\w.\-~+/=]{16,}/gi,
   // Basic auth embedded in URLs (https://user:pass@host)
@@ -55,9 +58,9 @@ export function redact(value: string): string {
 
   for (const pattern of SECRET_PATTERNS) {
     masked = masked.replace(pattern, (_match: string, prefix?: unknown, quote?: unknown) => {
-      // Preserve URL scheme+user prefix (`https://user:`) and reattach `@`
+      // Preserve URL scheme+user prefix (`https://user:`) or webhook base URL
       if (typeof prefix === 'string' && /^https?:\/\//i.test(prefix))
-        return `${prefix}${REDACTED}@`
+        return prefix.endsWith(':') ? `${prefix}${REDACTED}@` : `${prefix}${REDACTED}`
       // Assignment-shaped or auth-header matches keep their key/scheme prefix.
       // Guard `typeof quote === 'string'` because JS passes the numeric match
       // offset as the 3rd arg when a pattern has only one capture group.

@@ -31,18 +31,30 @@ export function createSinks(config: NotificationConfig | undefined): EventSink[]
 
   const sinks: EventSink[] = []
 
-  const slackUrl = readEnv(config.slack?.webhookEnv ?? 'SLACK_WEBHOOK_URL')
-  if (slackUrl)
-    sinks.push(createSlackSink(slackUrl, config.slack?.events))
+  if (config.slack) {
+    const slackUrl = readEnv(config.slack.webhookEnv ?? 'SLACK_WEBHOOK_URL')
+    if (slackUrl)
+      sinks.push(createSlackSink(slackUrl, config.slack.events))
+  }
 
-  const discordUrl = readEnv(config.discord?.webhookEnv ?? 'DISCORD_WEBHOOK_URL')
-  if (discordUrl)
-    sinks.push(createDiscordSink(discordUrl, config.discord?.events))
+  if (config.discord) {
+    const discordUrl = readEnv(config.discord.webhookEnv ?? 'DISCORD_WEBHOOK_URL')
+    if (discordUrl)
+      sinks.push(createDiscordSink(discordUrl, config.discord.events))
+  }
 
-  for (const [index, webhook] of (config.webhooks ?? []).entries())
+  for (const [index, webhook] of (config.webhooks ?? []).entries()) {
+    if (webhook.secretEnv && !readEnv(webhook.secretEnv))
+      continue
     sinks.push(createWebhookSink(webhook, index))
+  }
 
   return sinks
+}
+
+/** Escape Slack mrkdwn special characters to prevent mention/link injection. */
+function escapeSlackMrkdwn(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
 /** Slack sink, rendering events as block messages. */
@@ -51,11 +63,13 @@ export function createSlackSink(url: string, events?: Array<keyof BuddyEvents>):
     name: 'slack',
     ...(events?.length ? { events } : {}),
     async deliver(event, payload) {
+      const description = describeEvent(event, payload)
+      const safeMrkdwn = escapeSlackMrkdwn(description).slice(0, 2900)
       await post(url, {
-        text: `Buddy: ${describeEvent(event, payload)}`,
+        text: `Buddy: ${description.slice(0, 2900)}`,
         blocks: [{
           type: 'section',
-          text: { type: 'mrkdwn', text: `*Buddy*\n${describeEvent(event, payload)}` },
+          text: { type: 'mrkdwn', text: `*Buddy*\n${safeMrkdwn}` },
         }],
       })
     },
@@ -68,11 +82,12 @@ export function createDiscordSink(url: string, events?: Array<keyof BuddyEvents>
     name: 'discord',
     ...(events?.length ? { events } : {}),
     async deliver(event, payload) {
+      const isAlert = event === 'security.advisories' || event === 'run.failed' || event === 'gate.failed'
       await post(url, {
         embeds: [{
           title: 'Buddy',
-          description: describeEvent(event, payload),
-          color: event === 'security.advisories' || event === 'run.failed' ? 0xE0_1E_5A : 0x2E_B6_7D,
+          description: describeEvent(event, payload).slice(0, 4000),
+          color: isAlert ? 0xE0_1E_5A : 0x2E_B6_7D,
           timestamp: new Date().toISOString(),
         }],
       })
@@ -118,11 +133,26 @@ export function sign(body: string, secret: string): string {
 }
 
 async function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<void> {
-  const response = await fetchWithTimeout(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  })
+  let response: Response
+  try {
+    response = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+  }
+  catch (error) {
+    // Never leak the full webhook URL (which contains the secret token for Slack/Discord).
+    let host = 'webhook'
+    try {
+      host = new URL(url).host
+    }
+    catch {
+      // Malformed URL — keep generic label.
+    }
+    const reason = error instanceof Error ? error.message.replaceAll(url, `https://${host}/[redacted]`) : String(error)
+    throw new Error(`POST ${host} failed: ${redact(reason)}`)
+  }
 
   if (!response.ok) {
     const detail = await response.text().catch(() => '')

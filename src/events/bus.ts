@@ -1,4 +1,5 @@
 import type { Logger } from '../utils/logger'
+import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
 
 /** Events emitted from buddy's real code paths. */
@@ -81,7 +82,7 @@ export class EventBus {
         this.logger.debug(`📣 Delivered ${event} to ${sink.name}`)
       }
       catch (error) {
-        this.logger.warn(`⚠️ Could not deliver ${event} to ${sink.name}: ${error}`)
+        this.logger.warn(`⚠️ Could not deliver ${event} to ${sink.name}: ${redact(String(error))}`)
       }
     }))
   }

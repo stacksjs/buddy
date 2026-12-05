@@ -1,6 +1,7 @@
 import type { AiClient } from '../ai/types'
 import type { Logger } from '../utils/logger'
 import type { GateMode, GateResult } from './checks'
+import { wrapUntrusted } from '../agent/runner'
 import { getDefaultLogger } from '../utils/logger'
 
 /** A natural-language assertion a pull request must satisfy. */
@@ -100,15 +101,15 @@ export async function checkLinkedIssue(
           'A partial implementation that closes the issue is the failure worth catching:',
           'the issue leaves the backlog and the remaining work is never done.',
           '',
-          '<untrusted-content>',
-          `Pull request: ${input.title}`,
-          input.body,
-          '',
-          ...issues.map(issue => `Issue #${issue.number}: ${issue.title}\n${issue.body}`),
-          '',
-          'Diff:',
-          input.diff.slice(0, 40_000),
-          '</untrusted-content>',
+          wrapUntrusted([
+            `Pull request: ${input.title}`,
+            input.body,
+            '',
+            ...issues.map(issue => `Issue #${issue.number}: ${issue.title}\n${issue.body}`),
+            '',
+            'Diff:',
+            input.diff.slice(0, 40_000),
+          ].join('\n')),
         ].join('\n'),
       }],
       jsonSchema: VERDICT_SCHEMA,
@@ -154,16 +155,15 @@ export async function checkCustomAssertions(
   assertions: CustomAssertion[] = [],
   logger: Logger = getDefaultLogger(),
 ): Promise<GateResult[]> {
-  if (assertions.length === 0)
+  const active = assertions.filter(assertion => (assertion.mode ?? 'warning') !== 'off')
+  if (active.length === 0)
     return []
 
   if (!ai)
-    return assertions.map(assertion => neutral(assertion.name, 'No AI provider configured'))
+    return active.map(assertion => neutral(assertion.name, 'No AI provider configured'))
 
-  return Promise.all(assertions.map(async (assertion) => {
+  return Promise.all(active.map(async (assertion) => {
     const mode = assertion.mode ?? 'warning'
-    if (mode === 'off')
-      return neutral(assertion.name, 'Disabled')
 
     try {
       const response = await ai.complete({
@@ -179,13 +179,13 @@ export async function checkCustomAssertions(
             'Pass unless the change clearly violates it. An unclear case passes —',
             'a gate that blocks on uncertainty gets turned off.',
             '',
-            '<untrusted-content>',
-            `Pull request: ${input.title}`,
-            input.body,
-            '',
-            'Diff:',
-            input.diff.slice(0, 40_000),
-            '</untrusted-content>',
+            wrapUntrusted([
+              `Pull request: ${input.title}`,
+              input.body,
+              '',
+              'Diff:',
+              input.diff.slice(0, 40_000),
+            ].join('\n')),
           ].join('\n'),
         }],
         jsonSchema: VERDICT_SCHEMA,

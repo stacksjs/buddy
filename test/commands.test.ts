@@ -136,8 +136,14 @@ describe('permissions', () => {
 
   it('success case - classifies read-only commands', () => {
     expect(isReadOnlyCommand('help')).toBe(true)
-    expect(isReadOnlyCommand('summary')).toBe(true)
+    // `summary` invokes the AI provider and posts a review, so it requires write access.
+    expect(isReadOnlyCommand('summary')).toBe(false)
     expect(isReadOnlyCommand('merge')).toBe(false)
+  })
+
+  it('edge case - prototype keys in mentions are treated as chat rather than command aliases', () => {
+    expect(parseCommand('@buddy constructor is missing a check')?.name).toBe('chat')
+    expect(parseCommand('@buddy toString() crashes here')?.name).toBe('chat')
   })
 })
 

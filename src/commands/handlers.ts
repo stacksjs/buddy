@@ -62,26 +62,47 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
     },
 
     async pause(context): Promise<CommandOutcome> {
-      await setPaused(deps, context.number, true)
+      if (!context.isPullRequest)
+        return { handled: false, reply: 'There is no pull request to pause — this is an issue.' }
+
+      const updated = await setPaused(deps, context.number, true)
+      if (!updated)
+        return { handled: false, reply: `Could not find open pull request #${context.number} to pause.` }
       return { handled: true, reply: 'Paused. I will not review this pull request again until you say `@buddy resume`.' }
     },
 
     async resume(context): Promise<CommandOutcome> {
-      await setPaused(deps, context.number, false)
+      if (!context.isPullRequest)
+        return { handled: false, reply: 'There is no pull request to resume — this is an issue.' }
+
+      const updated = await setPaused(deps, context.number, false)
+      if (!updated)
+        return { handled: false, reply: `Could not find open pull request #${context.number} to resume.` }
       return { handled: true, reply: 'Resumed. I will review the next push.' }
     },
 
     async ignore(context): Promise<CommandOutcome> {
-      await setPaused(deps, context.number, true)
+      if (!context.isPullRequest)
+        return { handled: false, reply: 'There is no pull request to ignore — this is an issue.' }
+
+      const updated = await setPaused(deps, context.number, true)
+      if (!updated)
+        return { handled: false, reply: `Could not find open pull request #${context.number} to ignore.` }
       return { handled: true, reply: 'Understood — I will leave this pull request alone.' }
     },
 
     async rebase(context): Promise<CommandOutcome> {
+      if (!context.isPullRequest)
+        return { handled: false, reply: 'There is nothing to rebase — this is an issue, not a pull request.' }
+
       const result = await deps.rebase(context.number)
       return { handled: true, reply: result }
     },
 
     async merge(context): Promise<CommandOutcome> {
+      if (!context.isPullRequest)
+        return { handled: false, reply: 'There is nothing to merge — this is an issue, not a pull request.' }
+
       const merged = await deps.merge()
 
       return {
@@ -153,7 +174,15 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
         messages: [{ role: 'user', content: context.command.args }],
       })
 
-      return { handled: true, reply: response.text }
+      const reply = response.text.trim()
+      if (!reply) {
+        return {
+          handled: false,
+          reply: 'I could not generate a response for that question.',
+        }
+      }
+
+      return { handled: true, reply }
     },
   }
 }
@@ -164,11 +193,11 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
  * Pausing is stored in the same marker the review engine reads, so a paused
  * pull request is skipped by `needsReview` without any separate bookkeeping.
  */
-async function setPaused(deps: HandlerDeps, prNumber: number, paused: boolean): Promise<void> {
+async function setPaused(deps: HandlerDeps, prNumber: number, paused: boolean): Promise<boolean> {
   const prs = await deps.provider.getPullRequests('open')
   const pr = prs.find(candidate => candidate.number === prNumber)
   if (!pr)
-    return
+    return false
 
   const { parseReviewState, upsertReviewState } = await import('../review/marker')
   const state = parseReviewState(pr.body)
@@ -181,4 +210,5 @@ async function setPaused(deps: HandlerDeps, prNumber: number, paused: boolean): 
       ...(paused ? { paused: true } : {}),
     }),
   })
+  return true
 }

@@ -108,7 +108,7 @@ export async function dispatchCommand(
   if (context.command.name === 'help')
     return { handled: true, reply: HELP_TEXT }
 
-  const handler = handlers[context.command.name]
+  const handler = Object.hasOwn(handlers, context.command.name) ? handlers[context.command.name] : undefined
   if (!handler) {
     return {
       handled: false,
