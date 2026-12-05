@@ -1,5 +1,6 @@
 import type { AiClient } from '../ai/types'
 import type { Logger } from '../utils/logger'
+import { appendFile } from 'node:fs/promises'
 import { getDefaultLogger } from '../utils/logger'
 
 /** What a headless run produced. */
@@ -73,18 +74,20 @@ export function validateAgainstSchema(value: unknown, schema: unknown, path: str
   if (Array.isArray(spec.enum) && !spec.enum.includes(value as never))
     violations.push({ path: at, message: `expected one of ${spec.enum.map(entry => JSON.stringify(entry)).join(', ')}` })
 
-  if (Array.isArray(spec.required) && typeof value === 'object' && value !== null) {
+  if (Array.isArray(spec.required) && typeof value === 'object' && value !== null && !Array.isArray(value)) {
     for (const key of spec.required) {
-      if (!(String(key) in (value as Record<string, unknown>)))
+      if (!Object.hasOwn(value, String(key)))
         violations.push({ path: path ? `${path}.${key}` : String(key), message: 'is required but missing' })
     }
   }
 
-  if (typeof spec.properties === 'object' && spec.properties !== null && typeof value === 'object' && value !== null) {
+  if (typeof spec.properties === 'object' && spec.properties !== null && typeof value === 'object' && value !== null && !Array.isArray(value)) {
     for (const [key, subSchema] of Object.entries(spec.properties as Record<string, unknown>)) {
-      const child = (value as Record<string, unknown>)[key]
-      if (child !== undefined)
-        violations.push(...validateAgainstSchema(child, subSchema, path ? `${path}.${key}` : key))
+      if (Object.hasOwn(value, key)) {
+        const child = (value as Record<string, unknown>)[key]
+        if (child !== undefined)
+          violations.push(...validateAgainstSchema(child, subSchema, path ? `${path}.${key}` : key))
+      }
     }
   }
 
@@ -127,7 +130,9 @@ function jsonTypeOf(value: unknown): string {
  */
 export async function runHeadless(options: HeadlessOptions): Promise<HeadlessResult> {
   const logger = options.logger ?? getDefaultLogger()
-  const maxRetries = options.maxRetries ?? 2
+  const maxRetries = typeof options.maxRetries === 'number' && Number.isInteger(options.maxRetries) && options.maxRetries >= 0
+    ? options.maxRetries
+    : 2
 
   const system = options.system
     ?? 'You are running as a pipeline step. Answer the request directly and completely. '
@@ -168,32 +173,81 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
 }
 
 function parseJson(text: string): unknown {
-  const start = text.search(/[[{]/)
-  if (start === -1)
+  const trimmed = text.trim()
+  if (!trimmed)
     return undefined
 
+  // 1. Direct JSON (covers objects, arrays, and primitive JSON schemas like `true` or `42`).
   try {
-    return JSON.parse(text.slice(start))
+    return JSON.parse(trimmed)
   }
   catch {
-    return undefined
+    // Fall through to fenced and embedded extraction.
   }
+
+  // 2. Markdown code fence (```json ... ``` or ``` ... ```).
+  const fenced = trimmed.match(/```(?:json)?\s*\n?([\s\S]*?)```/i)
+  if (fenced) {
+    try {
+      return JSON.parse(fenced[1].trim())
+    }
+    catch {
+      // Fall through to balanced scan.
+    }
+  }
+
+  // 3. Scan for the first balanced JSON object or array, ignoring trailing prose.
+  for (let start = 0; start < trimmed.length; start++) {
+    const ch = trimmed[start]
+    if (ch !== '{' && ch !== '[')
+      continue
+    const close = ch === '{' ? '}' : ']'
+    let depth = 0
+    let inString = false
+    let escaped = false
+    for (let i = start; i < trimmed.length; i++) {
+      const c = trimmed[i]
+      if (inString) {
+        if (escaped) {
+          escaped = false
+        }
+        else if (c === '\\') {
+          escaped = true
+        }
+        else if (c === '"') {
+          inString = false
+        }
+        continue
+      }
+      if (c === '"') {
+        inString = true
+      }
+      else if (c === ch) {
+        depth++
+      }
+      else if (c === close) {
+        depth--
+        if (depth === 0) {
+          try {
+            return JSON.parse(trimmed.slice(start, i + 1))
+          }
+          catch {
+            break
+          }
+        }
+      }
+    }
+  }
+
+  return undefined
 }
 
-/**
- * Format a value for `$GITHUB_OUTPUT`.
- *
- * Multi-line values need heredoc syntax; the delimiter has to be absent from
- * the value or a crafted output could close the block early and inject further
- * outputs into the workflow — which is a real escalation when a later step
- * interpolates them.
- *
- * @param name - Output name
- * @param value - Value to write
- * @returns The line(s) to append to the file
- */
 export function formatGithubOutput(name: string, value: string): string {
-  if (!value.includes('\n'))
+  if (!/^[A-Za-z_][\w-]*$/.test(name))
+    throw new Error(`Invalid GitHub Actions output name: ${JSON.stringify(name)}`)
+
+  // GitHub Actions splits file commands on both `\n` and `\r`.
+  if (!/[\r\n]/.test(value))
     return `${name}=${value}\n`
 
   let delimiter = 'BUDDY_EOF'
@@ -204,20 +258,15 @@ export function formatGithubOutput(name: string, value: string): string {
   return `${name}<<${delimiter}\n${value}\n${delimiter}\n`
 }
 
-/**
- * Write a headless result to `$GITHUB_OUTPUT` when running in Actions.
- *
- * @param result - The value to publish
- * @param outputPath - Path from `GITHUB_OUTPUT`, absent outside Actions
- * @returns Whether it was written
- */
 export async function publishOutput(result: unknown, outputPath: string | undefined): Promise<boolean> {
   if (!outputPath)
     return false
 
-  const serialized = typeof result === 'string' ? result : JSON.stringify(result)
-  const existing = await Bun.file(outputPath).exists() ? await Bun.file(outputPath).text() : ''
-  await Bun.write(outputPath, existing + formatGithubOutput('result', serialized))
+  const serialized = typeof result === 'string' ? result : (JSON.stringify(result) ?? '')
+  const file = Bun.file(outputPath)
+  const existing = await file.exists() ? await file.text() : ''
+  const prefix = existing.length > 0 && !existing.endsWith('\n') ? '\n' : ''
+  await appendFile(outputPath, prefix + formatGithubOutput('result', serialized), 'utf8')
 
   return true
 }

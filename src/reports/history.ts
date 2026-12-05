@@ -31,10 +31,23 @@ export function parseHistory(content: string | null): ReportMetrics[] {
 
     try {
       const parsed = JSON.parse(line) as ReportMetrics
-      // A snapshot with no period or timestamp cannot be compared against, and
-      // keeping it would let a malformed entry become the "previous" report.
-      if (parsed?.period && parsed.generatedAt && parsed.health && parsed.activity)
+      // A snapshot with missing or non-numeric counters cannot be compared
+      // against cleanly and would produce `NaN` deltas.
+      if (
+        parsed?.period
+        && typeof parsed.generatedAt === 'string'
+        && parsed.health && typeof parsed.health === 'object'
+        && Number.isFinite(parsed.health.outdated)
+        && Number.isFinite(parsed.health.majorBehind)
+        && Number.isFinite(parsed.health.vulnerable)
+        && Number.isFinite(parsed.health.deprecated)
+        && parsed.activity && typeof parsed.activity === 'object'
+        && Number.isFinite(parsed.activity.opened)
+        && Number.isFinite(parsed.activity.merged)
+        && Number.isFinite(parsed.activity.mergeRate)
+      ) {
         snapshots.push(parsed)
+      }
     }
     catch {
       continue

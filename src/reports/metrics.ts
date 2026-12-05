@@ -86,16 +86,18 @@ export interface MetricsInput {
  */
 export function computeMetrics(input: MetricsInput): ReportMetrics {
   const since = new Date(input.now.getTime() - PERIOD_DAYS[input.period] * 24 * 60 * 60 * 1000)
+  const until = input.now
   const ours = input.pullRequests.filter(pr => input.branchPrefix ? pr.head.startsWith(input.branchPrefix) : isBuddyBranch(pr.head))
-  const openedInPeriod = ours.filter(pr => pr.createdAt >= since)
-  const mergedInPeriod = ours.filter(pr => pr.mergedAt !== undefined && pr.mergedAt >= since)
+  const openedInPeriod = ours.filter(pr => pr.createdAt >= since && pr.createdAt <= until)
+  const mergedInPeriod = ours.filter(pr => pr.mergedAt !== undefined && pr.mergedAt >= since && pr.mergedAt <= until)
 
   const closedInPeriod = ours.filter(pr =>
-    pr.state === 'closed' && pr.mergedAt === undefined && pr.updatedAt >= since,
+    pr.state === 'closed' && pr.mergedAt === undefined && pr.updatedAt >= since && pr.updatedAt <= until,
   )
 
   const hoursToMerge = mergedInPeriod
     .map(pr => (pr.mergedAt!.getTime() - pr.createdAt.getTime()) / (1000 * 60 * 60))
+    .filter(hours => Number.isFinite(hours) && hours >= 0)
     .sort((a, b) => a - b)
 
   const total = Object.values(input.dependenciesByEcosystem).reduce((sum, count) => sum + count, 0)
@@ -148,8 +150,8 @@ export interface Delta {
   current: number
   previous: number
   change: number
-  /** Whether the movement is an improvement, given what the metric measures */
-  improved: boolean
+  /** Whether the movement is an improvement, or `undefined` for neutral activity counts like `opened` */
+  improved?: boolean
 }
 
 /**
@@ -172,6 +174,8 @@ export function computeDeltas(
 
   /** Metrics where a rise is an improvement. */
   const higherIsBetter = new Set(['merged', 'mergeRate'])
+  /** Activity counts that are neither inherently good nor a regression. */
+  const neutralMetrics = new Set(['opened'])
 
   const pairs: Array<[string, number, number]> = [
     ['outdated', current.health.outdated, previous.health.outdated],
@@ -191,7 +195,9 @@ export function computeDeltas(
       current: currentValue,
       previous: previousValue,
       change,
-      improved: higherIsBetter.has(name) ? change >= 0 : change <= 0,
+      ...(neutralMetrics.has(name)
+        ? {}
+        : { improved: higherIsBetter.has(name) ? change >= 0 : change <= 0 }),
     }
   }
 

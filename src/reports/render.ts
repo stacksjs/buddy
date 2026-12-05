@@ -14,8 +14,9 @@ function renderDelta(delta: Delta | undefined): string {
 
   const arrow = delta.change > 0 ? '▲' : '▼'
   const sign = delta.change > 0 ? '+' : ''
+  const suffix = delta.improved === false ? ' ⚠️' : ''
 
-  return `${arrow} ${sign}${delta.change}${delta.improved ? '' : ' ⚠️'}`
+  return `${arrow} ${sign}${delta.change}${suffix}`
 }
 
 /**
@@ -149,7 +150,7 @@ export async function withNarrative(
 
     return report.replace(
       '### Dependency health',
-      `${narrative}\n\n### Dependency health`,
+      () => `${narrative}\n\n### Dependency health`,
     )
   }
   catch (error) {
