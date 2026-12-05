@@ -4,7 +4,27 @@ import { redact } from '../redact'
 import { AiProviderError } from '../types'
 
 const DEFAULT_MAX_TOKENS = 16000
+const AI_REQUEST_TIMEOUT_MS = 180_000
 const GOOGLE_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
+
+/**
+ * Gemini's OpenAPI-subset `responseSchema` rejects JSON Schema keywords such as
+ * `additionalProperties`. Strip unsupported keys recursively before sending.
+ */
+function normalizeGeminiSchema(schema: unknown): unknown {
+  if (Array.isArray(schema))
+    return schema.map(normalizeGeminiSchema)
+  if (!schema || typeof schema !== 'object')
+    return schema
+
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+    if (key === 'additionalProperties' || key === '$schema')
+      continue
+    result[key] = normalizeGeminiSchema(value)
+  }
+  return result
+}
 
 interface GeminiResponse {
   modelVersion?: string
@@ -50,7 +70,7 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
         generationConfig: {
           maxOutputTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
           ...(request.jsonSchema
-            ? { responseMimeType: 'application/json', responseSchema: request.jsonSchema }
+            ? { responseMimeType: 'application/json', responseSchema: normalizeGeminiSchema(request.jsonSchema) }
             : {}),
         },
       }
@@ -77,6 +97,7 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(body),
+          timeoutMs: AI_REQUEST_TIMEOUT_MS,
         },
       )
 

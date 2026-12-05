@@ -23,11 +23,17 @@ const KEY_VARS = [
 let savedEnv: Record<string, string | undefined> = {}
 const realFetch = globalThis.fetch
 
-function stubFetch(payload: unknown, init: { status?: number } = {}): void {
-  globalThis.fetch = (async () => new Response(JSON.stringify(payload), {
-    status: init.status ?? 200,
-    headers: { 'Content-Type': 'application/json' },
-  })) as unknown as typeof fetch
+function stubFetch(payload: unknown, init: { status?: number } = {}): Array<{ url: string, body: unknown }> {
+  const calls: Array<{ url: string, body: unknown }> = []
+  globalThis.fetch = (async (input: RequestInfo | URL, req?: RequestInit) => {
+    const rawBody = typeof req?.body === 'string' ? JSON.parse(req.body) : req?.body
+    calls.push({ url: String(input), body: rawBody })
+    return new Response(JSON.stringify(payload), {
+      status: init.status ?? 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as unknown as typeof fetch
+  return calls
 }
 
 beforeEach(() => {
@@ -245,6 +251,34 @@ describe('openAI-compatible provider', () => {
 
     expect(response.stopReason).toBe('max_tokens')
   })
+
+  it('success case - normalizes optional fields for OpenAI strict structured output', async () => {
+    process.env.OPENAI_API_KEY = 'sk-openai-test'
+    const calls = stubFetch({
+      choices: [{ finish_reason: 'stop', message: { content: '{"summary":"ok","suggestion":null}' } }],
+      usage: {},
+    })
+
+    await createAiClient(config)!.complete({
+      messages: [{ role: 'user', content: 'review' }],
+      jsonSchema: {
+        type: 'object',
+        properties: {
+          summary: { type: 'string' },
+          suggestion: { type: 'string' },
+        },
+        required: ['summary'],
+      },
+    })
+
+    const sent = calls[0].body as any
+    expect(sent.response_format.json_schema.strict).toBe(true)
+    expect(sent.response_format.json_schema.schema.additionalProperties).toBe(false)
+    expect(sent.response_format.json_schema.schema.required).toEqual(['summary', 'suggestion'])
+    expect(sent.response_format.json_schema.schema.properties.suggestion).toEqual({
+      anyOf: [{ type: 'string' }, { type: 'null' }],
+    })
+  })
 })
 
 describe('google provider', () => {
@@ -286,6 +320,29 @@ describe('google provider', () => {
       .complete({ messages: [{ role: 'user', content: 'hi' }] }, 'gemini-test')
 
     expect(response.stopReason).toBe('refusal')
+  })
+
+  it('success case - strips additionalProperties from Gemini responseSchema', async () => {
+    const calls = stubFetch({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"ok":true}' }] } }],
+    })
+
+    const response = await createGoogleProvider({ apiKey: 'AIzaTestKeyValue00000' }).complete({
+      messages: [{ role: 'user', content: 'check' }],
+      jsonSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean' },
+          nested: { type: 'object', additionalProperties: false, properties: { a: { type: 'string' } } },
+        },
+      },
+    }, 'gemini-test')
+
+    const sent = calls[0].body as any
+    expect(response.json).toEqual({ ok: true })
+    expect(sent.generationConfig.responseSchema.additionalProperties).toBeUndefined()
+    expect(sent.generationConfig.responseSchema.properties.nested.additionalProperties).toBeUndefined()
   })
 })
 

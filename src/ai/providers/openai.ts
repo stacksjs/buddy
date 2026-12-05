@@ -4,8 +4,40 @@ import { redact } from '../redact'
 import { AiProviderError } from '../types'
 
 const DEFAULT_MAX_TOKENS = 16000
+const AI_REQUEST_TIMEOUT_MS = 180_000
 const OPENAI_BASE_URL = 'https://api.openai.com/v1'
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
+
+/**
+ * OpenAI `strict: true` JSON schemas require every object property to appear in
+ * `required` (with optional fields typed as nullable) and `additionalProperties: false`.
+ */
+function normalizeOpenAiStrictSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  if (schema.type === 'array' && schema.items && typeof schema.items === 'object') {
+    return {
+      ...schema,
+      items: normalizeOpenAiStrictSchema(schema.items as Record<string, unknown>),
+    }
+  }
+  if (schema.type !== 'object' || !schema.properties || typeof schema.properties !== 'object')
+    return schema
+
+  const required = new Set(Array.isArray(schema.required) ? schema.required as string[] : [])
+  const properties = Object.fromEntries(
+    Object.entries(schema.properties as Record<string, unknown>).map(([key, value]) => {
+      const child = value && typeof value === 'object'
+        ? normalizeOpenAiStrictSchema(value as Record<string, unknown>)
+        : value
+      return [key, required.has(key) ? child : { anyOf: [child, { type: 'null' }] }]
+    }),
+  )
+  return {
+    ...schema,
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  }
+}
 
 interface ChatCompletionResponse {
   model?: string
@@ -66,7 +98,11 @@ export function createOpenAiProvider(options: {
       if (request.jsonSchema) {
         body.response_format = {
           type: 'json_schema',
-          json_schema: { name: 'response', schema: request.jsonSchema, strict: true },
+          json_schema: {
+            name: 'response',
+            schema: normalizeOpenAiStrictSchema(request.jsonSchema),
+            strict: true,
+          },
         }
       }
 
@@ -88,6 +124,7 @@ export function createOpenAiProvider(options: {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
+        timeoutMs: AI_REQUEST_TIMEOUT_MS,
       })
 
       if (!response.ok) {
