@@ -161,7 +161,8 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
   // Derived from git rather than from the agent's own account of what it did.
   // An agent that reports a file it did not touch, or omits one it did, would
   // otherwise decide what gets committed.
-  const changedFiles = await detectChangedFiles(options.workspace)
+  const changedEntries = await detectChangedEntries(options.workspace)
+  const changedFiles = changedEntries.map(entry => entry.path)
 
   if (changedFiles.length === 0) {
     return {
@@ -205,7 +206,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
     await provider.commitChanges(
       branch,
       `chore: ${touch.description.toLowerCase()} for #${pullRequest.number}`,
-      await readChangedFiles(options.workspace, changedFiles),
+      await readChangedFiles(options.workspace, changedEntries),
       pullRequest.head,
     )
 
@@ -240,18 +241,21 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
   }
 }
 
+interface ChangedEntry {
+  path: string
+  type: 'create' | 'update'
+}
+
 /**
- * Files the working tree has modified, according to git.
+ * Files the working tree has modified or created, according to git.
  *
+ * Uses `-uall -z` so files inside new directories are enumerated individually
+ * and paths with spaces or non-ASCII characters are never C-quoted.
  * Deletions are excluded: a stacked pull request that removes a contributor's
- * file is a much larger claim than one that edits it, and a finishing touch
- * has no business making it.
- *
- * @param workspace - Repository directory
- * @returns Repository-relative paths
+ * file is a much larger claim than one that edits it.
  */
-export async function detectChangedFiles(workspace: string): Promise<string[]> {
-  const proc = Bun.spawn(['git', 'status', '--porcelain'], {
+async function detectChangedEntries(workspace: string): Promise<ChangedEntry[]> {
+  const proc = Bun.spawn(['git', 'status', '--porcelain', '-uall', '-z'], {
     cwd: workspace,
     stdout: 'pipe',
     stderr: 'ignore',
@@ -262,40 +266,56 @@ export async function detectChangedFiles(workspace: string): Promise<string[]> {
     proc.exited,
   ])
 
-  if (exitCode !== 0)
+  if (exitCode !== 0 || !stdout)
     return []
 
-  const files: string[] = []
+  const entries: ChangedEntry[] = []
+  const tokens = stdout.split('\0')
 
-  for (const line of stdout.split('\n')) {
-    if (!line.trim())
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (!token)
       continue
 
-    const status = line.slice(0, 2)
-    const path = line.slice(3).trim()
+    const status = token.slice(0, 2)
+    const path = token.slice(3)
 
-    // ` D`/`D ` are deletions; `??` is an untracked file the agent created.
-    if (status.includes('D'))
+    // In `-z` mode, renames/copies emit a second NUL-delimited path (the old path).
+    if (status[0] === 'R' || status[0] === 'C')
+      i++
+
+    // ` D`/`D ` are deletions; `??` or `A ` is a newly created file.
+    if (status.includes('D') || !path)
       continue
 
-    // A rename reports `old -> new`; the new path is what exists now.
-    files.push(path.includes(' -> ') ? path.split(' -> ')[1] : path)
+    const type: 'create' | 'update' = (status === '??' || status[0] === 'A') ? 'create' : 'update'
+    entries.push({ path, type })
   }
 
-  return files
+  return entries
+}
+
+/**
+ * Files the working tree has modified, according to git.
+ *
+ * @param workspace - Repository directory
+ * @returns Repository-relative paths
+ */
+export async function detectChangedFiles(workspace: string): Promise<string[]> {
+  return (await detectChangedEntries(workspace)).map(entry => entry.path)
 }
 
 /** Read the agent's changed files back for committing. */
 async function readChangedFiles(
   workspace: string,
-  paths: string[],
-): Promise<Array<{ path: string, content: string, type: 'update' }>> {
-  const files: Array<{ path: string, content: string, type: 'update' }> = []
+  entries: ChangedEntry[],
+): Promise<Array<{ path: string, content: string, type: 'create' | 'update' }>> {
+  const files: Array<{ path: string, content: string, type: 'create' | 'update' }> = []
 
-  for (const path of paths) {
-    const file = Bun.file(`${workspace}/${path}`)
+  for (const entry of entries) {
+    const file = Bun.file(`${workspace}/${entry.path}`)
     if (await file.exists())
-      files.push({ path, content: await file.text(), type: 'update' })
+      files.push({ path: entry.path, content: await file.text(), type: entry.type })
   }
 
   return files

@@ -80,6 +80,11 @@ describe('command parsing', () => {
     expect(parseCommand('@buddy review', '@depbot')).toBeNull()
   })
 
+  it('edge case - does not match other handles sharing the @buddy prefix', () => {
+    expect(parseCommand('@buddy-bot please check')).toBeNull()
+    expect(parseCommand('@buddy.sh docs')).toBeNull()
+  })
+
   it('edge case - strips fences without losing surrounding text', () => {
     const stripped = stripNonCommandContext('before\n```\ninside\n```\nafter')
 

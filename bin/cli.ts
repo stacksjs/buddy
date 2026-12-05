@@ -1540,8 +1540,9 @@ cli
               = await import('../src/ai')
 
             const baseBranch = config.repository?.baseBranch ?? 'main'
+            const existingRaw = await provider.getFileContent(DEFAULT_LEARNINGS_FILE, baseBranch)
             const existing = await loadLearnings(
-              (path, ref) => provider.getFileContent(path, ref),
+              async () => existingRaw,
               baseBranch,
               DEFAULT_LEARNINGS_FILE,
               logger,
@@ -1558,7 +1559,11 @@ cli
             await provider.commitChanges(
               branch,
               `chore(buddy): record a learning`,
-              [{ path: DEFAULT_LEARNINGS_FILE, content: serializeLearnings(addLearning(existing, learning)), type: 'update' }],
+              [{
+                path: DEFAULT_LEARNINGS_FILE,
+                content: serializeLearnings(addLearning(existing, learning)),
+                type: existingRaw === null ? 'create' : 'update',
+              }],
               baseBranch,
             )
             await provider.createPullRequest({
@@ -3435,7 +3440,7 @@ cli
 
 cli
   .command('report', 'Generate a dependency-health and activity report')
-  .option('--period <window>', 'Reporting window: 7d|30d|90d', { default: '30d' })
+  .option('--period <window>', 'Reporting window: 7d|30d|90d')
   .option('--format <name>', 'Output format: markdown|json', { default: 'markdown' })
   .option('--prompt <focus>', 'Focus for the AI narrative, when a provider is configured')
   .option('--publish', 'Publish to the repository\'s report issue')

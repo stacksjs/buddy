@@ -67,7 +67,9 @@ export function parseCommand(body: string | null | undefined, mention = '@buddy'
 
   const cleaned = stripNonCommandContext(body)
   const escaped = mention.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = new RegExp(`(?:^|\\s)${escaped}\\b[ \\t]*(.*)`, 'i')
+  // Require end-of-input, whitespace, or punctuation after the mention so
+  // handles like `@buddy-bot` or `@buddy.sh` are not mistaken for `@buddy`.
+  const pattern = new RegExp(`(?:^|\\s)${escaped}(?=$|[\\s,:;!?])[ \\t]*(.*)`, 'i')
 
   const match = cleaned.match(pattern)
   if (!match)
