@@ -266,6 +266,12 @@ html.dark .BPHomeHero .BPHero-name {
   border: 1px solid var(--bp-c-border);
   background: var(--bp-c-bg-elv);
   font-size: 13px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.BPHomeHero .BPHero-announcement:hover {
+  border-color: var(--buddy-amber);
+  box-shadow: 0 6px 18px -10px rgba(245, 165, 36, 0.45);
 }
 
 .BPHomeHero .BPHero-announcement-tag {
@@ -550,6 +556,15 @@ html.dark .BPHomeHero .BPButton-brand:hover {
   border-bottom: 0;
 }
 
+@media (max-width: 720px) {
+  .BPHome .BPHome-content table,
+  .BPContent .bp-doc table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
 /* ── Docs ───────────────────────────────────────────────────────────────── */
 
 .BPSidebar .BPSidebarItem-link.is-active,
@@ -726,7 +741,8 @@ html.dark .BPHomeHero .BPButton-brand:hover {
   }
 
   .BPHomeFeatures .BPFeature:hover,
-  .BPHomeHero .BPButton-brand:hover {
+  .BPHomeHero .BPButton-brand:hover,
+  .BPContent .BuddyWorkflow a:hover {
     transform: none;
   }
 }
@@ -976,44 +992,77 @@ body :is(h1, h2, h3, h4)[id] {
 
 .BuddyWorkflow {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
   gap: 1rem;
   margin-block: 1.5rem 2rem;
 }
 
-.BPContent .BuddyWorkflow a {
+.BPContent .BuddyWorkflow a,
+.BPHome .BuddyWorkflow a {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.625rem;
-  padding: clamp(1rem, 3vw, 1.5rem);
+  padding: clamp(1.1rem, 2.8vw, 1.45rem);
   border: 1px solid var(--bp-c-border);
   border-radius: var(--buddy-radius);
   background: var(--buddy-card-bg);
   color: var(--bp-c-text-2);
   box-shadow: var(--buddy-card-shadow);
   text-decoration: none;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.BPContent .BuddyWorkflow a::after,
+.BPHome .BuddyWorkflow a::after {
+  content: '';
+  position: absolute;
+  inset: -1px -1px auto;
+  height: 2px;
+  border-radius: var(--buddy-radius) var(--buddy-radius) 0 0;
+  background: var(--buddy-amber);
+  opacity: 0;
+  transition: opacity 0.16s ease;
 }
 
 .BPContent .BuddyWorkflow a:hover,
-.BPContent .BuddyWorkflow a:focus-visible {
-  border-color: var(--bp-c-brand-1);
+.BPContent .BuddyWorkflow a:focus-visible,
+.BPHome .BuddyWorkflow a:hover,
+.BPHome .BuddyWorkflow a:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--bp-c-border);
   box-shadow: var(--buddy-card-shadow-hover);
+}
+
+.BPContent .BuddyWorkflow a:hover::after,
+.BPContent .BuddyWorkflow a:focus-visible::after,
+.BPHome .BuddyWorkflow a:hover::after,
+.BPHome .BuddyWorkflow a:focus-visible::after {
+  opacity: 1;
 }
 
 .BuddyWorkflow strong {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 0.5rem;
   font-family: var(--buddy-font-display);
-  font-size: 1.125rem;
+  font-size: 1.08rem;
   color: var(--bp-c-text-1);
 }
 
 .BuddyWorkflow strong span {
   color: var(--bp-c-brand-1);
+  transition: transform 0.16s ease;
+}
+
+.BuddyWorkflow a:hover strong span {
+  transform: translateX(3px);
 }
 
 .BuddyWorkflow code {
   align-self: flex-start;
   margin-top: auto;
+  font-family: var(--bp-font-family-mono);
+  font-size: 0.82rem;
 }
