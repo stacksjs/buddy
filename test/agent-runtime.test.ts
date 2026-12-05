@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { getAgentMode, implementMode, reviewMode } from '../src/agent/modes'
 import { runAgent, wrapUntrusted } from '../src/agent/runner'
 import { Toolbelt } from '../src/agent/toolbelt'
-import { resolveWorkspacePath } from '../src/agent/tools/fs'
+import { listDirTool, resolveWorkspacePath, writeFileTool } from '../src/agent/tools/fs'
 import { buildShellEnv, shellTool } from '../src/agent/tools/shell'
 import { ToolPermissionError } from '../src/agent/types'
 
@@ -96,6 +96,33 @@ describe('workspace path guard', () => {
       await rm(outsideDir, { recursive: true, force: true })
     }
   })
+
+  it('failure case - rejects dangling symlinks pointing outside the workspace and .git paths', async () => {
+    const outsideDir = await mkdtemp(join(tmpdir(), 'buddy-dangling-'))
+    const danglingTarget = join(outsideDir, 'never-created.txt')
+    await symlink(danglingTarget, join(workspace, 'dangling-escape.txt'))
+
+    try {
+      expect(() => resolveWorkspacePath('dangling-escape.txt', workspace)).toThrow(/outside the workspace/)
+      expect(() => resolveWorkspacePath('.git/hooks/pre-commit', workspace)).toThrow(/unsafe repository path/i)
+      expect(() => resolveWorkspacePath('.GIT/config', workspace)).toThrow(/unsafe repository path/i)
+      expect(() => resolveWorkspacePath('C:/Windows/win.ini', workspace)).toThrow(/unsafe repository path/i)
+    }
+    finally {
+      await rm(outsideDir, { recursive: true, force: true })
+    }
+  })
+
+  it('edge case - handles ./ in list_dir and rejects missing content in write_file', async () => {
+    await writeFile(join(workspace, 'hello.txt'), 'world')
+    const listed = await listDirTool.run({ path: './' }, makeContext())
+    expect(listed.isError).toBeFalsy()
+    expect(listed.content).toContain('hello.txt')
+
+    const missingContent = await writeFileTool.run({ path: 'hello.txt' }, makeContext())
+    expect(missingContent.isError).toBe(true)
+    expect(await Bun.file(join(workspace, 'hello.txt')).text()).toBe('world')
+  })
 })
 
 describe('shell environment allowlist', () => {
@@ -138,6 +165,16 @@ describe('shell environment allowlist', () => {
     )
 
     expect(output.content).toContain('absent')
+  })
+
+  it('edge case - handles Infinity timeoutMs without immediate 1ms timer overflow', async () => {
+    const output = await shellTool.run(
+      { command: 'echo ok', timeoutMs: Number.POSITIVE_INFINITY },
+      makeContext(),
+    )
+
+    expect(output.isError).toBe(false)
+    expect(output.content).toContain('ok')
   })
 })
 

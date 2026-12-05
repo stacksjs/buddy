@@ -5,8 +5,47 @@ import { redact } from '../../ai/redact'
 /** Wall-clock ceiling for a single command. */
 const DEFAULT_TIMEOUT_MS = 120_000
 
+/** Hard upper bound on model-requested timeouts (5 minutes). */
+const MAX_TIMEOUT_MS = 300_000
+
 /** Cap on captured output, so one command cannot fill the context window. */
 const MAX_OUTPUT_CHARS = 30_000
+
+/** Cap on bytes buffered per stream to prevent OOM on runaway commands. */
+const MAX_STREAM_BYTES = MAX_OUTPUT_CHARS * 4
+
+/** Read a subprocess stream up to `maxBytes`, draining/cancelling any remainder. */
+async function readBoundedStream(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<{ text: string, truncated: boolean }> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let truncated = false
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done)
+        break
+      if (!value)
+        continue
+      if (total < maxBytes) {
+        const remaining = maxBytes - total
+        chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value)
+        total += Math.min(value.byteLength, remaining)
+      }
+      if (total >= maxBytes) {
+        truncated = true
+        await reader.cancel().catch(() => {})
+        break
+      }
+    }
+  }
+  finally {
+    reader.releaseLock()
+  }
+
+  return { text: Buffer.concat(chunks).toString('utf8'), truncated }
+}
 
 /**
  * Environment variables the sandboxed shell may see.
@@ -25,7 +64,6 @@ export const SHELL_ENV_ALLOWLIST: string[] = [
   'TMPDIR',
   'SHELL',
   'USER',
-  'PWD',
   'NODE_ENV',
   'CI',
   'BUN_INSTALL',
@@ -103,39 +141,65 @@ export const shellTool: AgentTool = {
     if (!command)
       return { content: 'No command supplied', isError: true }
 
-    const timeout = Number(input.timeoutMs) > 0 ? Number(input.timeoutMs) : DEFAULT_TIMEOUT_MS
+    const requested = Number(input.timeoutMs)
+    const timeout = Number.isFinite(requested) && requested > 0
+      ? Math.min(Math.floor(requested), MAX_TIMEOUT_MS)
+      : DEFAULT_TIMEOUT_MS
     context.log(`running: ${command}`)
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    let timedOut = false
 
     try {
       const proc = Bun.spawn(['sh', '-c', command], {
         cwd: context.workspace,
-        env: buildShellEnv(),
+        env: { ...buildShellEnv(), PWD: context.workspace },
         stdout: 'pipe',
         stderr: 'pipe',
       })
 
-      const timer = setTimeout(() => proc.kill(), timeout)
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
+      timer = setTimeout(() => {
+        timedOut = true
+        proc.kill('SIGTERM')
+        killTimer = setTimeout(() => {
+          try {
+            proc.kill('SIGKILL')
+          }
+          catch {
+            // Process already exited.
+          }
+        }, 2_000)
+      }, timeout)
+
+      const [stdoutResult, stderrResult, exitCode] = await Promise.all([
+        readBoundedStream(proc.stdout, MAX_STREAM_BYTES),
+        readBoundedStream(proc.stderr, MAX_STREAM_BYTES),
         proc.exited,
       ])
-      clearTimeout(timer)
 
-      const combined = [stdout, stderr].filter(Boolean).join('\n').trim()
-      const output = combined.length > MAX_OUTPUT_CHARS
+      const combined = [stdoutResult.text, stderrResult.text].filter(Boolean).join('\n').trim()
+      const truncated = stdoutResult.truncated || stderrResult.truncated || combined.length > MAX_OUTPUT_CHARS
+      const output = truncated
         ? `${combined.slice(0, MAX_OUTPUT_CHARS)}\n\n[output truncated]`
         : combined
+      const timeoutNote = timedOut ? `\n\n[command timed out after ${timeout}ms]` : ''
 
       return {
         // Command output can contain anything the command printed, including a
         // credential the command itself echoed.
-        content: `exit code ${exitCode}\n\n${redact(output) || '(no output)'}`,
-        isError: exitCode !== 0,
+        content: `exit code ${exitCode}\n\n${redact(output) || '(no output)'}${timeoutNote}`,
+        isError: timedOut || exitCode !== 0,
       }
     }
     catch (error) {
       return { content: `Command failed: ${redact(String(error))}`, isError: true }
+    }
+    finally {
+      if (timer)
+        clearTimeout(timer)
+      if (killTimer)
+        clearTimeout(killTimer)
     }
   },
 }
