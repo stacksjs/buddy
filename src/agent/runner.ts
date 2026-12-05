@@ -136,6 +136,10 @@ export async function runAgent(ai: AiClient, options: AgentRunOptions): Promise<
 
     if (response.toolCalls.length === 0) {
       messages.push({ role: 'assistant', content: response.text })
+      if (response.stopReason === 'refusal' || response.stopReason === 'max_tokens') {
+        record({ type: 'error', detail: `model stopped with ${response.stopReason}` })
+        return finish('error', response.text)
+      }
       return finish('completed', response.text)
     }
 
@@ -150,6 +154,15 @@ export async function runAgent(ai: AiClient, options: AgentRunOptions): Promise<
 
     const results: string[] = []
     for (const call of response.toolCalls) {
+      if (Date.now() - started > timeoutMs) {
+        record({ type: 'error', detail: `run exceeded ${timeoutMs}ms` })
+        return finish('timeout')
+      }
+      if (toolCalls >= options.mode.maxToolCalls) {
+        record({ type: 'error', detail: `reached the ${options.mode.maxToolCalls} tool-call limit` })
+        return finish('max_tool_calls')
+      }
+
       toolCalls++
 
       const output = await belt.invoke(call.name, call.input, context)

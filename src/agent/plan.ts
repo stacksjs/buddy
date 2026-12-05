@@ -12,7 +12,7 @@ import type { Logger } from '../utils/logger'
 import { createAiClient } from '../ai'
 import { getDefaultLogger } from '../utils/logger'
 import { planMode } from './modes'
-import { runAgent } from './runner'
+import { runAgent, wrapUntrusted } from './runner'
 import { BUILTIN_TOOLS } from './toolbelt'
 import { createReadIssueTool } from './tools/issue'
 
@@ -63,7 +63,12 @@ export async function runPlan(options: RunPlanOptions): Promise<string> {
     'Call `read_issue` first to see what is being asked for, then read enough of',
     'the repository to be concrete about it.',
     ...(options.request
-      ? ['', 'The person asking added this direction, which comes from them rather than', 'from the repository:', `  ${options.request.replace(/\n/g, ' ')}`]
+      ? [
+          '',
+          'The person asking added this direction, which comes from them rather than',
+          'from the repository:',
+          wrapUntrusted(options.request.replace(/\n/g, ' ')),
+        ]
       : []),
     '',
     'Produce: the files that would change and why, the order of the work, the',

@@ -139,7 +139,7 @@ describe('verification', () => {
 
 describe('stacked branch naming', () => {
   it('success case - names the branch after the pull request it stacks on', () => {
-    expect(stackedBranchName(pr(), 'docstrings')).toBe('contributor/feature/buddy-docstrings')
+    expect(stackedBranchName(pr(), 'docstrings')).toBe('contributor/feature-buddy-docstrings')
   })
 })
 
@@ -183,7 +183,7 @@ describe('stacked delivery', () => {
     // Targeting the contributor's branch, not the base: merging it adds the
     // change to their pull request rather than to main.
     expect(result.pullRequest?.base).toBe('contributor/feature')
-    expect(result.pullRequest?.head).toBe('contributor/feature/buddy-docstrings')
+    expect(result.pullRequest?.head).toBe('contributor/feature-buddy-docstrings')
   })
 
   it('failure case - failing tests degrade to suggestions, not a branch', async () => {

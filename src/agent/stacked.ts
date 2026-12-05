@@ -3,9 +3,12 @@ import type { GitProvider } from '../git/provider'
 import type { PullRequest } from '../types'
 import type { Logger } from '../utils/logger'
 import type { FinishingTouch } from './tasks'
+import { lstat, realpath } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
 import process from 'node:process'
+import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
-import { runAgent } from './runner'
+import { runAgent, wrapUntrusted } from './runner'
 
 /** How a finishing touch was delivered. */
 export type DeliveryMode = 'stacked-pr' | 'suggestions' | 'none'
@@ -25,7 +28,7 @@ export interface StackedResult {
 
 /** Commands that run a repository's tests, in preference order. */
 export const TEST_COMMANDS: string[][] = [
-  ['bun', 'test'],
+  ['bun', 'run', 'test'],
   ['npm', 'test', '--silent'],
 ]
 
@@ -55,16 +58,23 @@ export async function verifyChanges(
   const candidates = command ? [command] : await applicableCommands(dir)
 
   for (const candidate of candidates) {
-    const proc = Bun.spawn(candidate, {
-      cwd: dir,
-      stdout: 'pipe',
-      stderr: 'pipe',
-      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', CI: '1' },
-    })
+    let proc: ReturnType<typeof Bun.spawn>
+    try {
+      proc = Bun.spawn(candidate, {
+        cwd: dir,
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', CI: '1' },
+      })
+    }
+    catch {
+      // Binary not installed (e.g. bun unavailable on a Node runner); try next candidate.
+      continue
+    }
 
     const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
+      new Response(proc.stdout as ReadableStream).text(),
+      new Response(proc.stderr as ReadableStream).text(),
       proc.exited,
     ])
 
@@ -111,9 +121,15 @@ export interface StackedOptions {
   logger?: Logger
 }
 
-/** Branch name for a touch stacked on a pull request. */
+/**
+ * Branch name for a touch stacked on a pull request.
+ *
+ * Uses a `-buddy-` suffix rather than `/buddy-` because git stores refs
+ * hierarchically: when `refs/heads/contributor/feature` exists as a ref,
+ * git refuses to create `refs/heads/contributor/feature/buddy-docstrings`.
+ */
 export function stackedBranchName(pullRequest: PullRequest, touch: string): string {
-  return `${pullRequest.head}/buddy-${touch}`
+  return `${pullRequest.head}-buddy-${touch}`
 }
 
 /**
@@ -147,7 +163,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
   const agentResult = await runAgent(options.ai, {
     mode: touch.mode,
     task: touch.buildTask({
-      summary: pullRequest.title,
+      summary: wrapUntrusted(pullRequest.title),
       files: options.files ?? [],
     }),
     context: {
@@ -305,15 +321,28 @@ export async function detectChangedFiles(workspace: string): Promise<string[]> {
   return (await detectChangedEntries(workspace)).map(entry => entry.path)
 }
 
-/** Read the agent's changed files back for committing. */
+/** Read the agent's changed regular files back for committing, rejecting symlinks and path escapes. */
 async function readChangedFiles(
   workspace: string,
   entries: ChangedEntry[],
 ): Promise<Array<{ path: string, content: string, type: 'create' | 'update' }>> {
   const files: Array<{ path: string, content: string, type: 'create' | 'update' }> = []
+  const workspaceReal = await realpath(workspace).catch(() => resolve(workspace))
 
   for (const entry of entries) {
-    const file = Bun.file(`${workspace}/${entry.path}`)
+    const fullPath = resolve(workspaceReal, entry.path)
+    if (fullPath !== workspaceReal && !fullPath.startsWith(`${workspaceReal}${sep}`))
+      continue
+
+    const stats = await lstat(fullPath).catch(() => null)
+    if (!stats || stats.isSymbolicLink() || !stats.isFile())
+      continue
+
+    const resolvedReal = await realpath(fullPath).catch(() => null)
+    if (!resolvedReal || !resolvedReal.startsWith(`${workspaceReal}${sep}`))
+      continue
+
+    const file = Bun.file(fullPath)
     if (await file.exists())
       files.push({ path: entry.path, content: await file.text(), type: entry.type })
   }
@@ -376,7 +405,10 @@ function renderSuggestionComment(
   lines.push('Files that would change:', '', ...changedFiles.map(file => `- \`${file}\``))
 
   if (verification.output) {
-    lines.push('', '<details><summary>Test output</summary>', '', '```', verification.output, '```', '', '</details>')
+    const safeOutput = redact(verification.output)
+    const backtickRuns = safeOutput.match(/`{3,}/g)
+    const fence = '`'.repeat((backtickRuns ? Math.max(...backtickRuns.map(m => m.length)) : 2) + 1)
+    lines.push('', '<details><summary>Test output</summary>', '', fence, safeOutput, fence, '', '</details>')
   }
 
   return lines.join('\n')

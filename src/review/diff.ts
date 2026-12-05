@@ -25,24 +25,68 @@ export interface ParsedDiff {
 }
 
 const FILE_HEADER_PLAIN = /^diff --git a\/(.+?) b\/(.+)$/
-const FILE_HEADER_QUOTED = /^diff --git \u0022a\/((?:\\.|[^\u0022])*)\u0022 \u0022b\/((?:\\.|[^\u0022])*)\u0022$/
+const FILE_HEADER_MIXED = /^diff --git (?:\u0022a\/((?:\\.|[^\u0022])*)\u0022|a\/(\S+)) (?:\u0022b\/((?:\\.|[^\u0022])*)\u0022|b\/(\S+))$/
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
-/** Unescape a git C-quoted path (used when filenames contain spaces, quotes, or non-ASCII). */
+/** Unescape a git C-quoted path (decoding octal byte sequences as UTF-8). */
 function unescapeGitPath(raw: string): string {
-  return raw.replace(/\\([\\"\u0027nt]|([0-7]{3}))/g, (_, seq: string, oct?: string) => {
-    if (oct)
-      return String.fromCharCode(Number.parseInt(oct, 8))
-    if (seq === 'n') return '\n'
-    if (seq === 't') return '\t'
-    return seq
-  })
+  const bytes: number[] = []
+  const encoder = new TextEncoder()
+
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '\\' && i + 1 < raw.length) {
+      const next = raw[i + 1]
+      const oct = raw.slice(i + 1, i + 4)
+      if (/^[0-7]{3}$/.test(oct)) {
+        bytes.push(Number.parseInt(oct, 8))
+        i += 3
+        continue
+      }
+      if (next === 'n') {
+        bytes.push(0x0A)
+        i++
+        continue
+      }
+      if (next === 't') {
+        bytes.push(0x09)
+        i++
+        continue
+      }
+      if (next === 'r') {
+        bytes.push(0x0D)
+        i++
+        continue
+      }
+      for (const b of encoder.encode(next))
+        bytes.push(b)
+      i++
+      continue
+    }
+    for (const b of encoder.encode(raw[i]))
+      bytes.push(b)
+  }
+
+  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes))
 }
 
 function parseFileHeader(line: string): { oldPath: string, newPath: string } | null {
-  const quoted = line.match(FILE_HEADER_QUOTED)
-  if (quoted)
-    return { oldPath: unescapeGitPath(quoted[1]), newPath: unescapeGitPath(quoted[2]) }
+  const mixed = line.match(FILE_HEADER_MIXED)
+  if (mixed) {
+    const oldPath = mixed[1] !== undefined ? unescapeGitPath(mixed[1]) : mixed[2]
+    const newPath = mixed[3] !== undefined ? unescapeGitPath(mixed[3]) : mixed[4]
+    return { oldPath, newPath }
+  }
+  // When both paths are unquoted and contain spaces (including ` b/`), prefer an exact midpoint split
+  // if `oldPath === newPath` (the common non-rename case).
+  const prefix = 'diff --git a/'
+  if (line.startsWith(prefix)) {
+    const rest = line.slice(prefix.length)
+    const mid = Math.floor((rest.length - 3) / 2)
+    if (mid > 0 && rest.slice(mid, mid + 3) === ' b/' && rest.slice(0, mid) === rest.slice(mid + 3)) {
+      const samePath = rest.slice(0, mid)
+      return { oldPath: samePath, newPath: samePath }
+    }
+  }
   const plain = line.match(FILE_HEADER_PLAIN)
   if (plain)
     return { oldPath: plain[1], newPath: plain[2] }
@@ -160,7 +204,7 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
       oldRemaining--
       changedLines++
     }
-    else if (line.startsWith(' ') || line === '') {
+    else if (line.startsWith(' ') || (line === '' && oldRemaining > 0 && newRemaining > 0)) {
       // Context lines are commentable and advance both old and head counters.
       current.commentableLines.add(headLine)
       headLine++
@@ -230,6 +274,11 @@ export function renderDiffForReview(
  * @returns Unified diff text, empty when there are no changes
  */
 export async function collectGitDiff(base: string, head?: string, cwd?: string): Promise<string> {
+  if (!base || base.startsWith('-'))
+    throw new Error(`Invalid git base ref: ${JSON.stringify(base)}`)
+  if (head !== undefined && (!head || head.startsWith('-')))
+    throw new Error(`Invalid git head ref: ${JSON.stringify(head)}`)
+
   const args = head
     ? ['diff', '--no-color', `${base}...${head}`]
     : ['diff', '--no-color', base]
@@ -240,14 +289,15 @@ export async function collectGitDiff(base: string, head?: string, cwd?: string):
     stderr: 'pipe',
   })
 
-  const [stdout, exitCode] = await Promise.all([
+  // Drain stderr concurrently with stdout so a large stderr buffer cannot deadlock git.
+  const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
     proc.exited,
   ])
 
   if (exitCode !== 0) {
-    const stderr = await new Response(proc.stderr).text()
-    throw new Error(`git diff failed: ${stderr.trim()}`)
+    throw new Error(`git diff failed: ${stderr.trim() || `exit ${exitCode}`}`)
   }
 
   return stdout

@@ -13,6 +13,7 @@ export interface ReviewState {
 
 const MARKER_OPEN = '<!-- buddy:review'
 const MARKER_REGEX = /<!--\s*buddy:review\s+v(\d+)\s*([\s\S]*?)-->/
+const MARKER_REGEX_GLOBAL = /<!--\s*buddy:review\s+v(\d+)\s*([\s\S]*?)-->/g
 
 /** Schema version emitted by this build. */
 export const REVIEW_STATE_VERSION = 1
@@ -84,7 +85,7 @@ export function parseReviewState(body: string | null | undefined): ReviewState |
  * ```
  */
 export function upsertReviewState(body: string | null | undefined, state: Omit<ReviewState, 'schemaVersion'>): string {
-  const withoutMarker = (body ?? '').replace(MARKER_REGEX, '').trimEnd()
+  const withoutMarker = (body ?? '').replace(MARKER_REGEX_GLOBAL, '').trimEnd()
   return `${withoutMarker}\n\n${serializeReviewState(state)}`
 }
 

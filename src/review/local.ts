@@ -42,15 +42,18 @@ export function diffArgsFor(mode: DiffMode, base: string): string[] {
  * @throws {Error} When git fails, with git's own message
  */
 export async function collectLocalDiff(mode: DiffMode, base: string, cwd?: string): Promise<string> {
+  if (mode === 'branch' && (!base || base.startsWith('-')))
+    throw new Error(`Invalid git base ref: ${JSON.stringify(base)}`)
+
   const proc = Bun.spawn(['git', ...diffArgsFor(mode, base)], { cwd, stdout: 'pipe', stderr: 'pipe' })
 
-  const [stdout, exitCode] = await Promise.all([
+  const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
     proc.exited,
   ])
 
   if (exitCode !== 0) {
-    const stderr = await new Response(proc.stderr).text()
     throw new Error(`git diff failed: ${stderr.trim() || `exit ${exitCode}`}`)
   }
 
@@ -219,9 +222,8 @@ export function formatReview(result: ReviewResult, format: ReviewFormat): string
  */
 export function applySuggestion(content: string, line: number, suggestion: string): string | null {
   const lines = content.split('\n')
-  // Out of range means the file moved under us since the review; writing
-  // anyway would corrupt an unrelated line.
-  if (line < 1 || line > lines.length)
+  // Non-integer or out-of-range lines would corrupt an unrelated line.
+  if (!Number.isInteger(line) || line < 1 || line > lines.length)
     return null
 
   lines.splice(line - 1, 1, ...suggestion.split('\n'))
