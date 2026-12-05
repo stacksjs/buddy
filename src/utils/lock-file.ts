@@ -28,20 +28,56 @@ export function getAllLockFilePaths(): string[] {
 }
 
 /**
- * Get the install command for a given package manager
+ * Environment variables that must never be inherited by package managers
+ * regenerating lockfiles (which parse third-party manifests and registries).
  */
-function getInstallCommand(packageManager: PackageManagerType): { command: string, args: string[] } {
+const STRIPPED_LOCKFILE_ENV_KEYS = new Set([
+  'GITHUB_TOKEN',
+  'GH_TOKEN',
+  'BUDDY_TOKEN',
+  'BUDDY_BOT_TOKEN',
+  'GITLAB_TOKEN',
+  'CI_JOB_TOKEN',
+  'BITBUCKET_TOKEN',
+  'BITBUCKET_APP_PASSWORD',
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GEMINI_API_KEY',
+  'OPENROUTER_API_KEY',
+  'DISCORD_BOT_TOKEN',
+  'PANTRY_TOKEN',
+])
+
+/** Build the child environment for lockfile regeneration, stripping VCS and AI secrets. */
+export function buildLockFileEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(source)) {
+    if (!STRIPPED_LOCKFILE_ENV_KEYS.has(key))
+      env[key] = value
+  }
+  env.CI = 'true'
+  return env
+}
+
+/**
+ * Get the install command for a given package manager.
+ *
+ * Always disables lifecycle scripts (`--ignore-scripts` / `--no-scripts`) so
+ * regenerating a lockfile never executes untrusted package postinstall code.
+ */
+export function getInstallCommand(packageManager: PackageManagerType): { command: string, args: string[] } {
   switch (packageManager) {
     case 'bun':
-      return { command: 'bun', args: ['install'] }
+      return { command: 'bun', args: ['install', '--ignore-scripts'] }
     case 'npm':
-      return { command: 'npm', args: ['install'] }
+      return { command: 'npm', args: ['install', '--package-lock-only', '--ignore-scripts'] }
     case 'yarn':
-      return { command: 'yarn', args: ['install'] }
+      return { command: 'yarn', args: ['install', '--ignore-scripts'] }
     case 'pnpm':
-      return { command: 'pnpm', args: ['install'] }
+      return { command: 'pnpm', args: ['install', '--lockfile-only', '--ignore-scripts'] }
     case 'composer':
-      return { command: 'composer', args: ['update', '--lock'] }
+      return { command: 'composer', args: ['update', '--lock', '--no-scripts'] }
     case 'pantry':
       // Scripts are skipped because a project's postinstall is not lockfile
       // work: in a Stacks app it seeds the local database.
@@ -69,10 +105,7 @@ export async function regenerateLockFile(
     const child = spawn(command, args, {
       cwd,
       stdio: 'pipe',
-      env: {
-        ...process.env,
-        CI: 'true',
-      },
+      env: buildLockFileEnv(process.env),
     })
 
     let stdout = ''

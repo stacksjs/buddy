@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import {
+  buildLockFileEnv,
   detectRequiredPackageManagers,
   getAllLockFilePaths,
+  getInstallCommand,
   hasLockFile,
   lockFileFor,
   missingLockFiles,
@@ -42,6 +44,41 @@ describe('lock-file', () => {
       // committed, which looks like the update never ran.
       for (const expected of ['bun.lock', 'bun.lockb', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'composer.lock', 'pantry.lock'])
         expect(paths).toContain(expected)
+    })
+  })
+
+  describe('getInstallCommand & buildLockFileEnv', () => {
+    it('security - disables lifecycle scripts for every package manager', () => {
+      expect(getInstallCommand('bun').args).toContain('--ignore-scripts')
+      expect(getInstallCommand('npm').args).toContain('--ignore-scripts')
+      expect(getInstallCommand('npm').args).toContain('--package-lock-only')
+      expect(getInstallCommand('yarn').args).toContain('--ignore-scripts')
+      expect(getInstallCommand('pnpm').args).toContain('--ignore-scripts')
+      expect(getInstallCommand('pnpm').args).toContain('--lockfile-only')
+      expect(getInstallCommand('composer').args).toContain('--no-scripts')
+      expect(getInstallCommand('pantry').args).toContain('--ignore-scripts')
+    })
+
+    it('security - strips VCS and AI credentials from the child environment', () => {
+      const env = buildLockFileEnv({
+        PATH: '/usr/bin',
+        HOME: '/home/ci',
+        NPM_CONFIG_REGISTRY: 'https://registry.npmjs.org',
+        GITHUB_TOKEN: 'ghp_secret',
+        BUDDY_TOKEN: 'ghp_buddy',
+        ANTHROPIC_API_KEY: 'sk-ant-secret',
+        OPENAI_API_KEY: 'sk-proj-secret',
+        GITLAB_TOKEN: 'glpat-secret',
+      })
+
+      expect(env.PATH).toBe('/usr/bin')
+      expect(env.NPM_CONFIG_REGISTRY).toBe('https://registry.npmjs.org')
+      expect(env.CI).toBe('true')
+      expect(env.GITHUB_TOKEN).toBeUndefined()
+      expect(env.BUDDY_TOKEN).toBeUndefined()
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined()
+      expect(env.OPENAI_API_KEY).toBeUndefined()
+      expect(env.GITLAB_TOKEN).toBeUndefined()
     })
   })
 
