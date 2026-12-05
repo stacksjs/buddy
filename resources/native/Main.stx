@@ -53,6 +53,7 @@ const shownProjects = derived(() => {
 const filtered = derived(() => visibleItems(feed()?.items ?? [], {
   kind: tab() === 'pulls' ? 'pull' : 'issue', repository: currentCheckout()?.repository,
   query: search(), otherAuthors: tab() === 'issues' && other(), hideBots: tab() === 'issues' && bots(),
+  ...(feed()?.viewer ? { excludeAuthors: [feed().viewer] } : {}),
 }))
 const shown = derived(() => waiting() ? [] : filtered().slice((page() - 1) * pageSize, page() * pageSize))
 const selected = derived(() => filtered().find(item => workKey(item) === selectedKey()) ?? null)
@@ -71,7 +72,7 @@ const proposedFixes = derived(() => (pickedRun()?.fixPreview?.fixes ?? []).map((
 const busyRuns = derived(() => runs().filter(item => item.status === 'running' || Object.values(item.fixChecks ?? {}).some(check => check.status === 'running')).length)
 const projectActions = [
   { title: 'Review', ids: ['review-local', 'fix-local'] },
-  { title: 'Dependencies', ids: ['scan', 'preview-update', 'update', 'dashboard', 'report'] },
+  { title: 'Dependencies', ids: ['scan', 'vuln-audit', 'preview-update', 'update', 'dashboard', 'report'] },
   { title: 'Repository maintenance', ids: ['audit', 'branches', 'cleanup', 'doctor'] },
 ].map(group => ({ title: group.title, entries: group.ids.map(id => ({ id, ...actions[id] })) }))
 const primaryAction = derived(() => selected()?.kind === 'pull' ? 'preview-pr-fixes' : 'preview-issue')
@@ -252,6 +253,7 @@ function openRelated(item) {
   const target = visibleItems(feed()?.items ?? [], {
     kind, repository: currentCheckout()?.repository, query: search(),
     otherAuthors: kind === 'issue' && other(), hideBots: kind === 'issue' && bots(),
+    ...(feed()?.viewer ? { excludeAuthors: [feed().viewer] } : {}),
   }).findIndex(candidate => workKey(candidate) === workKey(item))
   if (target < 0) {
     openGitHub(gitHubUrl(item))

@@ -79,7 +79,7 @@
     "release:minor": "bunx --bun @stacksjs/bumpx minor --recursive --commit --tag --push --yes",
     "release:major": "bunx --bun @stacksjs/bumpx major --recursive --commit --tag --push --yes",
     "deploy:docs": "bun scripts/deploy-docs.ts",
-    "build:desktop": "bun build --compile --no-compile-autoload-dotenv --outfile storage/framework/desktop/helper/buddy-cli bin/cli.ts && bun node_modules/@stacksjs/actions/dist/build/desktop-macos.js"
+    "build:desktop": "bun build --compile --no-compile-autoload-bunfig --no-compile-autoload-dotenv --outfile storage/framework/desktop/helper/buddy-cli bin/cli.ts && bun node_modules/@stacksjs/actions/dist/build/desktop-macos.js"
   },
   "dependencies": {
     "@stacksjs/clapp": "^0.2.17",

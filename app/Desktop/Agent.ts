@@ -1,5 +1,5 @@
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { stripVTControlCharacters } from 'node:util'
@@ -10,7 +10,7 @@ import { redact } from '../../src/ai/redact'
 import type { ReviewFixPreview } from '../../src/review/preview'
 import { commitAppliedFix, testAppliedFix, type FixCheck, type FixCommit } from './fix-verification'
 import { applyReviewFix, availableFixes, recoverReviewFixes } from './review-fixes'
-import { command, createWorkspace, desktopEnvironment } from './workspace'
+import { command, createWorkspace, desktopEnvironment, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from './workspace'
 
 const workspace = createWorkspace()
 interface Run {
@@ -29,8 +29,8 @@ interface Run {
   fixCommits?: Record<number, FixCommit>
 }
 
-const dataDir = process.env.STACKS_DESKTOP_DATA_DIR
-const historyFile = dataDir ? join(dataDir, 'runs.json') : undefined
+const dataDir = process.env.STACKS_DESKTOP_DATA_DIR || join(homedir(), '.buddy', 'desktop')
+const historyFile = join(dataDir, 'runs.json')
 const runs: Run[] = []
 const activeFixes = new Set<string>()
 try {
@@ -55,8 +55,8 @@ try {
 catch {}
 
 function saveRuns() {
-  if (!historyFile) return
   try {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 })
     const staged = `${historyFile}.tmp`
     writeFileSync(staged, JSON.stringify(runs), { mode: 0o600 })
     renameSync(staged, historyFile)
@@ -86,6 +86,7 @@ function argsFor(action: ActionId, number: string): string[] {
     case 'update': return ['update']
     case 'dashboard': return ['dashboard']
     case 'report': return ['report']
+    case 'vuln-audit': return ['audit', '--format', 'pretty', '--fail-on', 'none']
     case 'audit': return ['security', '--format', 'pretty', '--no-color']
     case 'branches': return ['list-branches']
     case 'cleanup': return ['cleanup', '--dry-run']
@@ -244,6 +245,21 @@ export default async function handleNativeRequest(request: Request): Promise<Res
       if (!Number.isSafeInteger(number) || number < 1 || (kind !== 'issue' && kind !== 'pull')) return respond({ message: 'Invalid issue or pull request.' }, 400)
       const detail = await workspace.detail(repository, number, kind as ItemKind)
       return detail ? respond(detail) : respond({ message: 'This repository has no registered local checkout.' }, 404)
+    }
+    if (url.pathname === '/api/projects') {
+      if (request.method === 'GET') return respond(loadBuddyProjects())
+      if (request.method === 'POST') {
+        const body = await request.json().catch(() => null) as { path?: unknown } | null
+        if (!body || typeof body.path !== 'string' || !body.path.trim() || !existsSync(body.path.trim()))
+          return respond({ message: 'Select an existing local repository directory.' }, 400)
+        return respond(registerBuddyProject(body.path.trim()), 201)
+      }
+      if (request.method === 'DELETE') {
+        const id = url.searchParams.get('id') ?? ''
+        if (!id) return respond({ message: 'Missing project id.' }, 400)
+        return respond({ removed: unregisterBuddyProject(id) })
+      }
+      return respond({ message: 'Method unavailable.' }, 405)
     }
     if (url.pathname === '/api/runs') {
       if (request.method === 'GET') return respond(runs)

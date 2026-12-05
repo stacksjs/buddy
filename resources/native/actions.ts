@@ -19,6 +19,7 @@ export const actions = {
   'update': { title: 'Create dependency PRs', icon: 'arrow.triangle.pull', detail: 'Apply repository policy and open update pull requests.', requires: 'project', writes: true },
   'dashboard': { title: 'Update dependency dashboard', icon: 'rectangle.split.2x2', detail: 'Create or refresh the repository’s GitHub dashboard issue.', requires: 'project', writes: true },
   'report': { title: 'Dependency health report', icon: 'chart.bar.xaxis', detail: 'Summarize dependency health and activity.', requires: 'project', writes: false },
+  'vuln-audit': { title: 'Audit vulnerabilities', icon: 'lock.shield', detail: 'Audit direct and transitive lockfile dependencies against OSV advisories.', requires: 'project', writes: false },
   'audit': { title: 'Audit workflows', icon: 'shield', detail: 'Analyze GitHub Actions configuration for risks.', requires: 'project', writes: false },
   'branches': { title: 'List Buddy branches', icon: 'arrow.triangle.branch', detail: 'Inspect managed branches and their status.', requires: 'project', writes: false },
   'cleanup': { title: 'Preview stale branch cleanup', icon: 'trash', detail: 'List what Buddy would remove.', requires: 'project', writes: false },
