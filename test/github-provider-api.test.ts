@@ -382,7 +382,7 @@ describe('gitHubProvider API surface', () => {
       const content = await github().getFileContent('docs/read me.md', 'feat/x')
 
       expect(content).toBe('hello')
-      expect(calls[0].url).toContain('/contents/docs%2Fread%20me.md?ref=feat%2Fx')
+      expect(calls[0].url).toContain('/contents/docs/read%20me.md?ref=feat%2Fx')
     })
 
     it('edge case - a response with no content reads as null', async () => {
@@ -557,6 +557,14 @@ describe('gitHubProvider API surface', () => {
       expect(await github().getPullRequestChecksState(9)).toBe('success')
     })
 
+    it('success case - green Actions check runs with empty legacy pending status read as success', async () => {
+      stubChecks(
+        { check_runs: [{ status: 'completed', conclusion: 'success' }] },
+        { statuses: [], state: 'pending' },
+      )
+      expect(await github().getPullRequestChecksState(9)).toBe('success')
+    })
+
     it('failure case - an unreadable check state reads as pending, never success', async () => {
       stubFetch(() => json({ message: 'boom' }, 500))
       expect(await github().getPullRequestChecksState(9)).toBe('pending')
@@ -564,7 +572,7 @@ describe('gitHubProvider API surface', () => {
   })
 
   describe('getBuddyBranches API fallback', () => {
-    it('success case - paginates branches and epoch-falls-back on commit-date failures', async () => {
+    it('success case - paginates branches and protects unknown commit-date branches as fresh', async () => {
       const prov = github()
       ;(prov as any).runCommand = async () => {
         throw new Error('git missing')
@@ -582,12 +590,14 @@ describe('gitHubProvider API surface', () => {
         throw new Error('commit lookup failed')
       }
 
+      const before = Date.now()
       const branches = await prov.getBuddyBranches()
 
-      expect(branches).toEqual([
-        { name: 'buddy/a', sha: 'sha-a', lastCommitDate: new Date('2026-01-01T00:00:00Z') },
-        { name: 'buddy/b', sha: 'sha-b', lastCommitDate: new Date(0) },
-      ])
+      expect(branches).toHaveLength(2)
+      expect(branches[0]).toEqual({ name: 'buddy/a', sha: 'sha-a', lastCommitDate: new Date('2026-01-01T00:00:00Z') })
+      expect(branches[1].name).toBe('buddy/b')
+      expect(branches[1].sha).toBe('sha-b')
+      expect(branches[1].lastCommitDate.getTime()).toBeGreaterThanOrEqual(before)
     })
 
     it('failure case - an unlistable repository reads as no buddy branches', async () => {

@@ -4,6 +4,8 @@ import type { GitProvider, ListWorkflowRunsOptions, ProviderCapabilities, Review
 import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
 import process from 'node:process'
+import { inflateRawSync } from 'node:zlib'
+import { mapWithConcurrency } from '../utils/concurrency'
 import { getGitHubApiUrl } from '../utils/endpoints'
 import { formatError, GitHubApiError } from '../utils/errors'
 import { assertUpdateTargetsExist, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
@@ -40,7 +42,7 @@ function runConclusion(raw: unknown): WorkflowRun['conclusion'] {
   if (raw === 'success' || raw === 'cancelled')
     return raw
 
-  if (raw === 'failure' || raw === 'timed_out' || raw === 'action_required')
+  if (raw === 'failure' || raw === 'timed_out' || raw === 'action_required' || raw === 'startup_failure')
     return 'failure'
 
   return 'skipped'
@@ -48,9 +50,90 @@ function runConclusion(raw: unknown): WorkflowRun['conclusion'] {
 
 function sanitizeStderr(stderr: string, token?: string): string {
   let out = stderr.replace(TOKEN_PATTERN, '[REDACTED]')
-  if (token && token.length >= 8)
+  if (token && token.length >= 8) {
     out = out.split(token).join('[REDACTED]')
+    const basicAuth = Buffer.from(`x-access-token:${token}`).toString('base64')
+    out = out.split(basicAuth).join('[REDACTED]')
+  }
   return out
+}
+
+function encodePathSegments(path: string): string {
+  return path.split('/').map(segment => encodeURIComponent(segment)).join('/')
+}
+
+/**
+ * Extract UTF-8 text entries from a GitHub Actions logs ZIP archive.
+ * Falls back to UTF-8 text if the payload is not a ZIP (e.g. plain-text test fixtures).
+ */
+function extractZipLogText(buffer: Buffer): string {
+  // Plain text or non-ZIP payload
+  if (buffer.length < 22 || buffer.readUInt32LE(0) !== 0x04034B50)
+    return buffer.toString('utf-8').replace(/[^\t\n\r\x20-\x7E]+/g, ' ')
+
+  // Locate End of Central Directory (EOCD) record signature 0x06054b50 from the tail
+  const minOffset = Math.max(0, buffer.length - 65_557)
+  let eocdOffset = -1
+  for (let i = buffer.length - 22; i >= minOffset; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054B50) {
+      eocdOffset = i
+      break
+    }
+  }
+  if (eocdOffset === -1)
+    return buffer.toString('utf-8').replace(/[^\t\n\r\x20-\x7E]+/g, ' ')
+
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16)
+  const cdSize = buffer.readUInt32LE(eocdOffset + 12)
+  const cdEnd = Math.min(buffer.length, cdOffset + cdSize)
+  const parts: string[] = []
+  let totalChars = 0
+  const MAX_LOG_CHARS = 500_000
+
+  let pos = cdOffset
+  while (pos + 46 <= cdEnd && buffer.readUInt32LE(pos) === 0x02014B50 && totalChars < MAX_LOG_CHARS) {
+    const compressionMethod = buffer.readUInt16LE(pos + 10)
+    const compressedSize = buffer.readUInt32LE(pos + 20)
+    const fileNameLen = buffer.readUInt16LE(pos + 28)
+    const extraLen = buffer.readUInt16LE(pos + 30)
+    const commentLen = buffer.readUInt16LE(pos + 32)
+    const localHeaderOffset = buffer.readUInt32LE(pos + 42)
+    const fileName = buffer.subarray(pos + 46, pos + 46 + fileNameLen).toString('utf-8')
+    pos += 46 + fileNameLen + extraLen + commentLen
+
+    if (fileName.endsWith('/') || compressedSize === 0)
+      continue
+    if (localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034B50)
+      continue
+
+    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26)
+    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28)
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
+    const dataEnd = dataStart + compressedSize
+    if (dataEnd > buffer.length)
+      continue
+
+    try {
+      const slice = buffer.subarray(dataStart, dataEnd)
+      const content = compressionMethod === 0
+        ? slice.toString('utf-8')
+        : compressionMethod === 8
+          ? inflateRawSync(slice).toString('utf-8')
+          : ''
+      if (content) {
+        const entry = `=== ${fileName} ===\n${content}`
+        parts.push(entry)
+        totalChars += entry.length
+      }
+    }
+    catch {
+      // Skip corrupt or unsupported entry rather than failing the whole log read.
+    }
+  }
+
+  return parts.length > 0
+    ? parts.join('\n').slice(0, MAX_LOG_CHARS)
+    : buffer.toString('utf-8').replace(/[^\t\n\r\x20-\x7E]+/g, ' ')
 }
 
 // Minimal shapes for the GitHub REST responses buddy consumes. These exist
@@ -225,12 +308,13 @@ export class GitHubProvider implements GitProvider {
    */
   async branchExists(branchName: string): Promise<boolean> {
     try {
-      await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/ref/heads/${branchName}`)
-      return true
+      const ref = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/ref/heads/${encodePathSegments(branchName)}`)
+      // GitHub returns an array of prefix-matching refs when the exact branch
+      // does not exist (e.g. `buddy/update-react` matching `buddy/update-react-18`).
+      return !Array.isArray(ref) && ref?.ref === `refs/heads/${branchName}`
     }
     catch (error: any) {
-      // 404 means branch doesn't exist
-      if (error.message?.includes('404'))
+      if (error instanceof GitHubApiError && error.isNotFound)
         return false
 
       // For other errors, log and return false (conservative approach)
@@ -242,7 +326,9 @@ export class GitHubProvider implements GitProvider {
   async createBranch(branchName: string, baseBranch: string): Promise<void> {
     try {
       // Get the base branch SHA
-      const baseRef = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/ref/heads/${baseBranch}`)
+      const baseRef = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/ref/heads/${encodePathSegments(baseBranch)}`)
+      if (Array.isArray(baseRef) || !baseRef?.object?.sha)
+        throw new Error(`Base branch ${baseBranch} does not exist`)
       const baseSha = baseRef.object.sha
 
       // Create new branch
@@ -656,11 +742,25 @@ export class GitHubProvider implements GitProvider {
         },
       })
 
-      // Force-update branch reference (required since we're recreating from base branch)
-      await this.apiRequest(`PATCH /repos/${this.owner}/${this.repo}/git/refs/heads/${branchName}`, {
-        sha: newCommit.sha,
-        force: true,
-      })
+      // Update existing ref (fast-forward when targeting baseBranch directly),
+      // or create the ref if the branch does not exist yet.
+      try {
+        await this.apiRequest(`PATCH /repos/${this.owner}/${this.repo}/git/refs/heads/${encodePathSegments(branchName)}`, {
+          sha: newCommit.sha,
+          force: branchName !== baseBranch,
+        })
+      }
+      catch (refError) {
+        if (refError instanceof GitHubApiError && (refError.status === 404 || refError.status === 422)) {
+          await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/git/refs`, {
+            ref: `refs/heads/${branchName}`,
+            sha: newCommit.sha,
+          })
+        }
+        else {
+          throw refError
+        }
+      }
 
       this.logger.info(`✅ Committed changes to ${branchName}: ${message}`)
     }
@@ -741,10 +841,11 @@ export class GitHubProvider implements GitProvider {
       // Labels will be added via API after PR creation if needed
 
       // Execute GitHub CLI command
+      args.push('--repo', `${this.owner}/${this.repo}`)
       const result = await this.runCommand('gh', args)
 
-      // Parse the PR URL from the output (GitHub CLI returns the PR URL)
-      const prUrlMatch = result.match(/https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)/)
+      // Parse the PR URL from the output (GitHub.com or GitHub Enterprise host)
+      const prUrlMatch = result.match(/https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)/)
       if (!prUrlMatch) {
         throw new Error('Failed to parse PR number from GitHub CLI output')
       }
@@ -752,6 +853,7 @@ export class GitHubProvider implements GitProvider {
       const prNumber = Number.parseInt(prUrlMatch[1])
       const prUrl = prUrlMatch[0]
 
+      this.cache.pullRequests.clear()
       this.logger.info(`✅ Created PR #${prNumber}: ${options.title}`)
 
       // Add labels via API after PR creation to handle missing labels gracefully
@@ -867,6 +969,7 @@ export class GitHubProvider implements GitProvider {
         }
       }
 
+      this.cache.pullRequests.clear()
       this.logger.info(`✅ Created PR #${response.number}: ${options.title}`)
 
       return {
@@ -875,7 +978,7 @@ export class GitHubProvider implements GitProvider {
         body: response.body || '',
         head: response.head.ref,
         base: response.base.ref,
-        state: response.state as 'open' | 'closed' | 'merged',
+        state: response.merged_at ? 'merged' : (response.state as 'open' | 'closed'),
         url: response.html_url,
         createdAt: new Date(response.created_at),
         updatedAt: new Date(response.updated_at),
@@ -931,18 +1034,20 @@ export class GitHubProvider implements GitProvider {
         },
       })
 
-      let stdout = ''
-      let stderr = ''
+      const stdoutChunks: Buffer[] = []
+      const stderrChunks: Buffer[] = []
 
       child.stdout?.on('data', (data) => {
-        stdout += data.toString()
+        stdoutChunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data))
       })
 
       child.stderr?.on('data', (data) => {
-        stderr += data.toString()
+        stderrChunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data))
       })
 
       child.on('close', (code) => {
+        const stdout = Buffer.concat(stdoutChunks).toString('utf8')
+        const stderr = Buffer.concat(stderrChunks).toString('utf8')
         if (code === 0) {
           resolve(stdout)
         }
@@ -1012,7 +1117,7 @@ export class GitHubProvider implements GitProvider {
         body: pr.body ?? '',
         head: pr.head.ref,
         base: pr.base.ref,
-        state: pr.state as PullRequest['state'],
+        state: pr.merged_at ? 'merged' : (pr.state as 'open' | 'closed'),
         url: pr.html_url,
         createdAt: new Date(pr.created_at),
         updatedAt: new Date(pr.updated_at),
@@ -1190,6 +1295,7 @@ export class GitHubProvider implements GitProvider {
         merge_method: mergeMethod,
       })
 
+      this.cache.pullRequests.clear()
       this.logger.info(`✅ Merged PR #${prNumber} using ${strategy}`)
 
       // Clean up the branch after successful merge
@@ -1306,10 +1412,9 @@ export class GitHubProvider implements GitProvider {
         return null
       }
 
-      // The endpoint returns a zip; the readable text inside is enough for
-      // classification, so it is extracted loosely rather than unzipped.
+      // The endpoint returns a ZIP archive containing per-job .txt logs.
       const buffer = Buffer.from(await response.arrayBuffer())
-      return buffer.toString('utf-8').replace(/[^\t\n\r\x20-\x7E]+/g, ' ')
+      return extractZipLogText(buffer)
     }
     catch (error) {
       this.logger.debug(`Could not fetch logs for run ${runId}: ${formatError(error)}`)
@@ -1454,12 +1559,16 @@ export class GitHubProvider implements GitProvider {
    */
   async getFileContent(path: string, ref: string): Promise<string | null> {
     try {
+      const cleanPath = normalizeRepositoryPath(path)
       const response = await this.apiRequest(
-        `GET /repos/${this.owner}/${this.repo}/contents/${encodeURIComponent(path)}?ref=${encodeURIComponent(ref)}`,
+        `GET /repos/${this.owner}/${this.repo}/contents/${encodePathSegments(cleanPath)}?ref=${encodeURIComponent(ref)}`,
       )
 
-      if (!response?.content)
+      if (!response || Array.isArray(response) || typeof response.content !== 'string')
         return null
+
+      if (response.content.length === 0)
+        return ''
 
       return Buffer.from(response.content, response.encoding === 'base64' ? 'base64' : 'utf-8').toString('utf-8')
     }
@@ -1705,13 +1814,13 @@ export class GitHubProvider implements GitProvider {
 
       const failed = runs.some(run =>
         run.conclusion !== null
-        && ['failure', 'cancelled', 'timed_out', 'action_required'].includes(run.conclusion),
+        && ['failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure'].includes(run.conclusion),
       )
-      if (failed || status?.state === 'failure' || status?.state === 'error')
+      if (failed || (hasLegacyStatuses && (status?.state === 'failure' || status?.state === 'error')))
         return 'failure'
 
       const running = runs.some(run => run.status !== 'completed')
-      if (running || status?.state === 'pending')
+      if (running || (hasLegacyStatuses && status?.state === 'pending'))
         return 'pending'
 
       return 'success'
@@ -1730,8 +1839,19 @@ export class GitHubProvider implements GitProvider {
    * reports business-level refusals (such as a PR not being auto-mergeable)
    * with HTTP 200 and an `errors` array.
    */
+  /** Resolve the GraphQL endpoint for GitHub.com or GitHub Enterprise Server. */
+  private graphqlUrl(): string {
+    const envUrl = process.env.GITHUB_GRAPHQL_URL?.trim()
+    if (envUrl)
+      return envUrl
+    if (this.apiUrl === 'https://api.github.com')
+      return 'https://api.github.com/graphql'
+    return `${this.apiUrl.replace(/\/api\/v3\/?$/, '')}/api/graphql`
+  }
+
   private async graphqlRequest(query: string, variables: Record<string, unknown>): Promise<any> {
-    const response = await fetchWithTimeout(`${this.apiUrl}/graphql`, {
+    const endpoint = this.graphqlUrl()
+    const response = await fetchWithTimeout(endpoint, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${this.token}`,
@@ -1746,7 +1866,7 @@ export class GitHubProvider implements GitProvider {
         `GraphQL request failed: ${response.status} ${response.statusText}`,
         response.status,
         'POST',
-        `${this.apiUrl}/graphql`,
+        endpoint,
         `${this.owner}/${this.repo}`,
       )
     }
@@ -1760,7 +1880,7 @@ export class GitHubProvider implements GitProvider {
   async deleteBranch(branchName: string): Promise<void> {
     try {
       // Use pure git to delete the remote branch (no API calls!)
-      await this.runCommand('git', ['push', 'origin', '--delete', branchName])
+      await this.runCommand('git', ['push', 'origin', '--delete', '--', branchName])
       this.logger.info(`✅ Deleted branch ${branchName} via git`)
     }
     catch (error) {
@@ -1882,26 +2002,31 @@ export class GitHubProvider implements GitProvider {
       const buddyBranches = allBranches.filter((branch: any) => isBuddyBranch(branch.name))
       this.logger.info(`🤖 Found ${buddyBranches.length} buddy branches`)
 
-      // Get detailed info for each branch including last commit date
-      const branchDetails = await Promise.all(
-        buddyBranches.map(async (branch: any) => {
+      // Get detailed info for each branch with bounded concurrency so large
+      // repos do not trip GitHub secondary rate limits.
+      const branchDetails = await mapWithConcurrency(
+        buddyBranches,
+        async (branch: any) => {
           try {
             const commit = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/commits/${branch.commit.sha}`)
+            const parsed = new Date(commit.commit.committer.date)
             return {
               name: branch.name,
               sha: branch.commit.sha,
-              lastCommitDate: new Date(commit.commit.committer.date),
+              lastCommitDate: Number.isNaN(parsed.getTime()) ? new Date() : parsed,
             }
           }
           catch (error) {
             this.logger.warn(`⚠️ Failed to get commit info for branch ${branch.name}: ${formatError(error)}`)
+            // Fail-safe: treat unknown age as fresh so cleanup never deletes a live branch.
             return {
               name: branch.name,
               sha: branch.commit.sha,
-              lastCommitDate: new Date(0), // Fallback to epoch
+              lastCommitDate: new Date(),
             }
           }
-        }),
+        },
+        6,
       )
 
       return branchDetails
