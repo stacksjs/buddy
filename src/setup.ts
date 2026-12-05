@@ -501,6 +501,11 @@ function parseCustomPlugin(raw: unknown, file: string): SetupPlugin | null {
   if (!Array.isArray(candidate.triggers) || candidate.triggers.length === 0)
     return reject('it declares no triggers')
 
+  for (const trigger of candidate.triggers) {
+    if (!trigger || typeof trigger !== 'object' || typeof (trigger as Record<string, unknown>).event !== 'string' || !(trigger as Record<string, unknown>).event)
+      return reject('a trigger is missing a non-empty event name')
+  }
+
   if (!Array.isArray(candidate.hooks) || candidate.hooks.length === 0)
     return reject('it declares no hooks')
 
@@ -1248,6 +1253,18 @@ export async function guideRepositorySettings(repoInfo: RepositoryInfo): Promise
  * @param indent - Column the value starts at, so nested braces line up
  * @returns TypeScript source for the value
  */
+function escapeTsString(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\u0027/g, '\\\u0027')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+}
+
+function formatTsKey(key: string): string {
+  return /^[A-Za-z_$][\w$]*$/.test(key) ? key : `'${escapeTsString(key)}'`
+}
+
 function renderPresetValue(value: unknown, indent: number): string {
   const pad = ' '.repeat(indent)
   const inner = ' '.repeat(indent + 2)
@@ -1264,10 +1281,10 @@ function renderPresetValue(value: unknown, indent: number): string {
     if (entries.length === 0)
       return '{}'
 
-    return `{\n${entries.map(([key, nested]) => `${inner}${key}: ${renderPresetValue(nested, indent + 2)},`).join('\n')}\n${pad}}`
+    return `{\n${entries.map(([key, nested]) => `${inner}${formatTsKey(key)}: ${renderPresetValue(nested, indent + 2)},`).join('\n')}\n${pad}}`
   }
 
-  return typeof value === 'string' ? `'${value}'` : String(value)
+  return typeof value === 'string' ? `'${escapeTsString(value)}'` : String(value)
 }
 
 /**
@@ -1327,9 +1344,9 @@ export async function generateConfigFile(
 
 const config: BuddyConfig = {
   repository: {
-    owner: '${repoInfo.owner}',
-    name: '${repoInfo.name}',
-    provider: '${repoInfo.provider ?? 'github'}',
+    owner: '${escapeTsString(repoInfo.owner)}',
+    name: '${escapeTsString(repoInfo.name)}',
+    provider: '${escapeTsString(repoInfo.provider ?? 'github')}',
     ${hasCustomToken ? '// token: process.env.BUDDY_TOKEN,' : '// Uses GITHUB_TOKEN by default'}
   },
   dashboard: {
@@ -1671,8 +1688,10 @@ jobs:
         env:
           PR_ACTOR: \${{ github.actor }}
           PR_BRANCH: \${{ github.event.pull_request.head.ref }}
+          WORKFLOW_RUN_BRANCH: \${{ github.event.workflow_run.head_branch }}
           ISSUE_TITLE: \${{ github.event.issue.title }}
           COMMENT_BODY: \${{ github.event.comment.body }}
+          INPUT_JOB: \${{ github.event.inputs.job || 'all' }}
         run: |
           # Default to not running any jobs
           echo "run_check=false" >> \$GITHUB_OUTPUT
@@ -1683,16 +1702,12 @@ jobs:
           echo "run_fixci=false" >> \$GITHUB_OUTPUT
           echo "run_report=false" >> \$GITHUB_OUTPUT
 
-          if [ "\${{ github.event_name }}" = "pull_request" ] && [ "\${{ github.event.action }}" != "edited" ]; then
+          if [ "\${{ github.event_name }}" = "pull_request" ] && ( [ "\${{ github.event.action }}" = "opened" ] || [ "\${{ github.event.action }}" = "ready_for_review" ] || [ "\${{ github.event.action }}" = "synchronize" ] ); then
             # Opened, marked ready, or pushed to — review it. Draft handling and
-            # title/author filters live in config, which the review command reads.
-            if [ "\${{ github.event.pull_request.draft }}" = "true" ]; then
-              echo "ℹ️ Draft pull request — skipping review"
-            else
-              echo "run_review=true" >> \$GITHUB_OUTPUT
-              echo "ℹ️ Pull request \${{ github.event.action }} — reviewing"
-            fi
-          elif [ "\${{ github.event_name }}" = "pull_request" ]; then
+            # title/author filters live in config, which \`buddy review --auto\` reads.
+            echo "run_review=true" >> \$GITHUB_OUTPUT
+            echo "ℹ️ Pull request \${{ github.event.action }} — reviewing"
+          elif [ "\${{ github.event_name }}" = "pull_request" ] && [ "\${{ github.event.action }}" = "edited" ]; then
             # PR body was edited — check if it's a buddy PR with rebase checkbox
             # Only run the check job (lightweight: just scans for the checkbox and rebases)
             ACTOR="\$PR_ACTOR"
@@ -1728,7 +1743,7 @@ jobs:
             # Only act on our own failing runs; a green run has nothing to fix.
             if [ "\${{ github.event.workflow_run.conclusion }}" != "failure" ]; then
               echo "ℹ️ Run did not fail — nothing to fix"
-            elif [[ "\${{ github.event.workflow_run.head_branch }}" == buddy/* ]]; then
+            elif [[ "\$WORKFLOW_RUN_BRANCH" == buddy/* ]]; then
               echo "run_fixci=true" >> \$GITHUB_OUTPUT
               echo "ℹ️ Failing run on a buddy branch — attempting a fix"
             else
@@ -1749,7 +1764,7 @@ jobs:
               echo "ℹ️ Comment does not mention buddy — skipping"
             fi
           elif [ "\${{ github.event_name }}" = "workflow_dispatch" ]; then
-            JOB="\${{ github.event.inputs.job || 'all' }}"
+            JOB="\$INPUT_JOB"
             if [ "\$JOB" = "all" ] || [ "\$JOB" = "check" ]; then
               echo "run_check=true" >> \$GITHUB_OUTPUT
             fi
@@ -1856,6 +1871,12 @@ ${generateComposerSetupSteps()}
 
       - name: Run gates
         run: bunx @buddysh/buddy gate \${{ github.event.pull_request.number }} --verbose
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
+          OPENROUTER_API_KEY: \${{ secrets.OPENROUTER_API_KEY }}
 
   # Finishing touches, when a maintainer ticks one on a pull request.
   touch:
@@ -1890,6 +1911,12 @@ ${generateComposerSetupSteps()}
       - name: Run finishing touches
         if: \${{ github.event.action == 'edited' }}
         run: bunx @buddysh/buddy touch \${{ github.event.pull_request.number }} --verbose
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
+          OPENROUTER_API_KEY: \${{ secrets.OPENROUTER_API_KEY }}
 
   # Post-merge actions. Guarded on the merged flag, because the closed action
   # also fires for a pull request somebody abandoned.
@@ -1933,6 +1960,12 @@ ${generateComposerSetupSteps()}
 
       - name: Handle issue
         run: bunx @buddysh/buddy handle-issue --verbose
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
+          OPENROUTER_API_KEY: \${{ secrets.OPENROUTER_API_KEY }}
 
   # Weekly dependency-health report.
   report:
@@ -1958,6 +1991,12 @@ ${generateComposerSetupSteps()}
         # cannot read the config, so the command has to know this run came
         # from it rather than from a person who has already decided.
         run: bunx @buddysh/buddy report --publish --scheduled --verbose
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
+          OPENROUTER_API_KEY: \${{ secrets.OPENROUTER_API_KEY }}
 
   # Review a pull request on open, ready-for-review, or push
   review:
@@ -2141,44 +2180,46 @@ ${generateComposerSetupSteps()}
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Display update configuration
+        env:
+          STRATEGY: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          PACKAGES: \${{ github.event.inputs.packages || 'all' }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
+          REF_NAME: \${{ github.ref_name }}
         run: |
           echo "🧪 **Buddy Update Mode**"
-          echo "Strategy: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}"
-          echo "Dry Run: \${{ github.event.inputs.dry_run || 'false' }}"
-          echo "Packages: \${{ github.event.inputs.packages || 'all' }}"
-          echo "Verbose: \${{ github.event.inputs.verbose || 'true' }}"
+          echo "Strategy: \$STRATEGY"
+          echo "Dry Run: \$DRY_RUN"
+          echo "Packages: \$PACKAGES"
+          echo "Verbose: \$VERBOSE"
           echo "Triggered by: \${{ github.event_name }}"
           echo "Repository: \${{ github.repository }}"
-          echo "Branch: \${{ github.ref_name }}"
+          echo "Branch: \$REF_NAME"
 
       - name: Run Buddy dependency updates
         if: \${{ github.event.inputs.dry_run != 'true' }}
         run: |
-          STRATEGY="\${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}"
-          PACKAGES="\${{ github.event.inputs.packages }}"
-          VERBOSE="\${{ github.event.inputs.verbose || 'true' }}"
-
           echo "🚀 Running dependency updates..."
           echo "This will create/update PRs if outdated dependencies are found"
           echo ""
 
           set -e  # Exit on any error
 
-          if [ "\$PACKAGES" != "" ]; then
-            if [ "\$VERBOSE" = "true" ]; then
-              bunx @buddysh/buddy update --packages "\$PACKAGES" --verbose
-            else
-              bunx @buddysh/buddy update --packages "\$PACKAGES"
-            fi
+          CMD=(bunx @buddysh/buddy update)
+          if [ -n "\$PACKAGES" ]; then
+            CMD+=(--packages "\$PACKAGES")
           else
-            if [ "\$VERBOSE" = "true" ]; then
-              bunx @buddysh/buddy update --strategy "\$STRATEGY" --verbose
-            else
-              bunx @buddysh/buddy update --strategy "\$STRATEGY"
-            fi
+            CMD+=(--strategy "\$STRATEGY")
           fi
+          if [ "\$VERBOSE" = "true" ]; then
+            CMD+=(--verbose)
+          fi
+          "\${CMD[@]}"
 
         env:
+          STRATEGY: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}
+          PACKAGES: \${{ github.event.inputs.packages }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
@@ -2190,14 +2231,19 @@ ${generateComposerSetupSteps()}
 
       - name: Create update summary
         if: always()
+        env:
+          STRATEGY: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          PACKAGES: \${{ github.event.inputs.packages || 'all' }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
         run: |
           echo "## 🚀 Dependency Update Summary" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Strategy**: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Strategy**: \$STRATEGY" >> \$GITHUB_STEP_SUMMARY
           echo "- **Triggered by**: \${{ github.event_name }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: \${{ github.event.inputs.dry_run || 'false' }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Packages**: \${{ github.event.inputs.packages || 'all' }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Verbose**: \${{ github.event.inputs.verbose || 'true' }}" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Dry run**: \$DRY_RUN" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Packages**: \$PACKAGES" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Verbose**: \$VERBOSE" >> \$GITHUB_STEP_SUMMARY
           echo "- **Time**: \$(date)" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
 
@@ -2232,16 +2278,23 @@ ${generateComposerSetupSteps()}
         run: bun install
 
       - name: Display dashboard configuration
+        env:
+          PIN: \${{ github.event.inputs.pin || 'true' }}
+          TITLE: \${{ github.event.inputs.title || 'default' }}
+          ISSUE_NUMBER: \${{ github.event.inputs.issue_number || 'auto-detect' }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          REF_NAME: \${{ github.ref_name }}
         run: |
           echo "📊 **Buddy Dashboard Management**"
-          echo "Pin Dashboard: \${{ github.event.inputs.pin || 'true' }}"
-          echo "Custom Title: \${{ github.event.inputs.title || 'default' }}"
-          echo "Issue Number: \${{ github.event.inputs.issue_number || 'auto-detect' }}"
-          echo "Verbose: \${{ github.event.inputs.verbose || 'true' }}"
-          echo "Dry Run: \${{ github.event.inputs.dry_run || 'false' }}"
+          echo "Pin Dashboard: \$PIN"
+          echo "Custom Title: \$TITLE"
+          echo "Issue Number: \$ISSUE_NUMBER"
+          echo "Verbose: \$VERBOSE"
+          echo "Dry Run: \$DRY_RUN"
           echo "Triggered by: \${{ github.event_name }}"
           echo "Repository: \${{ github.repository }}"
-          echo "Branch: \${{ github.ref_name }}"
+          echo "Branch: \$REF_NAME"
 
       - name: Pre-flight dashboard check
         if: \${{ github.event.inputs.dry_run != 'true' }}
@@ -2270,12 +2323,6 @@ ${generateComposerSetupSteps()}
 
       - name: Update Dependency Dashboard
         run: |
-          PIN="\${{ github.event.inputs.pin || 'true' }}"
-          TITLE="\${{ github.event.inputs.title }}"
-          ISSUE_NUMBER="\${{ github.event.inputs.issue_number }}"
-          VERBOSE="\${{ github.event.inputs.verbose || 'true' }}"
-          DRY_RUN="\${{ github.event.inputs.dry_run || 'false' }}"
-
           echo "📊 Updating dependency dashboard..."
           echo "Pin: \$PIN"
           echo "Title: \${TITLE:-default}"
@@ -2286,30 +2333,30 @@ ${generateComposerSetupSteps()}
 
           set -e  # Exit on any error
 
-          # Build the command
-          COMMAND="bunx @buddysh/buddy dashboard"
+          CMD=(bunx @buddysh/buddy dashboard)
 
-          if [ "\$TITLE" != "" ]; then
-            COMMAND="\$COMMAND --title \\"\$TITLE\\""
+          if [ -n "\$TITLE" ]; then
+            CMD+=(--title "\$TITLE")
           fi
 
-          if [ "\$ISSUE_NUMBER" != "" ]; then
-            COMMAND="\$COMMAND --issue-number \\"\$ISSUE_NUMBER\\""
+          if [ -n "\$ISSUE_NUMBER" ]; then
+            CMD+=(--issue-number "\$ISSUE_NUMBER")
           fi
 
           if [ "\$PIN" = "true" ]; then
-            COMMAND="\$COMMAND --pin"
+            CMD+=(--pin)
           else
-            COMMAND="\$COMMAND --no-pin"
+            CMD+=(--no-pin)
           fi
 
           if [ "\$VERBOSE" = "true" ]; then
-            COMMAND="\$COMMAND --verbose"
+            CMD+=(--verbose)
           fi
 
           if [ "\$DRY_RUN" = "true" ]; then
             echo "📋 DRY RUN MODE - Command that would be executed:"
-            echo "\$COMMAND"
+            printf '%q ' "\${CMD[@]}"
+            echo ""
             echo ""
             echo "ℹ️ In dry run mode, dashboard content would be generated but no issue would be created/updated"
 
@@ -2322,12 +2369,18 @@ ${generateComposerSetupSteps()}
             fi
           else
             echo "🚀 Executing dashboard update:"
-            echo "\$COMMAND"
+            printf '%q ' "\${CMD[@]}"
             echo ""
-            eval "\$COMMAND"
+            echo ""
+            "\${CMD[@]}"
           fi
 
         env:
+          PIN: \${{ github.event.inputs.pin || 'true' }}
+          TITLE: \${{ github.event.inputs.title }}
+          ISSUE_NUMBER: \${{ github.event.inputs.issue_number }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
@@ -2360,15 +2413,21 @@ ${generateComposerSetupSteps()}
 
       - name: Create dashboard summary
         if: always()
+        env:
+          PIN: \${{ github.event.inputs.pin || 'true' }}
+          TITLE: \${{ github.event.inputs.title || 'default' }}
+          ISSUE_NUMBER: \${{ github.event.inputs.issue_number || 'auto-detect' }}
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
         run: |
           echo "## 📊 Dependency Dashboard Summary" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Pin Dashboard**: \${{ github.event.inputs.pin || 'true' }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Custom Title**: \${{ github.event.inputs.title || 'default' }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Issue Number**: \${{ github.event.inputs.issue_number || 'auto-detect' }}" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Pin Dashboard**: \$PIN" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Custom Title**: \$TITLE" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Issue Number**: \$ISSUE_NUMBER" >> \$GITHUB_STEP_SUMMARY
           echo "- **Triggered by**: \${{ github.event_name }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: \${{ github.event.inputs.dry_run || 'false' }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Verbose**: \${{ github.event.inputs.verbose || 'true' }}" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Dry run**: \$DRY_RUN" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Verbose**: \$VERBOSE" >> \$GITHUB_STEP_SUMMARY
           echo "- **Time**: \$(date)" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
 
@@ -2633,7 +2692,7 @@ export async function validateWorkflowGeneration(workflowContent: string): Promi
   }
 
   // Check for required buddy steps
-  if (!workflowContent.includes('bunx @buddysh/buddy')) {
+  if (!/bunx\s+(?:--bun\s+)?@buddysh\/buddy\b/.test(workflowContent)) {
     result.errors.push('Workflow missing buddy execution commands')
     result.success = false
   }
@@ -2647,6 +2706,12 @@ export async function validateRepositoryAccess(repoInfo: RepositoryInfo): Promis
     errors: [],
     warnings: [],
     suggestions: [],
+  }
+
+  const provider = repoInfo.provider ?? 'github'
+  if (provider !== 'github') {
+    result.suggestions.push(`Skipped GitHub API access check for ${provider} repository (${repoInfo.owner}/${repoInfo.name}).`)
+    return result
   }
 
   try {
@@ -2824,40 +2889,68 @@ export async function setupCustomWorkflow(preset: WorkflowPreset, _logger: Logge
 }
 
 export async function showFinalInstructions(repoInfo: RepositoryInfo, hasCustomToken: boolean): Promise<void> {
-  getDefaultLogger().info('✅ Generated unified buddy workflow in .github/workflows/:')
-  getDefaultLogger().info(`   - buddy.yml (Combined check, update, and dashboard management)`)
-  getDefaultLogger().info(`📁 Configuration file: buddy.config.ts`)
+  const provider = repoInfo.provider ?? 'github'
+  const configPath = isStacksProject() ? 'config/buddy-bot.ts' : 'buddy.config.ts'
+  const workflowPath = provider === 'gitlab'
+    ? '.gitlab-ci.yml'
+    : provider === 'bitbucket'
+      ? 'bitbucket-pipelines.yml'
+      : '.github/workflows/'
+
+  if (provider === 'gitlab') {
+    getDefaultLogger().info('✅ Generated GitLab CI configuration in .gitlab-ci.yml')
+  }
+  else if (provider === 'bitbucket') {
+    getDefaultLogger().info('✅ Generated Bitbucket Pipelines configuration in bitbucket-pipelines.yml')
+  }
+  else {
+    getDefaultLogger().info('✅ Generated unified buddy workflow in .github/workflows/:')
+    getDefaultLogger().info(`   - buddy.yml (Combined check, update, and dashboard management)`)
+  }
+  getDefaultLogger().info(`📁 Configuration file: ${configPath}`)
 
   getDefaultLogger().info(`\n🚀 Next Steps:`)
   getDefaultLogger().info(`1. Review and commit the generated workflow files`)
-  getDefaultLogger().info(`   git add .github/workflows/ buddy.config.ts`)
+  getDefaultLogger().info(`   git add ${workflowPath} ${configPath}`)
   getDefaultLogger().info(`   git commit -m "Add Buddy dependency management workflows"`)
   getDefaultLogger().info(`   git push`)
 
-  if (hasCustomToken) {
-    getDefaultLogger().info(`\n2. 🔑 Complete your token setup:`)
-    getDefaultLogger().info(`   ✅ Your Personal Access Token should be configured as:`)
-    getDefaultLogger().info(`      • Organization secret: BUDDY_TOKEN (recommended), or`)
-    getDefaultLogger().info(`      • Repository secret: BUDDY_TOKEN`)
-    getDefaultLogger().info(`   💡 The workflows will automatically detect and use your token`)
+  if (provider === 'gitlab') {
+    getDefaultLogger().info(`\n2. 🔑 Configure CI/CD variables in GitLab:`)
+    getDefaultLogger().info(`   • Add GITLAB_TOKEN (Project or Group Access Token with api + write_repository scope)`)
+    getDefaultLogger().info(`   • Schedule a pipeline in GitLab → Build → Pipeline schedules`)
+  }
+  else if (provider === 'bitbucket') {
+    getDefaultLogger().info(`\n2. 🔑 Configure Repository variables in Bitbucket:`)
+    getDefaultLogger().info(`   • Add BITBUCKET_TOKEN (Repository Access Token with pullrequest:write + repository:write)`)
+    getDefaultLogger().info(`   • Configure a Pipelines schedule in Bitbucket → Pipelines → Schedules`)
   }
   else {
-    getDefaultLogger().info(`\n2. ⚠️  Using default GITHUB_TOKEN (limited functionality):`)
-    getDefaultLogger().info(`   • Dependency updates: ✅ Will work`)
-    getDefaultLogger().info(`   • Dashboard creation: ✅ Will work`)
-    getDefaultLogger().info(`   • Workflow file updates: ❌ Won't work`)
-    getDefaultLogger().info(`   💡 Consider setting up a Personal Access Token later for full functionality`)
-  }
+    if (hasCustomToken) {
+      getDefaultLogger().info(`\n2. 🔑 Complete your token setup:`)
+      getDefaultLogger().info(`   ✅ Your Personal Access Token should be configured as:`)
+      getDefaultLogger().info(`      • Organization secret: BUDDY_TOKEN (recommended), or`)
+      getDefaultLogger().info(`      • Repository secret: BUDDY_TOKEN`)
+      getDefaultLogger().info(`   💡 The workflows will automatically detect and use your token`)
+    }
+    else {
+      getDefaultLogger().info(`\n2. ⚠️  Using default GITHUB_TOKEN (limited functionality):`)
+      getDefaultLogger().info(`   • Dependency updates: ✅ Will work`)
+      getDefaultLogger().info(`   • Dashboard creation: ✅ Will work`)
+      getDefaultLogger().info(`   • Workflow file updates: ❌ Won't work`)
+      getDefaultLogger().info(`   💡 Consider setting up a Personal Access Token later for full functionality`)
+    }
 
-  getDefaultLogger().info(`\n3. 🔧 Configure repository permissions:`)
-  getDefaultLogger().info(`   - Go to: https://github.com/${repoInfo.owner}/${repoInfo.name}/settings/actions`)
-  getDefaultLogger().info(`   - Under "Workflow permissions":`)
-  getDefaultLogger().info(`     ✅ Select "Read and write permissions"`)
-  getDefaultLogger().info(`     ✅ Check "Allow GitHub Actions to create and approve pull requests"`)
-  getDefaultLogger().info(`   - Click "Save"`)
+    getDefaultLogger().info(`\n3. 🔧 Configure repository permissions:`)
+    getDefaultLogger().info(`   - Go to: https://github.com/${repoInfo.owner}/${repoInfo.name}/settings/actions`)
+    getDefaultLogger().info(`   - Under "Workflow permissions":`)
+    getDefaultLogger().info(`     ✅ Select "Read and write permissions"`)
+    getDefaultLogger().info(`     ✅ Check "Allow GitHub Actions to create and approve pull requests"`)
+    getDefaultLogger().info(`   - Click "Save"`)
+  }
 
   getDefaultLogger().info(`\n🎉 Setup Complete!`)
   getDefaultLogger().info(`💡 Your workflows will now run automatically on schedule!`)
   getDefaultLogger().info(`📊 First dashboard update will appear within 24 hours`)
-  getDefaultLogger().info(`🔗 Learn more: https://docs.github.com/en/actions`)
+  getDefaultLogger().info(`🔗 Learn more: https://buddy.sh`)
 }
