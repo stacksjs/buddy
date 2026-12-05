@@ -99,5 +99,30 @@ describe('zig dependency updates', () => {
       expect(result).toContain('v9.9.9.tar.gz')
       expect(result).toContain('1220otherhashotherhash')
     })
+
+    it('success case - handles .hash before .url, quoted names, and prerelease .tar.gz suffixes', async () => {
+      const manifest = `.{
+    .dependencies = .{
+        .@"my-lib" = .{
+            .hash = "1220oldhash",
+            .url = "https://github.com/acme/my-lib/releases/download/v1.0.0-rc.1/my-lib-v1.0.0-rc.1.tar.gz",
+        },
+    },
+}
+`
+      expect(parseZigSource('https://github.com/acme/my-lib/releases/download/v1.0.0-rc.1/my-lib-v1.0.0-rc.1.tar.gz'))
+        .toEqual({ owner: 'acme', repo: 'my-lib', version: '1.0.0-rc.1', hasVPrefix: true })
+
+      const result = await updateZigManifest('build.zig.zon', manifest, [
+        makeUpdate({
+          name: 'my-lib',
+          currentVersion: '1.0.0-rc.1',
+          newVersion: '1.1.0',
+          resolved: { hash: '1220newhash' },
+        }),
+      ])
+      expect(result).toContain('releases/download/v1.1.0/my-lib-v1.1.0.tar.gz')
+      expect(result).toContain('.hash = "1220newhash"')
+    })
   })
 })

@@ -23,6 +23,15 @@ export interface DeprecatedDependency {
   deprecationMessage?: string
 }
 
+const NPM_FILE_TYPES = new Set([
+  'package.json',
+  'package-lock.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'bun.lockb',
+])
+
 export class DeprecatedDependenciesChecker {
   private readonly logger: Logger
 
@@ -78,8 +87,10 @@ export class DeprecatedDependenciesChecker {
    */
   private async checkDependencyDeprecation(dependency: Dependency, fileType: string): Promise<{ deprecated: boolean, message?: string, suggestedReplacement?: string }> {
     try {
-      // Handle different package managers
-      if (fileType === 'package.json' || fileType.includes('lock')) {
+      // Handle different package managers using exact lockfile matching so
+      // non-npm lockfiles (`composer.lock`, `pantry.lock`, `Cargo.lock`) are
+      // never misrouted to npmjs.
+      if (NPM_FILE_TYPES.has(fileType)) {
         return await this.checkNpmDeprecation(dependency)
       }
       else if (fileType === 'composer.json' || fileType === 'composer.lock') {
@@ -123,8 +134,9 @@ export class DeprecatedDependenciesChecker {
         }
       }
 
-      // Check if the specific version is deprecated
-      const versionData = data.versions?.[dependency.currentVersion]
+      // Check if the specific version (or highest version satisfying the
+      // declared range) is deprecated.
+      const versionData = this.resolveNpmVersionData(data, dependency.currentVersion)
       if (versionData?.deprecated) {
         return {
           deprecated: true,
@@ -184,21 +196,58 @@ export class DeprecatedDependenciesChecker {
   }
 
   /**
+   * Resolve version metadata from an npm registry document for an exact
+   * version or a semver range (`^1.2.3`, `~2.0.0`, etc.).
+   */
+  private resolveNpmVersionData(data: any, currentVersion: string): any {
+    const versions = data?.versions
+    if (!versions || typeof versions !== 'object')
+      return undefined
+
+    const trimmed = currentVersion.trim()
+    if (versions[trimmed])
+      return versions[trimmed]
+
+    const withoutV = trimmed.replace(/^v/i, '')
+    if (versions[withoutV])
+      return versions[withoutV]
+
+    const validVersions = Object.keys(versions).filter(v => /^\d+\.\d+\.\d+/.test(v))
+    const matching = validVersions.filter((v) => {
+      try {
+        return Bun.semver.satisfies(v, trimmed)
+      }
+      catch {
+        return false
+      }
+    })
+    if (matching.length > 0) {
+      matching.sort((a, b) => Bun.semver.order(b, a))
+      return versions[matching[0]]
+    }
+
+    const latestTag = data?.['dist-tags']?.latest
+    return typeof latestTag === 'string' ? versions[latestTag] : undefined
+  }
+
+  /**
    * Extract suggested replacement from deprecation message
    */
   private extractSuggestedReplacement(message: string): string | undefined {
-    // Common patterns for replacement suggestions
+    // Common patterns for replacement suggestions (allowing dots, underscores,
+    // and optional quotes/backticks around package names).
+    const pkg = '[\u0027\u0022`]?([a-z0-9@/_.-]+)[\u0027\u0022`]?'
     const patterns = [
-      /use\s+([a-z0-9@/-]+)\s+instead/i,
-      /replaced\s+by\s+([a-z0-9@/-]+)/i,
-      /migrate\s+to\s+([a-z0-9@/-]+)/i,
-      /switch\s+to\s+([a-z0-9@/-]+)/i,
+      new RegExp(`use\\s+${pkg}\\s+instead`, 'i'),
+      new RegExp(`replaced\\s+by\\s+${pkg}`, 'i'),
+      new RegExp(`migrate\\s+to\\s+${pkg}`, 'i'),
+      new RegExp(`switch\\s+to\\s+${pkg}`, 'i'),
     ]
 
     for (const pattern of patterns) {
       const match = message.match(pattern)
       if (match) {
-        return match[1]
+        return match[1].replace(/[.,;:!?]+$/, '')
       }
     }
 
@@ -209,7 +258,7 @@ export class DeprecatedDependenciesChecker {
    * Get datasource name from file type
    */
   private getDatasourceFromFileType(fileType: string): string {
-    if (fileType === 'package.json' || fileType.includes('lock')) {
+    if (NPM_FILE_TYPES.has(fileType)) {
       return 'npm'
     }
     else if (fileType === 'composer.json' || fileType === 'composer.lock') {

@@ -49,7 +49,7 @@ export interface ComposerLock {
  * Check if a file is a Composer file
  */
 export function isComposerFile(filePath: string): boolean {
-  const fileName = filePath.split('/').pop() || ''
+  const fileName = filePath.split(/[/\\]/).pop() || ''
   return fileName === 'composer.json' || fileName === 'composer.lock'
 }
 
@@ -137,7 +137,7 @@ export async function parseComposerLock(filePath: string, content: string): Prom
  * Parse a Composer file (composer.json or composer.lock)
  */
 export async function parseComposerFile(filePath: string, content: string): Promise<PackageFile | null> {
-  const fileName = filePath.split('/').pop() || ''
+  const fileName = filePath.split(/[/\\]/).pop() || ''
 
   if (fileName === 'composer.json') {
     return parseComposerJson(filePath, content)
@@ -179,6 +179,74 @@ function extractComposerDependencies(
 }
 
 /**
+ * Compute the updated Composer version constraint while preserving the author's
+ * constraint style (`^`, `~`, exact, or compound range) and preventing
+ * unsatisfiable bounds or corrupting branch/wildcard constraints.
+ */
+function buildComposerVersion(currentConstraint: string, targetVersion: string): string | null {
+  const trimmed = currentConstraint.trim()
+  if (!trimmed || trimmed === '*' || /^dev-|-dev$/i.test(trimmed))
+    return null
+
+  const trimmedTarget = targetVersion.trim()
+  const cleanTarget = trimmedTarget.replace(/^v/i, '')
+
+  if (trimmed.includes(',')) {
+    const parts = trimmed.split(',')
+    const firstVersionMatch = parts[0].match(/\d+\.\d+(?:\.\d+)?/)
+    if (!firstVersionMatch)
+      return null
+
+    const updatedLower = parts[0].replace(firstVersionMatch[0], cleanTarget)
+    const rest = parts.slice(1)
+
+    // Guard against creating an unsatisfiable range like `>=7.1.0,<7.0` when
+    // the new major version reaches or exceeds a `<N.0` upper bound.
+    const targetMajor = Number(cleanTarget.split('.')[0])
+    const updatedRest = rest.map((clause) => {
+      const upperMatch = /^(\s*<\s*v?)(\d+)(\.\d+(?:\.\d+)?\s*)$/.exec(clause)
+      if (upperMatch && Number.isFinite(targetMajor) && targetMajor >= Number(upperMatch[2])) {
+        return `${upperMatch[1]}${targetMajor + 1}${upperMatch[3]}`
+      }
+      return clause
+    })
+
+    return [updatedLower, ...updatedRest].join(',')
+  }
+
+  const prefixMatch = /^([^\d]*)/.exec(trimmed)
+  const originalPrefix = prefixMatch ? prefixMatch[1] : ''
+  // Avoid duplicating `v` when the existing prefix already ends with `v` (e.g. `^v` + `v7.3.1`).
+  const suffix = /v$/i.test(originalPrefix) ? cleanTarget : trimmedTarget
+  return `${originalPrefix}${suffix}`
+}
+
+/**
+ * Replace a package version strictly inside a named top-level JSON object
+ * section (`"require"` or `"require-dev"`) so mentions in `"suggest"`,
+ * `"conflict"`, `"replace"`, or `"provide"` are never rewritten.
+ */
+function replaceInComposerSection(
+  content: string,
+  section: 'require' | 'require-dev',
+  packageName: string,
+  newVersion: string,
+): string {
+  const sectionRegex = new RegExp(`("${section}"\\s*:\\s*\\{)([\\s\\S]*?)(\\})`)
+  const match = sectionRegex.exec(content)
+  if (!match)
+    return content
+
+  const escapedName = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const packageRegex = new RegExp(`("${escapedName}"\\s*:\\s*")([^"]+)(")`)
+  const updatedBody = match[2].replace(packageRegex, (_m, p1, _old, p3) => `${p1}${newVersion}${p3}`)
+  if (updatedBody === match[2])
+    return content
+
+  return `${content.slice(0, match.index)}${match[1]}${updatedBody}${match[3]}${content.slice(match.index + match[0].length)}`
+}
+
+/**
  * Generate updated composer.json content with new dependency versions
  */
 export async function generateComposerUpdates(updates: Array<{ name: string, newVersion: string, file: string }>): Promise<Array<{ path: string, content: string, type: 'update' }>> {
@@ -211,71 +279,19 @@ export async function generateComposerUpdates(updates: Array<{ name: string, new
       // Parse to understand structure
       const composerData: ComposerPackage = JSON.parse(composerContent)
 
-      // Apply updates using string replacement to preserve formatting
+      // Apply updates using section-scoped string replacement to preserve formatting
       for (const update of fileUpdates_) {
         let packageFound = false
 
-        // Check in require section
-        if (composerData.require && composerData.require[update.name]) {
-          const currentVersionInFile = composerData.require[update.name]
+        for (const section of ['require', 'require-dev'] as const) {
+          const sectionMap = composerData[section]
+          if (!sectionMap || !sectionMap[update.name])
+            continue
 
-          // For complex constraints like ">=6.0,<7.0", preserve the constraint format
-          // and just update the version numbers
-          let newVersion: string
-          if (currentVersionInFile.includes(',')) {
-            // Complex constraint - update version numbers while preserving structure.
-            // Capture the first version token once (not on every replace callback) so
-            // a null match short-circuit can't silently skip the replacement.
-            const firstVersionMatch = currentVersionInFile.match(/\d+\.\d+(?:\.\d+)?/)
-            const firstVersion = firstVersionMatch ? firstVersionMatch[0] : null
-            newVersion = currentVersionInFile.replace(/\d+\.\d+(?:\.\d+)?/g, (match) => {
-              return firstVersion !== null && match === firstVersion ? update.newVersion : match
-            })
+          const nextVersion = buildComposerVersion(sectionMap[update.name], update.newVersion)
+          if (nextVersion !== null) {
+            composerContent = replaceInComposerSection(composerContent, section, update.name, nextVersion)
           }
-          else {
-            // Simple constraint - extract prefix and apply to new version
-            const versionPrefixMatch = currentVersionInFile.match(/^(\D*)/)
-            const originalPrefix = versionPrefixMatch ? versionPrefixMatch[1] : ''
-            newVersion = `${originalPrefix}${update.newVersion}`
-          }
-
-          // Create regex to find the exact line with this package and version
-          const packageRegex = new RegExp(
-            `("${update.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*:\\s*")([^"]+)(")`,
-            'g',
-          )
-
-          composerContent = composerContent.replace(packageRegex, `$1${newVersion}$3`)
-          packageFound = true
-        }
-
-        // Check in require-dev section
-        if (!packageFound && composerData['require-dev'] && composerData['require-dev'][update.name]) {
-          const currentVersionInFile = composerData['require-dev'][update.name]
-
-          // For complex constraints like ">=6.0,<7.0", preserve the constraint format
-          // and just update the version numbers
-          let newVersion: string
-          if (currentVersionInFile.includes(',')) {
-            const firstVersionMatch = currentVersionInFile.match(/\d+\.\d+(?:\.\d+)?/)
-            const firstVersion = firstVersionMatch ? firstVersionMatch[0] : null
-            newVersion = currentVersionInFile.replace(/\d+\.\d+(?:\.\d+)?/g, (match) => {
-              return firstVersion !== null && match === firstVersion ? update.newVersion : match
-            })
-          }
-          else {
-            // Simple constraint - extract prefix and apply to new version
-            const versionPrefixMatch = currentVersionInFile.match(/^(\D*)/)
-            const originalPrefix = versionPrefixMatch ? versionPrefixMatch[1] : ''
-            newVersion = `${originalPrefix}${update.newVersion}`
-          }
-
-          const packageRegex = new RegExp(
-            `("${update.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\s*:\\s*")([^"]+)(")`,
-            'g',
-          )
-
-          composerContent = composerContent.replace(packageRegex, `$1${newVersion}$3`)
           packageFound = true
         }
 

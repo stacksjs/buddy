@@ -86,4 +86,23 @@ describe('composer constraint updates', () => {
 
     expect(json).toEqual(composerJson)
   })
+
+  it('success case - scopes updates to require/require-dev and widens upper bound when major crosses ceiling', async () => {
+    const withSuggest = {
+      ...composerJson,
+      suggest: {
+        'laravel/framework': 'Needed for optional integration',
+      },
+    }
+    readFileSpy.mockReturnValue(JSON.stringify(withSuggest, null, 2))
+
+    const result = await generateComposerUpdates([
+      { name: 'laravel/framework', newVersion: '11.0.0', file: 'composer.json' },
+      { name: 'symfony/console', newVersion: '7.1.0', file: 'composer.json' },
+    ])
+    const json = JSON.parse(result[0].content)
+    expect(json.require['laravel/framework']).toBe('^11.0.0')
+    expect(json.suggest['laravel/framework']).toBe('Needed for optional integration')
+    expect(json.require['symfony/console']).toBe('>=7.1.0,<8.0')
+  })
 })

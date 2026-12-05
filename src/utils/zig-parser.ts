@@ -1,5 +1,6 @@
 import type { Dependency, PackageFile, PackageUpdate } from '../types'
 import { getDefaultLogger } from './logger'
+import { zigUrlForVersion } from './zig-registry'
 
 /**
  * Check if a file path is a Zig build manifest file
@@ -8,6 +9,58 @@ export function isZigManifest(filePath: string): boolean {
   // Handle both Unix and Windows path separators
   const fileName = filePath.split(/[/\\]/).pop() || ''
   return fileName === 'build.zig.zon'
+}
+
+const ARCHIVE_SUFFIX_RE = /\.(?:tar\.(?:gz|xz|zst|bz2)|tgz|zip)$/i
+
+function extractVersionFromZigUrl(url: string): string | null {
+  const withoutArchive = url.replace(ARCHIVE_SUFFIX_RE, '')
+  const match = withoutArchive.match(/\/v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\/|$)/i)
+    ?? withoutArchive.match(/\/v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/i)
+  return match ? match[1] : null
+}
+
+/**
+ * Find the index just past the matching closing brace, skipping `//` comments
+ * and double-quoted string literals so braces inside comments or strings do
+ * not corrupt brace depth.
+ */
+function findMatchingBraceEnd(source: string, startIndex: number): number {
+  let depth = 1
+  let i = startIndex
+  let inString = false
+
+  while (i < source.length && depth > 0) {
+    const ch = source[i]
+    if (inString) {
+      if (ch === '\\') {
+        i += 2
+        continue
+      }
+      if (ch === '\u0022')
+        inString = false
+      i++
+      continue
+    }
+
+    if (ch === '/' && source[i + 1] === '/') {
+      const nl = source.indexOf('\n', i + 2)
+      i = nl === -1 ? source.length : nl + 1
+      continue
+    }
+    if (ch === '\u0022') {
+      inString = true
+      i++
+      continue
+    }
+    if (ch === '{')
+      depth++
+    else if (ch === '}')
+      depth--
+    i++
+  }
+
+  return i
 }
 
 /**
@@ -24,52 +77,24 @@ export async function parseZigManifest(filePath: string, content: string): Promi
 
     // Parse dependencies from the .dependencies block
     // Format: .dependencies = .{ .package_name = .{ .url = "...", .hash = "..." }, }
-    // We need to handle nested braces, so we'll use a more sophisticated approach
     const dependenciesStartMatch = content.match(/\.dependencies\s*=\s*\.?\{/)
 
     if (dependenciesStartMatch) {
       const startIndex = dependenciesStartMatch.index! + dependenciesStartMatch[0].length
-
-      // Find the matching closing brace by counting brace depth
-      let braceDepth = 1
-      let endIndex = startIndex
-
-      while (endIndex < content.length && braceDepth > 0) {
-        if (content[endIndex] === '{') {
-          braceDepth++
-        }
-        else if (content[endIndex] === '}') {
-          braceDepth--
-        }
-        endIndex++
-      }
-
+      const endIndex = findMatchingBraceEnd(content, startIndex)
       const dependenciesBlock = content.slice(startIndex, endIndex - 1)
 
-      // Match each dependency entry: .package_name = .{ ... }
-      // We'll find each one individually by looking for the pattern and extracting the content
-      const depPattern = /\.(\w+)\s*=\s*\.?\{/g
+      // Match each dependency entry: `.package_name = .{ ... }` or `.@"pkg-name" = .{ ... }`
+      const depPattern = /\.(?:@(?:\u0022([^\u0022]+)\u0022)|([A-Za-z_]\w*))\s*=\s*\.?\{/g
       let match = depPattern.exec(dependenciesBlock)
 
       while (match !== null) {
-        const packageName = match[1]
+        const packageName = match[1] ?? match[2]
         const depStartIndex = match.index + match[0].length
-
-        // Find the closing brace for this dependency
-        let depBraceDepth = 1
-        let depEndIndex = depStartIndex
-
-        while (depEndIndex < dependenciesBlock.length && depBraceDepth > 0) {
-          if (dependenciesBlock[depEndIndex] === '{') {
-            depBraceDepth++
-          }
-          else if (dependenciesBlock[depEndIndex] === '}') {
-            depBraceDepth--
-          }
-          depEndIndex++
-        }
-
+        const depEndIndex = findMatchingBraceEnd(dependenciesBlock, depStartIndex)
         const depContent = dependenciesBlock.slice(depStartIndex, depEndIndex - 1)
+        // Advance past this nested block so inner fields are not re-matched.
+        depPattern.lastIndex = depEndIndex
 
         // Extract URL to get version information
         const urlMatch = depContent.match(/\.url\s*=\s*"([^"]+)"/)
@@ -77,9 +102,7 @@ export async function parseZigManifest(filePath: string, content: string): Promi
 
         if (urlMatch) {
           const url = urlMatch[1]
-          // Try to extract version from URL (common patterns: /v1.2.3/, /1.2.3/, etc.)
-          const versionMatch = url.match(/\/v?(\d+\.\d+\.\d+(?:-[\w.]+)?)/i)
-          const version = versionMatch ? versionMatch[1] : 'unknown'
+          const version = extractVersionFromZigUrl(url) ?? 'unknown'
 
           const metadata: Record<string, string> = { url }
           if (hashMatch) {
@@ -127,47 +150,48 @@ export async function updateZigManifest(filePath: string, content: string, updat
     // Apply updates to each package
     for (const update of updates) {
       const cleanPackageName = update.name.trim()
+      const escapedName = cleanPackageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-      // Find the dependency block for this package
-      // Pattern: .package_name = .{ .url = "...", .hash = "..." }
+      // Match the entire dependency block regardless of whether `.hash` appears
+      // before or after `.url`, supporting both `.pkg` and `.@"pkg-name"`.
       const depBlockRegex = new RegExp(
-        `(\\.${cleanPackageName}\\s*=\\s*\\.?\\{[^}]*\\.url\\s*=\\s*")([^"]+)("[^}]*\\})`,
+        `(\\.(?:@\u0022${escapedName}\u0022|${escapedName})\\s*=\\s*\\.?\\{)([^}]*)(\\})`,
         's',
       )
 
       const match = updatedContent.match(depBlockRegex)
       if (match) {
-        const [fullMatch, prefix, oldUrl, suffix] = match
+        const [fullMatch, open, body, close] = match
+        const urlMatch = body.match(/(\.url\s*=\s*")([^"]+)(")/)
+        if (!urlMatch) {
+          getDefaultLogger().warn(`⚠️ No .url field in dependency block for ${cleanPackageName} in ${filePath}`)
+          continue
+        }
 
-        // Replace version in URL
-        // Common patterns: /v1.2.3/, /tags/v1.2.3, /archive/v1.2.3.tar.gz
-        const versionPattern = /\/v?(\d+\.\d+\.\d+(?:-[\w.]+)?)/i
-        const newUrl = oldUrl.replace(versionPattern, (match: string) => {
-          // Preserve the 'v' prefix if it exists
-          const hasVPrefix = match.startsWith('/v')
-          return hasVPrefix ? `/v${update.newVersion}` : `/${update.newVersion}`
-        })
+        const oldUrl = urlMatch[2]
+        const newUrl = zigUrlForVersion(oldUrl, update.newVersion)
 
         // Zig verifies the tarball against .hash, so a URL bump with a stale
         // hash fails the build. The hash is computed during update detection
         // (via `zig fetch`) and carried here in metadata.
         const newHash = update.resolved?.hash
-        let newSuffix = suffix
-        if (newHash) {
-          newSuffix = suffix.replace(/(\.hash\s*=\s*")([^"]+)(")/, `$1${newHash}$3`)
-        }
-        else if (/\.hash\s*=/.test(suffix)) {
+        const hasHashField = /\.hash\s*=/.test(body)
+        if (!newHash && hasHashField) {
           getDefaultLogger().warn(
             `⚠️ No hash available for ${cleanPackageName}; leaving ${filePath} unchanged to avoid a hash mismatch`,
           )
           continue
         }
 
-        // Replace the entire dependency block with updated URL
-        const replacement = `${prefix}${newUrl}${newSuffix}`
-        updatedContent = updatedContent.replace(fullMatch, replacement)
+        let newBody = body.replace(/(\.url\s*=\s*")([^"]+)(")/, () => `${urlMatch[1]}${newUrl}${urlMatch[3]}`)
+        if (newHash && hasHashField) {
+          newBody = newBody.replace(/(\.hash\s*=\s*")([^"]+)(")/, (_, p1, _old, p3) => `${p1}${newHash}${p3}`)
+        }
 
-        getDefaultLogger().info(`✅ Updated ${cleanPackageName} from ${match[2]} to ${newUrl}`)
+        const replacement = `${open}${newBody}${close}`
+        updatedContent = updatedContent.replace(fullMatch, () => replacement)
+
+        getDefaultLogger().info(`✅ Updated ${cleanPackageName} from ${oldUrl} to ${newUrl}`)
       }
       else {
         getDefaultLogger().warn(`⚠️ Could not find dependency block for ${cleanPackageName} in ${filePath}`)

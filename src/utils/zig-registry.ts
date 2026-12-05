@@ -27,16 +27,19 @@ export interface ZigSource {
  * // => { owner: 'zigimg', repo: 'zigimg', version: '0.1.0', hasVPrefix: true }
  * ```
  */
+const ZIG_ARCHIVE_SUFFIX = /\.(?:tar\.(?:gz|xz|zst|bz2)|tgz|zip)$/i
+
 export function parseZigSource(url: string): ZigSource | null {
-  const match = url.match(/github\.com\/([^/]+)\/([^/]+)\/(?:archive|releases\/download)\/(?:refs\/tags\/)?v?(\d+\.\d+\.\d+(?:-[\w.]+)?)/i)
+  const withoutArchive = url.replace(ZIG_ARCHIVE_SUFFIX, '')
+  const match = withoutArchive.match(/github\.com\/([^/]+)\/([^/]+)\/(?:archive|releases\/download)\/(?:refs\/tags\/)?(v?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\/|$)/i)
   if (!match)
     return null
 
   return {
     owner: match[1],
     repo: match[2].replace(/\.git$/, ''),
-    version: match[3],
-    hasVPrefix: /\/v\d/.test(url),
+    version: match[4],
+    hasVPrefix: match[3].toLowerCase() === 'v',
   }
 }
 
@@ -88,8 +91,23 @@ export async function fetchLatestZigVersion(source: ZigSource, token?: string): 
  * @param newVersion - Version to point at
  */
 export function zigUrlForVersion(url: string, newVersion: string): string {
-  return url.replace(/\/v?(\d+\.\d+\.\d+(?:-[\w.]+)?)/i, match =>
-    match.startsWith('/v') ? `/v${newVersion}` : `/${newVersion}`)
+  const archiveMatch = ZIG_ARCHIVE_SUFFIX.exec(url)
+  const suffix = archiveMatch ? archiveMatch[0] : ''
+  const base = suffix ? url.slice(0, -suffix.length) : url
+
+  const versionMatch = /\/(v?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\/|$)/i.exec(base)
+  if (!versionMatch)
+    return url
+
+  const oldVersion = versionMatch[2]
+  const cleanNew = newVersion.replace(/^v/i, '')
+  const escapedOld = oldVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  // Replace every occurrence of the old version (e.g. both the tag segment and
+  // the asset filename in `releases/download/v1.0.0/pkg-v1.0.0.tar.gz`).
+  const updated = base.replace(new RegExp(`([/\\-_])(v?)${escapedOld}(?=[/\\-_]|$)`, 'gi'), (_m, sep, v) =>
+    `${sep}${v}${cleanNew}`)
+  return `${updated}${suffix}`
 }
 
 /**

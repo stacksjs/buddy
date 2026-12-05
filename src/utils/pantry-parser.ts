@@ -28,7 +28,7 @@ export interface PantryPackage {
  * lists what a project actually resolved.
  */
 export function isPantryLockFile(filePath: string): boolean {
-  const fileName = filePath.split('/').pop() || ''
+  const fileName = filePath.split(/[/\\]/).pop() || ''
   return fileName === 'pantry.lock'
 }
 
@@ -37,12 +37,15 @@ export function isPantryLockFile(filePath: string): boolean {
  */
 export async function parsePantryLockFile(filePath: string, content: string): Promise<PackageFile | null> {
   try {
-    const lockData: PantryLock = JSON.parse(content)
+    const lockData = JSON.parse(content) as Partial<PantryLock> | null
+    if (!lockData || typeof lockData !== 'object')
+      return null
+
     const dependencies: Dependency[] = []
 
-    if (lockData.packages) {
+    if (lockData.packages && typeof lockData.packages === 'object') {
       for (const pkg of Object.values(lockData.packages)) {
-        if (pkg.name && pkg.version) {
+        if (pkg && typeof pkg === 'object' && typeof pkg.name === 'string' && typeof pkg.version === 'string' && pkg.name && pkg.version) {
           dependencies.push({
             name: pkg.name,
             currentVersion: pkg.version,
