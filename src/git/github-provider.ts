@@ -1878,9 +1878,12 @@ export class GitHubProvider implements GitProvider {
    * Delete a branch using pure git commands (no API calls)
    */
   async deleteBranch(branchName: string): Promise<void> {
+    if (!branchName || branchName.startsWith('-'))
+      throw new Error(`Refusing to delete invalid branch name: ${branchName}`)
+
     try {
       // Use pure git to delete the remote branch (no API calls!)
-      await this.runCommand('git', ['push', 'origin', '--delete', '--', branchName])
+      await this.runCommand('git', ['push', 'origin', '--delete', branchName])
       this.logger.info(`✅ Deleted branch ${branchName} via git`)
     }
     catch (error) {

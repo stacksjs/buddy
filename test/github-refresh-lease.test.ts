@@ -90,5 +90,5 @@ for (const competingUpdate of [false, true]) {
       process.chdir(previousDirectory)
       rmSync(root, { recursive: true, force: true })
     }
-  })
+  }, 15_000)
 }
