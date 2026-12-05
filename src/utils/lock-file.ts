@@ -181,14 +181,30 @@ export async function regenerateLockFile(
 /**
  * Pantry's own manifests. A change to one of these only reaches `pantry.lock`.
  */
-const PANTRY_MANIFESTS = new Set(['deps.yaml', 'deps.yml', 'pantry.jsonc', 'pantry.json', 'pantry.toml'])
+const PANTRY_MANIFESTS = new Set([
+  'deps.yaml',
+  'deps.yml',
+  'dependencies.yaml',
+  'dependencies.yml',
+  'pkgx.yaml',
+  'pkgx.yml',
+  '.deps.yaml',
+  '.deps.yml',
+  'pantry.jsonc',
+  'pantry.json',
+  'pantry.toml',
+])
+const PNPM_WORKSPACE_MANIFESTS = new Set(['pnpm-workspace.yaml', 'pnpm-workspace.yml'])
 const JS_PACKAGE_MANAGERS = ['bun', 'pnpm', 'yarn', 'npm'] as const
 type FileExists = (path: string) => boolean
 
 /** Whether changing this manifest can invalidate a dependency lockfile. */
 export function isLockfileManifest(path: string): boolean {
   const name = path.split('/').at(-1) ?? ''
-  return name === 'package.json' || name === 'composer.json' || PANTRY_MANIFESTS.has(name)
+  return name === 'package.json'
+    || name === 'composer.json'
+    || PNPM_WORKSPACE_MANIFESTS.has(name)
+    || PANTRY_MANIFESTS.has(name)
 }
 
 /**
@@ -215,6 +231,10 @@ export function detectRequiredPackageManagers(updatedFilePaths: string[], cwd: s
       // Detect the JS package manager from lock files on disk
       managers.add(JS_PACKAGE_MANAGERS.find(manager => lockFileFor(manager, cwd, exists)) ?? 'bun')
       pantryInputChanged = true
+    }
+
+    if (PNPM_WORKSPACE_MANIFESTS.has(fileName) && lockFileFor('pnpm', cwd, exists)) {
+      managers.add('pnpm')
     }
 
     if (fileName === 'composer.json') {

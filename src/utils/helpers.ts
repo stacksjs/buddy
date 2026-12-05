@@ -203,7 +203,12 @@ export function generateBranchName(updates: PackageUpdate[], prefix = 'buddy'): 
   if (updates.length === 1) {
     const update = updates[0]
     const safeName = update.name.replace(/[^a-z0-9-]/gi, '-')
-    return `${prefix}/update-${safeName}-to-${update.newVersion}`
+    const safeVersion = update.newVersion
+      .replace(/^[\^~>=<\s]+/, '')
+      .replace(/[^a-z0-9._-]/gi, '-')
+      .replace(/\.{2,}/g, '.')
+      .replace(/^-+|-+$/g, '') || 'latest'
+    return `${prefix}/update-${safeName}-to-${safeVersion}`
   }
 
   const majorUpdates = updates.filter(u => u.updateType === 'major')
@@ -259,7 +264,19 @@ function deduplicateUpdates(updates: PackageUpdate[]): PackageUpdate[] {
 /** A package manifest a version bump is written into. */
 function isManifestFile(filePath: string): boolean {
   const name = filePath.split('/').pop() ?? ''
-  return name === 'package.json' || name === 'composer.json'
+  return name === 'package.json'
+    || name === 'composer.json'
+    || name === 'Cargo.toml'
+    || name === 'pyproject.toml'
+    || name === 'go.mod'
+    || name === 'Gemfile'
+    || name === 'build.zig.zon'
+    || name === 'pnpm-workspace.yaml'
+    || name === 'pnpm-workspace.yml'
+    || name.endsWith('.gemspec')
+    || /^requirements(?:-[\w.-]+)?\.txt$/i.test(name)
+    || /^(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?$/i.test(name)
+    || /\.dockerfile$/i.test(name)
 }
 
 /**

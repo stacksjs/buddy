@@ -11,7 +11,7 @@ import { isDependencyFile, parseDependencyFile as parseDepFile } from '../utils/
 import { isDockerfile, parseDockerfile as parseDockerfileUtil } from '../utils/dockerfile-parser'
 import { isGitHubActionsFile, parseGitHubActionsFile } from '../utils/github-actions-parser'
 import { extractEngines } from './package-json-extras'
-import { shouldSkipPackageDirectory } from '../utils/package-paths'
+import { shouldSkipPackageDirectory, shouldSkipRelativePackagePath } from '../utils/package-paths'
 import { parsePantryLockFile } from '../utils/pantry-parser'
 import { parseZigManifest } from '../utils/zig-parser'
 
@@ -349,7 +349,9 @@ export class PackageScanner {
               files.push(relative(this.projectPath, fullPath).split(sep).join('/'))
           }
           else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
-            files.push(...await this.findFilesMatching(matches, fullPath))
+            const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
+            if (!shouldSkipRelativePackagePath(relDir))
+              files.push(...await this.findFilesMatching(matches, fullPath))
           }
         }
         catch {
@@ -572,8 +574,11 @@ export class PackageScanner {
             // Real vendored or workspace directories remain eligible.
             // Skip node_modules and other common ignored directories
             if (!shouldSkipPackageDirectory(entry)) {
-              const subFiles = await this.findFiles(fileName, fullPath)
-              files.push(...subFiles)
+              const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
+              if (!shouldSkipRelativePackagePath(relDir)) {
+                const subFiles = await this.findFiles(fileName, fullPath)
+                files.push(...subFiles)
+              }
             }
           }
           else if (stats.isFile() && entry === fileName) {
@@ -623,18 +628,27 @@ export class PackageScanner {
 
       for (const entry of entries) {
         const fullPath = join(this.projectPath, entry)
-        const stats = await lstat(fullPath)
+        try {
+          const stats = await lstat(fullPath)
 
-        if (stats.isFile() && entry.endsWith(`.${extension}`)) {
-          // Convert absolute path to relative path from project root
-          const relativePath = relative(this.projectPath, fullPath)
-          // Normalize path separators to forward slashes for consistency
-          files.push(relativePath.split(sep).join('/'))
+          if (stats.isFile() && entry.endsWith(`.${extension}`)) {
+            // Convert absolute path to relative path from project root
+            const relativePath = relative(this.projectPath, fullPath)
+            // Normalize path separators to forward slashes for consistency
+            files.push(relativePath.split(sep).join('/'))
+          }
+          else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
+            const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
+            if (!shouldSkipRelativePackagePath(relDir)) {
+              // Recursively search subdirectories
+              const subFiles = await this.findFilesByPatternInDir(pattern, fullPath)
+              files.push(...subFiles)
+            }
+          }
         }
-        else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
-          // Recursively search subdirectories
-          const subFiles = await this.findFilesByPatternInDir(pattern, fullPath)
-          files.push(...subFiles)
+        catch {
+          // Skip broken symlinks or permission errors on individual entries
+          continue
         }
       }
     }
@@ -657,17 +671,26 @@ export class PackageScanner {
 
       for (const entry of entries) {
         const fullPath = join(dir, entry)
-        const stats = await lstat(fullPath)
+        try {
+          const stats = await lstat(fullPath)
 
-        if (stats.isFile() && entry.endsWith(`.${extension}`)) {
-          // Convert absolute path to relative path from project root
-          const relativePath = relative(this.projectPath, fullPath)
-          // Normalize path separators to forward slashes for consistency
-          files.push(relativePath.split(sep).join('/'))
+          if (stats.isFile() && entry.endsWith(`.${extension}`)) {
+            // Convert absolute path to relative path from project root
+            const relativePath = relative(this.projectPath, fullPath)
+            // Normalize path separators to forward slashes for consistency
+            files.push(relativePath.split(sep).join('/'))
+          }
+          else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
+            const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
+            if (!shouldSkipRelativePackagePath(relDir)) {
+              const subFiles = await this.findFilesByPatternInDir(pattern, fullPath)
+              files.push(...subFiles)
+            }
+          }
         }
-        else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
-          const subFiles = await this.findFilesByPatternInDir(pattern, fullPath)
-          files.push(...subFiles)
+        catch {
+          // Skip broken symlinks or permission errors on individual entries
+          continue
         }
       }
     }
