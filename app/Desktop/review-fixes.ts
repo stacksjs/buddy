@@ -66,7 +66,7 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
   const overrides: string[] = []
   const git = (args: string[], cwd = checkout.path, input?: string) => reviewGit(cwd, args, { overrides, input })
   if ((await git(['cat-file', '-t', headSha])).output.trim() !== 'commit') {
-    const repositoryUrl = 'https://github.com/' + checkout.repository + '.git'
+    const repositoryUrl = `https://github.com/${checkout.repository}.git`
     const fetch = await git(['-c', 'credential.https://github.com.helper=!gh auth git-credential', 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', repositoryUrl, headSha])
     if (fetch.code !== 0 || (await git(['cat-file', '-t', headSha])).output.trim() !== 'commit')
       throw new Error('Buddy could not fetch the reviewed commit. Verify GitHub access and try again.')
@@ -74,7 +74,7 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
 
   const [entry, blob, filters] = await Promise.all([
     git(['--literal-pathspecs', 'ls-tree', headSha, '--', fix.path]),
-    git(['cat-file', 'blob', headSha + ':' + fix.path]),
+    git(['cat-file', 'blob', `${headSha}:${fix.path}`]),
     git(['config', '--name-only', '--get-regexp', '^filter\\.']),
   ])
   if (entry.code !== 0 || !/^100(?:644|755) blob /.test(entry.output) || blob.code !== 0 || blob.output.split('\n')[fix.line - 1] !== fix.original)
@@ -87,16 +87,16 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
     overrides.push('-c', `filter.${name}.process=`, '-c', `filter.${name}.smudge=`, '-c', `filter.${name}.clean=`, '-c', `filter.${name}.required=false`)
 
   mkdirSync(root, { recursive: true, mode: 0o700 })
-  const path = mkdtempSync(join(root, checkout.repository.split('/').join('-') + '-pr-' + number + '-'))
+  const path = mkdtempSync(join(root, `${checkout.repository.split('/').join('-')}-pr-${number}-`))
   const created = await git(['worktree', 'add', '--detach', '--', path, headSha])
   if (created.code !== 0) {
     try { rmdirSync(path) } catch {}
-    throw new Error('Git could not create the fix worktree. ' + created.error.trim())
+    throw new Error(`Git could not create the fix worktree. ${created.error.trim()}`)
   }
-  const patch = renderProposedFix(fix) + '\n'
+  const patch = `${renderProposedFix(fix)}\n`
   try {
     const result = await git(['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], path, patch)
-    if (result.code !== 0) throw new Error('Git could not apply the saved fix. ' + result.error.trim())
+    if (result.code !== 0) throw new Error(`Git could not apply the saved fix. ${result.error.trim()}`)
     return path
   }
   catch (failure) {

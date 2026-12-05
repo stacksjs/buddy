@@ -57,7 +57,7 @@ catch {}
 function saveRuns() {
   if (!historyFile) return
   try {
-    const staged = historyFile + '.tmp'
+    const staged = `${historyFile}.tmp`
     writeFileSync(staged, JSON.stringify(runs), { mode: 0o600 })
     renameSync(staged, historyFile)
   }
@@ -127,7 +127,7 @@ async function startRun(request: Request) {
   }
   runs.unshift(run)
   if (runs.length > 50) {
-    const index = runs.findLastIndex(item => item.status !== 'running' && !Array.from(activeFixes).some(key => key.startsWith(item.id + '/')))
+    const index = runs.findLastIndex(item => item.status !== 'running' && !Array.from(activeFixes).some(key => key.startsWith(`${item.id}/`)))
     if (index >= 0) runs.splice(index, 1)
   }
   saveRuns()
@@ -153,7 +153,7 @@ async function startRun(request: Request) {
         try { run.fixPreview = availableFixes(JSON.parse(readFileSync(previewFile, 'utf8'))) }
         catch {}
       }
-      if (!run.output) run.output = result.code === 0 ? 'Completed.' : 'Buddy returned exit code ' + result.code + '.'
+      if (!run.output) run.output = result.code === 0 ? 'Completed.' : `Buddy returned exit code ${result.code}.`
     }
     catch (failure) {
       run.status = 'failed'
@@ -189,7 +189,7 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
     if (!message || message.length > 200 || /[\x00-\x1F\x7F]/.test(message)) return respond({ message: 'Enter a one-line commit message of at most 200 characters.' }, 400)
   }
 
-  const key = run.id + '/' + fixIndex
+  const key = `${run.id}/${fixIndex}`
   if (activeFixes.has(key)) return respond({ message: 'Buddy is already working on this fix.' }, 409)
   activeFixes.add(key)
   if (action === 'test' && worktree) {

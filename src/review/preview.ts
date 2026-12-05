@@ -20,9 +20,11 @@ export function renderProposedFix({ path, line, original, replacement }: Propose
   const lines = replacement.split('\n')
   const separator = path.includes(' ') ? '\t' : ''
   return [
-    '--- a/' + path + separator, '+++ b/' + path + separator,
-    '@@ -' + line + ',1 +' + line + ',' + lines.length + ' @@',
-    '-' + original, ...lines.map(text => '+' + text),
+    `--- a/${path}${separator}`,
+    `+++ b/${path}${separator}`,
+    `@@ -${line},1 +${line},${lines.length} @@`,
+    `-${original}`,
+    ...lines.map(text => `+${text}`),
   ].join('\n')
 }
 

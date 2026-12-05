@@ -39,7 +39,7 @@ export function githubRepository(remote: string): string | null {
   if (!match) return null
   const [, owner, name] = match
   const repo = name.replace(/\.git$/i, '')
-  return [owner, repo].every(part => part && part !== '.' && part !== '..') ? (owner + '/' + repo).toLowerCase() : null
+  return [owner, repo].every(part => part && part !== '.' && part !== '..') ? `${owner}/${repo}`.toLowerCase() : null
 }
 
 export async function discoverCheckouts(): Promise<{ projects: Checkout[], registered: number }> {
@@ -82,7 +82,7 @@ export async function github<T>(path: string, token?: string, fetcher: (url: URL
   const headers = {
     accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
-    ...(token ? { authorization: 'Bearer ' + token } : {}),
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
   }
   const signal = AbortSignal.timeout(18_000)
   let response: Response
@@ -100,7 +100,7 @@ export async function github<T>(path: string, token?: string, fetcher: (url: URL
     throw new Error('GitHub rate limit reached. Try again after it resets.')
   if (response.status === 401 || response.status === 403 || response.status === 404)
     throw new Error('Repository unavailable with the current GitHub credentials.')
-  if (!response.ok) throw new Error('GitHub returned HTTP ' + response.status + '.')
+  if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}.`)
   return await response.json() as T
 }
 
@@ -167,7 +167,7 @@ export function createWorkspace(): Workspace {
         if (!repository) return
         try {
           for (let page = 1; ; page++) {
-            const data = await github<GitHubRecord[]>('/repos/' + repository + '/issues?state=' + status + '&sort=created&direction=desc&per_page=100&page=' + page, credential)
+            const data = await github<GitHubRecord[]>(`/repos/${repository}/issues?state=${status}&sort=created&direction=desc&per_page=100&page=${page}`, credential)
             feed.items.push(...data.map(item => record(repository, item)))
             if (data.length < 100) break
           }
@@ -197,10 +197,10 @@ export function createWorkspace(): Workspace {
     checkout(id: string) { return checkouts?.projects.find(project => project.id === id) },
     async detail(repository: string, number: number, kind: ItemKind) {
       if (!checkouts?.projects.some(project => project.repository === repository)) return null
-      const path = '/repos/' + repository + '/issues/' + number
+      const path = `/repos/${repository}/issues/${number}`
       const [detail, related] = await Promise.all([
-        github<GitHubRecord>('/repos/' + repository + (kind === 'pull' ? '/pulls/' : '/issues/') + number, token),
-        github<Array<{ event: string, source?: { issue?: GitHubRecord & { html_url?: string } } }>>(path + '/timeline?per_page=40', token).catch(() => []),
+        github<GitHubRecord>(`/repos/${repository}${kind === 'pull' ? '/pulls/' : '/issues/'}${number}`, token),
+        github<Array<{ event: string, source?: { issue?: GitHubRecord & { html_url?: string } } }>>(`${path}/timeline?per_page=40`, token).catch(() => []),
       ])
       const references = related.flatMap((event) => {
         const item = event.source?.issue

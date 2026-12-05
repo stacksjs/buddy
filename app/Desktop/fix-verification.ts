@@ -33,10 +33,10 @@ export async function requireAppliedFix(worktree: string, root: string, head: st
     reviewGit(path, ['rev-parse', '--show-toplevel', 'HEAD']),
     reviewGit(path, ['symbolic-ref', '-q', 'HEAD']),
     reviewGit(path, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
-    reviewGit(path, ['cat-file', 'blob', head + ':' + fix.path]),
+    reviewGit(path, ['cat-file', 'blob', `${head}:${fix.path}`]),
     reviewGit(path, ['diff', '--no-ext-diff', '--summary', 'HEAD']),
   ])
-  if (location.code !== 0 || location.output.trimEnd() !== path + '\n' + head || branch.code !== 1)
+  if (location.code !== 0 || location.output.trimEnd() !== `${path}\n${head}` || branch.code !== 1)
     throw new Error('The fix worktree is no longer detached at the reviewed commit.')
   if (status.code !== 0 || status.output !== ` M ${fix.path}\0` || before.code !== 0 || summary.code !== 0 || summary.output)
     throw new Error('The worktree must contain only the reviewed, unstaged patch.')
@@ -55,8 +55,8 @@ const testSuffix = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 function relatedTests(files: string[], changed: string): string[] {
   if (testSuffix.test(changed)) return [changed]
   let scope = posix.dirname(changed)
-  while (scope !== '.' && !files.includes(scope + '/package.json')) scope = posix.dirname(scope)
-  const tests = files.filter(file => (scope === '.' || file.startsWith(scope + '/')) && testSuffix.test(file))
+  while (scope !== '.' && !files.includes(`${scope}/package.json`)) scope = posix.dirname(scope)
+  const tests = files.filter(file => (scope === '.' || file.startsWith(`${scope}/`)) && testSuffix.test(file))
   const stem = posix.basename(changed, posix.extname(changed))
   const matching = tests.filter(file => posix.basename(file).replace(testSuffix, '') === stem)
   return matching.length || scope === '.' ? matching : tests
@@ -86,10 +86,10 @@ export async function testAppliedFix(worktree: string, root: string, checkout: s
       linked = true
     }
     const env = { PATH: desktopEnvironment.PATH, HOME: configDir, TMPDIR: configDir, APP_ENV: 'test', NODE_ENV: 'test', NO_COLOR: '1' }
-    const result = await command([bun, '--no-env-file', '--config=' + config, 'test', ...files.map(file => './' + file)], { cwd: path, env, timeout: 5 * 60_000 })
-    const output = cleanOutput(result.output + '\n' + result.error)
+    const result = await command([bun, '--no-env-file', `--config=${config}`, 'test', ...files.map(file => `./${file}`)], { cwd: path, env, timeout: 5 * 60_000 })
+    const output = cleanOutput(`${result.output}\n${result.error}`)
     if (result.code !== 0) return { status: 'failed', files, output: output || `Bun exited with status ${result.code}.` }
-    if (!/^\s*[1-9]\d* pass\s*$/m.test(output)) return { status: 'failed', files, output: 'Bun did not report any passing tests.\n' + output }
+    if (!/^\s*[1-9]\d* pass\s*$/m.test(output)) return { status: 'failed', files, output: `Bun did not report any passing tests.\n${output}` }
     await requireAppliedFix(path, root, head, fix)
     return { status: 'passed', files, output }
   }
