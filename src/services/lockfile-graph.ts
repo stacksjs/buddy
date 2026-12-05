@@ -1,8 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 
 const IGNORED_DIRS = new Set([
   'node_modules',
+  'pantry',
   '.git',
   'dist',
   'build',
@@ -21,9 +22,14 @@ const LOCKFILE_NAMES = new Set([
   'package-lock.json',
   'pnpm-lock.yaml',
   'yarn.lock',
+  'pantry.lock',
   'composer.lock',
   'Cargo.lock',
   'go.sum',
+  'uv.lock',
+  'poetry.lock',
+  'Pipfile.lock',
+  'Gemfile.lock',
 ])
 
 function isIgnoredRelativePath(relDir: string): boolean {
@@ -32,6 +38,10 @@ function isIgnoredRelativePath(relDir: string): boolean {
     || normalized.startsWith('storage/framework/runtime/')
     || normalized === 'storage/framework/stx'
     || normalized.startsWith('storage/framework/stx/')
+    || normalized === 'storage/framework/desktop'
+    || normalized.startsWith('storage/framework/desktop/')
+    || normalized === 'storage/framework/cache'
+    || normalized.startsWith('storage/framework/cache/')
     || normalized === 'storage/logs'
     || normalized.startsWith('storage/logs/')
 }
@@ -556,10 +566,49 @@ export function parseYarnLock(content: string, file = 'yarn.lock', directNames: 
 }
 
 /**
- * Parse PHP `composer.lock` resolved packages.
+ * Compute shortest dependency paths from `directNames` using an adjacency map
+ * of `packageName -> childPackageNames`.
  */
-export function parseComposerLock(content: string, file = 'composer.lock'): LockfilePackage[] {
-  let parsed: { packages?: Array<{ name?: string, version?: string }>, 'packages-dev'?: Array<{ name?: string, version?: string }> }
+function buildShortestPaths(
+  directNames: Set<string>,
+  edges: Map<string, Set<string>>,
+): Map<string, string[]> {
+  const paths = new Map<string, string[]>()
+  const queue: string[] = []
+  for (const name of directNames) {
+    paths.set(name, [name])
+    queue.push(name)
+  }
+
+  let head = 0
+  while (head < queue.length) {
+    const current = queue[head++]
+    const currentPath = paths.get(current)!
+    const children = edges.get(current)
+    if (!children)
+      continue
+    for (const child of children) {
+      if (!paths.has(child)) {
+        paths.set(child, [...currentPath, child])
+        queue.push(child)
+      }
+    }
+  }
+  return paths
+}
+
+/**
+ * Parse PHP `composer.lock` resolved packages with transitive graph paths.
+ */
+export function parseComposerLock(
+  content: string,
+  file = 'composer.lock',
+  directNames: Set<string> = new Set(),
+): LockfilePackage[] {
+  let parsed: {
+    packages?: Array<{ name?: string, version?: string, require?: Record<string, string> }>
+    'packages-dev'?: Array<{ name?: string, version?: string, require?: Record<string, string> }>
+  }
   try {
     parsed = JSON.parse(content)
   }
@@ -567,25 +616,38 @@ export function parseComposerLock(content: string, file = 'composer.lock'): Lock
     return []
   }
 
+  const all = [...(parsed.packages ?? []), ...(parsed['packages-dev'] ?? [])]
+  const edges = new Map<string, Set<string>>()
+  for (const pkg of all) {
+    if (!pkg.name || !pkg.require)
+      continue
+    const set = edges.get(pkg.name) ?? new Set<string>()
+    for (const req of Object.keys(pkg.require)) {
+      if (req.includes('/'))
+        set.add(req)
+    }
+    edges.set(pkg.name, set)
+  }
+  const paths = directNames.size > 0 ? buildShortestPaths(directNames, edges) : new Map<string, string[]>()
+
   const dedup = new Map<string, LockfilePackage>()
-  for (const list of [parsed.packages ?? [], parsed['packages-dev'] ?? []]) {
-    for (const pkg of list) {
-      if (!pkg.name || !pkg.version)
-        continue
-      const version = pkg.version.replace(/^v/i, '')
-      if (!/^\d/.test(version))
-        continue
-      const id = `${pkg.name}@${version}`
-      if (!dedup.has(id)) {
-        dedup.set(id, {
-          name: pkg.name,
-          version,
-          ecosystem: 'Packagist',
-          file,
-          isTransitive: false,
-          dependencyPath: [],
-        })
-      }
+  for (const pkg of all) {
+    if (!pkg.name || !pkg.version)
+      continue
+    const version = pkg.version.replace(/^v/i, '')
+    if (!/^\d/.test(version))
+      continue
+    const id = `${pkg.name}@${version}`
+    if (!dedup.has(id)) {
+      const isTransitive = directNames.size > 0 ? !directNames.has(pkg.name) : false
+      dedup.set(id, {
+        name: pkg.name,
+        version,
+        ecosystem: 'Packagist',
+        file,
+        isTransitive,
+        dependencyPath: isTransitive ? (paths.get(pkg.name) ?? []) : [],
+      })
     }
   }
 
@@ -593,26 +655,51 @@ export function parseComposerLock(content: string, file = 'composer.lock'): Lock
 }
 
 /**
- * Parse Rust `Cargo.lock` resolved crates.
+ * Parse Rust `Cargo.lock` resolved crates with transitive graph paths.
  */
-export function parseCargoLock(content: string, file = 'Cargo.lock'): LockfilePackage[] {
-  const dedup = new Map<string, LockfilePackage>()
+export function parseCargoLock(
+  content: string,
+  file = 'Cargo.lock',
+  directNames: Set<string> = new Set(),
+): LockfilePackage[] {
   const blocks = content.split('[[package]]').slice(1)
+  const edges = new Map<string, Set<string>>()
+  const entries: Array<{ name: string, version: string }> = []
 
   for (const block of blocks) {
-    const nameMatch = block.match(/^\s*name\s*=\s*"([^"]+)"/m)
-    const versionMatch = block.match(/^\s*version\s*=\s*"([^"]+)"/m)
+    const nameMatch = block.match(/^\s*name\s*=\s*\u0022([^\u0022]+)\u0022/m)
+    const versionMatch = block.match(/^\s*version\s*=\s*\u0022([^\u0022]+)\u0022/m)
     if (!nameMatch || !versionMatch)
       continue
-    const id = `${nameMatch[1]}@${versionMatch[1]}`
+    const name = nameMatch[1]
+    const version = versionMatch[1]
+    entries.push({ name, version })
+
+    const depsMatch = block.match(/^\s*dependencies\s*=\s*\[([\s\S]*?)\]/m)
+    if (depsMatch) {
+      const set = edges.get(name) ?? new Set<string>()
+      for (const depMatch of depsMatch[1].matchAll(/\u0022([^\u0022]+)\u0022/g)) {
+        const depName = depMatch[1].split(/\s+/)[0]
+        if (depName)
+          set.add(depName)
+      }
+      edges.set(name, set)
+    }
+  }
+
+  const paths = directNames.size > 0 ? buildShortestPaths(directNames, edges) : new Map<string, string[]>()
+  const dedup = new Map<string, LockfilePackage>()
+  for (const { name, version } of entries) {
+    const id = `${name}@${version}`
     if (!dedup.has(id)) {
+      const isTransitive = directNames.size > 0 ? !directNames.has(name) : false
       dedup.set(id, {
-        name: nameMatch[1],
-        version: versionMatch[1],
+        name,
+        version,
         ecosystem: 'crates.io',
         file,
-        isTransitive: false,
-        dependencyPath: [],
+        isTransitive,
+        dependencyPath: isTransitive ? (paths.get(name) ?? []) : [],
       })
     }
   }
@@ -622,8 +709,55 @@ export function parseCargoLock(content: string, file = 'Cargo.lock'): LockfilePa
 
 /**
  * Parse Go `go.sum` resolved modules.
+ *
+ * When sibling `go.mod` content is supplied, only modules actively required by
+ * `go.mod` are kept (avoiding false positives from historical `go.sum` entries),
+ * and `// indirect` requirements are accurately marked transitive.
  */
-export function parseGoSum(content: string, file = 'go.sum'): LockfilePackage[] {
+export function parseGoSum(
+  content: string,
+  file = 'go.sum',
+  goModContent?: string,
+): LockfilePackage[] {
+  const activeGoMod = new Map<string, { version: string, indirect: boolean }>()
+  if (goModContent) {
+    let inRequireBlock = false
+    for (const rawLine of goModContent.split('\n')) {
+      const line = rawLine.trim()
+      if (!line || line.startsWith('//'))
+        continue
+      if (/^require\s*\(/.test(line)) {
+        inRequireBlock = true
+        continue
+      }
+      if (inRequireBlock && line === ')') {
+        inRequireBlock = false
+        continue
+      }
+      const single = line.match(/^require\s+(\S+)\s+(v\S+)(.*)$/)
+      const block = inRequireBlock ? line.match(/^(\S+)\s+(v\S+)(.*)$/) : null
+      const match = single ?? block
+      if (match) {
+        const modName = match[1]
+        const version = match[2].replace(/^v/, '').replace(/\+incompatible$/, '')
+        const indirect = match[3].includes('// indirect')
+        if (/^\d/.test(version))
+          activeGoMod.set(modName, { version, indirect })
+      }
+    }
+  }
+
+  if (activeGoMod.size > 0) {
+    return [...activeGoMod.entries()].map(([name, info]) => ({
+      name,
+      version: info.version,
+      ecosystem: 'Go',
+      file,
+      isTransitive: info.indirect,
+      dependencyPath: [],
+    }))
+  }
+
   const dedup = new Map<string, LockfilePackage>()
   for (const rawLine of content.split('\n')) {
     const line = rawLine.trim()
@@ -633,7 +767,7 @@ export function parseGoSum(content: string, file = 'go.sum'): LockfilePackage[] 
     if (parts.length < 2)
       continue
     const name = parts[0]
-    const version = parts[1].replace(/\/go\.mod$/, '').replace(/^v/, '')
+    const version = parts[1].replace(/\/go\.mod$/, '').replace(/^v/, '').replace(/\+incompatible$/, '')
     if (!name || !/^\d/.test(version))
       continue
     const id = `${name}@${version}`
@@ -645,6 +779,256 @@ export function parseGoSum(content: string, file = 'go.sum'): LockfilePackage[] 
         file,
         isTransitive: false,
         dependencyPath: [],
+      })
+    }
+  }
+
+  return [...dedup.values()]
+}
+
+/**
+ * Parse Python `uv.lock` or `poetry.lock` (`[[package]]` TOML blocks) with graph paths.
+ */
+export function parsePythonTomlLock(
+  content: string,
+  file = 'uv.lock',
+  directNames: Set<string> = new Set(),
+): LockfilePackage[] {
+  const blocks = content.split('[[package]]').slice(1)
+  const edges = new Map<string, Set<string>>()
+  const entries: Array<{ name: string, version: string }> = []
+  const normalizedDirect = new Set([...directNames].map(n => n.toLowerCase().replace(/[-_.]+/g, '-')))
+
+  for (const block of blocks) {
+    const nameMatch = block.match(/^\s*name\s*=\s*\u0022([^\u0022]+)\u0022/m)
+    const versionMatch = block.match(/^\s*version\s*=\s*\u0022([^\u0022]+)\u0022/m)
+    if (!nameMatch || !versionMatch)
+      continue
+    const name = nameMatch[1]
+    const version = versionMatch[1]
+    entries.push({ name, version })
+
+    const norm = name.toLowerCase().replace(/[-_.]+/g, '-')
+    const set = edges.get(norm) ?? new Set<string>()
+    // uv.lock: `dependencies = [{ name = "foo" }, ...]`
+    const uvDeps = block.match(/^\s*dependencies\s*=\s*\[([\s\S]*?)\]/m)
+    if (uvDeps) {
+      for (const m of uvDeps[1].matchAll(/name\s*=\s*\u0022([^\u0022]+)\u0022/g))
+        set.add(m[1].toLowerCase().replace(/[-_.]+/g, '-'))
+    }
+    // poetry.lock: `[package.dependencies]\nfoo = "^1.0"`
+    const poetryDeps = block.match(/\[package\.dependencies\]([\s\S]*?)(?=\n\[|$)/)
+    if (poetryDeps) {
+      for (const m of poetryDeps[1].matchAll(/^\s*([A-Za-z0-9_.-]+)\s*=/gm))
+        set.add(m[1].toLowerCase().replace(/[-_.]+/g, '-'))
+    }
+    edges.set(norm, set)
+  }
+
+  const paths = normalizedDirect.size > 0 ? buildShortestPaths(normalizedDirect, edges) : new Map<string, string[]>()
+  const dedup = new Map<string, LockfilePackage>()
+  for (const { name, version } of entries) {
+    const id = `${name}@${version}`
+    if (!dedup.has(id)) {
+      const norm = name.toLowerCase().replace(/[-_.]+/g, '-')
+      const isTransitive = normalizedDirect.size > 0 ? !normalizedDirect.has(norm) : false
+      dedup.set(id, {
+        name,
+        version,
+        ecosystem: 'PyPI',
+        file,
+        isTransitive,
+        dependencyPath: isTransitive ? (paths.get(norm) ?? []) : [],
+      })
+    }
+  }
+  return [...dedup.values()]
+}
+
+/**
+ * Parse Python `Pipfile.lock` JSON resolved packages.
+ */
+export function parsePipfileLock(
+  content: string,
+  file = 'Pipfile.lock',
+  directNames: Set<string> = new Set(),
+): LockfilePackage[] {
+  let parsed: { default?: Record<string, { version?: string }>, develop?: Record<string, { version?: string }> }
+  try {
+    parsed = JSON.parse(content)
+  }
+  catch {
+    return []
+  }
+
+  const normalizedDirect = new Set([...directNames].map(n => n.toLowerCase().replace(/[-_.]+/g, '-')))
+  const dedup = new Map<string, LockfilePackage>()
+  for (const section of [parsed.default ?? {}, parsed.develop ?? {}]) {
+    for (const [name, meta] of Object.entries(section)) {
+      const version = meta?.version?.replace(/^==\s*/, '').trim()
+      if (!version)
+        continue
+      const id = `${name}@${version}`
+      if (!dedup.has(id)) {
+        const norm = name.toLowerCase().replace(/[-_.]+/g, '-')
+        const isTransitive = normalizedDirect.size > 0 ? !normalizedDirect.has(norm) : false
+        dedup.set(id, {
+          name,
+          version,
+          ecosystem: 'PyPI',
+          file,
+          isTransitive,
+          dependencyPath: [],
+        })
+      }
+    }
+  }
+  return [...dedup.values()]
+}
+
+/**
+ * Parse Ruby `Gemfile.lock` resolved gems with transitive dependency chains.
+ */
+export function parseGemfileLock(
+  content: string,
+  file = 'Gemfile.lock',
+  directNames: Set<string> = new Set(),
+): LockfilePackage[] {
+  const lines = content.split('\n')
+  const detectedDirect = new Set<string>(directNames)
+  const edges = new Map<string, Set<string>>()
+  const gems: Array<{ name: string, version: string }> = []
+
+  let section = ''
+  let currentGem: string | null = null
+
+  for (const rawLine of lines) {
+    if (/^[A-Z][A-Z ]+$/.test(rawLine.trim()) && !rawLine.startsWith(' ')) {
+      section = rawLine.trim()
+      currentGem = null
+      continue
+    }
+
+    if (section === 'DEPENDENCIES') {
+      const m = rawLine.match(/^\s{2}([\w.-]+)/)
+      if (m)
+        detectedDirect.add(m[1])
+      continue
+    }
+
+    if (section === 'GEM') {
+      // 4-space indent: gem spec (`    rails (7.1.3)`)
+      const spec = rawLine.match(/^ {4}([\w.-]+)\s+\((\d[^)\s-]*)/)
+      if (spec) {
+        currentGem = spec[1]
+        gems.push({ name: spec[1], version: spec[2] })
+        continue
+      }
+      // 6-space indent: transitive dependency (`      activesupport (= 7.1.3)`)
+      const dep = rawLine.match(/^ {6}([\w.-]+)/)
+      if (dep && currentGem) {
+        const set = edges.get(currentGem) ?? new Set<string>()
+        set.add(dep[1])
+        edges.set(currentGem, set)
+      }
+    }
+  }
+
+  const paths = detectedDirect.size > 0 ? buildShortestPaths(detectedDirect, edges) : new Map<string, string[]>()
+  const dedup = new Map<string, LockfilePackage>()
+  for (const { name, version } of gems) {
+    const id = `${name}@${version}`
+    if (!dedup.has(id)) {
+      const isTransitive = detectedDirect.size > 0 ? !detectedDirect.has(name) : false
+      dedup.set(id, {
+        name,
+        version,
+        ecosystem: 'RubyGems',
+        file,
+        isTransitive,
+        dependencyPath: isTransitive ? (paths.get(name) ?? []) : [],
+      })
+    }
+  }
+  return [...dedup.values()]
+}
+
+/**
+ * Parse Stacks / Pantry `pantry.lock` (v1 and v2) resolved npm packages with
+ * workspace direct dependency tracking and transitive paths.
+ */
+export function parsePantryLock(
+  content: string,
+  file = 'pantry.lock',
+  directNames: Set<string> = new Set(),
+): LockfilePackage[] {
+  interface PantryLockDoc {
+    workspaces?: Record<string, {
+      dependencies?: Record<string, string>
+      devDependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
+      peerDependencies?: Record<string, string>
+    }>
+    packages?: Record<string, {
+      name?: string
+      version?: string
+      source?: string
+      dependencies?: Record<string, string>
+    }>
+  }
+
+  let parsed: PantryLockDoc
+  try {
+    parsed = JSON.parse(content) as PantryLockDoc
+  }
+  catch {
+    return []
+  }
+
+  const detectedDirect = new Set<string>(directNames)
+  for (const ws of Object.values(parsed.workspaces ?? {})) {
+    for (const section of [ws.dependencies, ws.devDependencies, ws.optionalDependencies, ws.peerDependencies]) {
+      if (!section)
+        continue
+      for (const name of Object.keys(section))
+        detectedDirect.add(name)
+    }
+  }
+
+  const edges = new Map<string, Set<string>>()
+  const npmEntries: Array<{ name: string, version: string }> = []
+  for (const pkg of Object.values(parsed.packages ?? {})) {
+    if (!pkg?.name || !pkg?.version)
+      continue
+    // Only query npm packages against OSV's npm ecosystem (system/pantry binaries
+    // like `gnu.org/readline` use domain names that OSV does not index under npm).
+    if (pkg.source && pkg.source !== 'npm')
+      continue
+    if (!pkg.source && pkg.name.includes('.') && !pkg.name.startsWith('@'))
+      continue
+
+    npmEntries.push({ name: pkg.name, version: pkg.version })
+    if (pkg.dependencies) {
+      const set = edges.get(pkg.name) ?? new Set<string>()
+      for (const dep of Object.keys(pkg.dependencies))
+        set.add(dep)
+      edges.set(pkg.name, set)
+    }
+  }
+
+  const paths = detectedDirect.size > 0 ? buildShortestPaths(detectedDirect, edges) : new Map<string, string[]>()
+  const dedup = new Map<string, LockfilePackage>()
+  for (const { name, version } of npmEntries) {
+    const id = `${name}@${version}`
+    if (!dedup.has(id)) {
+      const isTransitive = detectedDirect.size > 0 ? !detectedDirect.has(name) : false
+      dedup.set(id, {
+        name,
+        version,
+        ecosystem: 'npm',
+        file,
+        isTransitive,
+        dependencyPath: isTransitive ? (paths.get(name) ?? []) : [],
       })
     }
   }
@@ -682,20 +1066,41 @@ export function scanLockfilePackages(
     const base = relPath.split('/').pop() ?? ''
     lockfiles.push(relPath)
 
-    if (base === 'bun.lock')
+    if (base === 'bun.lock') {
       packages.push(...parseBunLock(content, relPath))
-    else if (base === 'package-lock.json')
+    }
+    else if (base === 'package-lock.json') {
       packages.push(...parsePackageLock(content, relPath))
-    else if (base === 'pnpm-lock.yaml')
+    }
+    else if (base === 'pnpm-lock.yaml') {
       packages.push(...parsePnpmLock(content, relPath))
-    else if (base === 'yarn.lock')
+    }
+    else if (base === 'yarn.lock') {
       packages.push(...parseYarnLock(content, relPath, directNamesByEcosystem?.get('npm')))
-    else if (base === 'composer.lock')
-      packages.push(...parseComposerLock(content, relPath))
-    else if (base === 'Cargo.lock')
-      packages.push(...parseCargoLock(content, relPath))
-    else if (base === 'go.sum')
-      packages.push(...parseGoSum(content, relPath))
+    }
+    else if (base === 'pantry.lock') {
+      packages.push(...parsePantryLock(content, relPath, directNamesByEcosystem?.get('npm')))
+    }
+    else if (base === 'composer.lock') {
+      packages.push(...parseComposerLock(content, relPath, directNamesByEcosystem?.get('Packagist')))
+    }
+    else if (base === 'Cargo.lock') {
+      packages.push(...parseCargoLock(content, relPath, directNamesByEcosystem?.get('crates.io')))
+    }
+    else if (base === 'go.sum') {
+      const goModPath = join(dirname(full), 'go.mod')
+      const goModContent = existsSync(goModPath) ? readFileSync(goModPath, 'utf-8') : undefined
+      packages.push(...parseGoSum(content, relPath, goModContent))
+    }
+    else if (base === 'uv.lock' || base === 'poetry.lock') {
+      packages.push(...parsePythonTomlLock(content, relPath, directNamesByEcosystem?.get('PyPI')))
+    }
+    else if (base === 'Pipfile.lock') {
+      packages.push(...parsePipfileLock(content, relPath, directNamesByEcosystem?.get('PyPI')))
+    }
+    else if (base === 'Gemfile.lock') {
+      packages.push(...parseGemfileLock(content, relPath, directNamesByEcosystem?.get('RubyGems')))
+    }
   }
 
   return { lockfiles, packages }
