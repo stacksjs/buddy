@@ -46,7 +46,7 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
     '.buddy:',
     '  image: oven/bun:latest',
     '  before_script:',
-    '    - bun install --frozen-lockfile',
+    '    - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
     '',
     'buddy:update:',
     '  extends: .buddy',
@@ -82,7 +82,7 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
       '  rules:',
       '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
       '  script:',
-      '    - bunx @buddysh/buddy review $CI_MERGE_REQUEST_IID --verbose',
+      '    - bunx @buddysh/buddy review $CI_MERGE_REQUEST_IID --auto --verbose',
     )
   }
 
@@ -114,29 +114,20 @@ export function generateBitbucketPipeline(options: { review?: boolean } = {}): s
     '',
     'image: oven/bun:latest',
     '',
-    'definitions:',
-    '  steps:',
-    '    - step: &install',
-    '        name: Install',
-    '        caches:',
-    '          - node',
-    '        script:',
-    '          - bun install --frozen-lockfile',
-    '',
     'pipelines:',
     '  custom:',
     '    buddy-update:',
     '      - step:',
     '          name: Dependency updates',
     '          script:',
-    '            - bun install --frozen-lockfile',
+    '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
     '            - bunx @buddysh/buddy update --verbose',
     '',
     '    buddy-dashboard:',
     '      - step:',
     '          name: Dependency dashboard',
     '          script:',
-    '            - bun install --frozen-lockfile',
+    '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
     '            - bunx @buddysh/buddy dashboard --pin',
     '',
     '  pull-requests:',
@@ -144,14 +135,17 @@ export function generateBitbucketPipeline(options: { review?: boolean } = {}): s
     '      - step:',
     '          name: Buddy check',
     '          script:',
-    '            - bun install --frozen-lockfile',
+    '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
     '            - bunx @buddysh/buddy update-check --verbose',
   ]
 
   if (options.review) {
     lines.push(
-      '          # Reviews the pull request this pipeline is running for.',
-      '            - bunx @buddysh/buddy review $BITBUCKET_PR_ID --verbose',
+      '      - step:',
+      '          name: Buddy review',
+      '          script:',
+      '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
+      '            - bunx @buddysh/buddy review $BITBUCKET_PR_ID --auto --verbose',
     )
   }
 

@@ -258,6 +258,9 @@ export interface GitProvider {
   /** Post a comment on a pull request */
   createComment: (prNumber: number, comment: string) => Promise<void>
 
+  /** Post a comment on an issue (distinct from PRs on GitLab/Bitbucket) */
+  createIssueComment?: (issueNumber: number, comment: string) => Promise<void>
+
   // -- Issues --------------------------------------------------------------
 
   createIssue: (options: IssueOptions) => Promise<Issue>
@@ -375,7 +378,10 @@ export class UnsupportedProviderError extends Error {
  */
 export const PROVIDER_TOKEN_ENV: Record<GitProviderName, string[]> = {
   github: ['GITHUB_TOKEN', 'BUDDY_TOKEN'],
-  gitlab: ['CI_JOB_TOKEN', 'GITLAB_TOKEN', 'BUDDY_TOKEN'],
+  // Prefer an explicit GITLAB_TOKEN/BUDDY_TOKEN over CI_JOB_TOKEN: GitLab Runner
+  // always injects CI_JOB_TOKEN, which cannot open merge requests or authenticate
+  // with PRIVATE-TOKEN.
+  gitlab: ['GITLAB_TOKEN', 'BUDDY_TOKEN', 'CI_JOB_TOKEN'],
   bitbucket: ['BITBUCKET_TOKEN', 'BUDDY_TOKEN'],
 }
 
@@ -459,7 +465,7 @@ export async function createProvider(
   assertProviderSupported(name)
 
   const env = options.env ?? process.env
-  const token = config.token ?? resolveProviderToken(name, env)?.token
+  const token = config.token?.trim() || resolveProviderToken(name, env)?.token
   if (!token) {
     throw new Error(
       `No token for ${name}. Set one of: ${PROVIDER_TOKEN_ENV[name].join(', ')}.`,
@@ -481,7 +487,7 @@ export async function createProvider(
 
     case 'github': {
       const { GitHubProvider } = await import('./github-provider')
-      const workflowToken = config.workflowToken ?? env.BUDDY_TOKEN
+      const workflowToken = config.workflowToken?.trim() || env.BUDDY_TOKEN?.trim() || undefined
 
       return new GitHubProvider(
         token,

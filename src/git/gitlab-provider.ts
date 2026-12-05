@@ -11,7 +11,15 @@ import type {
   WorkflowRun,
 } from './provider'
 import { formatError } from '../utils/errors'
+import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
+
+class GitLabApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+    this.name = 'GitLabApiError'
+  }
+}
 import { getDefaultLogger } from '../utils/logger'
 import { isBuddyBranch } from '../utils/branches'
 
@@ -190,7 +198,7 @@ export class GitLabProvider implements GitProvider {
 
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
-      throw new Error(`GitLab ${method} ${path} failed: ${response.status} ${detail.slice(0, 200)}`)
+      throw new GitLabApiError(`GitLab ${method} ${path} failed: ${response.status} ${detail.slice(0, 200)}`, response.status)
     }
 
     const text = await response.text()
@@ -204,13 +212,48 @@ export class GitLabProvider implements GitProvider {
     return (text.trim() ? JSON.parse(text) : undefined) as T
   }
 
+  /** Fetch all pages of a GitLab list endpoint using the `x-next-page` header. */
+  private async collect<T>(path: string, maxPages = 10): Promise<T[]> {
+    const items: T[] = []
+    let page = 1
+
+    for (let i = 0; i < maxPages; i++) {
+      const sep = path.includes('?') ? '&' : '?'
+      const response = await fetchWithTimeout(`${this.apiUrl}${path}${sep}per_page=100&page=${page}`, {
+        method: 'GET',
+        headers: {
+          'PRIVATE-TOKEN': this.token,
+          'Accept': 'application/json',
+          'User-Agent': 'buddy',
+        },
+      })
+
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '')
+        throw new GitLabApiError(`GitLab GET ${path} failed: ${response.status} ${detail.slice(0, 200)}`, response.status)
+      }
+
+      const text = await response.text()
+      const data = text.trim() ? JSON.parse(text) as T[] : []
+      if (Array.isArray(data))
+        items.push(...data)
+
+      const nextPage = Number(response.headers.get('x-next-page') ?? '')
+      if (!Number.isInteger(nextPage) || nextPage <= page || !Array.isArray(data) || data.length === 0)
+        break
+      page = nextPage
+    }
+
+    return items
+  }
+
   /** A request whose 404 is an answer rather than an error. */
   private async optional<T>(method: string, path: string, options: { raw?: boolean } = {}): Promise<T | null> {
     try {
       return await this.request<T>(method, path, undefined, options)
     }
     catch (error) {
-      if (String(error).includes('404'))
+      if (error instanceof GitLabApiError && error.status === 404)
         return null
       throw error
     }
@@ -250,19 +293,15 @@ export class GitLabProvider implements GitProvider {
     if (files.length === 0)
       return
 
-    const exists = await this.branchExists(branchName)
-
-    // Reset-then-apply, matching the other providers: a re-run produces the
-    // same tree rather than stacking fixups on the previous attempt.
-    if (exists)
-      await this.deleteBranch(branchName)
-
-    await this.createBranch(branchName, baseBranch)
+    const normalized = files.map(file => ({
+      ...file,
+      path: normalizeRepositoryPath(file.path),
+    }))
 
     // Each action needs to say whether it creates or updates, and GitLab
     // rejects the whole commit if one is wrong — so existence is resolved
     // against the base rather than assumed from the caller's `type`.
-    const actions = await Promise.all(files.map(async (file) => {
+    const actions = await Promise.all(normalized.map(async (file) => {
       if (file.type === 'delete')
         return { action: 'delete', file_path: file.path }
 
@@ -275,21 +314,33 @@ export class GitLabProvider implements GitProvider {
       }
     }))
 
-    await this.request('POST', `/projects/${this.projectId}/repository/commits`, {
+    // Commit atomically without deleting the branch first: deleting a branch
+    // destroys open MRs and breaks direct commits onto `baseBranch` (e.g.
+    // post-merge changelog/report updates). When `branchName !== baseBranch`,
+    // `start_branch` + `force: true` resets the branch from `baseBranch` in a
+    // single atomic API call.
+    const payload: Record<string, unknown> = {
       branch: branchName,
       commit_message: message,
       actions,
-    })
+      ...(branchName !== baseBranch ? { start_branch: baseBranch, force: true } : {}),
+    }
+
+    await this.request('POST', `/projects/${this.projectId}/repository/commits`, payload)
   }
 
   async getFileContent(path: string, ref: string): Promise<string | null> {
+    const cleanPath = normalizeRepositoryPath(path)
     const file = await this.optional<{ content?: string, encoding?: string }>(
       'GET',
-      `/projects/${this.projectId}/repository/files/${encodeURIComponent(path)}?ref=${encodeURIComponent(ref)}`,
+      `/projects/${this.projectId}/repository/files/${encodeURIComponent(cleanPath)}?ref=${encodeURIComponent(ref)}`,
     )
 
-    if (!file?.content)
+    if (!file || typeof file.content !== 'string')
       return null
+
+    if (file.content.length === 0)
+      return ''
 
     return file.encoding === 'base64'
       ? Buffer.from(file.content, 'base64').toString('utf-8')
@@ -356,15 +407,9 @@ export class GitLabProvider implements GitProvider {
   async getPullRequests(state: 'open' | 'closed' | 'all' = 'open'): Promise<PullRequest[]> {
     // GitLab splits closed and merged into distinct states, so "closed" for
     // buddy means both — a merged merge request is not open.
-    const query = state === 'all'
-      ? 'state=all'
-      : state === 'open'
-        ? 'state=opened'
-        : 'state=all'
-
-    const all = await this.request<GitLabMergeRequest[]>(
-      'GET',
-      `/projects/${this.projectId}/merge_requests?${query}&per_page=100`,
+    const query = state === 'open' ? 'state=opened' : 'state=all'
+    const all = await this.collect<GitLabMergeRequest>(
+      `/projects/${this.projectId}/merge_requests?${query}`,
     )
 
     const mapped = all.map(mr => this.toPullRequest(mr))
@@ -373,13 +418,30 @@ export class GitLabProvider implements GitProvider {
   }
 
   async updatePullRequest(prNumber: number, options: Partial<PullRequestOptions>): Promise<PullRequest> {
+    let title: string | undefined
+    if (options.title !== undefined || options.draft !== undefined) {
+      let currentTitle = options.title
+      let isDraft = options.draft
+      if (currentTitle === undefined || isDraft === undefined) {
+        const current = await this.request<GitLabMergeRequest>(
+          'GET',
+          `/projects/${this.projectId}/merge_requests/${prNumber}`,
+        )
+        const mapped = this.toPullRequest(current)
+        if (currentTitle === undefined)
+          currentTitle = mapped.title
+        if (isDraft === undefined)
+          isDraft = mapped.draft
+      }
+      const stripped = currentTitle.replace(/^(?:draft|wip):\s*/i, '')
+      title = isDraft ? `Draft: ${stripped}` : stripped
+    }
+
     const updated = await this.request<GitLabMergeRequest>(
       'PUT',
       `/projects/${this.projectId}/merge_requests/${prNumber}`,
       {
-        ...(options.title !== undefined
-          ? { title: options.draft ? `Draft: ${options.title}` : options.title }
-          : {}),
+        ...(title !== undefined ? { title } : {}),
         ...(options.body !== undefined ? { description: options.body } : {}),
         ...(options.base !== undefined ? { target_branch: options.base } : {}),
         ...(options.labels !== undefined ? { labels: options.labels.join(',') } : {}),
@@ -412,7 +474,9 @@ export class GitLabProvider implements GitProvider {
   }
 
   async getPullRequestDiff(prNumber: number): Promise<string> {
-    const changes = await this.request<{ changes?: Array<{ old_path: string, new_path: string, diff: string }> }>(
+    const changes = await this.request<{
+      changes?: Array<{ old_path: string, new_path: string, diff: string, new_file?: boolean, deleted_file?: boolean }>
+    }>(
       'GET',
       `/projects/${this.projectId}/merge_requests/${prNumber}/changes`,
     )
@@ -423,8 +487,8 @@ export class GitLabProvider implements GitProvider {
     return (changes.changes ?? [])
       .map(change => [
         `diff --git a/${change.old_path} b/${change.new_path}`,
-        `--- a/${change.old_path}`,
-        `+++ b/${change.new_path}`,
+        change.new_file ? '--- /dev/null' : `--- a/${change.old_path}`,
+        change.deleted_file ? '+++ /dev/null' : `+++ b/${change.new_path}`,
         change.diff.replace(/\n$/, ''),
       ].join('\n'))
       .join('\n')
@@ -449,13 +513,19 @@ export class GitLabProvider implements GitProvider {
       })
     }
     catch (error) {
-      if (!String(error).includes('404'))
+      if (!(error instanceof GitLabApiError) || error.status !== 404)
         throw error
 
       await this.request('POST', `/projects/${this.projectId}/issues/${prNumber}/notes`, {
         body: comment,
       })
     }
+  }
+
+  async createIssueComment(issueNumber: number, comment: string): Promise<void> {
+    await this.request('POST', `/projects/${this.projectId}/issues/${issueNumber}/notes`, {
+      body: comment,
+    })
   }
 
   // -- Issues --------------------------------------------------------------
