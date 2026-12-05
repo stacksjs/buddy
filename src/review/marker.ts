@@ -28,7 +28,10 @@ export const REVIEW_STATE_VERSION = 1
  */
 export function serializeReviewState(state: Omit<ReviewState, 'schemaVersion'>): string {
   const payload: ReviewState = { schemaVersion: REVIEW_STATE_VERSION, ...state }
-  return `${MARKER_OPEN} v${REVIEW_STATE_VERSION}\n${JSON.stringify(payload)}\n-->`
+  // Escape `-->` inside the JSON string so a finding fingerprint containing
+  // HTML comment delimiters cannot prematurely close the marker comment.
+  const json = JSON.stringify(payload).replaceAll('-->', '--\\u003e')
+  return `${MARKER_OPEN} v${REVIEW_STATE_VERSION}\n${json}\n-->`
 }
 
 /**

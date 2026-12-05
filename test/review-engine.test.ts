@@ -515,4 +515,40 @@ describe('review state round-trip', () => {
 
     expect(parseReviewState(body)?.reviewedSha).toBe('x')
   })
+
+  it('edge case - escapes HTML comment closers inside serialized state', () => {
+    const body = upsertReviewState('desc', {
+      reviewedSha: 'abc123',
+      fingerprints: ['src/app.ts:1:bad --> comment'],
+      reviewedAt: '2026-12-05T00:00:00Z',
+    })
+
+    const parsed = parseReviewState(body)
+    expect(parsed?.reviewedSha).toBe('abc123')
+    expect(parsed?.fingerprints).toEqual(['src/app.ts:1:bad --> comment'])
+  })
+})
+
+describe('parseUnifiedDiff edge cases', () => {
+  it('preserves line anchors across added ++ lines, removed -- lines, trailing newlines, and quoted paths', () => {
+    const diff = [
+      'diff --git "a/my dir/app.ts" "b/my dir/app.ts"',
+      '--- "a/my dir/app.ts"',
+      '+++ "b/my dir/app.ts"',
+      '@@ -1,2 +1,3 @@',
+      '---',
+      '+++i;',
+      '+const ok = true',
+      ' const end = 1',
+      '',
+    ].join('\n')
+
+    const parsed = parseUnifiedDiff(diff)
+    expect(parsed.files).toHaveLength(1)
+    expect(parsed.files[0].path).toBe('my dir/app.ts')
+    // Line 1 = `++i;`, line 2 = `const ok = true`, line 3 = `const end = 1`
+    // Trailing empty string after the hunk must NOT add phantom line 4.
+    expect([...parsed.files[0].commentableLines]).toEqual([1, 2, 3])
+    expect(parsed.changedLines).toBe(3)
+  })
 })

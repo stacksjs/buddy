@@ -24,8 +24,30 @@ export interface ParsedDiff {
   changedLines: number
 }
 
-const FILE_HEADER = /^diff --git a\/(.+?) b\/(.+)$/
-const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/
+const FILE_HEADER_PLAIN = /^diff --git a\/(.+?) b\/(.+)$/
+const FILE_HEADER_QUOTED = /^diff --git \u0022a\/((?:\\.|[^\u0022])*)\u0022 \u0022b\/((?:\\.|[^\u0022])*)\u0022$/
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+
+/** Unescape a git C-quoted path (used when filenames contain spaces, quotes, or non-ASCII). */
+function unescapeGitPath(raw: string): string {
+  return raw.replace(/\\([\\"\u0027nt]|([0-7]{3}))/g, (_, seq: string, oct?: string) => {
+    if (oct)
+      return String.fromCharCode(Number.parseInt(oct, 8))
+    if (seq === 'n') return '\n'
+    if (seq === 't') return '\t'
+    return seq
+  })
+}
+
+function parseFileHeader(line: string): { oldPath: string, newPath: string } | null {
+  const quoted = line.match(FILE_HEADER_QUOTED)
+  if (quoted)
+    return { oldPath: unescapeGitPath(quoted[1]), newPath: unescapeGitPath(quoted[2]) }
+  const plain = line.match(FILE_HEADER_PLAIN)
+  if (plain)
+    return { oldPath: plain[1], newPath: plain[2] }
+  return null
+}
 
 /** Read the exact head-side text at an anchor without consulting a local checkout. */
 export function headLineText(file: DiffFile, line: number): string | undefined {
@@ -33,7 +55,7 @@ export function headLineText(file: DiffFile, line: number): string | undefined {
   for (const entry of file.patch.split('\n')) {
     const hunk = entry.match(HUNK_HEADER)
     if (hunk) {
-      head = Number(hunk[1])
+      head = Number(hunk[3])
       continue
     }
     if (head === undefined || (!entry.startsWith('+') && !entry.startsWith(' '))) continue
@@ -64,6 +86,8 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
   let current: DiffFile | null = null
   let patchLines: string[] = []
   let headLine = 0
+  let oldRemaining = 0
+  let newRemaining = 0
 
   const flush = (): void => {
     if (current) {
@@ -72,15 +96,19 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
     }
     current = null
     patchLines = []
+    oldRemaining = 0
+    newRemaining = 0
   }
 
   for (const line of diff.split('\n')) {
-    const header = line.match(FILE_HEADER)
+    const header = parseFileHeader(line)
     if (header) {
       flush()
       current = {
-        path: header[2],
-        ...(header[1] !== header[2] ? { previousPath: header[1], status: 'renamed' as const } : { status: 'modified' as const }),
+        path: header.newPath,
+        ...(header.oldPath !== header.newPath
+          ? { previousPath: header.oldPath, status: 'renamed' as const }
+          : { status: 'modified' as const }),
         commentableLines: new Set<number>(),
         patch: '',
       }
@@ -91,36 +119,53 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
     if (!current)
       continue
 
-    if (line.startsWith('new file mode'))
-      current.status = 'added'
-    else if (line.startsWith('deleted file mode'))
-      current.status = 'deleted'
+    if (patchLines.length === 0) {
+      if (line.startsWith('new file mode'))
+        current.status = 'added'
+      else if (line.startsWith('deleted file mode'))
+        current.status = 'deleted'
+    }
 
     const hunk = line.match(HUNK_HEADER)
     if (hunk) {
-      headLine = Number(hunk[1])
+      oldRemaining = hunk[2] === undefined ? 1 : Number(hunk[2])
+      headLine = Number(hunk[3])
+      newRemaining = hunk[4] === undefined ? 1 : Number(hunk[4])
       patchLines.push(line)
       continue
     }
 
-    // Only lines inside a hunk carry positions; metadata lines do not.
+    // Only lines inside an active hunk carry positions; metadata lines and the
+    // trailing empty element from `diff.split('\n')` do not.
     if (patchLines.length === 0)
+      continue
+
+    if (line.startsWith('\\ No newline at end of file')) {
+      patchLines.push(line)
+      continue
+    }
+
+    if (oldRemaining <= 0 && newRemaining <= 0)
       continue
 
     patchLines.push(line)
 
-    if (line.startsWith('+') && !line.startsWith('+++')) {
+    if (line.startsWith('+')) {
       current.commentableLines.add(headLine)
       headLine++
+      newRemaining--
       changedLines++
     }
-    else if (line.startsWith('-') && !line.startsWith('---')) {
+    else if (line.startsWith('-')) {
+      oldRemaining--
       changedLines++
     }
     else if (line.startsWith(' ') || line === '') {
-      // Context lines are commentable and advance the head-side counter.
+      // Context lines are commentable and advance both old and head counters.
       current.commentableLines.add(headLine)
       headLine++
+      oldRemaining--
+      newRemaining--
     }
   }
 
