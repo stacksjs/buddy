@@ -159,4 +159,61 @@ describe('bulk-update label', () => {
   it('edge case - four updates are not a bulk update', () => {
     expect(generator.generateLabels(groupOf(4))).not.toContain('bulk-update')
   })
+
+  it('success case - renders Python, Rust, Go, Ruby, Docker, and pnpm catalog updates and caps label length at 50', async () => {
+    const polyglotGroup: UpdateGroup = {
+      name: 'Polyglot',
+      updateType: 'minor',
+      title: 'chore(deps): polyglot updates',
+      body: '',
+      updates: [
+        { name: 'fastapi', currentVersion: '>=0.110.0', newVersion: '0.115.0', updateType: 'minor', dependencyType: 'python', file: 'pyproject.toml' },
+        { name: 'serde', currentVersion: '1.0.200', newVersion: '1.0.210', updateType: 'patch', dependencyType: 'rust', file: 'Cargo.toml' },
+        { name: 'github.com/gin-gonic/gin', currentVersion: 'v1.9.0', newVersion: 'v1.10.0', updateType: 'minor', dependencyType: 'go', file: 'go.mod' },
+        { name: 'rails', currentVersion: '~> 7.1', newVersion: '7.2.0', updateType: 'minor', dependencyType: 'ruby', file: 'Gemfile' },
+        { name: 'node', currentVersion: '20-alpine', newVersion: '22-alpine', updateType: 'major', dependencyType: 'docker-image', file: 'Dockerfile' },
+      ],
+    }
+
+    const gen = new PullRequestGenerator({
+      repository: { provider: 'github', owner: 'acme', name: 'poly' },
+      releaseNotes: { enabled: false },
+    })
+
+    const labels = gen.generateLabels(polyglotGroup)
+    expect(labels).toContain('python')
+    expect(labels).toContain('rust')
+    expect(labels).toContain('go')
+    expect(labels).toContain('ruby')
+    expect(labels).toContain('docker')
+
+    const body = await gen.generateBody(polyglotGroup)
+    expect(body).toContain('https://pypi.org/project/fastapi/')
+    expect(body).toContain('https://crates.io/crates/serde')
+    expect(body).toContain('https://pkg.go.dev/github.com/gin-gonic/gin')
+    expect(body).toContain('https://rubygems.org/gems/rails')
+    expect(body).toContain('https://hub.docker.com/_/node')
+
+    // Long single-package names are capped to GitHub's 50-char label limit.
+    const longName = 'github.com/organization/extremely-long-go-module-path-name/v3'
+    const singleLabels = gen.generateLabels({
+      name: longName,
+      updateType: 'minor',
+      title: '',
+      body: '',
+      updates: [{ name: longName, currentVersion: 'v3.0.0', newVersion: 'v3.1.0', updateType: 'minor', dependencyType: 'go', file: 'go.mod' }],
+    })
+    expect(singleLabels.every(label => label.length <= 50)).toBe(true)
+
+    // pnpm-workspace.yaml catalog updates are classified as npm, not pkgx system deps.
+    const catalogLabels = gen.generateLabels({
+      name: 'catalog',
+      updateType: 'patch',
+      title: '',
+      body: '',
+      updates: [{ name: 'zod', currentVersion: '^3.23.0', newVersion: '3.24.0', updateType: 'minor', dependencyType: 'catalog', file: 'pnpm-workspace.yaml' }],
+    })
+    expect(catalogLabels).toContain('npm')
+    expect(catalogLabels).not.toContain('system')
+  })
 })

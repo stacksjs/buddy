@@ -1,5 +1,5 @@
 import type { PackageInfo, ReleaseNote } from '../services/release-notes-fetcher'
-import type { BuddyConfig, PullRequest, UpdateGroup } from '../types'
+import type { BuddyConfig, PackageUpdate, PullRequest, UpdateGroup } from '../types'
 import type { Logger } from '../utils/logger'
 import process from 'node:process'
 import { ReleaseNotesFetcher } from '../services/release-notes-fetcher'
@@ -119,10 +119,31 @@ export class PullRequestGenerator {
       labels.push('patch')
     }
 
+    const isNpmUpdate = (u: PackageUpdate): boolean =>
+      u.file === 'package.json'
+      || u.file.endsWith('/package.json')
+      || u.file.endsWith('\\package.json')
+      || u.dependencyType === 'catalog'
+      || u.file.endsWith('pnpm-workspace.yaml')
+      || u.file.endsWith('pnpm-workspace.yml')
+
+    const isDockerUpdate = (u: PackageUpdate): boolean =>
+      u.dependencyType === 'docker-image' || /(?:^|[/\\])Dockerfile(?:\.[^/\\]+)?$/i.test(u.file)
+
+    const isPythonUpdate = (u: PackageUpdate): boolean =>
+      u.dependencyType === 'python'
+
+    const isRustUpdate = (u: PackageUpdate): boolean =>
+      u.dependencyType === 'rust'
+
+    const isGoUpdate = (u: PackageUpdate): boolean =>
+      u.dependencyType === 'go'
+
+    const isRubyUpdate = (u: PackageUpdate): boolean =>
+      u.dependencyType === 'ruby'
+
     // Add package type labels based on what types of packages are being updated
-    const npmCount = group.updates.filter(u =>
-      u.file === 'package.json' || u.file.endsWith('/package.json') || u.file.endsWith('\\package.json'),
-    ).length
+    const npmCount = group.updates.filter(isNpmUpdate).length
 
     const composerCount = group.updates.filter(u =>
       u.file.endsWith('composer.json') || u.file.endsWith('composer.lock'),
@@ -133,12 +154,18 @@ export class PullRequestGenerator {
     ).length
 
     const systemCount = group.updates.filter(u =>
-      (u.file.includes('.yaml') || u.file.includes('.yml')) && !u.file.includes('.github/workflows/'),
+      !isNpmUpdate(u) && (u.file.includes('.yaml') || u.file.includes('.yml')) && !u.file.includes('.github/workflows/'),
     ).length
 
     const actionsCount = group.updates.filter(u =>
       u.file.includes('.github/workflows/'),
     ).length
+
+    const dockerCount = group.updates.filter(isDockerUpdate).length
+    const pythonCount = group.updates.filter(isPythonUpdate).length
+    const rustCount = group.updates.filter(isRustUpdate).length
+    const goCount = group.updates.filter(isGoUpdate).length
+    const rubyCount = group.updates.filter(isRubyUpdate).length
 
     // Add package type labels
     if (npmCount > 0)
@@ -151,11 +178,22 @@ export class PullRequestGenerator {
       labels.push('system')
     if (actionsCount > 0)
       labels.push('github-actions')
+    if (dockerCount > 0)
+      labels.push('docker')
+    if (pythonCount > 0)
+      labels.push('python')
+    if (rustCount > 0)
+      labels.push('rust')
+    if (goCount > 0)
+      labels.push('go')
+    if (rubyCount > 0)
+      labels.push('ruby')
 
     // For single package updates, add the specific package name as a label
+    // (capped at 50 chars to satisfy GitHub's label-length limit).
     if (group.updates.length === 1) {
       const update = group.updates[0]
-      labels.push(update.name)
+      labels.push(update.name.length > 50 ? update.name.slice(0, 50) : update.name)
     }
 
     // The docs have promised `bulk-update` on PRs carrying five or more
@@ -229,26 +267,50 @@ export class PullRequestGenerator {
       })
     }
 
-    // Count different types of updates
-    const packageJsonCount = group.updates.filter(u =>
-      u.file === 'package.json' || u.file.endsWith('/package.json') || u.file.endsWith('\\package.json'),
-    ).length
-    const dependencyFileCount = group.updates.filter(u =>
-      (u.file.includes('.yaml') || u.file.includes('.yml')) && !u.file.includes('.github/workflows/'),
-    ).length
-    const githubActionsCount = group.updates.filter(u => u.file.includes('.github/workflows/')).length
-    const composerCount = group.updates.filter(u =>
+    // Separate updates by ecosystem
+    const isNpmManifest = (u: PackageUpdate): boolean =>
+      u.file === 'package.json'
+      || u.file.endsWith('/package.json')
+      || u.file.endsWith('\\package.json')
+      || u.dependencyType === 'catalog'
+      || u.file.endsWith('pnpm-workspace.yaml')
+      || u.file.endsWith('pnpm-workspace.yml')
+
+    const packageJsonUpdates = group.updates.filter(isNpmManifest)
+    const composerUpdates = group.updates.filter(u =>
       u.file.endsWith('composer.json') || u.file.endsWith('composer.lock'),
-    ).length
-    const zigCount = group.updates.filter(u =>
-      u.file.endsWith('build.zig.zon'),
-    ).length
+    )
+    const zigUpdates = group.updates.filter(u => u.file.endsWith('build.zig.zon'))
+    const githubActionsUpdates = group.updates.filter(u => u.file.includes('.github/workflows/'))
+    const dockerUpdates = group.updates.filter(u =>
+      u.dependencyType === 'docker-image' || /(?:^|[/\\])Dockerfile(?:\.[^/\\]+)?$/i.test(u.file),
+    )
+    const pythonUpdates = group.updates.filter(u => u.dependencyType === 'python')
+    const rustUpdates = group.updates.filter(u => u.dependencyType === 'rust')
+    const goUpdates = group.updates.filter(u => u.dependencyType === 'go')
+    const rubyUpdates = group.updates.filter(u => u.dependencyType === 'ruby')
+    const dependencyFileUpdates = group.updates.filter(u =>
+      !isNpmManifest(u)
+      && (u.file.includes('.yaml') || u.file.includes('.yml'))
+      && !u.file.includes('.github/workflows/'),
+    )
+
+    const packageJsonCount = packageJsonUpdates.length
+    const dependencyFileCount = dependencyFileUpdates.length
+    const githubActionsCount = githubActionsUpdates.length
+    const composerCount = composerUpdates.length
+    const zigCount = zigUpdates.length
 
     this.log('📊 Package type counts', {
       packageJsonCount,
       dependencyFileCount,
       githubActionsCount,
       composerCount,
+      dockerCount: dockerUpdates.length,
+      pythonCount: pythonUpdates.length,
+      rustCount: rustUpdates.length,
+      goCount: goUpdates.length,
+      rubyCount: rubyUpdates.length,
       total: group.updates.length,
     })
 
@@ -261,7 +323,7 @@ export class PullRequestGenerator {
           isExactMatch: u.file === 'package.json',
           endsWithSlash: u.file.endsWith('/package.json'),
           endsWithBackslash: u.file.endsWith('\\package.json'),
-          matchesAny: u.file === 'package.json' || u.file.endsWith('/package.json') || u.file.endsWith('\\package.json'),
+          matchesAny: isNpmManifest(u),
         })),
       })
     }
@@ -289,25 +351,18 @@ export class PullRequestGenerator {
         body += `| 🐘 Composer Packages | ${composerCount} |\n`
       if (zigCount > 0)
         body += `| ⚡ Zig Packages | ${zigCount} |\n`
+      if (dockerUpdates.length > 0)
+        body += `| 🐳 Docker Images | ${dockerUpdates.length} |\n`
+      if (pythonUpdates.length > 0)
+        body += `| 🐍 Python Packages | ${pythonUpdates.length} |\n`
+      if (rustUpdates.length > 0)
+        body += `| 🦀 Rust Crates | ${rustUpdates.length} |\n`
+      if (goUpdates.length > 0)
+        body += `| 🐹 Go Modules | ${goUpdates.length} |\n`
+      if (rubyUpdates.length > 0)
+        body += `| 💎 Ruby Gems | ${rubyUpdates.length} |\n`
       body += `| **Total** | **${group.updates.length}** |\n\n`
     }
-
-    // Separate updates by type
-    const packageJsonUpdates = group.updates.filter(update =>
-      update.file === 'package.json' || update.file.endsWith('/package.json') || update.file.endsWith('\\package.json'),
-    )
-    const composerUpdates = group.updates.filter(update =>
-      update.file.endsWith('composer.json') || update.file.endsWith('composer.lock'),
-    )
-    const zigUpdates = group.updates.filter(update =>
-      update.file.endsWith('build.zig.zon'),
-    )
-    const dependencyFileUpdates = group.updates.filter(update =>
-      update.file.includes('.yaml') || update.file.includes('.yml'),
-    ).filter(update => !update.file.includes('.github/workflows/'))
-    const githubActionsUpdates = group.updates.filter(update =>
-      update.file.includes('.github/workflows/'),
-    )
 
     this.log('📝 Filtered updates by type', {
       packageJsonUpdates: {
@@ -681,6 +736,60 @@ export class PullRequestGenerator {
         body += `| ${actionCell} | ${change} | ${typeEmoji} ${updateType} | ${fileLinks} |\n`
       }
 
+      body += `\n`
+    }
+
+    // Polyglot ecosystems (Docker, Python, Rust, Go, Ruby)
+    const polyglotSections: Array<{
+      heading: string
+      updates: PackageUpdate[]
+      linkFor: (name: string) => string
+    }> = [
+      {
+        heading: '## 🐳 Docker Images',
+        updates: dockerUpdates,
+        linkFor: name => name.includes('/') ? `https://hub.docker.com/r/${name}` : `https://hub.docker.com/_/${encodeURIComponent(name)}`,
+      },
+      {
+        heading: '## 🐍 Python Packages',
+        updates: pythonUpdates,
+        linkFor: name => `https://pypi.org/project/${encodeURIComponent(name)}/`,
+      },
+      {
+        heading: '## 🦀 Rust Crates',
+        updates: rustUpdates,
+        linkFor: name => `https://crates.io/crates/${encodeURIComponent(name)}`,
+      },
+      {
+        heading: '## 🐹 Go Modules',
+        updates: goUpdates,
+        linkFor: name => `https://pkg.go.dev/${name}`,
+      },
+      {
+        heading: '## 💎 Ruby Gems',
+        updates: rubyUpdates,
+        linkFor: name => `https://rubygems.org/gems/${encodeURIComponent(name)}`,
+      },
+    ]
+
+    for (const section of polyglotSections) {
+      if (section.updates.length === 0)
+        continue
+      if (isMultiPackageUpdate || section.updates.length < group.updates.length)
+        body += `${section.heading}\n\n`
+
+      body += `| Package | Change | Type | File |\n`
+      body += `|---|---|---|---|\n`
+      for (const update of section.updates) {
+        const updateType = getUpdateType(update.currentVersion, update.newVersion)
+        const typeEmoji = updateType === 'major' ? '🔴' : updateType === 'minor' ? '🟡' : '🟢'
+        const change = this.formatVersionChange(update.currentVersion, update.newVersion)
+        const fileName = update.file.split('/').pop() || update.file
+        const fileCell = this.config?.repository?.owner && this.config?.repository?.name
+          ? `[\`${fileName}\`](${this.repositoryFileUrl(update.file)})`
+          : `\`${fileName}\``
+        body += `| [${update.name}](${section.linkFor(update.name)}) | ${change} | ${typeEmoji} ${updateType} | ${fileCell} |\n`
+      }
       body += `\n`
     }
 
