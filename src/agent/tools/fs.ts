@@ -1,19 +1,40 @@
 import type { AgentContext, AgentTool, AgentToolOutput } from '../types'
+import { existsSync, realpathSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
-import { join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { normalizeRepositoryPath } from '../../utils/file-changes'
 
 /** Cap on returned file content, so one read cannot fill the context window. */
 const MAX_READ_BYTES = 100_000
 
 /**
+ * Resolve the deepest existing ancestor of `target` via `realpathSync` so
+ * symlink checks work for both existing files and new files to be written.
+ */
+function resolveRealTarget(target: string): string {
+  const trailing: string[] = []
+  let current = target
+
+  while (!existsSync(current)) {
+    const parent = dirname(current)
+    if (parent === current)
+      break
+    trailing.unshift(relative(parent, current))
+    current = parent
+  }
+
+  const realBase = existsSync(current) ? realpathSync(current) : current
+  return trailing.length > 0 ? resolve(realBase, ...trailing) : realBase
+}
+
+/**
  * Resolve a model-supplied path against the workspace, refusing escapes.
  *
  * The path comes from the model, which means in the worst case it comes from
  * whoever wrote the PR body the model is reading. Traversal is rejected twice
- * — once on the repository-relative form, once on the resolved absolute path —
- * because a symlink inside the workspace can satisfy the first check and still
- * land outside it.
+ * — once on the repository-relative form, once on the realpath-resolved target
+ * — because a symlink inside the workspace can satisfy lexical checks and still
+ * land outside the workspace root.
  *
  * @param path - Model-supplied path
  * @param workspace - Directory the agent may operate within
@@ -26,7 +47,14 @@ export function resolveWorkspacePath(path: string, workspace: string): string {
   const absolute = resolve(root, normalized)
   const rel = relative(root, absolute)
 
-  if (rel.startsWith('..') || resolve(root, rel) !== absolute)
+  if (rel.startsWith('..') || isAbsolute(rel) || resolve(root, rel) !== absolute)
+    throw new Error(`Refusing to access a path outside the workspace: ${path}`)
+
+  const realRoot = existsSync(root) ? realpathSync(root) : root
+  const realTarget = resolveRealTarget(absolute)
+  const realRel = relative(realRoot, realTarget)
+
+  if (realRel.startsWith('..') || isAbsolute(realRel) || resolve(realRoot, realRel) !== realTarget)
     throw new Error(`Refusing to access a path outside the workspace: ${path}`)
 
   return absolute

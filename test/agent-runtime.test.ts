@@ -1,7 +1,7 @@
 import type { AiClient, AiCompletionRequest, AiResponse } from '../src/ai/types'
 import type { AgentContext, AgentTool } from '../src/agent/types'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getAgentMode, implementMode, reviewMode } from '../src/agent/modes'
@@ -79,6 +79,22 @@ describe('workspace path guard', () => {
 
   it('edge case - normalizes a leading ./', () => {
     expect(resolveWorkspacePath('./package.json', workspace)).toBe(join(workspace, 'package.json'))
+  })
+
+  it('failure case - refuses symlinks pointing outside the workspace', async () => {
+    const outsideDir = await mkdtemp(join(tmpdir(), 'buddy-outside-'))
+    const secretFile = join(outsideDir, 'secret.txt')
+    await writeFile(secretFile, 'top-secret')
+    await symlink(secretFile, join(workspace, 'leak.txt'))
+    await symlink(outsideDir, join(workspace, 'escape-dir'))
+
+    try {
+      expect(() => resolveWorkspacePath('leak.txt', workspace)).toThrow(/outside the workspace/)
+      expect(() => resolveWorkspacePath('escape-dir/new-file.txt', workspace)).toThrow(/outside the workspace/)
+    }
+    finally {
+      await rm(outsideDir, { recursive: true, force: true })
+    }
   })
 })
 
