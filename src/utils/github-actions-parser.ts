@@ -34,7 +34,10 @@ export async function parseGitHubActionsFile(filePath: string, content: string):
       // Matches: "uses:" or "- uses:"
       const usesMatch = trimmed.match(/^-?\s*uses:\s*(.+)/)
       if (usesMatch) {
-        const actionRef = usesMatch[1].trim().replace(/['"`]/g, '') // Remove quotes
+        // Split inline comment BEFORE splitting `@` so `@` inside a comment
+        // (e.g. `# contact @team`) never breaks action@version parsing.
+        const [rawRefPart, ...commentParts] = usesMatch[1].split('#')
+        const actionRef = rawRefPart.trim().replace(/[\u0027\u0022`]/g, '')
 
         // Skip local actions (starting with ./) and docker actions
         if (actionRef.startsWith('./') || actionRef.startsWith('docker://')) {
@@ -42,21 +45,18 @@ export async function parseGitHubActionsFile(filePath: string, content: string):
         }
 
         // Parse action@version format
-        const actionParts = actionRef.split('@')
-        if (actionParts.length === 2) {
-          const [actionName, versionRaw] = actionParts
+        const atIndex = actionRef.indexOf('@')
+        if (atIndex > 0) {
+          const actionName = actionRef.slice(0, atIndex).trim()
+          const version = actionRef.slice(atIndex + 1).trim()
 
-          // Skip if action name is empty or just whitespace
-          if (!actionName || !actionName.trim()) {
+          // Skip if action name or version is empty
+          if (!actionName || !version) {
             continue
           }
 
-          // Clean version by removing comments and extra whitespace
-          const [versionPart, ...commentParts] = versionRaw.split('#')
-          const version = versionPart.trim()
-
           const actionDep: Dependency = {
-            name: actionName.trim(),
+            name: actionName,
             currentVersion: version,
             type: 'github-actions' as const,
             file: filePath,
@@ -131,10 +131,11 @@ export async function updateGitHubActionsFile(
       const escapedVersion = update.currentVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
       // A SHA pin moves to the commit the new tag names, and its comment to
-      // the tag, so the reference stays immutable.
+      // the tag, so the reference stays immutable. Anchored to line start so
+      // commented-out `# uses:` lines are never touched, preserving CRLF.
       if (update.resolved?.sha) {
         const pinPattern = new RegExp(
-          `((?:^\\s*-\\s*)?uses:\\s*["\']?)(${escapedName})@(${escapedVersion})(["\']?)(?=$|[\\s#\\r\\n])([ \\t]*#[^\\n]*)?`,
+          `^([ \\t]*(?:-\\s*)?uses:\\s*[\\u0022\\u0027]?)(${escapedName})@(${escapedVersion})([\\u0022\\u0027]?)(?=$|[\\s#\\r\\n])([ \\t]*#[^\\r\\n]*)?`,
           'gm',
         )
         updatedContent = updatedContent.replace(pinPattern, `$1$2@${update.resolved.sha}$4 # ${update.newVersion}`)
@@ -142,10 +143,10 @@ export async function updateGitHubActionsFile(
       }
 
       // Create regex to match the action usage
-      // Matches: uses: action-name@old-version (with optional quotes and dash),
-      // bounded so bumping `@v4` never corrupts `@v4.2.0` into `@v5.2.0`.
+      // Anchored to line start so `# uses:` comments are never rewritten,
+      // and bounded so bumping `@v4` never corrupts `@v4.2.0` into `@v5.2.0`.
       const actionPattern = new RegExp(
-        `((?:^\\s*-\\s*)?uses:\\s*["\']?)(${escapedName})@(${escapedVersion})(["\']?)(?=$|[\\s#\\r\\n])`,
+        `^([ \\t]*(?:-\\s*)?uses:\\s*[\\u0022\\u0027]?)(${escapedName})@(${escapedVersion})([\\u0022\\u0027]?)(?=$|[\\s#\\r\\n])`,
         'gm',
       )
 
@@ -166,7 +167,10 @@ export async function updateGitHubActionsFile(
 /**
  * Generate file changes for GitHub Actions workflow files
  */
-export async function generateGitHubActionsUpdates(updates: PackageUpdate[]): Promise<Array<{ path: string, content: string, type: 'update' }>> {
+export async function generateGitHubActionsUpdates(
+  updates: PackageUpdate[],
+  projectPath?: string,
+): Promise<Array<{ path: string, content: string, type: 'update' }>> {
   const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
 
   // Group updates by file
@@ -182,19 +186,24 @@ export async function generateGitHubActionsUpdates(updates: PackageUpdate[]): Pr
   }
 
   // Process each file
+  const fs = await import('node:fs')
+  const nodePath = await import('node:path')
   for (const [filePath, actionUpdates] of updatesByFile) {
     try {
-      // Read current file content
-      const fs = await import('node:fs')
-      if (fs.existsSync(filePath)) {
-        const currentContent = fs.readFileSync(filePath, 'utf-8')
+      const fullPath = projectPath && !nodePath.isAbsolute(filePath)
+        ? nodePath.resolve(projectPath, filePath)
+        : filePath
+      if (fs.existsSync(fullPath)) {
+        const currentContent = fs.readFileSync(fullPath, 'utf-8')
         const updatedContent = await updateGitHubActionsFile(filePath, currentContent, actionUpdates)
 
-        fileUpdates.push({
-          path: filePath,
-          content: updatedContent,
-          type: 'update',
-        })
+        if (updatedContent !== currentContent) {
+          fileUpdates.push({
+            path: filePath,
+            content: updatedContent,
+            type: 'update',
+          })
+        }
       }
     }
     catch (error) {
@@ -298,9 +307,14 @@ export async function fetchLatestActionVersion(actionName: string): Promise<stri
       else {
         getDefaultLogger().info(`📋 Found ${releases.length} releases`)
 
-        // Filter out pre-releases and sort by published date
+        // Filter out drafts, pre-releases, and hyphenated tags, then sort by published date
         const stableReleases = releases
-          .filter((release: any) => release.tag_name && !release.tag_name.includes('-'))
+          .filter((release: any) =>
+            release.tag_name
+            && !release.draft
+            && !release.prerelease
+            && !release.tag_name.includes('-'),
+          )
           .sort((a: any, b: any) => {
             const dateA = a.published_at ? new Date(a.published_at).getTime() : 0
             const dateB = b.published_at ? new Date(b.published_at).getTime() : 0
@@ -333,15 +347,15 @@ export async function fetchLatestActionVersion(actionName: string): Promise<stri
       else {
         getDefaultLogger().info(`📋 Found ${tags.length} tags`)
 
-        // Filter out pre-releases and find the latest stable tag
+        // Filter to numeric release tags (skipping non-version tags like `latest`/`nightly` and prereleases)
         const stableTags = tags
-          .filter((tag: any) => tag.name && !tag.name.includes('-'))
-          .map((tag: any) => tag.name!)
+          .filter((tag: any) => typeof tag.name === 'string' && /^v?\d+(?:\.\d+)*$/i.test(tag.name))
+          .map((tag: any) => tag.name as string)
           .sort((a: string, b: string) => {
             // Simple version comparison for tags
             // Remove 'v' prefix if present for proper number parsing
-            const aClean = a.replace(/^v/, '')
-            const bClean = b.replace(/^v/, '')
+            const aClean = a.replace(/^v/i, '')
+            const bClean = b.replace(/^v/i, '')
 
             const aParts = aClean.split('.').map(Number)
             const bParts = bClean.split('.').map(Number)

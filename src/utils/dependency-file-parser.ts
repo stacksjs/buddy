@@ -101,7 +101,7 @@ async function parseSimpleYamlDependencies(content: string, filePath: string): P
   for (const line of lines) {
     const trimmed = line.trim()
 
-    if (trimmed === 'dependencies:') {
+    if (/^(?:dependencies|devDependencies|peerDependencies|optionalDependencies|global)\s*:(?:\s*#.*)?$/.test(trimmed)) {
       inDependenciesSection = true
       continue
     }
@@ -174,74 +174,87 @@ export async function updateDependencyFile(filePath: string, content: string, up
 
     let updatedContent = content
 
-    // Apply updates using string replacement to preserve formatting
+    // Scope replacements to dependency blocks when present so unrelated top-level
+    // YAML sections (e.g. `env:`, `services:`, `scripts:`) are never mutated.
+    const depSectionHeader = /^(?:dependencies|devDependencies|peerDependencies|optionalDependencies|global)\s*:(?:\s*#.*)?$/
+    const hasScopedSection = /^(?:dependencies|devDependencies|peerDependencies|optionalDependencies|global)\s*:(?:\s*#.*)?\r?$/m.test(updatedContent)
+    const lines = updatedContent.split('\n')
+
+    // Apply updates using line-by-line string replacement to preserve formatting
     for (const update of updates) {
       // Clean package name (remove dependency type info like "(dev)")
       const cleanPackageName = update.name.replace(/\s*\(dev\)$/, '').replace(/\s*\(peer\)$/, '').replace(/\s*\(optional\)$/, '')
       const escapedName = cleanPackageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-      // Anchor to a key at the start of a line.
-      //
-      // The previous pattern was `(\s*\bNAME\b\s*:\s*)(...)`, which matched the
-      // package name anywhere in the file - including inside a prose comment -
-      // and whose leading `\s*` reached back across the newline before the real
-      // key. Both halves were needed to corrupt a file, and both are gone: `^`
-      // with the `m` flag pins the match to a key position, and the indent is
-      // `[ \t]*`, which cannot cross a line. A commented-out key (`# redis: ^7`)
-      // and a quoted neighbour (`"@types/node"` when updating `node`) no longer
-      // match either, because neither starts with the name. stacksjs/buddy#1453
-      //
-      // Deliberately not anchored at the end, so a CRLF file still matches.
-      //
-      // Groups: 1 indent, 2 key including any quotes, 3 colon and its spacing,
-      // 4 quote around the value, 5 version, 6 inline comment.
+      // Match a YAML key at start of line, handling single/double-quoted ranges with spaces
+      // (e.g. `node: ">=18 <22"`) as well as unquoted versions, preserving CRLF and inline comments.
+      // Groups: 1 indent, 2 key, 3 colon+spacing, 4 dquoted, 5 squoted, 6 unquoted, 7 comment, 8 trailing CR.
       const packageRegex = new RegExp(
-        `^([ \\t]*)("${escapedName}"|'${escapedName}'|${escapedName})([ \\t]*:[ \\t]*)(["']?)([^\\s#"']+)\\4([ \\t]*#[^\\r\\n]*)?`,
-        'gm',
+        `^([ \\t]*)(\\u0022${escapedName}\\u0022|\\u0027${escapedName}\\u0027|${escapedName})([ \\t]*:[ \\t]*)(?:\\u0022([^\\u0022\\r\\n]+)\\u0022|\\u0027([^\\u0027\\r\\n]+)\\u0027|([^\\s#\\u0022\\u0027\\r\\n]+))([ \\t]*#[^\\r\\n]*)?(\\r?)$`,
       )
 
-      // A replacer function, so every match is rewritten from its own captures.
-      //
-      // The previous code read the first match, built one replacement string
-      // from it, and handed that literal to `String.replace` with a `g` regex -
-      // writing the first occurrence's version over every other occurrence.
-      updatedContent = updatedContent.replace(
-        packageRegex,
-        (
-          fullMatch: string,
-          indent: string,
-          key: string,
-          separator: string,
-          quote: string,
-          currentVersionInFile: string,
-          commentPart?: string,
-        ) => {
-          // Check if current version should be respected (like "*", "latest", etc.)
-          const dynamicIndicators = ['latest', '*', 'main', 'master', 'develop', 'dev']
-          if (dynamicIndicators.includes(currentVersionInFile.toLowerCase().trim())) {
-            getDefaultLogger().info(`⚠️ Skipping update for ${cleanPackageName} - version "${currentVersionInFile}" should be respected`)
-            return fullMatch
+      let inDepBlock = !hasScopedSection
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        const trimmed = line.trim()
+
+        if (hasScopedSection) {
+          if (depSectionHeader.test(trimmed) && !line.startsWith(' ') && !line.startsWith('\t')) {
+            inDepBlock = true
+            continue
           }
+          if (trimmed && !trimmed.startsWith('#') && !line.startsWith(' ') && !line.startsWith('\t')) {
+            inDepBlock = false
+            continue
+          }
+          if (!inDepBlock)
+            continue
+        }
 
-          // A workspace, file, link or git range names a place, not a
-          // version: writing a version after it (`workspace:*0.1.7`) breaks
-          // the install.
-          if (isLocationRange(currentVersionInFile))
-            return fullMatch
+        lines[i] = line.replace(
+          packageRegex,
+          (
+            fullMatch: string,
+            indent: string,
+            key: string,
+            separator: string,
+            dquoted: string | undefined,
+            squoted: string | undefined,
+            unquoted: string | undefined,
+            commentPart?: string,
+            trailingCr?: string,
+          ) => {
+            const quote = dquoted !== undefined ? '"' : squoted !== undefined ? '\'' : ''
+            const currentVersionInFile = dquoted ?? squoted ?? unquoted ?? ''
 
-          // Extract the original version prefix (^, ~, >=, etc.) or lack thereof
-          const originalPrefix = currentVersionInFile.match(/^(\D*)/)?.[1] ?? ''
+            // Check if current version should be respected (like "*", "latest", etc.)
+            const dynamicIndicators = ['latest', '*', 'main', 'master', 'develop', 'dev']
+            if (dynamicIndicators.includes(currentVersionInFile.toLowerCase().trim())) {
+              getDefaultLogger().info(`⚠️ Skipping update for ${cleanPackageName} - version "${currentVersionInFile}" should be respected`)
+              return fullMatch
+            }
 
-          // Check if newVersion already has a prefix (to avoid double prefixes)
-          const newVersionHasPrefix = /^[\^~>=<]/.test(update.newVersion)
+            // A workspace, file, link, catalog, npm, patch, jsr, or git range names a place,
+            // not a registry version: writing a version after it breaks the install.
+            if (isLocationRange(currentVersionInFile))
+              return fullMatch
 
-          // Use newVersion as-is if it already has a prefix, otherwise preserve original prefix
-          const finalVersion = newVersionHasPrefix ? update.newVersion : `${originalPrefix}${update.newVersion}`
+            // Extract the original version prefix (^, ~, >=, v, etc.) or lack thereof
+            const originalPrefix = currentVersionInFile.match(/^((?:>=|<=|[~^><=])v?|v)/i)?.[1] ?? ''
 
-          return `${indent}${key}${separator}${quote}${finalVersion}${quote}${commentPart ?? ''}`
-        },
-      )
+            // Check if newVersion already has a prefix (including `v` prefix to avoid `vv1.2.3`)
+            const newVersionHasPrefix = /^(?:[\^~>=<]|v\d)/i.test(update.newVersion)
+
+            // Use newVersion as-is if it already has a prefix, otherwise preserve original prefix
+            const finalVersion = newVersionHasPrefix ? update.newVersion : `${originalPrefix}${update.newVersion}`
+
+            return `${indent}${key}${separator}${quote}${finalVersion}${quote}${commentPart ?? ''}${trailingCr ?? ''}`
+          },
+        )
+      }
     }
+
+    updatedContent = lines.join('\n')
 
     // A corrupted write is worse than a missed update. These files are committed
     // by a bot, and a deps.yaml that no longer parses fails `Setup Pantry` before
@@ -265,7 +278,10 @@ export async function updateDependencyFile(filePath: string, content: string, up
 /**
  * Generate file changes for dependency files
  */
-export async function generateDependencyFileUpdates(updates: PackageUpdate[]): Promise<Array<{ path: string, content: string, type: 'update' }>> {
+export async function generateDependencyFileUpdates(
+  updates: PackageUpdate[],
+  projectPath?: string,
+): Promise<Array<{ path: string, content: string, type: 'update' }>> {
   const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
 
   // Group updates by file
@@ -281,12 +297,16 @@ export async function generateDependencyFileUpdates(updates: PackageUpdate[]): P
   }
 
   // Process each file
+  const fs = await import('node:fs')
+  const nodePath = await import('node:path')
   for (const [filePath, packageUpdates] of updatesByFile) {
     try {
-      // Read current file content
-      const fs = await import('node:fs')
-      if (fs.existsSync(filePath)) {
-        const currentContent = fs.readFileSync(filePath, 'utf-8')
+      // Read current file content (resolving relative paths against projectPath when provided)
+      const fullPath = projectPath && !nodePath.isAbsolute(filePath)
+        ? nodePath.resolve(projectPath, filePath)
+        : filePath
+      if (fs.existsSync(fullPath)) {
+        const currentContent = fs.readFileSync(fullPath, 'utf-8')
         const updatedContent = await updateDependencyFile(filePath, currentContent, packageUpdates)
 
         // Only add file update if content actually changed
@@ -320,5 +340,5 @@ export async function generateDependencyFileUpdates(updates: PackageUpdate[]): P
  * URL, or a `github:` shorthand. Such a range is never rewritten to a version.
  */
 export function isLocationRange(range: string): boolean {
-  return /^(?:workspace|file|link|portal|git|github|gitlab|bitbucket|https?|git\+[a-z]+):/i.test(range.trim())
+  return /^(?:workspace|file|link|portal|catalog|npm|patch|jsr|git|github|gitlab|bitbucket|https?|git\+[a-z]+):/i.test(range.trim())
 }

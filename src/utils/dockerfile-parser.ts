@@ -139,19 +139,16 @@ function parseImageReference(imageRef: string): { name: string, version: string,
     if (digestIndex !== -1)
       imageRef = imageRef.slice(0, digestIndex)
 
-    // Pinned by digest alone, with no tag. There is no version to move, and
-    // reporting it as `latest` would put a tag on the dashboard that the file
-    // does not contain.
-    if (digest && !imageRef.includes(':'))
-      return null
-
+    // Check if what's after the colon looks like a port number (registry:port/image case)
     if (imageRef.includes(':')) {
       const lastColonIndex = imageRef.lastIndexOf(':')
       const beforeColon = imageRef.substring(0, lastColonIndex)
       const afterColon = imageRef.substring(lastColonIndex + 1)
 
-      // Check if what's after the colon looks like a port number (registry:port/image case)
       if (/^\d+\//.test(afterColon)) {
+        // Pinned by digest alone on a port-qualified registry (`localhost:5000/app@sha256:...`).
+        if (digest)
+          return null
         // This is a registry:port/image format, no version specified
         name = imageRef
         version = 'latest'
@@ -163,6 +160,11 @@ function parseImageReference(imageRef: string): { name: string, version: string,
       }
     }
     else {
+      // Pinned by digest alone, with no tag. There is no version to move, and
+      // reporting it as `latest` would put a tag on the dashboard that the file
+      // does not contain.
+      if (digest)
+        return null
       // No version specified, defaults to latest
       name = imageRef
       version = 'latest'
@@ -278,15 +280,13 @@ export async function updateDockerfile(
       // Create regex to find FROM instructions with this image
       // Handle various formats: FROM image:tag, FROM image:tag as alias
       const escapedImageName = cleanImageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      // The tag is captured without its digest, so a pinned reference does not
-      // swallow `@sha256:…` into the version and then lose it on replacement.
-      //
-      // The trailing group is horizontal whitespace only. `\\s` matches a
-      // newline, so with the `m` flag it ran past the end of the line and took
-      // every following line with it — a multi-stage Dockerfile that builds
-      // from the same image twice had both `FROM` lines collapsed into one.
+      // Anchor at line start so commented lines (`# FROM ...`) are never rewritten,
+      // support optional `--platform=...`, preserve trailing `\r` on CRLF files, and
+      // only rewrite lines matching `update.currentVersion` so multi-stage Dockerfiles
+      // using different variants of the same image (`node:20-alpine` + `node:20-slim`)
+      // do not clobber one another.
       const fromRegex = new RegExp(
-        `(FROM\\s+${escapedImageName})(:)([^\\s@]+)(@sha256:[a-f0-9]+)?([ \\t].*)?$`,
+        `^([ \\t]*FROM\\s+(?:--platform=\\S+\\s+)?${escapedImageName})(:)([^\\s@]+)(@sha256:[a-f0-9]+)?([ \\t][^\\r\\n]*)?(\\r?)$`,
         'gim',
       )
 
@@ -297,15 +297,19 @@ export async function updateDockerfile(
         return dynamicIndicators.includes(cleanVersion)
       }
 
-      // Find and update the FROM instruction
-      const matches = updatedContent.matchAll(fromRegex)
+      // Find and update matching FROM instructions
+      const matches = Array.from(updatedContent.matchAll(fromRegex))
       for (const match of matches) {
         const fullMatch = match[0]
-        const beforeColon = match[1] // "FROM image"
+        const beforeColon = match[1] // "FROM [--platform=...] image"
         const colon = match[2] // ":"
         const currentVersion = match[3] // "tag", without any digest
         const currentDigest = match[4] || '' // "@sha256:…" or empty
         const afterVersion = match[5] || '' // " as alias" or empty
+        const trailingCr = match[6] || '' // "\r" on CRLF files
+
+        if (update.currentVersion && currentVersion !== update.currentVersion)
+          continue
 
         if (shouldRespectVersion(currentVersion)) {
           getDefaultLogger().info(`⚠️ Skipping update for ${cleanImageName} - version "${currentVersion}" should be respected`)
@@ -331,8 +335,8 @@ export async function updateDockerfile(
         }
 
         // Replace with new version
-        const replacement = `${beforeColon}${colon}${update.newVersion}${digest}${afterVersion}`
-        updatedContent = updatedContent.replace(fullMatch, replacement)
+        const replacement = `${beforeColon}${colon}${update.newVersion}${digest}${afterVersion}${trailingCr}`
+        updatedContent = updatedContent.replace(fullMatch, () => replacement)
 
         getDefaultLogger().info(
           `📝 Updated ${cleanImageName}: ${currentVersion} → ${update.newVersion}${digest ? ' (digest re-resolved)' : ''}`,
@@ -354,6 +358,7 @@ export async function updateDockerfile(
 export async function generateDockerfileUpdates(
   updates: PackageUpdate[],
   registries?: DockerRegistryConfig,
+  projectPath?: string,
 ): Promise<Array<{ path: string, content: string, type: 'update' }>> {
   const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
 
@@ -370,12 +375,16 @@ export async function generateDockerfileUpdates(
   }
 
   // Process each file
+  const fs = await import('node:fs')
+  const nodePath = await import('node:path')
   for (const [filePath, dockerUpdates] of updatesByFile) {
     try {
-      // Read current file content
-      const fs = await import('node:fs')
-      if (fs.existsSync(filePath)) {
-        const currentContent = fs.readFileSync(filePath, 'utf-8')
+      // Read current file content (resolving relative paths against projectPath when provided)
+      const fullPath = projectPath && !nodePath.isAbsolute(filePath)
+        ? nodePath.resolve(projectPath, filePath)
+        : filePath
+      if (fs.existsSync(fullPath)) {
+        const currentContent = fs.readFileSync(fullPath, 'utf-8')
         const updatedContent = await updateDockerfile(filePath, currentContent, dockerUpdates, registries)
 
         // Only add file update if content actually changed

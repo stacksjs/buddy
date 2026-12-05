@@ -263,7 +263,8 @@ function deduplicateUpdates(updates: PackageUpdate[]): PackageUpdate[] {
 
 /** A package manifest a version bump is written into. */
 function isManifestFile(filePath: string): boolean {
-  const name = filePath.split('/').pop() ?? ''
+  const normalized = filePath.replace(/\\/g, '/')
+  const name = normalized.split('/').pop() ?? ''
   return name === 'package.json'
     || name === 'composer.json'
     || name === 'Cargo.toml'
@@ -276,7 +277,8 @@ function isManifestFile(filePath: string): boolean {
     || name.endsWith('.gemspec')
     || /^requirements(?:-[\w.-]+)?\.txt$/i.test(name)
     || /^(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?$/i.test(name)
-    || /\.dockerfile$/i.test(name)
+    || /\.(?:dockerfile|containerfile)$/i.test(name)
+    || (normalized.includes('.github/workflows/') && /\.ya?ml$/i.test(name))
 }
 
 /**
@@ -514,19 +516,19 @@ export function getUpdateType(currentVersion: string, newVersion: string): 'majo
 }
 
 /**
- * Pad a purely numeric short version to major.minor.patch.
- *
- * GitHub Actions tags are routinely 'v4', and Bun.semver.order('4.2.2', '4')
- * is -1 — without padding, the upgrade guard misreads a real bump as a
- * downgrade. Restricted to all-numeric parts so suffixed tags like
- * '3.19-alpine' pass through untouched.
+ * Pad a short numeric version (including suffixed Docker tags like `20-alpine`
+ * or `3.19-alpine`) to major.minor.patch so `Bun.semver.order` compares the
+ * numeric core accurately (`20-alpine` -> `20.0.0-alpine`).
  */
 function padNumericVersion(version: string): string {
-  const parts = version.split('.')
+  const dashIndex = version.indexOf('-')
+  const core = dashIndex === -1 ? version : version.slice(0, dashIndex)
+  const suffix = dashIndex === -1 ? '' : version.slice(dashIndex)
+  const parts = core.split('.')
   if (parts.length >= 3 || !parts.every(part => /^\d+$/.test(part)))
     return version
   while (parts.length < 3) parts.push('0')
-  return parts.join('.')
+  return `${parts.join('.')}${suffix}`
 }
 
 /**
@@ -550,19 +552,32 @@ export async function checkForRebaseRequests(token: string, owner: string, repo:
   }
 
   try {
-    const response = await fetchWithTimeout(`${getGitHubApiUrl()}/repos/${owner}/${repo}/pulls?state=open`, {
-      headers: {
-        'Authorization': `Bearer ${token}`,
-        'Accept': 'application/vnd.github+json',
-        'User-Agent': 'buddy',
-      },
-    })
+    const prs: any[] = []
+    let nextUrl: string | null = `${getGitHubApiUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls?state=open&per_page=100`
+    let pages = 0
 
-    if (!response.ok) {
-      throw new Error(`GitHub API error: ${response.status} ${response.statusText}`)
+    while (nextUrl && pages < 10) {
+      pages++
+      const response = await fetchWithTimeout(nextUrl, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github+json',
+          'User-Agent': 'buddy',
+        },
+      })
+
+      if (!response.ok) {
+        throw new Error(`GitHub API error: ${response.status} ${response.statusText}`)
+      }
+
+      const page = await response.json() as any[]
+      if (Array.isArray(page))
+        prs.push(...page)
+
+      const linkHeader = response.headers.get('link') ?? ''
+      const nextMatch = linkHeader.match(/<([^>]+)>;\s*rel=\u0022next\u0022/)
+      nextUrl = nextMatch ? nextMatch[1] : null
     }
-
-    const prs = await response.json() as any[]
 
     // Filter PRs that have the rebase checkbox checked
     const prsNeedingRebase = prs.filter((pr: any) => {
