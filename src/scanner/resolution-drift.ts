@@ -84,9 +84,21 @@ export interface Drift {
   latest: string
 }
 
+const STRICT_SEMVER = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+
+function normalizeSemver(version: string): string | null {
+  const trimmed = version.trim()
+  if (!STRICT_SEMVER.test(trimmed))
+    return null
+  return trimmed.startsWith('v') ? trimmed.slice(1) : trimmed
+}
+
 /** Highest first, so `[0]` is always the newest. */
 function newestFirst(versions: readonly string[]): string[] {
-  return [...versions].sort((a, b) => semver.order(b, a))
+  const valid = versions
+    .map(v => normalizeSemver(v))
+    .filter((v): v is string => v !== null)
+  return valid.sort((a, b) => semver.order(b, a))
 }
 
 /**
@@ -123,6 +135,10 @@ function allows(range: string, version: string): boolean {
  * and reporting it every run is how a report gets ignored.
  */
 export function driftFor(input: DriftInput): Drift | null {
+  const installed = normalizeSemver(input.installed)
+  if (!installed)
+    return null
+
   const ordered = newestFirst(input.available)
   if (ordered.length === 0)
     return null
@@ -151,7 +167,7 @@ export function driftFor(input: DriftInput): Drift | null {
    * problem means somebody updates, sees it move to 1.2.0 rather than 2.0.0,
    * and has to work out why all over again.
    */
-  if (semver.order(input.installed, reachable) < 0)
+  if (semver.order(installed, reachable) < 0)
     return { name: input.name, kind: 'lockfile', installed: input.installed, reachable, latest, capping: external }
 
   /*
@@ -209,11 +225,13 @@ export function findDrift(inputs: readonly DriftInput[]): Drift[] {
 /** One line a person can act on. */
 export function describeDrift(drift: Drift): string {
   const gap = `${drift.name} ${drift.installed} is installed, ${drift.reachable} is reachable`
-
-  if (drift.kind === 'lockfile')
-    return `${gap}. Nothing is capping it - the lockfile is behind.`
-
   const by = drift.capping.map(declaration => `${declaration.by} (${declaration.range})`).join(', ')
+
+  if (drift.kind === 'lockfile') {
+    if (drift.capping.length > 0 && drift.reachable !== drift.latest)
+      return `${gap} (the lockfile is behind). ${drift.latest} exists but is capped by ${by}.`
+    return `${gap}. Nothing is capping it - the lockfile is behind.`
+  }
 
   return drift.reachable === drift.latest
     ? `${gap}, and ${drift.latest} exists but is capped by ${by}.`

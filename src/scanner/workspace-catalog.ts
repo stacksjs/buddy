@@ -118,6 +118,7 @@ export function applyCatalogUpdate(content: string, entry: CatalogEntry, newVers
 
   /** Which catalog block a line sits in, tracked by indentation. */
   let currentCatalog: string | null = null
+  let currentCatalogIndent = -1
   let inCatalogsTable = false
   let catalogsIndent = 0
 
@@ -126,29 +127,45 @@ export function applyCatalogUpdate(content: string, entry: CatalogEntry, newVers
     const indent = line.length - line.trimStart().length
     const trimmed = line.trim()
 
-    if (/^catalog\s*:\s*$/.test(trimmed)) {
+    if (!trimmed || trimmed.startsWith('#'))
+      continue
+
+    if (indent === 0 && /^catalog\s*:\s*(?:#.*)?$/.test(trimmed)) {
       currentCatalog = 'default'
+      currentCatalogIndent = indent
       inCatalogsTable = false
       continue
     }
 
-    if (/^catalogs\s*:\s*$/.test(trimmed)) {
+    if (indent === 0 && /^catalogs\s*:\s*(?:#.*)?$/.test(trimmed)) {
       inCatalogsTable = true
       catalogsIndent = indent
       currentCatalog = null
-      continue
-    }
-
-    // A named catalog heading is a key with no value, nested under `catalogs:`.
-    if (inCatalogsTable && indent > catalogsIndent && /^[\w@./-]+\s*:\s*$/.test(trimmed)) {
-      currentCatalog = trimmed.replace(/\s*:\s*$/, '')
+      currentCatalogIndent = -1
       continue
     }
 
     // Dedenting out of `catalogs:` ends the table.
-    if (inCatalogsTable && trimmed && indent <= catalogsIndent) {
+    if (inCatalogsTable && indent <= catalogsIndent) {
       inCatalogsTable = false
       currentCatalog = null
+      currentCatalogIndent = -1
+    }
+
+    // Dedenting out of `catalog:` (or a named catalog block) ends that block.
+    if (currentCatalog !== null && indent <= currentCatalogIndent) {
+      currentCatalog = null
+      currentCatalogIndent = -1
+    }
+
+    // A named catalog heading is a key with no value, nested under `catalogs:`.
+    const namedCatalogMatch = inCatalogsTable && indent > catalogsIndent
+      ? /^(\u0022|\u0027)?([\w@./-]+)\1\s*:\s*(?:#.*)?$/.exec(trimmed)
+      : null
+    if (namedCatalogMatch) {
+      currentCatalog = namedCatalogMatch[2]
+      currentCatalogIndent = indent
+      continue
     }
 
     if (currentCatalog !== entry.catalog)

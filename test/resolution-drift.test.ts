@@ -223,4 +223,30 @@ describe('the report', () => {
 
     expect(line).toContain('lockfile is behind')
   })
+
+  test('surfaces capping dependants even when lockfile is also behind, and ignores non-semver tags', () => {
+    const line = describeDrift({
+      name: 'ts-pantry',
+      installed: '0.10.11',
+      kind: 'lockfile' as const,
+      reachable: '0.10.56',
+      latest: '0.11.19',
+      capping: [{ by: 'buddy', range: '^0.10.11' }],
+    })
+    expect(line).toContain('lockfile is behind')
+    expect(line).toContain('buddy (^0.10.11)')
+
+    expect(driftFor({
+      name: 'pkg',
+      installed: '1.0.0',
+      available: ['latest', '1.0.0', '1.2.0'],
+      declared: [{ by: 'root', range: '^1.0.0' }],
+    })?.reachable).toBe('1.2.0')
+    expect(driftFor({
+      name: 'pkg',
+      installed: 'not-semver',
+      available: ['1.0.0', '1.2.0'],
+      declared: [{ by: 'root', range: '^1.0.0' }],
+    })).toBeNull()
+  })
 })

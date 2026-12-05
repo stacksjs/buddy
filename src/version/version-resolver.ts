@@ -2,44 +2,71 @@ import type { VersionRange } from '../types'
 import { semver } from 'bun'
 import { getUpdateType } from '../utils/helpers'
 
+const EXACT_SEMVER = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+
+function coerceSemver(version: string): string | null {
+  const cleaned = version.trim().replace(/^v/, '')
+  if (/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(cleaned))
+    return cleaned
+  const short = /^(\d+)(?:\.(\d+))?$/.exec(cleaned)
+  if (short)
+    return `${short[1]}.${short[2] ?? '0'}.0`
+  return null
+}
+
 export class VersionResolver {
   /**
    * Compare two version strings using Bun's fast semver implementation
    */
   static compareVersions(version1: string, version2: string): -1 | 0 | 1 {
-    return semver.order(version1, version2)
+    const a = coerceSemver(version1)
+    const b = coerceSemver(version2)
+    if (a && b)
+      return semver.order(a, b)
+    if (version1 === version2)
+      return 0
+    return version1 < version2 ? -1 : 1
   }
 
   /**
    * Check if a version satisfies a range using Bun's fast semver implementation
    */
   static satisfiesRange(version: string, range: string): boolean {
-    return semver.satisfies(version, range)
+    const v = coerceSemver(version)
+    if (!v)
+      return false
+    try {
+      return semver.satisfies(v, range.trim())
+    }
+    catch {
+      return false
+    }
   }
 
   /**
    * Get the latest version that satisfies a range
    */
   static getLatestInRange(versions: string[], range: string): string | null {
-    const satisfyingVersions = versions.filter(v => semver.satisfies(v, range))
+    const satisfyingVersions = versions.filter(v => this.satisfiesRange(v, range))
 
     if (satisfyingVersions.length === 0)
       return null
 
     // Sort using Bun's semver.order (descending)
-    return satisfyingVersions.sort((a, b) => semver.order(b, a))[0]
+    return satisfyingVersions.sort((a, b) => this.compareVersions(b, a))[0]
   }
 
   /**
    * Create a VersionRange object
    */
   static createRange(rangeString: string): VersionRange {
+    const trimmed = rangeString.trim()
     return {
       raw: rangeString,
-      range: rangeString.replace(/^[\^~>=<]+/, ''),
-      isExact: !/^[\^~>=<]/.test(rangeString),
-      satisfies: (version: string) => this.satisfiesRange(version, rangeString),
-      getLatest: (versions: string[]) => this.getLatestInRange(versions, rangeString),
+      range: trimmed.replace(/^(?:>=|<=|[~^><=])+\s*/, ''),
+      isExact: EXACT_SEMVER.test(trimmed),
+      satisfies: (version: string) => this.satisfiesRange(version, trimmed),
+      getLatest: (versions: string[]) => this.getLatestInRange(versions, trimmed),
     }
   }
 
@@ -59,7 +86,6 @@ export class VersionResolver {
    * Check if an update is safe based on version range
    */
   static isSafeUpdate(currentRange: string, newVersion: string): boolean {
-    // Use Bun's semver to check if the new version satisfies the current range
-    return semver.satisfies(newVersion, currentRange)
+    return this.satisfiesRange(newVersion, currentRange)
   }
 }

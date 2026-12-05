@@ -275,12 +275,14 @@ describe('overrides and resolutions', () => {
   })
 
   it('success case - walks npm nested override form', () => {
-    const pins = collectResolutionPins({
-      overrides: { foo: { '.': '1.0.0', 'bar': '2.0.0' } },
-    })
-
-    expect(pins).toContainEqual({ name: 'foo', version: '1.0.0', field: 'overrides' })
-    expect(pins).toContainEqual({ name: 'bar', version: '2.0.0', field: 'overrides' })
+    expect(collectResolutionPins({
+      overrides: { 'foo': { '.': '1.0.0', 'bar': '2.0.0' }, 'baz@^1.0.0': '1.2.3', 'a>b': '3.0.0' },
+    })).toEqual([
+      { name: 'foo', version: '1.0.0', field: 'overrides' },
+      { name: 'bar', version: '2.0.0', field: 'overrides' },
+      { name: 'baz', version: '1.2.3', field: 'overrides' },
+      { name: 'b', version: '3.0.0', field: 'overrides' },
+    ])
   })
 
   it('edge case - a manifest with no overrides has no pins', () => {
@@ -313,5 +315,12 @@ describe('overrides and resolutions', () => {
   it('edge case - an unparseable constraint is reported rather than assumed harmless', () => {
     expect(pinBlocksUpdate({ name: 'x', version: 'npm:other@1', field: 'overrides' }, '2.0.0'))
       .toBe(true)
+  })
+
+  it('success case - self-reference overrides and wildcard/x-ranges do not falsely block updates', () => {
+    expect(pinBlocksUpdate({ name: 'lodash', version: '$lodash', field: 'overrides' }, '4.17.22')).toBe(false)
+    expect(pinBlocksUpdate({ name: 'lodash', version: '4.x', field: 'overrides' }, '^4.17.22')).toBe(false)
+    expect(pinBlocksUpdate({ name: 'lodash', version: '*', field: 'overrides' }, '5.0.0')).toBe(false)
+    expect(bumpEngineConstraint('>=20.0.0', 'v22.0.0-rc.1')).toBe('>=22.0.0')
   })
 })

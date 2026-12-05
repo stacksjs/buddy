@@ -78,6 +78,17 @@ export interface ResolutionPin {
  * @param packageData - Parsed package.json
  * @returns Every pin found, with the field it came from
  */
+function normalizeOverrideTarget(selector: string): string {
+  // Handle Yarn/pnpm selector chains (`a>b`, `**/foo`, `a/b`) and versioned
+  // keys (`foo@^1.0.0`, `@scope/pkg@2.0.0`).
+  const lastSegment = selector.split('>').pop()?.trim() ?? selector.trim()
+  const withoutWildcardPrefix = lastSegment.replace(/^\*\*\/+/, '')
+  const atIndex = withoutWildcardPrefix.startsWith('@')
+    ? withoutWildcardPrefix.indexOf('@', 1)
+    : withoutWildcardPrefix.indexOf('@')
+  return atIndex > 0 ? withoutWildcardPrefix.slice(0, atIndex) : withoutWildcardPrefix
+}
+
 export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
   if (typeof packageData !== 'object' || packageData === null)
     return []
@@ -89,7 +100,14 @@ export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
     if (typeof table !== 'object' || table === null || Array.isArray(table))
       return
 
-    for (const [name, value] of Object.entries(table as Record<string, unknown>)) {
+    for (const [rawName, value] of Object.entries(table as Record<string, unknown>)) {
+      if (rawName === '.')
+        continue
+
+      const name = normalizeOverrideTarget(rawName)
+      if (!name)
+        continue
+
       if (typeof value === 'string' && value.trim()) {
         pins.push({ name, version: value.trim(), field })
         continue
@@ -98,7 +116,7 @@ export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
       // npm's nested form: { "foo": { ".": "1.0", "bar": "2.0" } }
       if (typeof value === 'object' && value !== null) {
         const nested = value as Record<string, unknown>
-        if (typeof nested['.'] === 'string')
+        if (typeof nested['.'] === 'string' && nested['.'].trim())
           pins.push({ name, version: nested['.'].trim(), field })
         walk(value, field)
       }
@@ -124,20 +142,34 @@ export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
  */
 export function pinBlocksUpdate(pin: ResolutionPin, newVersion: string): boolean {
   const constraint = pin.version.trim()
+  const target = newVersion.trim().replace(/^(?:>=|<=|[~^><=])+\s*/, '').replace(/^v/, '')
 
-  // A range that already covers the proposed version does not block it.
-  try {
-    if (/^[\^~><=]/.test(constraint))
-      return !Bun.semver.satisfies(newVersion, constraint)
-  }
-  catch {
-    // An unparseable constraint is one we cannot reason about; reporting it
-    // is better than assuming it is harmless.
+  // npm `$pkg` self-reference overrides follow the root manifest's own
+  // dependency version, so updating the root manifest updates the override too.
+  if (constraint.startsWith('$'))
+    return false
+
+  // Non-semver specifiers (`npm:other@1`, `file:../pkg`, git URLs) cannot be
+  // satisfied by updating a version range; report them as blocking.
+  if (/^(?:npm|file|link|workspace|git|github|https?):/i.test(constraint))
     return true
+
+  // A semver range (`^`, `~`, `>=`, `*`, `1.x`, `1.0.0 - 3.0.0`, `||`) that
+  // already covers the proposed version does not block it.
+  const isRange = /^[\^~><=*]/.test(constraint)
+    || /\b[xX*]\b|\.[xX*]/.test(constraint)
+    || /\s-\s|\|\|/.test(constraint)
+  if (isRange) {
+    try {
+      return !Bun.semver.satisfies(target, constraint)
+    }
+    catch {
+      return true
+    }
   }
 
   // An exact pin blocks anything that is not exactly it.
-  return constraint !== newVersion
+  return constraint.replace(/^v/, '') !== target
 }
 
 /**
@@ -192,8 +224,12 @@ export function bumpEngineConstraint(constraint: string, latest: string): string
     return null
 
   const [, operator = '', declared] = match
+  const latestMatch = /^\s*v?(\d+(?:\.\d+)*)/.exec(latest)
+  if (!latestMatch)
+    return null
+
   const declaredParts = declared.split('.').map(Number)
-  const latestParts = latest.split('.').map(Number)
+  const latestParts = latestMatch[1].split('.').map(Number)
 
   // Matched to the precision the author wrote: someone who pinned `>=20` gets
   // `>=22`, not `>=22.3.0`.

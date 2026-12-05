@@ -12,7 +12,7 @@ const CONSTRAINING_BLOCKS = ['dependencies', 'peerDependencies', 'optionalDepend
 interface InstalledPackage {
   name: string
   version: string
-  ranges: Record<string, string>
+  ranges: Array<{ name: string, range: string }>
 }
 
 /**
@@ -55,14 +55,33 @@ export async function collectDriftInputs(
       declaredByPackage.set(name, [entry])
   }
 
+  const workspacePackageNames = new Set<string>()
   for (const file of packageFiles) {
-    for (const dependency of file.dependencies)
+    if (file.type !== 'package.json')
+      continue
+
+    try {
+      const parsed = JSON.parse(file.content) as { name?: unknown }
+      if (typeof parsed.name === 'string' && parsed.name.trim())
+        workspacePackageNames.add(parsed.name.trim())
+    }
+    catch {
+      // Ignore unparseable manifest content when extracting workspace name.
+    }
+
+    for (const dependency of file.dependencies) {
+      if (dependency.type === 'engines')
+        continue
       recordRange(dependency.name, ROOT, dependency.currentVersion)
+    }
   }
 
   for (const pkg of installed) {
-    for (const [name, range] of Object.entries(pkg.ranges))
-      recordRange(name, pkg.name, range)
+    // Workspace packages linked into node_modules belong to this repository,
+    // so their ranges are local decisions (ROOT), not external caps.
+    const owner = workspacePackageNames.has(pkg.name) ? ROOT : pkg.name
+    for (const { name, range } of pkg.ranges)
+      recordRange(name, owner, range)
   }
 
   const inputs: DriftInput[] = []
@@ -145,9 +164,16 @@ async function readInstalledPackages(projectPath: string, logger: Logger): Promi
       if (!manifest.name || !manifest.version)
         return
 
-      const ranges: Record<string, string> = {}
-      for (const block of CONSTRAINING_BLOCKS)
-        Object.assign(ranges, manifest[block] ?? {})
+      const ranges: Array<{ name: string, range: string }> = []
+      for (const block of CONSTRAINING_BLOCKS) {
+        const entries = manifest[block]
+        if (!entries || typeof entries !== 'object')
+          continue
+        for (const [depName, depRange] of Object.entries(entries)) {
+          if (typeof depRange === 'string' && depRange.trim())
+            ranges.push({ name: depName, range: depRange })
+        }
+      }
 
       packages.push({ name: manifest.name, version: manifest.version, ranges })
     }
