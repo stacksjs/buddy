@@ -1,12 +1,15 @@
 import type { ReviewFinding } from '../../review/findings'
 import type { Analyzer } from '../types'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { mapSeverity, parseToolJson, relativize, runTool } from './external'
+import { commandExists, mapSeverity, parseToolJson, relativize, runTool, safeToolFiles } from './external'
 
 /** A JS/TS linter buddy knows how to drive. */
 interface LinterSpec {
   name: string
+  /** Package name for `bunx` when it differs from the binary name (e.g. `@biomejs/biome`) */
+  packageName?: string
   /** Config files whose presence means this linter is the repository's */
   configFiles: string[]
   /** Arguments producing machine-readable output, before the file list */
@@ -176,8 +179,13 @@ async function parseBiomeJson(stdout: string, root: string): Promise<ReviewFindi
     const path = relativize(rawPath, root)
 
     if (!contents.has(path)) {
-      const file = Bun.file(join(root, path))
-      contents.set(path, await file.exists() ? await file.text() : null)
+      try {
+        const file = Bun.file(join(root, path))
+        contents.set(path, await file.exists() ? await file.text() : null)
+      }
+      catch {
+        contents.set(path, null)
+      }
     }
 
     const content = contents.get(path)
@@ -188,16 +196,21 @@ async function parseBiomeJson(stdout: string, root: string): Promise<ReviewFindi
     if (line === null)
       continue
 
-    const description = typeof diagnostic.message === 'string'
+    const description = (typeof diagnostic.message === 'string'
       ? diagnostic.message
-      : diagnostic.message?.map(part => part.content ?? '').join('') || diagnostic.description
+      : diagnostic.message?.map(part => part.content ?? '').join('') || diagnostic.description)?.trim()
+
+    if (!description && !diagnostic.category)
+      continue
 
     findings.push({
       path,
       line,
       severity: mapSeverity(diagnostic.severity),
       category: 'lint',
-      message: diagnostic.category ? `${description} (${diagnostic.category})` : String(description),
+      message: description && diagnostic.category
+        ? `${description} (${diagnostic.category})`
+        : (description || diagnostic.category || 'Lint diagnostic'),
     })
   }
 
@@ -220,6 +233,7 @@ export const LINTER_SPECS: LinterSpec[] = [
   },
   {
     name: 'biome',
+    packageName: '@biomejs/biome',
     configFiles: ['biome.json', 'biome.jsonc'],
     args: ['check', '--reporter=json'],
     parse: parseBiomeJson,
@@ -312,10 +326,12 @@ export const linterAnalyzer: Analyzer = {
   filePatterns: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
 
   async available(root: string): Promise<boolean> {
-    // Availability here is about repository content, not an installed binary:
-    // the linter is whatever this repository configured, run through the
-    // package runner so a project-local install is enough.
-    return (await detectLinter(root || process.cwd())) !== null
+    const targetRoot = root || process.cwd()
+    const spec = await detectLinter(targetRoot)
+    if (!spec)
+      return false
+    const localBin = join(targetRoot, 'node_modules', '.bin', spec.name)
+    return existsSync(localBin) || (await commandExists('bunx'))
   },
 
   async run(files: string[], root: string): Promise<ReviewFinding[]> {
@@ -323,7 +339,11 @@ export const linterAnalyzer: Analyzer = {
     if (!spec)
       return []
 
-    const { stdout } = await runTool('bunx', ['--bun', spec.name, ...spec.args, ...files], root)
+    const safeFiles = safeToolFiles(files)
+    const localBin = join(root, 'node_modules', '.bin', spec.name)
+    const { stdout } = existsSync(localBin)
+      ? await runTool(localBin, [...spec.args, ...safeFiles], root)
+      : await runTool('bunx', ['--bun', spec.packageName ?? spec.name, ...spec.args, ...safeFiles], root)
 
     const findings = await spec.parse(stdout, root)
     return findings.map(finding => ({ ...finding, tool: spec.name }))

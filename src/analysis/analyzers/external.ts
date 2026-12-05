@@ -1,4 +1,6 @@
 import type { FindingSeverity } from '../../review/findings'
+import { realpathSync } from 'node:fs'
+import { isAbsolute, relative, resolve } from 'node:path'
 import process from 'node:process'
 
 /** What running an external tool produced. */
@@ -10,6 +12,52 @@ export interface ToolRun {
 
 /** How long a single analyzer invocation may take. */
 export const TOOL_TIMEOUT_MS = 60_000
+const MAX_TOOL_OUTPUT_BYTES = 16 * 1024 * 1024
+const KILL_GRACE_MS = 2_000
+
+/**
+ * Guard file paths passed to external linters against CLI flag injection:
+ * a PR filename like `--config=evil.js` becomes `./--config=evil.js`.
+ */
+export function safeToolFiles(files: string[]): string[] {
+  return files.map(file => (file.startsWith('-') ? `./${file}` : file))
+}
+
+async function readBoundedStream(stream: ReadableStream<Uint8Array> | number | null | undefined, maxBytes: number): Promise<string> {
+  if (!stream || typeof stream === 'number')
+    return ''
+
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done)
+        break
+      if (!value)
+        continue
+
+      if (total < maxBytes) {
+        const remaining = maxBytes - total
+        chunks.push(value.byteLength <= remaining ? value : value.subarray(0, remaining))
+        total += Math.min(value.byteLength, remaining)
+      }
+    }
+  }
+  catch {
+    // Process killed mid-stream; return what was collected so far.
+  }
+  finally {
+    try {
+      reader.releaseLock()
+    }
+    catch {}
+  }
+
+  return Buffer.concat(chunks).toString('utf8')
+}
 
 /**
  * Run an external analyzer.
@@ -37,19 +85,42 @@ export async function runTool(command: string, args: string[], cwd: string): Pro
     env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', LANG: 'C' },
   })
 
-  const timeout = setTimeout(() => proc.kill(), TOOL_TIMEOUT_MS)
+  let exited = false
+  let killTimer: ReturnType<typeof setTimeout> | undefined
+  const timeout = setTimeout(() => {
+    if (exited)
+      return
+    try {
+      proc.kill('SIGTERM')
+    }
+    catch {}
+    killTimer = setTimeout(() => {
+      if (!exited) {
+        try {
+          proc.kill('SIGKILL')
+        }
+        catch {}
+      }
+    }, KILL_GRACE_MS)
+  }, TOOL_TIMEOUT_MS)
 
   try {
     const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
+      readBoundedStream(proc.stdout, MAX_TOOL_OUTPUT_BYTES),
+      readBoundedStream(proc.stderr, MAX_TOOL_OUTPUT_BYTES),
+      proc.exited.then((code) => {
+        exited = true
+        return code
+      }),
     ])
 
     return { stdout, stderr, exitCode }
   }
   finally {
+    exited = true
     clearTimeout(timeout)
+    if (killTimer)
+      clearTimeout(killTimer)
   }
 }
 
@@ -82,29 +153,82 @@ export function mapSeverity(level: string | number | undefined): FindingSeverity
 /**
  * Parse JSON a tool wrote to stdout.
  *
- * Tools sometimes print a banner or a deprecation notice before their JSON, so
- * the parse starts at the first bracket rather than at byte zero.
+ * Tools sometimes print a banner or a Node deprecation notice like
+ * `(node:1234) [DEP0040] ...` before their JSON, so we try candidate JSON
+ * start offsets (preferring line starts) rather than assuming the first `[`
+ * or `{` in stdout is the payload.
  *
  * @param stdout - Raw tool output
  * @returns The parsed value, or null when there is no usable JSON
  */
 export function parseToolJson<T>(stdout: string): T | null {
-  const start = stdout.search(/[[{]/)
-  if (start === -1)
+  const trimmed = stdout.trim()
+  if (!trimmed)
     return null
 
-  try {
-    return JSON.parse(stdout.slice(start)) as T
+  // Fast path: stdout is pure JSON.
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      return JSON.parse(trimmed) as T
+    }
+    catch {
+      // Fall through to offset search.
+    }
   }
-  catch {
-    return null
+
+  const candidates: number[] = []
+  for (const match of stdout.matchAll(/(?:^|\n)[ \t]*([[{])/g)) {
+    const idx = match.index! + match[0].length - 1
+    candidates.push(idx)
   }
+
+  for (const start of candidates) {
+    try {
+      return JSON.parse(stdout.slice(start)) as T
+    }
+    catch {
+      // Keep scanning for the actual JSON payload.
+    }
+  }
+
+  // Final fallback: scan any remaining `[` or `{` positions.
+  const tried = new Set(candidates)
+  for (let i = 0; i < stdout.length; i++) {
+    const ch = stdout[i]
+    if ((ch === '{' || ch === '[') && !tried.has(i)) {
+      try {
+        return JSON.parse(stdout.slice(i)) as T
+      }
+      catch {}
+    }
+  }
+
+  return null
 }
 
 /** Normalize a tool's path back to repository-relative. */
-export function relativize(path: string, root: string): string {
-  const prefix = root.endsWith('/') ? root : `${root}/`
-  return path.startsWith(prefix) ? path.slice(prefix.length) : path.replace(/^\.\//, '')
+export function relativize(filePath: string, root: string): string {
+  const normalized = filePath.replaceAll('\\', '/')
+  if (!isAbsolute(filePath) && !normalized.startsWith('/'))
+    return normalized.replace(/^\.\//, '')
+
+  const resolvedRoot = resolve(root)
+  const resolvedFile = resolve(resolvedRoot, filePath)
+  let rel = relative(resolvedRoot, resolvedFile).replaceAll('\\', '/')
+
+  // Handle macOS /var -> /private/var symlink mismatch between root and tool output.
+  if (rel.startsWith('..')) {
+    try {
+      const realRoot = realpathSync(resolvedRoot)
+      const realFile = realpathSync(resolvedFile)
+      const realRel = relative(realRoot, realFile).replaceAll('\\', '/')
+      if (!realRel.startsWith('..'))
+        rel = realRel
+    }
+    catch {}
+  }
+
+  return rel.replace(/^\.\//, '')
 }
 
 /**
@@ -117,15 +241,7 @@ export function relativize(path: string, root: string): string {
  */
 export async function commandExists(command: string): Promise<boolean> {
   try {
-    const proc = Bun.spawn(['which', command], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-      // Passed explicitly, and identically to `runTool`: the probe and the
-      // invocation must resolve the same binary, or an analyzer reports
-      // itself available and then fails to spawn.
-      env: { PATH: process.env.PATH ?? '' },
-    })
-    return await proc.exited === 0
+    return Bun.which(command, { PATH: process.env.PATH ?? '' }) !== null
   }
   catch {
     return false

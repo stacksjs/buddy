@@ -1,6 +1,6 @@
 import type { ReviewFinding } from '../../review/findings'
 import type { Analyzer } from '../types'
-import { commandExists, relativize, runTool } from './external'
+import { commandExists, relativize, runTool, safeToolFiles } from './external'
 
 /** `file:line:col: message [rule]`, actionlint's `-oneline` shape. */
 const ONELINE = /^(.+?):(\d+):(\d+):\s*(.*?)\s*\[([\w-]+)\]$/
@@ -23,7 +23,7 @@ export const actionlintAnalyzer: Analyzer = {
   },
 
   async run(files: string[], root: string): Promise<ReviewFinding[]> {
-    const { stdout } = await runTool('actionlint', ['-oneline', '-no-color', ...files], root)
+    const { stdout } = await runTool('actionlint', ['-oneline', '-no-color', '--', ...safeToolFiles(files)], root)
 
     const findings: ReviewFinding[] = []
 

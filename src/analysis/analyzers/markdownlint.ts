@@ -1,9 +1,9 @@
 import type { ReviewFinding } from '../../review/findings'
 import type { Analyzer } from '../types'
-import { commandExists, relativize, runTool } from './external'
+import { commandExists, relativize, runTool, safeToolFiles } from './external'
 
-/** `file:line[:col] MDxxx/name description`, markdownlint's default shape. */
-const DEFAULT_FORMAT = /^(.+?):(\d+)(?::\d+)?\s+(MD\d+)\/(\S+)\s+(.*)$/
+/** `file:line[:col] [error|warning] MDxxx/name description` (markdownlint & markdownlint-cli2). */
+const DEFAULT_FORMAT = /^(.+?):(\d+)(?::\d+)?\s+(?:(?:error|warning)\s+)?(MD\d+)\/(\S+)\s+(.*)$/
 
 /** Rules worth a reviewer's attention rather than a formatter's. */
 const SUBSTANTIVE_RULES = new Set([
@@ -36,7 +36,9 @@ export const markdownlintAnalyzer: Analyzer = {
 
   async run(files: string[], root: string): Promise<ReviewFinding[]> {
     const command = (await commandExists('markdownlint')) ? 'markdownlint' : 'markdownlint-cli2'
-    const { stdout, stderr } = await runTool(command, files, root)
+    const safeFiles = safeToolFiles(files)
+    const args = command === 'markdownlint' ? ['--', ...safeFiles] : safeFiles
+    const { stdout, stderr } = await runTool(command, args, root)
 
     const findings: ReviewFinding[] = []
 

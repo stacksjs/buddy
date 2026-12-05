@@ -62,9 +62,23 @@ export interface AnalysisOptions {
  * console.log(result.findings.length, result.skipped)
  * ```
  */
+function sanitizeAnalysisFiles(files: string[]): string[] {
+  const clean: string[] = []
+  for (const raw of files) {
+    const normalized = raw.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (!normalized || normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized))
+      continue
+    if (normalized.split('/').some(part => part === '..'))
+      continue
+    clean.push(normalized)
+  }
+  return clean
+}
+
 export async function runAnalyzers(options: AnalysisOptions): Promise<AnalysisResult> {
   const logger = options.logger ?? getDefaultLogger()
   const analyzers = options.analyzers ?? BUILTIN_ANALYZERS
+  const safeFiles = sanitizeAnalysisFiles(options.files)
 
   const findings: AnalysisResult['findings'] = []
   const ran: AnalysisResult['ran'] = []
@@ -75,19 +89,19 @@ export async function runAnalyzers(options: AnalysisOptions): Promise<AnalysisRe
       continue
 
     const matcher = createPathMatcher(analyzer.filePatterns)
-    const matched = options.files.filter(file => matcher.matches(file))
+    const matched = safeFiles.filter(file => matcher.matches(file))
     if (matched.length === 0)
       continue
 
-    if (!(await analyzer.available(options.root))) {
-      // Reported rather than dropped: a silently skipped linter reads as
-      // "clean" when it means "not checked".
-      skipped.push({ name: analyzer.name, reason: 'tool not available on this runner' })
-      logger.debug(`⏭️  Skipping ${analyzer.name}: not available`)
-      continue
-    }
-
     try {
+      if (!(await analyzer.available(options.root))) {
+        // Reported rather than dropped: a silently skipped linter reads as
+        // "clean" when it means "not checked".
+        skipped.push({ name: analyzer.name, reason: 'tool not available on this runner' })
+        logger.debug(`⏭️  Skipping ${analyzer.name}: not available`)
+        continue
+      }
+
       const produced = await analyzer.run(matched, options.root)
       findings.push(...produced)
       ran.push({ name: analyzer.name, findings: produced.length })
