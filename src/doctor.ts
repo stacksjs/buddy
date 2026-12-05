@@ -1,8 +1,11 @@
 import type { BuddyConfig } from './types'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import process from 'node:process'
 import { BUILTIN_ANALYZERS } from './analysis/engine'
 import { commandExists } from './analysis/analyzers/external'
 import { resolveAiProvider } from './ai/client'
+import { isStacksProject } from './config'
 import { validateConfig } from './config-validation'
 import { PROVIDER_TOKEN_ENV, resolveProviderToken } from './git/provider'
 
@@ -100,15 +103,30 @@ export async function diagnose(
 
   // -- Configuration -------------------------------------------------------
 
+  const stacksRepo = isStacksProject(cwd)
+  const expectedConfigFile = stacksRepo ? 'config/buddy-bot.ts' : 'buddy.config.ts'
   const issues = validateConfig(config)
   checks.push(issues.length === 0
-    ? { name: 'configuration', status: 'ok', detail: 'valid' }
+    ? { name: 'configuration', status: 'ok', detail: stacksRepo ? 'valid (Stacks project)' : 'valid' }
     : {
         name: 'configuration',
         status: 'fail',
         detail: `${issues.length} problem(s): ${issues.slice(0, 3).map(issue => `${issue.path} ${issue.message}`).join('; ')}`,
-        remediation: 'Fix the paths reported above in buddy.config.ts.',
+        remediation: `Fix the paths reported above in ${expectedConfigFile}.`,
       })
+
+  const usesPantry = ['deps.yaml', 'deps.yml', 'pantry.lock'].some(file => existsSync(join(cwd, file)))
+  if (usesPantry) {
+    const hasPantry = await hasCommand('pantry')
+    checks.push(hasPantry
+      ? { name: 'pantry', status: 'ok', detail: 'pantry found (lockfile and system dependency sync ready)' }
+      : {
+          name: 'pantry',
+          status: 'warn',
+          detail: 'pantry not installed (deps.yaml/pantry.lock detected)',
+          remediation: 'Install Pantry to keep pantry.lock synchronized with deps.yaml/deps.yml updates.',
+        })
+  }
 
   const hasRepository = Boolean(config.repository?.owner && config.repository.name)
   checks.push(hasRepository

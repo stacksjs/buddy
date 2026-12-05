@@ -47,12 +47,18 @@ export const REPOSITORY_ENV_VARS: string[] = [
   'BITBUCKET_REPO_FULL_NAME',
 ]
 
-/** Resolve the repository from whichever CI exposes it. */
-function detectRepository(env: Record<string, string | undefined>): { owner: string, name: string } | null {
+/** Resolve the repository and hosting provider from whichever CI exposes it. */
+function detectRepository(env: Record<string, string | undefined>): { owner: string, name: string, provider: 'github' | 'gitlab' | 'bitbucket' } | null {
+  const providerByVar: Record<string, 'github' | 'gitlab' | 'bitbucket'> = {
+    GITHUB_REPOSITORY: 'github',
+    CI_PROJECT_PATH: 'gitlab',
+    BITBUCKET_REPO_FULL_NAME: 'bitbucket',
+  }
+
   for (const name of REPOSITORY_ENV_VARS) {
     const parsed = parseRepositoryPath(env[name])
     if (parsed)
-      return parsed
+      return { ...parsed, provider: providerByVar[name] ?? 'github' }
   }
 
   return null
@@ -112,6 +118,7 @@ export function resolveRepositoryConfig(
 
     configured.owner = detected.owner
     configured.name = detected.name
+    configured.provider = detected.provider
 
     // An issue number from the stale repository does not exist here; drop it so the
     // dashboard is looked up (and created if absent) in the correct repository.
@@ -124,6 +131,7 @@ export function resolveRepositoryConfig(
   if (!hasConfigured) {
     configured.owner ||= detected.owner
     configured.name ||= detected.name
+    configured.provider = detected.provider
     return { owner: detected.owner, name: detected.name, source: 'environment', overrodeConfig: false }
   }
 

@@ -219,8 +219,16 @@ CODE REVIEW & AI:
   fix-ci        🛠️  Diagnose a failing workflow run and repair it when the fix is clear
   handle-comment 💬 Handle an @buddy command from a GitHub event payload
   handle-issue  🎫 Post quick-links on a new issue, or run a ticked action
+  touch         ✨ Run a finishing touch (tests, docs, autofix) in a stacked PR
   post-merge    ✅ Run post-merge actions for a merged pull request
   run           ⚡ Run a prompt headlessly, with optional schema-validated output
+
+SECURITY & AUDITING:
+  audit         🔒 Audit direct and transitive lockfile dependencies via OSV
+  security      🛡️  Static-analyse GitHub Actions workflows for security risks
+
+STACKS INTEGRATION:
+  stacks        🥞 Run Stacks CLI commands using each project's installed runtime
 
 DEPENDENCY MANAGEMENT:
   setup         🚀 Interactive setup for automated updates (recommended)

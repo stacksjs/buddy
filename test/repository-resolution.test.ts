@@ -78,6 +78,20 @@ describe('resolveRepositoryConfig', () => {
     expect(result.source).toBe('config')
   })
 
+  it('infers gitlab and bitbucket providers from CI_PROJECT_PATH and BITBUCKET_REPO_FULL_NAME', () => {
+    const gitlabConfig = makeConfig()
+    resolveRepositoryConfig(gitlabConfig, { CI_PROJECT_PATH: 'acme/platform/web' })
+    expect(gitlabConfig.repository!.provider).toBe('gitlab')
+    expect(gitlabConfig.repository!.owner).toBe('acme/platform')
+    expect(gitlabConfig.repository!.name).toBe('web')
+
+    const bbConfig = makeConfig()
+    resolveRepositoryConfig(bbConfig, { BITBUCKET_REPO_FULL_NAME: 'acme/api' })
+    expect(bbConfig.repository!.provider).toBe('bitbucket')
+    expect(bbConfig.repository!.owner).toBe('acme')
+    expect(bbConfig.repository!.name).toBe('api')
+  })
+
   it('edge case - reports unresolved when nothing is available', () => {
     const config = makeConfig()
     const result = resolveRepositoryConfig(config, {})

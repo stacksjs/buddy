@@ -189,7 +189,29 @@ function checkCliClaims(files: Array<{ path: string, text: string }>, commands: 
         return
       }
 
-      for (const [, flag] of rest.matchAll(/(?:^|\s)(--?[a-z][a-z-]*)/g)) {
+      // `buddy stacks` forwards flags after the Stacks subcommand to Stacks itself,
+      // so only validate Buddy's own wrapper flags before the first subcommand token.
+      let flagSegment = rest
+      if (name === 'stacks') {
+        const tokens = rest.trim().split(/\s+/).filter(Boolean)
+        const preSubcommand: string[] = []
+        for (let t = 0; t < tokens.length; t++) {
+          const tok = tokens[t]
+          if (tok === '--runtime' || tok === '--project') {
+            preSubcommand.push(tok)
+            t++
+            continue
+          }
+          if (tok.startsWith('--runtime=') || tok.startsWith('--project=')) {
+            preSubcommand.push(tok)
+            continue
+          }
+          break
+        }
+        flagSegment = preSubcommand.join(' ')
+      }
+
+      for (const [, flag] of flagSegment.matchAll(/(?:^|\s)(--?[a-z][a-z-]*)/g)) {
         if (!flags.has(flag) && !flags.has(`--no-${flag.replace(/^--/, '')}`))
           problems.push({ file: path, line: i + 1, message: `buddy ${name}: unknown flag ${flag}` })
       }
