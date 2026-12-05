@@ -136,7 +136,10 @@ export function calculateCvss3BaseScore(vector: string): number | null {
  * Extract numeric CVSS score and vector from an OSV record.
  */
 export function extractCvss(vuln: OsvVulnerability): { score?: number, vector?: string } {
-  const entry = vuln.severity?.find(item => item.type?.startsWith('CVSS') && item.score)
+  // Prefer CVSS v3.x when both v4 and v3 entries are present, since we compute
+  // exact FIRST.org CVSS v3.0/v3.1 base scores from the vector.
+  const entry = vuln.severity?.find(item => item.type === 'CVSS_V3' && item.score)
+    ?? vuln.severity?.find(item => item.type?.startsWith('CVSS') && item.score)
   if (!entry?.score)
     return {}
 
@@ -515,10 +518,12 @@ export function advisoryKey(query: AdvisoryQuery): string {
 
 /**
  * Reduce a version constraint to its first candidate version for OSV.
- * Pantry prefixes numeric pins with an @ separator.
+ * Pantry prefixes numeric pins with an @ separator, and compound ranges
+ * (`>=1.0.0 <2.0.0`, `^1.0.0 || ^2.0.0`) are split to their first comparator.
  */
 export function advisoryVersion(version: string): string {
-  return version.replace(/^[\^~>=<\s]*@?v?(?=\d)/, '').trim()
+  const firstComparator = version.trim().split(/[\s,|]+/)[0] ?? ''
+  return firstComparator.replace(/^[\^~>=<\s]*@?v?(?=\d)/, '').trim()
 }
 
 /**

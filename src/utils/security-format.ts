@@ -272,6 +272,9 @@ export function formatAuditSarif(report: VulnerabilityAuditReport): string {
         message: {
           text: `${vuln.name}@${vuln.currentVersion}${pathText}: ${adv.summary}.${fixText}`,
         },
+        partialFingerprints: {
+          primaryLocationLineHash: `${vuln.ecosystem}:${vuln.name}@${vuln.currentVersion}:${adv.id}:${vuln.file}`,
+        },
         locations: [{
           physicalLocation: {
             artifactLocation: { uri: vuln.file },
@@ -298,4 +301,38 @@ export function formatAuditSarif(report: VulnerabilityAuditReport): string {
   }
 
   return `${JSON.stringify(sarif, null, 2)}\n`
+}
+
+/**
+ * Render vulnerability audit findings as GitHub Actions workflow annotations
+ * (`::error` / `::warning`) so CI jobs surface vulnerable dependencies inline.
+ */
+export function formatAuditGitHubAnnotations(report: VulnerabilityAuditReport): string {
+  const escapeProp = (value: string): string => value
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A')
+    .replace(/:/g, '%3A')
+    .replace(/,/g, '%2C')
+
+  const escapeMsg = (value: string): string => value
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A')
+
+  const lines: string[] = []
+  for (const vuln of report.vulnerabilities) {
+    for (const adv of vuln.advisories) {
+      const level = adv.severity === 'critical' || adv.severity === 'high' ? 'error' : 'warning'
+      const via = vuln.isTransitive && vuln.dependencyPath?.length
+        ? ` (transitive via ${vuln.dependencyPath.join(' -> ')})`
+        : ''
+      const fix = adv.fixedVersion ? ` Fixed in ${adv.fixedVersion}.` : ''
+      const title = `${adv.id} (${adv.severity.toUpperCase()})`
+      const msg = `${vuln.name}@${vuln.currentVersion}${via}: ${adv.summary}.${fix}`
+      lines.push(`::${level} file=${escapeProp(vuln.file)},line=1,title=${escapeProp(title)}::${escapeMsg(msg)}`)
+    }
+  }
+
+  return lines.length > 0 ? `${lines.join('\n')}\n` : ''
 }

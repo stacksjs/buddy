@@ -2832,7 +2832,7 @@ cli
 cli
   .command('audit [path]', '🔒 Audit direct and transitive dependencies for known security vulnerabilities (Dependabot parity+)')
   .alias('advisories')
-  .option('-f, --format <format>', 'Output format (pretty | markdown | json | sarif). Default: pretty')
+  .option('-f, --format <format>', 'Output format (pretty | markdown | json | sarif | github). Default: pretty')
   .option('--severity <level>', 'Minimum severity to report (low | moderate | high | critical). Default: low')
   .option('--fail-on <level>', 'Exit with code 1 when advisories at or above this severity exist (low | moderate | high | critical | none). Default: moderate')
   .option('--direct-only', 'Only audit direct dependencies declared in manifests (skip transitive lockfile deps)')
@@ -2862,6 +2862,7 @@ cli
       exceedsSeverityThreshold,
     } = await import('../src/services/vulnerability-audit')
     const {
+      formatAuditGitHubAnnotations,
       formatAuditJson,
       formatAuditMarkdown,
       formatAuditPretty,
@@ -2929,8 +2930,11 @@ cli
       case 'sarif':
         formatted = formatAuditSarif(report)
         break
+      case 'github':
+        formatted = formatAuditGitHubAnnotations(report)
+        break
       default:
-        process.stderr.write(`Unknown --format ${options.format}. Use pretty | markdown | json | sarif.\n`)
+        process.stderr.write(`Unknown --format ${options.format}. Use pretty | markdown | json | sarif | github.\n`)
         process.exit(2)
         return
     }
