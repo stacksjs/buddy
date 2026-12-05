@@ -7,10 +7,18 @@ import type {
   ReviewSubmission,
   ReviewSubmissionResult,
 } from './provider'
+import { BUDDY_BRANCH_PREFIXES, isBuddyBranch } from '../utils/branches'
 import { formatError } from '../utils/errors'
+import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
-import { isBuddyBranch } from '../utils/branches'
+
+class BitbucketApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+    this.name = 'BitbucketApiError'
+  }
+}
 
 /** Bitbucket's pull request, as much of it as buddy reads. */
 interface BitbucketPullRequest {
@@ -143,7 +151,7 @@ export class BitbucketProvider implements GitProvider {
 
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
-      throw new Error(`Bitbucket ${method} ${path} failed: ${response.status} ${detail.slice(0, 200)}`)
+      throw new BitbucketApiError(`Bitbucket ${method} ${path} failed: ${response.status} ${detail.slice(0, 200)}`, response.status)
     }
 
     const text = await response.text()
@@ -163,7 +171,7 @@ export class BitbucketProvider implements GitProvider {
       return await this.request<T>(method, path)
     }
     catch (error) {
-      if (String(error).includes('404'))
+      if (error instanceof BitbucketApiError && error.status === 404)
         return null
       throw error
     }
@@ -172,15 +180,31 @@ export class BitbucketProvider implements GitProvider {
   /** Walk every page of a paginated collection. */
   private async collect<T>(path: string, maxPages = 10): Promise<T[]> {
     const values: T[] = []
+    const baseOrigin = new URL(this.apiUrl).origin
     let next: string | undefined = `${this.apiUrl}${path}`
 
     for (let page = 0; page < maxPages && next; page++) {
-      const url: string = next
-      const response: Paged<T> | null = await this.optional<Paged<T>>(
-        'GET',
-        url.startsWith(this.apiUrl) ? url.slice(this.apiUrl.length) : url,
-      )
+      let nextPath: string
+      if (next.startsWith(this.apiUrl)) {
+        nextPath = next.slice(this.apiUrl.length)
+      }
+      else {
+        try {
+          const parsed = new URL(next, this.apiUrl)
+          // Refuse cross-origin pagination redirects so the Bearer token is never leaked.
+          if (parsed.origin !== baseOrigin)
+            break
+          const basePath = new URL(this.apiUrl).pathname.replace(/\/$/, '')
+          nextPath = parsed.pathname.startsWith(basePath)
+            ? `${parsed.pathname.slice(basePath.length)}${parsed.search}`
+            : `${parsed.pathname}${parsed.search}`
+        }
+        catch {
+          break
+        }
+      }
 
+      const response: Paged<T> | null = await this.optional<Paged<T>>('GET', nextPath)
       if (!response)
         break
 
@@ -225,37 +249,31 @@ export class BitbucketProvider implements GitProvider {
     if (files.length === 0)
       return
 
+    const normalized = files.map(file => ({
+      ...file,
+      path: normalizeRepositoryPath(file.path),
+    }))
+
     // Bitbucket's `/src` endpoint creates the branch implicitly when `parents`
-    // names a commit on the base, so there is no separate branch call — and no
-    // window in which a branch exists with nothing on it.
-    const form: Record<string, string> = {
-      message,
-      branch: branchName,
-    }
-
-    for (const file of files) {
-      if (file.type === 'delete')
-        form.files = form.files ? `${form.files},${file.path}` : file.path
-      else
-        form[file.path] = file.content
-    }
-
-    // Bitbucket spells a deletion as a repeated `files` parameter rather than
-    // a per-file action, so it is built separately from the content fields.
+    // names a commit on the base. Prefixing file paths with `/` avoids
+    // collisions with reserved form keys (`message`, `branch`, `parents`, `files`).
     const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(form)) {
-      if (key === 'files')
-        continue
-      params.append(key, value)
-    }
-    for (const file of files) {
+    params.append('message', message)
+    params.append('branch', branchName)
+
+    for (const file of normalized) {
       if (file.type === 'delete')
         params.append('files', file.path)
+      else
+        params.append(`/${file.path}`, file.content)
     }
 
-    const head = await this.headOf(baseBranch)
-    if (head)
-      params.append('parents', head)
+    // If the target branch already exists at a different commit than baseBranch,
+    // use its current head so Bitbucket's `/src` endpoint accepts `parents`.
+    const existingHead = branchName !== baseBranch ? await this.headOf(branchName) : null
+    const parentHead = existingHead ?? await this.headOf(baseBranch)
+    if (parentHead)
+      params.append('parents', parentHead)
 
     await this.request('POST', `/repositories/${this.slug}/src`, undefined, {
       form: params,
@@ -277,15 +295,17 @@ export class BitbucketProvider implements GitProvider {
     // it through the ordinary JSON path turns every text file into a parse
     // error and every parse error into a missing file.
     try {
+      const cleanPath = normalizeRepositoryPath(path)
+      const encodedPath = cleanPath.split('/').map(segment => encodeURIComponent(segment)).join('/')
       return await this.request<string>(
         'GET',
-        `/repositories/${this.slug}/src/${encodeURIComponent(ref)}/${path}`,
+        `/repositories/${this.slug}/src/${encodeURIComponent(ref)}/${encodedPath}`,
         undefined,
         { raw: true },
       )
     }
     catch (error) {
-      if (String(error).includes('404'))
+      if (error instanceof BitbucketApiError && error.status === 404)
         return null
       throw error
     }
@@ -334,11 +354,21 @@ export class BitbucketProvider implements GitProvider {
   }
 
   async updatePullRequest(prNumber: number, options: Partial<PullRequestOptions>): Promise<PullRequest> {
+    // Bitbucket Cloud's PUT /pullrequests/{id} requires `title` on every update.
+    let title = options.title
+    if (title === undefined) {
+      const current = await this.request<BitbucketPullRequest>(
+        'GET',
+        `/repositories/${this.slug}/pullrequests/${prNumber}`,
+      )
+      title = current.title
+    }
+
     const updated = await this.request<BitbucketPullRequest>(
       'PUT',
       `/repositories/${this.slug}/pullrequests/${prNumber}`,
       {
-        ...(options.title !== undefined ? { title: options.title } : {}),
+        title,
         ...(options.body !== undefined ? { description: options.body } : {}),
         ...(options.base !== undefined ? { destination: { branch: { name: options.base } } } : {}),
       },
@@ -521,31 +551,42 @@ export class BitbucketProvider implements GitProvider {
     }
   }
 
+  async createIssueComment(issueNumber: number, comment: string): Promise<void> {
+    await this.request('POST', `/repositories/${this.slug}/issues/${issueNumber}/comments`, {
+      content: { raw: comment },
+    })
+  }
+
   async hasWriteAccess(username: string): Promise<boolean> {
-    const permissions = await this.optional<Paged<{ permission?: string, user?: { nickname?: string } }>>(
-      'GET',
-      `/repositories/${this.slug}/permissions-config/users`,
-    )
-
-    const entry = permissions?.values?.find(value => value.user?.nickname === username)
-
-    return entry?.permission === 'write' || entry?.permission === 'admin'
+    try {
+      const entries = await this.collect<{ permission?: string, user?: { nickname?: string } }>(
+        `/repositories/${this.slug}/permissions-config/users?pagelen=50`,
+      )
+      const entry = entries.find(value => value.user?.nickname === username)
+      return entry?.permission === 'write' || entry?.permission === 'admin'
+    }
+    catch (error) {
+      if (error instanceof BitbucketApiError && (error.status === 403 || error.status === 404))
+        return false
+      throw error
+    }
   }
 
   // -- Housekeeping --------------------------------------------------------
 
   async getBuddyBranches(): Promise<ProviderBranch[]> {
+    const filter = BUDDY_BRANCH_PREFIXES.map(prefix => `name ~ "${prefix}"`).join(' OR ')
     const branches = await this.collect<{
       name?: string
       target?: { hash?: string, date?: string }
-    }>(`/repositories/${this.slug}/refs/branches?q=${encodeURIComponent('name ~ "buddy/"')}&pagelen=50`)
+    }>(`/repositories/${this.slug}/refs/branches?q=${encodeURIComponent(filter)}&pagelen=50`)
 
     return branches
       .filter(branch => isBuddyBranch(branch.name))
       .map(branch => ({
         name: branch.name!,
         sha: branch.target?.hash ?? '',
-        lastCommitDate: branch.target?.date ? new Date(branch.target.date) : new Date(0),
+        lastCommitDate: branch.target?.date ? new Date(branch.target.date) : new Date(),
       }))
   }
 

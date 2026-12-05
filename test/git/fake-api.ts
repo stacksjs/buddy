@@ -193,7 +193,16 @@ export function gitlabApi(repo: FakeRepo): typeof fetch {
     }
 
     if (/^\/projects\/[^/]+\/repository\/commits$/.test(path) && method === 'POST') {
-      const tree = repo.branches.get(String(body.branch))
+      const branch = String(body.branch)
+      const startBranch = typeof body.start_branch === 'string' ? body.start_branch : undefined
+      if (startBranch && (body.force || !repo.branches.has(branch))) {
+        const base = repo.branches.get(startBranch)
+        if (!base)
+          return json({ message: 'Start branch not found' }, 400)
+        repo.branches.set(branch, new Map(base))
+      }
+
+      const tree = repo.branches.get(branch)
       if (!tree)
         return json({ message: 'Branch not found' }, 400)
 
@@ -442,7 +451,7 @@ export function bitbucketApi(repo: FakeRepo): typeof fetch {
       for (const [key, value] of Object.entries(body)) {
         if (['message', 'branch', 'parents', 'files'].includes(key))
           continue
-        tree.set(key, String(value))
+        tree.set(key.replace(/^\//, ''), String(value))
       }
 
       for (const path of deleted)
