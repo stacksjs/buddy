@@ -62,11 +62,24 @@ export function gitHubUrl(item: WorkItem): string {
   return `https://github.com/${item.repository}${item.kind === 'pull' ? '/pull/' : '/issues/'}${item.number}`
 }
 
-export function visibleItems(items: WorkItem[], options: { kind: ItemKind, repository?: string, query: string, otherAuthors: boolean, hideBots: boolean }): WorkItem[] {
+export function visibleItems(
+  items: WorkItem[],
+  options: {
+    kind: ItemKind
+    repository?: string
+    query: string
+    otherAuthors: boolean
+    hideBots: boolean
+    excludeAuthors?: readonly string[]
+  },
+): WorkItem[] {
   const query = options.query.trim().toLowerCase()
+  const hiddenAuthors = options.excludeAuthors
+    ? new Set(options.excludeAuthors.map(author => author.toLowerCase()))
+    : excludedAuthors
   return items.filter(item => item.kind === options.kind
     && (!options.repository || item.repository === options.repository)
-    && (!options.otherAuthors || !excludedAuthors.has(item.author?.toLowerCase() ?? ''))
+    && (!options.otherAuthors || !hiddenAuthors.has(item.author?.toLowerCase() ?? ''))
     && (!options.hideBots || !item.bot)
     && (!query || [item.title, item.repository, `#${item.number}`, `@${item.author ?? ''}`, ...item.labels].join(' ').toLowerCase().includes(query)))
 }

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import handleNativeRequest from '../app/Desktop/Agent'
 import { commitAppliedFix, testAppliedFix } from '../app/Desktop/fix-verification'
 import { applyReviewFix, recoverReviewFixes } from '../app/Desktop/review-fixes'
-import { command, github, githubRepository } from '../app/Desktop/workspace'
+import { command, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
 import { parseCodexReview } from '../src/ai/providers/codex-cli'
 import { addedDiffLines, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
 import { reviewReport, testResultLabel } from '../resources/native/report'
@@ -157,4 +157,38 @@ test('accepts a completed Codex response and rejects a tool action in preview', 
   expect(result.json).toEqual({ summary: 'Reviewed' })
   expect(result.usage.outputTokens).toBe(8)
   expect(() => parseCodexReview(events({ type: 'item.started', item: { type: 'command_execution' } }, message, completed), 0, '', 'fixture', true)).toThrow('unexpected tool action')
+})
+
+test('registers and removes non-Stacks checkouts and supports dynamic excluded authors', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'buddy-non-stacks-'))
+  const repoDir = join(dir, 'my-rust-app')
+  const projectsFile = join(dir, 'projects.json')
+  const prev = process.env.BUDDY_PROJECTS_FILE
+  try {
+    mkdirSync(repoDir)
+    process.env.BUDDY_PROJECTS_FILE = projectsFile
+    expect(loadBuddyProjects()).toEqual([])
+    const entry = registerBuddyProject(repoDir)
+    expect(entry.name).toBe('my-rust-app')
+    expect(loadBuddyProjects()).toHaveLength(1)
+    // Registering twice is idempotent
+    expect(registerBuddyProject(repoDir).id).toBe(entry.id)
+    expect(loadBuddyProjects()).toHaveLength(1)
+    expect(unregisterBuddyProject(entry.id)).toBe(true)
+    expect(loadBuddyProjects()).toEqual([])
+
+    // Dynamic author exclusion works for any GitHub user
+    const items: WorkItem[] = [
+      { ...issue, number: 1, author: 'alice' },
+      { ...issue, number: 2, author: 'bob' },
+    ]
+    expect(visibleItems(items, { kind: 'issue', query: '', otherAuthors: true, hideBots: false, excludeAuthors: ['alice'] }).map(i => i.number)).toEqual([2])
+  }
+  finally {
+    if (prev === undefined)
+      delete process.env.BUDDY_PROJECTS_FILE
+    else
+      process.env.BUDDY_PROJECTS_FILE = prev
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

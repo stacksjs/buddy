@@ -1,10 +1,76 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { listProjects } from '@stacksjs/path'
 import { redact } from '../../src/ai/redact'
 import type { ItemKind, ItemState, WorkItem } from '../../resources/native/model'
+
+/** Upper bound on paginated GitHub issue fetches per repo so Closed/All never exhaust API rate limits. */
+const MAX_PAGES_PER_REPO = 5
+
+export interface BuddyProjectEntry {
+  id: string
+  name: string
+  path: string
+}
+
+function buddyProjectsFile(): string {
+  return process.env.BUDDY_PROJECTS_FILE || join(homedir(), '.buddy', 'projects.json')
+}
+
+/** Load non-Stacks (and custom) checkouts registered directly with Buddy. */
+export function loadBuddyProjects(): BuddyProjectEntry[] {
+  const file = buddyProjectsFile()
+  if (!existsSync(file))
+    return []
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown
+    if (!Array.isArray(parsed))
+      return []
+    return parsed.filter((entry): entry is BuddyProjectEntry =>
+      Boolean(entry && typeof entry.id === 'string' && typeof entry.name === 'string' && typeof entry.path === 'string'),
+    )
+  }
+  catch {
+    return []
+  }
+}
+
+/** Register any local Git checkout with Buddy Desktop (works for non-Stacks and Stacks repos alike). */
+export function registerBuddyProject(directory: string): BuddyProjectEntry {
+  const absolute = realpathSync(resolve(directory))
+  const existing = loadBuddyProjects()
+  const already = existing.find((entry) => {
+    try { return realpathSync(entry.path) === absolute }
+    catch { return entry.path === absolute }
+  })
+  if (already)
+    return already
+
+  const name = basename(absolute) || absolute
+  const entry: BuddyProjectEntry = {
+    id: `buddy-${Buffer.from(absolute).toString('base64url').slice(0, 16)}`,
+    name,
+    path: absolute,
+  }
+  const file = buddyProjectsFile()
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  writeFileSync(file, JSON.stringify([...existing, entry], null, 2), { mode: 0o600 })
+  return entry
+}
+
+/** Remove a Buddy-registered checkout by id. */
+export function unregisterBuddyProject(id: string): boolean {
+  const existing = loadBuddyProjects()
+  const next = existing.filter(entry => entry.id !== id)
+  if (next.length === existing.length)
+    return false
+  const file = buddyProjectsFile()
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  writeFileSync(file, JSON.stringify(next, null, 2), { mode: 0o600 })
+  return true
+}
 
 export const desktopEnvironment: Record<string, string | undefined> = {
   ...process.env,
@@ -43,8 +109,26 @@ export function githubRepository(remote: string): string | null {
 }
 
 export async function discoverCheckouts(): Promise<{ projects: Checkout[], registered: number }> {
-  const registered = listProjects()
-  const candidates = registered.filter(project => existsSync(project.path))
+  let stacksProjects: Array<{ id: string, name: string, path: string }> = []
+  try { stacksProjects = listProjects() }
+  catch {}
+
+  const buddyProjects = loadBuddyProjects()
+  const combined = [...stacksProjects, ...buddyProjects]
+  const seenPaths = new Set<string>()
+  const candidates = combined.filter((project) => {
+    if (!existsSync(project.path))
+      return false
+    try {
+      const real = realpathSync(project.path)
+      if (seenPaths.has(real))
+        return false
+      seenPaths.add(real)
+      return true
+    }
+    catch { return false }
+  })
+
   const found: Checkout[] = []
   for (let index = 0; index < candidates.length; index += 12) {
     const group = await Promise.all(candidates.slice(index, index + 12).map(async (project) => {
@@ -63,7 +147,7 @@ export async function discoverCheckouts(): Promise<{ projects: Checkout[], regis
     }))
     for (const checkout of group) if (checkout) found.push(checkout)
   }
-  return { projects: found, registered: registered.length }
+  return { projects: found, registered: combined.length }
 }
 
 export async function githubToken(): Promise<string | undefined> {
@@ -87,7 +171,7 @@ export async function github<T>(path: string, token?: string, fetcher: (url: URL
   const signal = AbortSignal.timeout(18_000)
   let response: Response
   for (let redirects = 0; ; redirects++) {
-    if (url.origin !== origin || !/^\/(?:repos|repositories)\//.test(url.pathname))
+    if (url.origin !== origin || !/^\/(?:repos|repositories|user)(?:\/|$)/.test(url.pathname))
       throw new Error('GitHub redirected the request to an unexpected endpoint.')
     response = await fetcher(url, { headers, redirect: 'manual', signal })
     if (![301, 302, 303, 307, 308].includes(response.status)) break
@@ -131,6 +215,7 @@ export interface Feed {
   projects: Checkout[]
   registered: number
   authenticated: boolean
+  viewer?: string
   items: WorkItem[]
   failures: Array<{ repository: string, message: string }>
   completed: number
@@ -154,9 +239,18 @@ export function createWorkspace(): Workspace {
   async function start(status: ItemState) {
     checkouts = await discoverCheckouts()
     token = await githubToken()
+    let viewer: string | undefined
+    if (token) {
+      try {
+        const user = await github<{ login?: string }>('/user', token)
+        if (typeof user?.login === 'string' && user.login)
+          viewer = user.login
+      }
+      catch {}
+    }
     const repositories = [...new Set(checkouts.projects.map(project => project.repository))]
     const feed: Feed = {
-      ...checkouts, authenticated: !!token, items: [], failures: [],
+      ...checkouts, authenticated: !!token, ...(viewer ? { viewer } : {}), items: [], failures: [],
       completed: 0, total: repositories.length, loading: repositories.length > 0,
     }
     let index = 0
@@ -166,7 +260,7 @@ export function createWorkspace(): Workspace {
         const repository = repositories[index++]
         if (!repository) return
         try {
-          for (let page = 1; ; page++) {
+          for (let page = 1; page <= MAX_PAGES_PER_REPO; page++) {
             const data = await github<GitHubRecord[]>(`/repos/${repository}/issues?state=${status}&sort=created&direction=desc&per_page=100&page=${page}`, credential)
             feed.items.push(...data.map(item => record(repository, item)))
             if (data.length < 100) break
