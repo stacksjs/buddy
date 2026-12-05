@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { redact } from '../../src/ai/redact'
 import { parseReviewState } from '../../src/review/marker'
@@ -36,9 +36,9 @@ export function recoverReviewFixes(output: string, number?: number): ReviewFixPr
   const heading = `\nFix preview for PR #${number} at ${headSha.slice(0, 12)}\n\n`
   const start = output.lastIndexOf(heading)
   if (start < 0) return undefined
-  const content = output.slice(start + heading.length).split(/\n[^\n]*Would post \d+ finding\(s\)\./, 1)[0]
+  const content = output.slice(start + heading.length).split(/\n[^\n]*(?:Would post|Posted) \d+(?: static-analysis)? finding\(s\)\./, 1)[0]
   const fixes = content.split('\n\n').map((patch): ProposedFix | null => {
-    const match = patch.match(/^--- a\/([^\n]+)\n\+\+\+ b\/\1\n@@ -(\d+),1 \+\2,(\d+) @@\n-([^\n]*)\n((?:\+[^\n]*(?:\n|$))+)$/)
+    const match = patch.match(/^--- a\/([^\n\t]+)\t?\n\+\+\+ b\/\1\t?\n@@ -(\d+),1 \+\2,(\d+) @@\n-([^\n]*)\n((?:\+[^\n]*(?:\n|$))+)$/)
     if (!match) return null
     const [, path, line, count, original, additions] = match
     const lines = additions.replace(/\n$/, '').split('\n')
@@ -67,8 +67,17 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
   const git = (args: string[], cwd = checkout.path, input?: string) => reviewGit(cwd, args, { overrides, input })
   if ((await git(['cat-file', '-t', headSha])).output.trim() !== 'commit') {
     const repositoryUrl = `https://github.com/${checkout.repository}.git`
-    const fetch = await git(['-c', 'credential.https://github.com.helper=!gh auth git-credential', 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', repositoryUrl, headSha])
-    if (fetch.code !== 0 || (await git(['cat-file', '-t', headSha])).output.trim() !== 'commit')
+    const credentialOverrides = [
+      '-c', 'credential.https://github.com.helper=',
+      '-c', 'credential.https://github.com.helper=!gh auth git-credential',
+    ]
+    const fetchPr = await git([...credentialOverrides, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', repositoryUrl, `refs/pull/${number}/head`])
+    let hasCommit = fetchPr.code === 0 && (await git(['cat-file', '-t', headSha])).output.trim() === 'commit'
+    if (!hasCommit) {
+      const fetchSha = await git([...credentialOverrides, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', repositoryUrl, headSha])
+      hasCommit = fetchSha.code === 0 && (await git(['cat-file', '-t', headSha])).output.trim() === 'commit'
+    }
+    if (!hasCommit)
       throw new Error('Buddy could not fetch the reviewed commit. Verify GitHub access and try again.')
   }
 
@@ -100,7 +109,11 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
     return path
   }
   catch (failure) {
-    await git(['worktree', 'remove', '--', path]).catch(() => {})
+    const removed = await git(['worktree', 'remove', '--force', '--', path]).catch(() => ({ code: 1 }))
+    if (removed.code !== 0) {
+      try { rmSync(path, { recursive: true, force: true }) } catch {}
+      await git(['worktree', 'prune']).catch(() => {})
+    }
     throw failure
   }
 }

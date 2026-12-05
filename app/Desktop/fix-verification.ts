@@ -90,6 +90,12 @@ export async function testAppliedFix(worktree: string, root: string, checkout: s
     const output = cleanOutput(`${result.output}\n${result.error}`)
     if (result.code !== 0) return { status: 'failed', files, output: output || `Bun exited with status ${result.code}.` }
     if (!/^\s*[1-9]\d* pass\s*$/m.test(output)) return { status: 'failed', files, output: `Bun did not report any passing tests.\n${output}` }
+    // Remove our temporary node_modules symlink before verifying worktree
+    // cleanliness, so repositories without `node_modules` in `.gitignore` pass.
+    if (linked && lstatSync(modules, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      unlinkSync(modules)
+      linked = false
+    }
     await requireAppliedFix(path, root, head, fix)
     return { status: 'passed', files, output }
   }

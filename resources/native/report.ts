@@ -19,7 +19,7 @@ export function reviewReport(output: string): ReviewReport | null {
   const review = output.match(/^## 🔍 Review\n\n([\s\S]*?)\n\n\*\*Review effort:\*\*[^\n]*?\((\d\/5)\)\n\n\*\*Findings:\*\* ([^\n]+)([\s\S]*)/m)
   if (!review) return null
   const [, summary, effort, counts, rest] = review
-  const content = rest.split(/\nFix preview[: ]|\n[^\n]*Would post \d+ finding\(s\)\./, 1)[0]
+  const content = rest.split(/\nFix preview[: ]|\n[^\n]*(?:Would post|Posted) \d+(?: static-analysis)? finding\(s\)\.|\n[^\n]*Reviewed — /, 1)[0]
   const walkthrough = content.match(/<details><summary>Walkthrough<\/summary>([\s\S]*?)<\/details>/)?.[1] ?? ''
   const omitted = content.match(/<details><summary>\d+ file\(s\) not reviewed<\/summary>([\s\S]*?)<\/details>/)?.[1] ?? ''
   const comments = content.split(/<!-- buddy:review v\d+[\s\S]*?-->/, 2)[1] ?? ''
@@ -33,7 +33,7 @@ export function reviewReport(output: string): ReviewReport | null {
     findings: anchors.map(([header, location, severity, category], index) => ({
       location, severity, category,
       description: comments.slice(anchors[index].index + header.length, anchors[index + 1]?.index)
-        .split(/\n```(?:suggestion)?\n|\nSuggested replacement:/, 1)[0].trim(),
+        .split(/\n`{3,}suggestion\n|\nSuggested replacement:/, 1)[0].trim(),
     })),
     walkthrough: [...walkthrough.matchAll(/^\| `([^`]+)` \| (.+) \|$/gm)].map(([, path, description]) => ({ path: unescapeCell(path), description: unescapeCell(description) })),
     omitted: [...omitted.matchAll(/^- `([^`]+)`$/gm)].map(([, path]) => unescapeCell(path)),

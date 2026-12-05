@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 
 // Buddy's machine commands use this tested release. Project commands are
@@ -90,7 +90,9 @@ export function stacksRuntimeCommand(bun: string, args: string[], options?: Stac
 
 /** Use the project's local Stacks runtime when available, or Bun's shared package cache. */
 export function runStacks(args: string[]): never {
-  const bun = Bun.which('bun')
+  const execBase = basename(process.execPath).toLowerCase()
+  const fallbackBun = (execBase === 'bun' || execBase === 'bun.exe') ? process.execPath : null
+  const bun = Bun.which('bun') ?? fallbackBun
   if (!bun) {
     process.stderr.write('Buddy needs Bun on PATH to run Stacks commands. Install it from https://bun.sh.\n')
     process.exit(1)

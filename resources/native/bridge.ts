@@ -8,14 +8,18 @@ export async function request<T>(path: string, data?: unknown): Promise<T> {
     redirect: 'error',
     ...(data === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }),
   })
-  const value = await response.json() as { message?: string } | null
-  if (!response.ok) throw new Error(value?.message || 'Buddy could not finish this request.')
+  const value = await response.json().catch(() => null) as { message?: string } | null
+  if (!response.ok) throw new Error(value?.message || `Buddy could not finish this request (${response.status}).`)
   return value as T
 }
 
 export function openGitHub(url: string): void {
   const bridge = craft()
-  if (/^https:\/\/github\.com\//.test(url)) void (bridge.linking?.openURL ?? bridge.openURL)?.(url)
+  if (!/^https:\/\/github\.com\//.test(url)) return
+  if (typeof bridge.linking?.openURL === 'function')
+    void bridge.linking.openURL(url)
+  else if (typeof bridge.openURL === 'function')
+    void bridge.openURL(url)
 }
 
 type ThemeColor = 'sidebar' | 'header' | 'body' | 'surface' | 'text' | 'muted' | 'line' | 'select' | 'accent' | 'subtle' | 'warning' | 'error' | 'success' | 'successFill' | 'errorFill' | 'warningFill' | 'merged' | 'mergedFill'

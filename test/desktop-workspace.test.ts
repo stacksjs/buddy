@@ -64,6 +64,8 @@ test('recovers the exact proposed fix from an earlier saved preview', () => {
     headSha, fixes: [{ path: 'app.ts', line: 2, original: '  before()', replacement: '  first()\n  second()' }],
   })
   expect(recoverReviewFixes(output.replace('+++ b/app.ts', '+++ b/elsewhere.ts'), 42)).toBeUndefined()
+  const spaced = output.replace('--- a/app.ts\n+++ b/app.ts', '--- a/with spaces.ts\t\n+++ b/with spaces.ts\t')
+  expect(recoverReviewFixes(spaced, 42)?.fixes[0]?.path).toBe('with spaces.ts')
   expect(addedDiffLines('  first()\n  second()')).toBe('+   first()\n+   second()')
 })
 
@@ -83,6 +85,15 @@ test('presents saved PR reviews without hiding the finding or dropped files', ()
     walkthrough: [{ path: 'x.ts', description: 'Describes the change.' }], omitted: ['y.ts'],
   })
   expect(reviewReport('A non-review command log')).toBeNull()
+  const withCodeFence = [
+    '## 🔍 Review', '', 'Summary.', '', '**Review effort:** ●○○○○ (1/5)', '',
+    '**Findings:** 1 (1 minor) — see the inline comments.', '',
+    '<!-- buddy:review v1', '{"reviewedSha":"fixture"}', '-->', '',
+    'x.ts:5', '**🟡 minor** · `style`', '', 'Avoid this pattern:', '', '```ts', 'bad()', '```', '',
+    'Posted 1 static-analysis finding(s).',
+  ].join('\n')
+  expect(reviewReport(withCodeFence)?.findings[0]?.description).toContain('bad()')
+  expect(reviewReport(withCodeFence)?.findings[0]?.description).not.toContain('Posted 1 static-analysis')
   expect(testResultLabel('passed', ' 21 pass\n 0 fail')).toBe('21 tests passed')
 })
 

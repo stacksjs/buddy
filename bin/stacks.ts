@@ -1,4 +1,4 @@
-#!/usr/bin/env -S bun --config=/dev/null --no-install --no-env-file
+#!/usr/bin/env bun
 
 import process from 'node:process'
 import { runStacks } from '../src/stacks-cli'
