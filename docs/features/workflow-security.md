@@ -130,9 +130,18 @@ buddy review --staged --light --fail-on major
 
 Secret scanning, workflow auditing, `actionlint`, `shellcheck`, `hadolint`, `markdownlint` and syntax checks, with a non-zero exit that blocks the commit. No key, no network, no per-seat cost.
 
-## And the dependencies
+## Audit direct and transitive lockfiles
 
-The other half of supply-chain risk is what you install. Buddy pulls advisories from [OSV.dev](https://osv.dev) for every ecosystem it supports, flags base images past end of life, and can [block a merge](/features/merge-gates) on a vulnerable, deprecated or wrongly-licensed dependency:
+The other half of supply-chain risk is what you install — including transitive packages buried three levels deep. `buddy audit` parses 12+ lockfile formats (`bun.lock`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `Cargo.lock`, `composer.lock`, `go.sum`, `uv.lock`, `poetry.lock`, `Pipfile.lock`, `Gemfile.lock`, and `pantry.lock`), traces full dependency paths, and scores advisories from [OSV.dev](https://osv.dev) and GHSA with CVSS v3:
+
+```bash
+buddy audit
+buddy audit --format sarif --output buddy-audit.sarif --fail-on high
+buddy audit --format github --fail-on moderate
+buddy audit --fix
+```
+
+`--fix` writes minimal overrides/resolutions for fixable transitive JavaScript vulnerabilities (npm, Bun, Yarn, pnpm), and `--format sarif` emits stable fingerprints for GitHub Code Scanning. Buddy also flags end-of-life base images and can [block a merge](/features/merge-gates) on a vulnerable, deprecated or wrongly-licensed dependency:
 
 ```ts
 gates: {

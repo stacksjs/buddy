@@ -194,10 +194,10 @@ const featuresMenu: NavItem = {
       text: 'Platform',
       items: [
         {
-          text: 'Workflow Security',
+          text: 'Security & Audits',
           link: '/features/workflow-security',
           icon: '🛡️',
-          description: 'Supply-chain footguns in .github/workflows',
+          description: 'Workflow supply-chain checks & transitive lockfile audits',
         },
         {
           text: 'Your CI, Your Keys',
@@ -211,7 +211,7 @@ const featuresMenu: NavItem = {
   footer: {
     text: 'All features →',
     link: '/features/',
-    note: 'Nine jobs, one binary.',
+    note: 'Ten jobs, one binary.',
   },
 }
 
@@ -404,7 +404,7 @@ const config: BunPressConfig = {
 
   title: 'Buddy',
   description:
-    'Buddy reviews your pull requests and your local changes, answers questions in the thread, gates merges, repairs failing CI, and keeps your dependencies current. Runs in your own CI, with your own keys.',
+    'Buddy reviews your pull requests and local changes, audits direct and transitive lockfile vulnerabilities, answers @buddy in the thread, gates merges, repairs failing CI, keeps dependencies current, and runs every Stacks project from one binary. Runs in your own CI, with your own keys.',
   lang: 'en-US',
   url: 'https://buddy.sh',
 

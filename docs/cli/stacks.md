@@ -5,15 +5,17 @@ description: Run Stacks commands from Buddy and keep generated files current acr
 
 # Stacks CLI
 
-Install Buddy once with Bun. The `buddy stacks` command uses each project's installed Stacks runtime.
+Install Buddy once via Pantry (`buddy.sh`) or Bun. The `buddy stacks` command uses each project's installed Stacks runtime — while the same `buddy` binary handles PR reviews, transitive security audits, and dependency updates in both Stacks and non-Stacks repositories.
 
 ```sh
-bun add -g @buddysh/buddy
+pantry install buddy        # or: bun add -g @buddysh/buddy
 buddy stacks projects:scan ~/Code
 buddy stacks dev --project shop
 ```
 
 If you already installed `@stacksjs/buddy` globally with Bun, first run `bun remove -g @stacksjs/buddy`. Keep the copy installed by each project's dependencies.
+
+Inside a Stacks repository, `buddy setup` writes Buddy's CI/review/dependency config to `config/buddy-bot.ts` so `config/buddy.json` stays reserved for Stacks background generation.
 
 ## Use the runtime each project pins
 
@@ -27,7 +29,7 @@ buddy stacks dashboard shop
 
 The npm package also installs `stacks` and `bud` as shorthand. Use `buddy stacks` with the standalone Buddy binary and keep Bun on your PATH.
 
-Use `--runtime <version>` before a Stacks command to select the machine runtime. Installed project commands still use the project's pinned version.
+Use `--runtime <version>` before a Stacks command (or set `BUDDY_STACKS_RUNTIME`) to select the machine runtime. Installed project commands automatically prefer the project's local Stacks CLI runtime first.
 
 ```sh
 buddy stacks --runtime 0.75.635 --version

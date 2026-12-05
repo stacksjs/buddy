@@ -1,12 +1,12 @@
 ---
 layout: home
 title: Features
-description: Everything Buddy does — AI code review, in-thread conversations, local review, merge gates, CI repair, finishing touches, dependency updates and workflow security — running on your CI with your keys.
+description: Everything Buddy does — AI code review, in-thread conversations, local review, transitive vulnerability audits, merge gates, CI repair, finishing touches, dependency updates, workflow security, and Stacks CLI — running on your CI with your keys.
 
 hero:
   name: "features"
-  text: "One teammate, nine jobs"
-  tagline: "Buddy replaces a hosted code reviewer and a dependency bot with a single binary that runs inside your own pipeline. Pick the half you need — or run all of it."
+  text: "One teammate, ten jobs"
+  tagline: "Buddy replaces a hosted code reviewer, a dependency bot, and a lockfile security scanner with a single binary that runs inside your own pipeline. Pick the half you need — or run all of it."
   actions:
     - theme: brand
       text: Get Started
@@ -21,11 +21,12 @@ hero:
         $ buddy --help
 
                      __
-            (\,------'()'--o    buddy v0.11
+            (\,------'()'--o    buddy
              (_    ___    /~"   fetch. read. speak up.
               (_)_)  (_)_)
 
           review      read a PR, a branch, or the working tree
+          audit       audit direct and transitive lockfile advisories
           gate        publish the pre-merge check run
           fix-ci      diagnose a failing run and repair it
           touch       run a finishing touch as a stacked PR
@@ -34,6 +35,7 @@ hero:
           update      open the update pull requests
           dashboard   maintain the pinned dependency issue
           report      dependency health over a window
+          stacks      run every Stacks project on its pinned runtime
           doctor      what is configured, what is missing
 
 features:
@@ -74,11 +76,11 @@ features:
     details: "The whole Renovate and Dependabot job — scanning, grouping, real changelogs, OSV advisories, a pinned dashboard and auto-merge — across npm, Composer, Docker, Actions, Go, Rust, Python, Ruby and Zig."
     link: /features/dependency-updates
     linkText: "The dependency half"
-  - title: "Workflow Security"
+  - title: "Workflow & Lockfile Security"
     icon: "🛡️"
-    details: "Static analysis for the supply-chain footguns that live in .github/workflows — bash injection, excessive permissions, unpinned actions."
+    details: "Static analysis for .github/workflows supply-chain footguns plus buddy audit across 12+ lockfile formats with transitive paths, SARIF output, and --fix overrides."
     link: /features/workflow-security
-    linkText: "Audit your workflows"
+    linkText: "Audit workflows & lockfiles"
   - title: "Your CI, Your Keys"
     icon: "🏠"
     details: "No app installed on your repository, no diff leaving your pipeline. Anthropic, OpenAI, Google, OpenRouter — or no provider at all."
@@ -100,7 +102,7 @@ Neither half of Buddy depends on the other. Run the reviewer alone, run the upda
 ## Start in one command
 
 ```bash
-bun add -g @buddysh/buddy
+pantry install buddy        # or: bun add -g @buddysh/buddy
 buddy setup
 ```
 

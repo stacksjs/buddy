@@ -10,12 +10,10 @@ Choose your package manager of choice:
 
 ::: code-group
 
-```sh [npm]
-npm install --save-dev @buddysh/buddy
-# npm i -d @buddysh/buddy
-
-# or, install globally via
-npm i -g @buddysh/buddy
+```sh [pantry]
+pantry install buddy
+# or by canonical domain:
+pantry install buddy.sh
 ```
 
 ```sh [bun]
@@ -25,6 +23,14 @@ bun install --dev @buddysh/buddy
 
 # or, install globally via
 bun add --global @buddysh/buddy
+```
+
+```sh [npm]
+npm install --save-dev @buddysh/buddy
+# npm i -d @buddysh/buddy
+
+# or, install globally via
+npm i -g @buddysh/buddy
 ```
 
 ```sh [pnpm]
@@ -43,18 +49,10 @@ yarn add --dev @buddysh/buddy
 yarn global add @buddysh/buddy
 ```
 
-```sh [brew]
-brew install buddy # coming soon
-```
-
-```sh [pkgx]
-pkgx buddy # coming soon
-```
-
 :::
 
 ::: tip Dependency File Support
-Buddy automatically detects and updates pkgx dependency files (`deps.yaml`, `pkgx.yaml`) and Launchpad dependency files that use the same registry format. No additional configuration required!
+Buddy automatically detects and updates pkgx and Pantry dependency files (`deps.yaml`, `dependencies.yaml`, `pkgx.yaml`, and `pantry.lock`). No additional configuration required!
 :::
 
 ## Prerequisites
@@ -260,6 +258,7 @@ Buddy will automatically detect and use:
 - `buddy.config.ts` (TypeScript)
 - `buddy.config.js` (JavaScript)
 - `buddy.config.json` (JSON)
+- `config/buddy-bot.ts` (inside Stacks projects, keeping `config/buddy.json` free for Stacks background generation)
 
 ## Docker Support
 
@@ -269,7 +268,7 @@ Run buddy in a container:
 FROM oven/bun:latest
 
 WORKDIR /app
-COPY package.json bun.lockb ./
+COPY package.json bun.lock ./
 RUN bun install
 
 COPY . .
