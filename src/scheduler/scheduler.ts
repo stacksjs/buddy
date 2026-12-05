@@ -24,11 +24,24 @@ export interface SchedulerJob {
   config: BuddyConfig
 }
 
+const MAX_TIMEOUT_MS = 2_147_483_647
+
+interface ParsedCron {
+  minutes: Set<number>
+  hours: Set<number>
+  daysOfMonth: Set<number>
+  months: Set<number>
+  daysOfWeek: Set<number>
+  dayOfMonthWildcard: boolean
+  dayOfWeekWildcard: boolean
+}
+
 export class Scheduler {
   private jobs = new Map<string, SchedulerJob>()
   private timers = new Map<string, NodeJS.Timeout>()
   private logger: Logger
   private isRunning = false
+  private signalHandler: (() => void) | null = null
 
   constructor(verbose = false) {
     this.logger = verbose ? Logger.verbose() : Logger.quiet()
@@ -39,7 +52,11 @@ export class Scheduler {
    */
   addJob(job: SchedulerJob): void {
     this.jobs.set(job.id, job)
-    this.scheduleJob(job)
+    const nextRun = this.getNextRunTime(job.schedule.cron, job.schedule.timezone)
+    job.nextRun = nextRun || undefined
+    if (this.isRunning) {
+      this.scheduleJob(job)
+    }
     this.logger.info(`Scheduled job '${job.name}' with cron: ${job.schedule.cron}`)
   }
 
@@ -80,8 +97,14 @@ export class Scheduler {
     }
 
     // Handle graceful shutdown
-    process.on('SIGINT', () => this.stop())
-    process.on('SIGTERM', () => this.stop())
+    if (!this.signalHandler) {
+      this.signalHandler = () => {
+        this.stop()
+        process.exit(0)
+      }
+      process.on('SIGINT', this.signalHandler)
+      process.on('SIGTERM', this.signalHandler)
+    }
   }
 
   /**
@@ -100,8 +123,13 @@ export class Scheduler {
     }
     this.timers.clear()
 
+    if (this.signalHandler) {
+      process.off('SIGINT', this.signalHandler)
+      process.off('SIGTERM', this.signalHandler)
+      this.signalHandler = null
+    }
+
     this.logger.success('✅ Buddy Scheduler stopped')
-    process.exit(0)
   }
 
   /**
@@ -126,24 +154,44 @@ export class Scheduler {
     const existingTimer = this.timers.get(job.id)
     if (existingTimer) {
       clearTimeout(existingTimer)
+      this.timers.delete(job.id)
     }
 
     const nextRun = this.getNextRunTime(job.schedule.cron, job.schedule.timezone)
     job.nextRun = nextRun || undefined
 
-    if (nextRun) {
-      const delay = nextRun.getTime() - Date.now()
-
-      const timer = setTimeout(() => {
-        this.runJob(job)
-        // Reschedule for next run
-        this.scheduleJob(job)
-      }, delay)
-
-      this.timers.set(job.id, timer)
-
+    if (nextRun && this.isRunning) {
+      this.armTimer(job, nextRun.getTime())
       this.logger.debug(`Job '${job.name}' scheduled for ${nextRun.toISOString()}`)
     }
+  }
+
+  /**
+   * Arm a timer safely across 32-bit setTimeout limits (~24.85 days) and
+   * early-fire timer jitter.
+   */
+  private armTimer(job: SchedulerJob, targetMs: number): void {
+    if (!this.isRunning || !this.jobs.has(job.id))
+      return
+
+    const remaining = Math.max(0, targetMs - Date.now())
+    const delay = Math.min(remaining, MAX_TIMEOUT_MS)
+
+    const timer = setTimeout(() => {
+      this.timers.delete(job.id)
+      if (!this.isRunning || !this.jobs.has(job.id))
+        return
+
+      if (Date.now() < targetMs) {
+        this.armTimer(job, targetMs)
+        return
+      }
+
+      void this.runJob(job)
+      this.scheduleJob(job)
+    }, delay)
+
+    this.timers.set(job.id, timer)
   }
 
   /**
@@ -162,15 +210,16 @@ export class Scheduler {
 
     const startTime = Date.now()
     const timeout = job.schedule.maxRuntime || 30 * 60 * 1000 // 30 minutes default
+    let timeoutId: NodeJS.Timeout | undefined
 
     try {
-      // Create timeout promise
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('Job timeout')), timeout)
+        timeoutId = setTimeout(() => reject(new Error('Job timeout')), timeout)
       })
 
-      // Run the job with timeout
       const jobPromise = this.executeJob(job)
+      // Prevent unhandled rejection if the timeout wins first and executeJob rejects later.
+      jobPromise.catch(() => {})
 
       await Promise.race([jobPromise, timeoutPromise])
 
@@ -182,6 +231,10 @@ export class Scheduler {
     catch (error) {
       job.status = 'error'
       this.logger.error(`❌ Job '${job.name}' failed:`, error)
+    }
+    finally {
+      if (timeoutId)
+        clearTimeout(timeoutId)
     }
   }
 
@@ -227,110 +280,207 @@ export class Scheduler {
   }
 
   /**
-   * Simple cron expression parser (supports basic patterns)
+   * Full 5-field cron expression parser supporting lists, ranges, steps,
+   * combined syntax (`1,5,10-15`, `0-30/5`, `5/15`), POSIX weekday 7 -> 0,
+   * and DST-aware IANA timezones.
    */
-  private parseCronExpression(cron: string, timezone?: string): Date {
+  private parseCronExpression(cron: string, timezone?: string, from: Date = new Date()): Date {
     const parts = cron.trim().split(/\s+/)
 
     if (parts.length !== 5) {
       throw new Error('Cron expression must have 5 parts: minute hour day month dayOfWeek')
     }
 
-    const [minuteStr, hourStr, _dayStr, _monthStr, _dayOfWeekStr] = parts
-    const now = new Date()
-
-    // Cron fields name a wall-clock time in the configured zone, so the offset
-    // between that zone and the host's is applied before and after the
-    // arithmetic. Without this, `0 9 * * *` with `timezone: 'Asia/Tokyo'` runs
-    // at 09:00 on whatever the runner's clock happens to be.
-    const offsetMinutes = timezone ? this.timezoneOffsetMinutes(now, timezone) : 0
-    if (timezone)
-      this.logger.debug(`Using timezone: ${timezone} (offset ${offsetMinutes} minutes)`)
-
-    // Find next valid time (simplified logic)
-    const next = new Date(now.getTime() + offsetMinutes * 60 * 1000)
-    next.setSeconds(0, 0)
-
-    // Parse hour and minute
-    const targetHour = this.parseCronField(hourStr, 0, 23)
-    const targetMinute = this.parseCronField(minuteStr, 0, 59)
-
-    if (targetHour.length > 0 && targetMinute.length > 0) {
-      // Set to first valid time today or tomorrow
-      next.setHours(targetHour[0], targetMinute[0], 0, 0)
-
-      // If time has passed today, schedule for tomorrow
-      if (next.getTime() - offsetMinutes * 60 * 1000 <= now.getTime()) {
-        next.setDate(next.getDate() + 1)
-      }
-
-      // Back out of the target zone into host time, which is what timers use.
-      return new Date(next.getTime() - offsetMinutes * 60 * 1000)
+    const [minuteStr, hourStr, dayStr, monthStr, dayOfWeekStr] = parts
+    const parsed: ParsedCron = {
+      minutes: new Set(this.parseCronField(minuteStr, 0, 59)),
+      hours: new Set(this.parseCronField(hourStr, 0, 23)),
+      daysOfMonth: new Set(this.parseCronField(dayStr, 1, 31)),
+      months: new Set(this.parseCronField(monthStr, 1, 12)),
+      daysOfWeek: new Set(this.parseCronField(dayOfWeekStr, 0, 7).map(d => (d === 7 ? 0 : d))),
+      dayOfMonthWildcard: dayStr === '*',
+      dayOfWeekWildcard: dayOfWeekStr === '*',
     }
 
-    // Default to next hour
-    return new Date(now.getTime() + 60 * 60 * 1000)
+    if (
+      parsed.minutes.size === 0
+      || parsed.hours.size === 0
+      || parsed.daysOfMonth.size === 0
+      || parsed.months.size === 0
+      || parsed.daysOfWeek.size === 0
+    ) {
+      throw new Error(`Invalid cron field in expression '${cron}'`)
+    }
+
+    const zone = this.resolveTimezone(timezone)
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      ...(zone ? { timeZone: zone } : {}),
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      weekday: 'short',
+      hour: 'numeric',
+      minute: 'numeric',
+      hourCycle: 'h23',
+    })
+
+    // Start searching at the next whole minute strictly after `from`.
+    const candidateMs = Math.floor(from.getTime() / 60_000) * 60_000 + 60_000
+    const maxEndMs = candidateMs + 4 * 366 * 24 * 60 * 60_000 // up to 4 years (handles Feb 29)
+    let cursor = candidateMs
+
+    while (cursor <= maxEndMs) {
+      const z = this.extractZoneParts(formatter, new Date(cursor))
+
+      if (!parsed.months.has(z.month)) {
+        const remainingMinutes = Math.max(1, (24 - z.hour) * 60 - z.minute)
+        cursor += (remainingMinutes > 60 ? remainingMinutes - 60 : remainingMinutes) * 60_000
+        continue
+      }
+
+      const dayMatches = parsed.dayOfMonthWildcard && parsed.dayOfWeekWildcard
+        ? true
+        : parsed.dayOfMonthWildcard
+          ? parsed.daysOfWeek.has(z.weekday)
+          : parsed.dayOfWeekWildcard
+            ? parsed.daysOfMonth.has(z.day)
+            : parsed.daysOfMonth.has(z.day) || parsed.daysOfWeek.has(z.weekday)
+
+      if (!dayMatches) {
+        const remainingMinutes = Math.max(1, (24 - z.hour) * 60 - z.minute)
+        cursor += (remainingMinutes > 60 ? remainingMinutes - 60 : remainingMinutes) * 60_000
+        continue
+      }
+
+      if (!parsed.hours.has(z.hour)) {
+        const remainingMinutes = Math.max(1, 60 - z.minute)
+        cursor += remainingMinutes * 60_000
+        continue
+      }
+
+      if (parsed.minutes.has(z.minute)) {
+        return new Date(cursor)
+      }
+
+      cursor += 60_000
+    }
+
+    throw new Error(`No matching run time found within 4 years for cron expression '${cron}'`)
   }
 
-  /**
-   * Minutes to add to host-local time to reach wall-clock time in `timezone`.
-   *
-   * Uses `Intl` rather than a fixed table so daylight saving is handled for the
-   * date in question. An unknown zone yields `0` and a warning, since refusing
-   * to schedule at all would be worse than scheduling in host time.
-   *
-   * @param at - Instant to compute the offset for
-   * @param timezone - IANA zone name, e.g. `Europe/Berlin`
-   */
-  private timezoneOffsetMinutes(at: Date, timezone: string): number {
+  private resolveTimezone(timezone?: string): string | undefined {
+    if (!timezone)
+      return undefined
     try {
-      // Format the same instant in both zones and compare: the difference is
-      // the offset, daylight saving included.
-      const inZone = new Date(at.toLocaleString('en-US', { timeZone: timezone }))
-      const inHost = new Date(at.toLocaleString('en-US'))
-      return Math.round((inZone.getTime() - inHost.getTime()) / 60000)
+      new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date())
+      return timezone
     }
     catch {
       this.logger.warn(`⚠️ Unknown timezone "${timezone}", scheduling in host time instead`)
-      return 0
+      return undefined
     }
   }
 
+  private extractZoneParts(formatter: Intl.DateTimeFormat, date: Date): {
+    month: number
+    day: number
+    weekday: number
+    hour: number
+    minute: number
+  } {
+    const weekdayMap: Record<string, number> = {
+      Sun: 0,
+      Mon: 1,
+      Tue: 2,
+      Wed: 3,
+      Thu: 4,
+      Fri: 5,
+      Sat: 6,
+    }
+    let month = 1
+    let day = 1
+    let weekday = 0
+    let hour = 0
+    let minute = 0
+
+    for (const part of formatter.formatToParts(date)) {
+      switch (part.type) {
+        case 'month':
+          month = Number(part.value)
+          break
+        case 'day':
+          day = Number(part.value)
+          break
+        case 'weekday':
+          weekday = weekdayMap[part.value] ?? 0
+          break
+        case 'hour':
+          hour = Number(part.value) % 24
+          break
+        case 'minute':
+          minute = Number(part.value)
+          break
+      }
+    }
+
+    return { month, day, weekday, hour, minute }
+  }
+
   /**
-   * Parse individual cron field. Returns [] for malformed input rather than throwing,
-   * so the caller can fall back to a safe default instead of crashing.
+   * Parse an individual cron field supporting lists, ranges, steps, and
+   * combinations (e.g. `1,5,10-15`, `0-30/5`, `5/15`, `*\/10`).
+   * Returns `[]` for malformed input.
    */
   private parseCronField(field: string, min: number, max: number): number[] {
-    if (field === '*') {
-      return Array.from({ length: max - min + 1 }, (_, i) => min + i)
-    }
+    const values = new Set<number>()
+    const tokens = field.split(',')
 
-    if (field.includes(',')) {
-      return field.split(',').map(Number).filter(n => Number.isFinite(n) && n >= min && n <= max)
-    }
-
-    if (field.includes('-')) {
-      const parts = field.split('-').map(Number)
-      const start = parts[0]
-      const end = parts[1]
-      if (parts.length !== 2 || !Number.isFinite(start) || !Number.isFinite(end) || end < start)
+    for (const rawToken of tokens) {
+      const token = rawToken.trim()
+      if (!token)
         return []
-      return Array.from({ length: end - start + 1 }, (_, i) => start + i).filter(n => n >= min && n <= max)
-    }
 
-    if (field.includes('/')) {
-      const [range, stepStr] = field.split('/')
-      const step = Number(stepStr)
-      if (!Number.isFinite(step) || step <= 0)
+      const slashParts = token.split('/')
+      if (slashParts.length > 2)
         return []
-      if (range === '*')
-        return Array.from({ length: max - min + 1 }, (_, i) => min + i).filter((_, i) => i % step === 0)
-      const startNum = Number(range)
-      return Number.isFinite(startNum) ? [startNum].filter(n => n >= min && n <= max) : []
+
+      const [base, stepStr] = slashParts
+      const step = stepStr !== undefined ? Number(stepStr) : 1
+      if (!Number.isInteger(step) || step <= 0)
+        return []
+
+      let rangeStart: number
+      let rangeEnd: number
+
+      if (base === '*') {
+        rangeStart = min
+        rangeEnd = max
+      }
+      else if (base.includes('-')) {
+        const bounds = base.split('-')
+        if (bounds.length !== 2)
+          return []
+        rangeStart = Number(bounds[0])
+        rangeEnd = Number(bounds[1])
+        if (!Number.isInteger(rangeStart) || !Number.isInteger(rangeEnd) || rangeEnd < rangeStart)
+          return []
+        if (rangeStart < min || rangeEnd > max)
+          return []
+      }
+      else {
+        const single = Number(base)
+        if (!Number.isInteger(single) || single < min || single > max)
+          return []
+        rangeStart = single
+        rangeEnd = stepStr !== undefined ? max : single
+      }
+
+      for (let v = rangeStart; v <= rangeEnd; v += step) {
+        values.add(v)
+      }
     }
 
-    const num = Number(field)
-    return Number.isFinite(num) && num >= min && num <= max ? [num] : []
+    return [...values].sort((a, b) => a - b)
   }
 
   /**

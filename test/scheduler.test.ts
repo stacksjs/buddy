@@ -266,5 +266,33 @@ describe('Scheduler', () => {
       expect(typeof scheduler.getAllJobs).toBe('function')
       expect(Array.isArray(scheduler.getAllJobs())).toBe(true)
     })
+
+    it('should honour day-of-week, day-of-month, month, and combined range/step cron fields', () => {
+      const parse = (cron: string, tz: string, from: string): Date =>
+        (scheduler as any).parseCronExpression(cron, tz, new Date(from))
+
+      // Monday 02:00 UTC starting from Wednesday 2026-08-12T10:00:00Z -> Monday 2026-08-17T02:00:00Z
+      expect(parse('0 2 * * 1', 'UTC', '2026-08-12T10:00:00Z').toISOString()).toBe('2026-08-17T02:00:00.000Z')
+
+      // Monthly 1st at 02:00 UTC starting from 2026-08-12T10:00:00Z -> 2026-09-01T02:00:00Z
+      expect(parse('0 2 1 * *', 'UTC', '2026-08-12T10:00:00Z').toISOString()).toBe('2026-09-01T02:00:00.000Z')
+
+      // Combined range+step: 0-30/15 at hour 9 -> 09:00, 09:15, 09:30
+      expect(parse('0-30/15 9 * * *', 'UTC', '2026-08-12T09:01:00Z').toISOString()).toBe('2026-08-12T09:15:00.000Z')
+
+      // Specific month: Jan 15 at 03:00 UTC
+      expect(parse('0 3 15 1 *', 'UTC', '2026-08-12T10:00:00Z').toISOString()).toBe('2027-01-15T03:00:00.000Z')
+    })
+
+    it('should stop cleanly without exiting the process or leaking signal listeners', () => {
+      const beforeSigint = process.listenerCount('SIGINT')
+      const beforeSigterm = process.listenerCount('SIGTERM')
+      scheduler.start()
+      expect(process.listenerCount('SIGINT')).toBe(beforeSigint + 1)
+      expect(process.listenerCount('SIGTERM')).toBe(beforeSigterm + 1)
+      scheduler.stop()
+      expect(process.listenerCount('SIGINT')).toBe(beforeSigint)
+      expect(process.listenerCount('SIGTERM')).toBe(beforeSigterm)
+    })
   })
 })
