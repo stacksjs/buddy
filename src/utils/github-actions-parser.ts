@@ -128,12 +128,13 @@ export async function updateGitHubActionsFile(
       const cleanActionName = update.name.replace(/\s*\(.*\)$/, '')
 
       const escapedName = cleanActionName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const escapedVersion = update.currentVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
       // A SHA pin moves to the commit the new tag names, and its comment to
       // the tag, so the reference stays immutable.
       if (update.resolved?.sha) {
         const pinPattern = new RegExp(
-          `((?:^\\s*-\\s*)?uses:\\s*["\']?)(${escapedName})@(${update.currentVersion})(["\']?)([ \\t]*#[^\\n]*)?`,
+          `((?:^\\s*-\\s*)?uses:\\s*["\']?)(${escapedName})@(${escapedVersion})(["\']?)(?=$|[\\s#\\r\\n])([ \\t]*#[^\\n]*)?`,
           'gm',
         )
         updatedContent = updatedContent.replace(pinPattern, `$1$2@${update.resolved.sha}$4 # ${update.newVersion}`)
@@ -141,10 +142,10 @@ export async function updateGitHubActionsFile(
       }
 
       // Create regex to match the action usage
-      // Matches: uses: action-name@old-version (with optional quotes and dash)
-      // This handles: "uses: action@version", "- uses: action@version", etc.
+      // Matches: uses: action-name@old-version (with optional quotes and dash),
+      // bounded so bumping `@v4` never corrupts `@v4.2.0` into `@v5.2.0`.
       const actionPattern = new RegExp(
-        `((?:^\\s*-\\s*)?uses:\\s*["\']?)(${cleanActionName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})@(${update.currentVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(["\']?)`,
+        `((?:^\\s*-\\s*)?uses:\\s*["\']?)(${escapedName})@(${escapedVersion})(["\']?)(?=$|[\\s#\\r\\n])`,
         'gm',
       )
 

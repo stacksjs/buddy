@@ -142,22 +142,56 @@ export async function commandAvailable(command: string): Promise<boolean> {
 }
 
 /**
- * Compare two dot-separated numeric versions.
+ * Compare two dot-separated numeric versions with SemVer-compatible prerelease ordering.
  *
- * Shared by the ecosystems whose ordering really is plain semver, so each
- * adapter does not reimplement it and get a different answer.
+ * Prereleases (`1.0.0-alpha.1`) sort *before* their corresponding final release (`1.0.0`),
+ * and build metadata (`+incompatible`, `+build.1`) is ignored during ordering.
  */
 export function compareNumeric(a: string, b: string): number {
-  const parse = (version: string): number[] =>
-    version.replace(/^[^\d]*/, '').split(/[.-]/).map(part => Number.parseInt(part, 10) || 0)
+  const split = (version: string): { core: number[], pre: string[] } => {
+    const withoutBuild = version.replace(/^[^\d]*/, '').split('+')[0] ?? ''
+    const dashIndex = withoutBuild.indexOf('-')
+    const coreStr = dashIndex === -1 ? withoutBuild : withoutBuild.slice(0, dashIndex)
+    const preStr = dashIndex === -1 ? '' : withoutBuild.slice(dashIndex + 1)
+    return {
+      core: coreStr.split('.').map(part => Number.parseInt(part, 10) || 0),
+      pre: preStr ? preStr.split('.') : [],
+    }
+  }
 
-  const left = parse(a)
-  const right = parse(b)
+  const left = split(a)
+  const right = split(b)
 
-  for (let index = 0; index < Math.max(left.length, right.length); index++) {
-    const diff = (left[index] ?? 0) - (right[index] ?? 0)
+  for (let index = 0; index < Math.max(left.core.length, right.core.length); index++) {
+    const diff = (left.core[index] ?? 0) - (right.core[index] ?? 0)
     if (diff !== 0)
       return diff
+  }
+
+  if (left.pre.length === 0 && right.pre.length === 0)
+    return 0
+  if (left.pre.length === 0)
+    return 1
+  if (right.pre.length === 0)
+    return -1
+
+  for (let index = 0; index < Math.max(left.pre.length, right.pre.length); index++) {
+    const l = left.pre[index]
+    const r = right.pre[index]
+    if (l === undefined) return -1
+    if (r === undefined) return 1
+    const lNum = /^\d+$/.test(l)
+    const rNum = /^\d+$/.test(r)
+    if (lNum && rNum) {
+      const diff = Number(l) - Number(r)
+      if (diff !== 0) return diff
+    }
+    else if (lNum !== rNum) {
+      return lNum ? -1 : 1
+    }
+    else if (l !== r) {
+      return l < r ? -1 : 1
+    }
   }
 
   return 0

@@ -63,6 +63,7 @@ export async function parseDockerfile(filePath: string, content: string): Promis
     }
 
     const dependencies: Dependency[] = []
+    const stageAliases = new Set<string>()
     const lines = content.split('\n')
 
     for (let i = 0; i < lines.length; i++) {
@@ -73,13 +74,17 @@ export async function parseDockerfile(filePath: string, content: string): Promis
         continue
       }
 
-      // Parse FROM instructions
-      const fromMatch = line.match(/^FROM\s+(\S+)(?:\s+as\s+\w+)?$/i)
+      // Parse FROM instructions, including optional `--platform=...` and hyphenated stage aliases
+      const fromMatch = line.match(/^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+as\s+([\w.-]+))?$/i)
       if (fromMatch) {
         const imageRef = fromMatch[1]
+        const alias = fromMatch[2]
+        const isStageRef = stageAliases.has(imageRef.toLowerCase())
+        if (alias)
+          stageAliases.add(alias.toLowerCase())
 
-        // Skip scratch and other special base images
-        if (imageRef === 'scratch' || imageRef.startsWith('$')) {
+        // Skip scratch, build-arg references, and references to earlier build stages
+        if (imageRef === 'scratch' || imageRef.startsWith('$') || isStageRef) {
           continue
         }
 

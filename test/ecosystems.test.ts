@@ -570,4 +570,53 @@ describe('adapter-driven scan', () => {
     expect(stripOperators('^2.0')).toBe('2.0')
     expect(stripOperators('v1.0.0')).toBe('1.0.0')
   })
+
+  it('orders prereleases before final releases in compareNumeric', async () => {
+    const { compareNumeric } = await import('../src/ecosystems/shared')
+    expect(compareNumeric('1.0.0-alpha.1', '1.0.0')).toBeLessThan(0)
+    expect(compareNumeric('1.0.0', '1.0.0-alpha.1')).toBeGreaterThan(0)
+    expect(compareNumeric('1.0.0-alpha.1', '1.0.0-beta.1')).toBeLessThan(0)
+    expect(compareNumeric('v2.0.0+incompatible', 'v2.0.0')).toBe(0)
+  })
+
+  it('parses pyproject.toml dependencies containing bracketed extras without truncating', async () => {
+    const content = `
+[project]
+dependencies = [
+  "requests[security,socks]>=2.28.0",
+  "fastapi>=0.115.0",
+]
+`
+    const deps = await pythonAdapter.parse('pyproject.toml', content)
+    expect(deps.map(d => d.name)).toEqual(['requests', 'fastapi'])
+  })
+
+  it('does not corrupt longer action tags when bumping a shorter tag prefix', async () => {
+    const { updateGitHubActionsFile } = await import('../src/utils/github-actions-parser')
+    const workflow = `steps:\n  - uses: actions/checkout@v4\n  - uses: actions/checkout@v4.2.0\n`
+    const updated = await updateGitHubActionsFile('.github/workflows/ci.yml', workflow, [{
+      name: 'actions/checkout',
+      currentVersion: 'v4',
+      newVersion: 'v5',
+      updateType: 'major',
+      dependencyType: 'github-actions',
+      file: '.github/workflows/ci.yml',
+    }])
+    expect(updated).toContain('uses: actions/checkout@v5\n')
+    expect(updated).toContain('uses: actions/checkout@v4.2.0\n')
+  })
+
+  it('parses FROM --platform=... and skips references to earlier stage aliases in Dockerfiles', async () => {
+    const { parseDockerfile } = await import('../src/utils/dockerfile-parser')
+    const dockerfile = [
+      'FROM --platform=linux/amd64 node:20-alpine AS build-stage',
+      'FROM build-stage AS runtime',
+      'FROM alpine:3.20',
+    ].join('\n')
+    const parsed = await parseDockerfile('Dockerfile', dockerfile)
+    expect(parsed?.dependencies.map(d => `${d.name}:${d.currentVersion}`)).toEqual([
+      'node:20-alpine',
+      'alpine:3.20',
+    ])
+  })
 })

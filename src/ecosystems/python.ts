@@ -53,6 +53,52 @@ const PYPROJECT_ARRAYS: Array<[RegExp, string]> = [
 ]
 
 /**
+ * Find the matching closing `]` of a TOML array starting after `[`,
+ * ignoring `]` characters inside quoted strings (such as `"requests[security]>=2.28"`)
+ * and `# comments`.
+ */
+function findClosingBracket(content: string, start: number): number {
+  let quote: string | null = null
+  let escaped = false
+  let depth = 1
+
+  for (let i = start; i < content.length; i++) {
+    const ch = content[i]
+    if (quote) {
+      if (escaped) {
+        escaped = false
+      }
+      else if (ch === '\\' && quote === '"') {
+        escaped = true
+      }
+      else if (ch === quote) {
+        quote = null
+      }
+      continue
+    }
+
+    if (ch === '#') {
+      while (i < content.length && content[i] !== '\n')
+        i++
+      continue
+    }
+    if (ch === '"' || ch === '\'') {
+      quote = ch
+      continue
+    }
+    if (ch === '[') {
+      depth++
+    }
+    else if (ch === ']') {
+      depth--
+      if (depth === 0)
+        return i
+    }
+  }
+  return -1
+}
+
+/**
  * Parse a `pyproject.toml`.
  *
  * Handles the two shapes in practice: PEP 621 / uv string arrays, and Poetry's
@@ -79,7 +125,7 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
       continue
 
     const start = match.index + match[0].length
-    const end = content.indexOf(']', start)
+    const end = findClosingBracket(content, start)
     if (end === -1)
       continue
 
