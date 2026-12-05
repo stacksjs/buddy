@@ -77,6 +77,9 @@ export class GitHubActionsTemplate {
       list(config.assignees) ? ` --assignees '${list(config.assignees)}'` : '',
       list(config.labels) ? ` --labels '${list(config.labels)}'` : '',
     ].join('')
+    const autoMergeEnabled = typeof config.autoMerge === 'boolean'
+      ? config.autoMerge
+      : Boolean(config.autoMerge?.enabled)
 
     const workflow = `name: ${config.name}
 
@@ -116,11 +119,6 @@ concurrency:
   group: buddy-\${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-
 jobs:
   dependency-updates:
     runs-on: ubuntu-latest
@@ -138,23 +136,20 @@ ${GitHubActionsTemplate.generateComposerSetupSteps()}
       - name: Install dependencies
         run: bun install
 
-      - name: Build buddy
-        run: bun run build
-
       - name: Run Buddy dependency updates
         env:
           STRATEGY: \${{ github.event.inputs.strategy || '${config.strategy || 'all'}' }}
           DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
         run: |
           if [ "\$DRY_RUN" = "true" ]; then
-            ./buddy update --strategy "\$STRATEGY" --dry-run --verbose${prFlags}
+            bunx @buddysh/buddy update --strategy "\$STRATEGY" --dry-run --verbose${prFlags}
           else
-            ./buddy update --strategy "\$STRATEGY" --verbose${prFlags}
+            bunx @buddysh/buddy update --strategy "\$STRATEGY" --verbose${prFlags}
           fi
 
       - name: Auto-merge eligible PRs
-        if: \${{ ${config.autoMerge ? 'true' : 'false'} }}
-        run: ./buddy update-check --verbose
+        if: \${{ ${autoMergeEnabled ? 'true' : 'false'} }}
+        run: bunx @buddysh/buddy update-check --verbose
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 `
@@ -303,18 +298,15 @@ ${GitHubActionsTemplate.generateComposerSetupSteps()}
       - name: Install dependencies
         run: bun install
 
-      - name: Build buddy
-        run: bun run build
-
       - name: Scan for updates
         env:
           STRATEGY: \${{ needs.determine-strategy.outputs.strategy }}
           PACKAGES: \${{ github.event.inputs.packages || '' }}
         run: |
           if [ "\$PACKAGES" != "" ]; then
-            ./buddy scan --packages "\$PACKAGES" --verbose
+            bunx @buddysh/buddy scan --packages "\$PACKAGES" --verbose
           else
-            ./buddy scan --strategy "\$STRATEGY" --verbose
+            bunx @buddysh/buddy scan --strategy "\$STRATEGY" --verbose
           fi
 
       - name: Apply updates
@@ -324,9 +316,9 @@ ${GitHubActionsTemplate.generateComposerSetupSteps()}
           PACKAGES: \${{ github.event.inputs.packages || '' }}
         run: |
           if [ "\$PACKAGES" != "" ]; then
-            ./buddy update --packages "\$PACKAGES" --verbose
+            bunx @buddysh/buddy update --packages "\$PACKAGES" --verbose
           else
-            ./buddy update --strategy "\$STRATEGY" --verbose
+            bunx @buddysh/buddy update --strategy "\$STRATEGY" --verbose
           fi
 
       - name: Dry run mode
@@ -337,16 +329,16 @@ ${GitHubActionsTemplate.generateComposerSetupSteps()}
         run: |
           echo "🔍 Dry run mode - showing what would be updated"
           if [ "\$PACKAGES" != "" ]; then
-            ./buddy update --packages "\$PACKAGES" --dry-run --verbose
+            bunx @buddysh/buddy update --packages "\$PACKAGES" --dry-run --verbose
           else
-            ./buddy update --strategy "\$STRATEGY" --dry-run --verbose
+            bunx @buddysh/buddy update --strategy "\$STRATEGY" --dry-run --verbose
           fi
 
       - name: Auto-merge eligible updates
         if: \${{ needs.determine-strategy.outputs.auto_merge == 'true' && github.event.inputs.dry_run != 'true' }}
-        run: |
-          echo "🤖 Auto-merge enabled for patch updates"
-          echo "This feature will be implemented in future versions"
+        run: bunx @buddysh/buddy update-check --verbose
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 `
   }
 
@@ -455,9 +447,10 @@ jobs:
 
       - name: Update workspace dependencies
         run: |
-          cd \${{ matrix.workspace }}
+          cd "\$WORKSPACE"
           bunx @buddysh/buddy update --verbose
         env:
+          WORKSPACE: \${{ matrix.workspace }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 `
   }
@@ -530,9 +523,6 @@ ${GitHubActionsTemplate.generateComposerSetupSteps()}
       - name: Install dependencies
         run: bun install
 
-      - name: Build buddy
-        run: bun run build
-
       - name: Display test configuration
         env:
           STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
@@ -560,20 +550,20 @@ ${GitHubActionsTemplate.generateComposerSetupSteps()}
 
           if [ "\$PACKAGES" != "" ]; then
             if [ "\$VERBOSE" = "true" ]; then
-              ./buddy scan --packages "\$PACKAGES" --verbose
+              bunx @buddysh/buddy scan --packages "\$PACKAGES" --verbose
             else
-              ./buddy scan --packages "\$PACKAGES"
+              bunx @buddysh/buddy scan --packages "\$PACKAGES"
             fi
           else
             if [ "\$VERBOSE" = "true" ]; then
-              ./buddy scan --strategy "\$STRATEGY" --verbose
+              bunx @buddysh/buddy scan --strategy "\$STRATEGY" --verbose
             else
-              ./buddy scan --strategy "\$STRATEGY"
+              bunx @buddysh/buddy scan --strategy "\$STRATEGY"
             fi
           fi
 
       - name: Run Buddy dependency updates
-        if: \${{ github.event.inputs.dry_run != 'true' }}
+        if: \${{ github.event.inputs.dry_run == 'false' }}
         env:
           STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
           PACKAGES: \${{ github.event.inputs.packages }}
@@ -583,20 +573,20 @@ ${GitHubActionsTemplate.generateComposerSetupSteps()}
 
           if [ "\$PACKAGES" != "" ]; then
             if [ "\$VERBOSE" = "true" ]; then
-              ./buddy update --packages "\$PACKAGES" --verbose
+              bunx @buddysh/buddy update --packages "\$PACKAGES" --verbose
             else
-              ./buddy update --packages "\$PACKAGES"
+              bunx @buddysh/buddy update --packages "\$PACKAGES"
             fi
           else
             if [ "\$VERBOSE" = "true" ]; then
-              ./buddy update --strategy "\$STRATEGY" --verbose
+              bunx @buddysh/buddy update --strategy "\$STRATEGY" --verbose
             else
-              ./buddy update --strategy "\$STRATEGY"
+              bunx @buddysh/buddy update --strategy "\$STRATEGY"
             fi
           fi
 
       - name: Dry run notification
-        if: \${{ github.event.inputs.dry_run == 'true' }}
+        if: \${{ github.event.inputs.dry_run != 'false' }}
         run: |
           echo "ℹ️ **Dry Run Mode** - No changes were made"
           echo "To apply updates, run this workflow again with 'Dry run' set to false"

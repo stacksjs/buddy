@@ -33,8 +33,8 @@ describe('custom workflow personalisation', () => {
       assignees: ['carol'],
     })
 
-    // `./buddy update-check` also matches a bare 'update' substring.
-    const invocations = yaml.split('\n').filter(line => line.includes('./buddy update --'))
+    // `bunx @buddysh/buddy update-check` also matches a bare 'update' substring.
+    const invocations = yaml.split('\n').filter(line => line.includes('bunx @buddysh/buddy update --'))
     expect(invocations).toHaveLength(2)
     for (const line of invocations)
       expect(line).toContain(`--assignees 'carol'`)
