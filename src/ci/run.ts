@@ -152,7 +152,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
         }
       : {}),
     ...(canRerun ? { rerun: () => provider.rerunWorkflowRun!(runId) } : {}),
-    ...(options.analysisOnly ? {} : { regenerateLockfile: () => regenerateLockfile(workspace, logger) }),
+    ...(options.analysisOnly ? {} : { regenerateLockfile: () => regenerateLockfile(workspace, logger, pullRequest?.head) }),
   })
 
   logger.info(`\n${outcome.report}\n`)
@@ -164,8 +164,23 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     // would march the counter up without anything being tried.
     if (outcome.action !== 'skipped' && pullRequest) {
       try {
+        // Re-fetch the latest PR body before upserting so concurrent edits are not clobbered.
+        let latestBody = pullRequest.body
+        let latestAttempts = priorAttempts
+        try {
+          const freshOpen = await provider.getPullRequests('open')
+          const freshPr = freshOpen.find(candidate => candidate.number === options.prNumber)
+          if (freshPr) {
+            latestBody = freshPr.body
+            latestAttempts = Math.max(priorAttempts, parseFixAttempts(freshPr.body)?.attempts ?? 0)
+          }
+        }
+        catch {
+          // Fall back to the initial PR body if the refresh fails.
+        }
+
         await provider.updatePullRequest(options.prNumber, {
-          body: upsertFixAttempts(pullRequest.body, priorAttempts + 1),
+          body: upsertFixAttempts(latestBody, latestAttempts + 1),
         })
       }
       catch (error) {
@@ -188,10 +203,15 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
  *
  * @param workspace - Directory to regenerate in
  * @param logger - Logger for per-manager failures
+ * @param branch - Optional PR head branch to push to explicitly
  * @returns What was rewritten, and whether it reached the branch
  */
-async function regenerateLockfile(workspace: string, logger: Logger): Promise<{ regenerated: boolean, pushed: boolean }> {
-  const { regenerateLockFile, detectRequiredPackageManagers, getAllLockFilePaths, hasLockFile } = await import('../utils/lock-file')
+async function regenerateLockfile(
+  workspace: string,
+  logger: Logger,
+  branch?: string,
+): Promise<{ regenerated: boolean, pushed: boolean, unsupported?: boolean }> {
+  const { regenerateLockFile, detectRequiredPackageManagers, lockFileFor, hasLockFile } = await import('../utils/lock-file')
   const { commitAndPush } = await import('../utils/git')
 
   // Detection keys off the manifests a lock file is derived from, so a
@@ -199,17 +219,25 @@ async function regenerateLockfile(workspace: string, logger: Logger): Promise<{ 
   // manager whose lock file the workspace actually has is repairable here.
   const managers = detectRequiredPackageManagers(['package.json', 'composer.json'], workspace)
     .filter(manager => hasLockFile(manager, workspace))
-  let regenerated = false
+
+  if (managers.length === 0)
+    return { regenerated: false, pushed: false, unsupported: true }
+
+  const regeneratedPaths: string[] = []
 
   for (const manager of managers) {
     const result = await regenerateLockFile(manager, workspace)
-    if (result.success)
-      regenerated = true
-    else
+    if (result.success) {
+      const lockPath = lockFileFor(manager, workspace)
+      if (lockPath)
+        regeneratedPaths.push(lockPath)
+    }
+    else {
       logger.warn(`⚠️ ${result.message}`)
+    }
   }
 
-  if (!regenerated)
+  if (regeneratedPaths.length === 0)
     return { regenerated: false, pushed: false }
 
   // Rewriting the file in a workspace that is about to be thrown away repairs
@@ -217,9 +245,10 @@ async function regenerateLockfile(workspace: string, logger: Logger): Promise<{ 
   // is a local one rather than a branch recreation.
   try {
     const pushed = await commitAndPush(
-      getAllLockFilePaths(),
+      regeneratedPaths,
       'fix(deps): regenerate the lock file\n\nThe lock file had drifted from the manifest, which failed CI.',
       workspace,
+      branch,
     )
     return { regenerated: true, pushed }
   }

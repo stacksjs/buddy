@@ -8,7 +8,7 @@
  */
 
 /** Marker carrying the attempt count, hidden in the pull request body. */
-const MARKER_REGEX = /<!--\s*buddy:fix-ci\s+v(\d+)\s*([\s\S]*?)-->/
+const MARKER_REGEX_GLOBAL = /<!--\s*buddy:fix-ci\s+v(\d+)\s*([\s\S]*?)-->/g
 
 /** Schema version emitted by this build. */
 export const FIX_ATTEMPTS_VERSION = 1
@@ -35,24 +35,25 @@ export function parseFixAttempts(body: string | null | undefined): FixAttemptSta
   if (!body)
     return null
 
-  const match = body.match(MARKER_REGEX)
-  if (!match)
-    return null
+  // Read the last valid marker so an earlier stale/forged marker cannot pin the count.
+  let result: FixAttemptState | null = null
+  for (const match of body.matchAll(MARKER_REGEX_GLOBAL)) {
+    try {
+      const parsed = JSON.parse(match[2].trim()) as Partial<FixAttemptState>
+      const attempts = Number(parsed.attempts)
+      if (!Number.isFinite(attempts) || attempts < 0)
+        continue
 
-  try {
-    const parsed = JSON.parse(match[2].trim()) as Partial<FixAttemptState>
-    const attempts = Number(parsed.attempts)
-    if (!Number.isFinite(attempts) || attempts < 0)
-      return null
-
-    return {
-      attempts: Math.floor(attempts),
-      lastAttemptAt: typeof parsed.lastAttemptAt === 'string' ? parsed.lastAttemptAt : new Date(0).toISOString(),
+      result = {
+        attempts: Math.floor(attempts),
+        lastAttemptAt: typeof parsed.lastAttemptAt === 'string' ? parsed.lastAttemptAt : new Date(0).toISOString(),
+      }
+    }
+    catch {
+      // Skip unreadable markers and keep scanning.
     }
   }
-  catch {
-    return null
-  }
+  return result
 }
 
 /**
@@ -75,7 +76,7 @@ export function parseFixAttempts(body: string | null | undefined): FixAttemptSta
 export function upsertFixAttempts(body: string | null | undefined, attempts: number, now: Date = new Date()): string {
   const state: FixAttemptState = { attempts, lastAttemptAt: now.toISOString() }
   const marker = `<!-- buddy:fix-ci v${FIX_ATTEMPTS_VERSION}\n${JSON.stringify(state)}\n-->`
-  const withoutMarker = (body ?? '').replace(MARKER_REGEX, '').trimEnd()
+  const withoutMarker = (body ?? '').replace(MARKER_REGEX_GLOBAL, '').trimEnd()
 
   return `${withoutMarker}\n\n${marker}`
 }

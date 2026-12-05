@@ -64,6 +64,11 @@ export async function failsOnBaseBranch(
   kind: FailureKind,
   logger?: Logger,
 ): Promise<boolean> {
+  // `unknown` is a catch-all and `flake` is transient — matching either on
+  // base does not prove the PR's failure is pre-existing.
+  if (kind === 'unknown' || kind === 'flake')
+    return false
+
   const log = logger ?? getDefaultLogger()
 
   try {

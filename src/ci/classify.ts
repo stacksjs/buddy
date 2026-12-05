@@ -32,10 +32,16 @@ interface Signature {
   patterns: RegExp[]
 }
 
-/** Strip ANSI color codes and GitHub Actions ISO timestamps from a log line. */
+/** Strip BOM, trailing CR, ANSI color codes, and GitHub Actions ISO timestamps from a log line. */
 function cleanLogLine(line: string): string {
-  return stripVTControlCharacters(line).replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+/, '')
+  return stripVTControlCharacters(line)
+    .replace(/^\uFEFF/, '')
+    .replace(/\r$/, '')
+    .replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+/, '')
 }
+
+/** Passing-test output lines whose test names may mention error strings like `ECONNRESET` or `503`. */
+const PASSING_TEST_LINE = /^\s*(?:✓|✔|PASS\b|\(pass\)|ok\s+\d+\b)/
 
 /**
  * Failure signatures, most specific first.
@@ -101,8 +107,8 @@ const SIGNATURES: Signature[] = [
       /\(fail\)/,
       /AssertionError|expect\(received\)/,
       /● .* › /,
-      /^--- FAIL:/,
-      /^FAILED\s+\S+/,
+      /^\s*--- FAIL:/,
+      /^\s*FAILED\s+\S+/,
       /test result: FAILED\./,
     ],
   },
@@ -144,6 +150,8 @@ export function classifyFailure(log: string): ClassifiedFailure {
     const evidence: string[] = []
 
     for (const line of lines) {
+      if (PASSING_TEST_LINE.test(line))
+        continue
       if (signature.patterns.some(pattern => pattern.test(line))) {
         evidence.push(line.trim())
         if (evidence.length >= 5)
