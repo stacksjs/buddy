@@ -65,12 +65,25 @@ export class HttpRequestError extends Error {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms))
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted)
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function resolveTimeout(explicit?: number): number {
-  if (typeof explicit === 'number' && explicit > 0)
+  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0)
     return explicit
 
   const fromEnv = Number(process.env.BUDDY_HTTP_TIMEOUT_MS)
@@ -90,11 +103,14 @@ function resolveTimeout(explicit?: number): number {
  * @returns Delay in milliseconds, or `null` when the response carries no hint
  */
 export function parseRetryDelay(headers: Headers, now: number = Date.now()): number | null {
-  const retryAfter = headers.get('retry-after')
+  const rawRetryAfter = headers.get('retry-after')
+  const retryAfter = rawRetryAfter?.trim()
   if (retryAfter) {
-    const seconds = Number(retryAfter)
-    if (Number.isFinite(seconds) && seconds >= 0)
-      return seconds * 1000
+    if (/^\d+(?:\.\d+)?$/.test(retryAfter)) {
+      const seconds = Number(retryAfter)
+      if (Number.isFinite(seconds) && seconds >= 0)
+        return seconds * 1000
+    }
 
     const date = Date.parse(retryAfter)
     if (!Number.isNaN(date))
@@ -188,12 +204,15 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
   const method = (init.method ?? 'GET').toUpperCase()
   const canReplayFreely = retryNonIdempotent || IDEMPOTENT_METHODS.has(method)
   const effectiveTimeout = resolveTimeout(timeoutMs)
-  const maxAttempts = Math.max(1, retries + 1)
+  const safeRetries = Number.isFinite(retries) ? Math.max(0, Math.floor(retries)) : DEFAULT_RETRIES
+  const maxAttempts = safeRetries + 1
 
   let lastError: unknown
   let lastTimedOut = false
+  let attempts = 0
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    attempts = attempt
     const timeoutSignal = AbortSignal.timeout(effectiveTimeout)
     const signal = callerSignal
       ? AbortSignal.any([callerSignal, timeoutSignal])
@@ -211,8 +230,10 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
             serverDelay ?? backoffDelay(attempt, retryBaseMs, maxDelayMs),
             maxDelayMs,
           )
+          // Release underlying socket before waiting to retry.
+          await response.body?.cancel().catch(() => {})
           onRetry?.({ attempt, delayMs, reason: `HTTP ${response.status}` })
-          await sleep(delayMs)
+          await sleep(delayMs, callerSignal ?? undefined)
           continue
         }
       }
@@ -238,7 +259,7 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
         delayMs,
         reason: lastTimedOut ? `timeout after ${effectiveTimeout}ms` : 'network error',
       })
-      await sleep(delayMs)
+      await sleep(delayMs, callerSignal ?? undefined)
     }
   }
 
@@ -247,10 +268,10 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
     : `network error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
 
   throw new HttpRequestError(
-    `${method} ${url} failed after ${maxAttempts} attempt(s): ${detail}`,
+    `${method} ${url} failed after ${attempts} attempt(s): ${detail}`,
     url,
     method,
-    maxAttempts,
+    attempts,
     lastTimedOut,
     { cause: lastError },
   )
@@ -272,8 +293,10 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
 export async function fetchJsonOrNull<T>(url: string, options: HttpRequestOptions = {}): Promise<T | null> {
   try {
     const response = await fetchWithTimeout(url, options)
-    if (!response.ok)
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
       return null
+    }
     return await response.json() as T
   }
   catch {
