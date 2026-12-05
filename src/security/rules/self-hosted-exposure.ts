@@ -13,6 +13,17 @@ import { walkJobs } from './walk'
  * scoping label (project name, environment, etc.) so the matching pool
  * is explicit.
  */
+const DEFAULT_SELF_HOSTED_LABELS = new Set([
+  'self-hosted',
+  'linux',
+  'macos',
+  'windows',
+  'x64',
+  'arm',
+  'arm64',
+  'x86',
+])
+
 export const selfHostedExposure: Rule = {
   id: 'self-hosted-exposure',
   defaultSeverity: 'warning',
@@ -24,32 +35,37 @@ export const selfHostedExposure: Rule = {
       if (!runsOn)
         continue
 
+      let labels: string[] = []
       if (typeof runsOn === 'string') {
-        if (runsOn === 'self-hosted') {
-          findings.push({
-            ruleId: this.id,
-            severity: this.defaultSeverity,
-            message: `Job \`${jobId}\` uses bare \`runs-on: self-hosted\`.`,
-            file: wf.file,
-            line: findLine(wf.raw, `runs-on: self-hosted`),
-            fix: 'Add at least one scoping label, e.g. `runs-on: [self-hosted, my-project]`, and disable persistence on the runner.',
-          })
-        }
-        continue
+        labels = [runsOn]
+      }
+      else if (Array.isArray(runsOn)) {
+        labels = runsOn.filter((l): l is string => typeof l === 'string')
+      }
+      else if (typeof runsOn === 'object' && runsOn !== null) {
+        const obj = runsOn as { group?: unknown, labels?: unknown }
+        if (typeof obj.group === 'string' && obj.group.trim().length > 0)
+          continue
+        if (typeof obj.labels === 'string')
+          labels = [obj.labels]
+        else if (Array.isArray(obj.labels))
+          labels = obj.labels.filter((l): l is string => typeof l === 'string')
       }
 
-      if (Array.isArray(runsOn)) {
-        const labels = runsOn.filter((l): l is string => typeof l === 'string')
-        if (labels.includes('self-hosted') && labels.length === 1) {
-          findings.push({
-            ruleId: this.id,
-            severity: this.defaultSeverity,
-            message: `Job \`${jobId}\` uses \`runs-on: [self-hosted]\` with no additional labels.`,
-            file: wf.file,
-            line: findLine(wf.raw, 'self-hosted'),
-            fix: 'Add at least one scoping label (project name, environment) so the pool is explicit.',
-          })
-        }
+      const normalized = labels.map(l => l.trim().toLowerCase()).filter(Boolean)
+      if (!normalized.includes('self-hosted'))
+        continue
+
+      const hasScopingLabel = normalized.some(label => !DEFAULT_SELF_HOSTED_LABELS.has(label))
+      if (!hasScopingLabel) {
+        findings.push({
+          ruleId: this.id,
+          severity: this.defaultSeverity,
+          message: `Job \`${jobId}\` uses \`self-hosted\` without a custom scoping label.`,
+          file: wf.file,
+          line: findLine(wf.raw, 'self-hosted'),
+          fix: 'Add at least one custom scoping label (e.g. `runs-on: [self-hosted, my-project]`) or a runner `group:`, and disable persistence on the runner.',
+        })
       }
     }
     return findings

@@ -24,7 +24,13 @@ export const bashInjection: Rule = {
   description: 'Avoid `${{ }}` interpolation of untrusted input inside `run:` or `github-script` blocks.',
   check(wf): Finding[] {
     const findings: Finding[] = []
-    for (const { jobId, step, stepIndex } of walkSteps(wf)) {
+    const workflowEnv = (wf.data.env && typeof wf.data.env === 'object') ? wf.data.env as Record<string, unknown> : {}
+
+    for (const { jobId, job, step, stepIndex } of walkSteps(wf)) {
+      const jobEnv = (job.env && typeof job.env === 'object') ? job.env as Record<string, unknown> : {}
+      const stepEnv = (step.env && typeof step.env === 'object') ? step.env as Record<string, unknown> : {}
+      const taintedEnvKeys = collectTaintedEnvKeys(workflowEnv, jobEnv, stepEnv)
+
       const targets: Array<{ script: string, kind: 'shell' | 'github-script' }> = []
       if (typeof step.run === 'string')
         targets.push({ script: step.run, kind: 'shell' })
@@ -35,10 +41,12 @@ export const bashInjection: Rule = {
         targets.push({ script: withBlock.script, kind: 'github-script' })
 
       for (const { script, kind } of targets) {
-        const matches = [...script.matchAll(/\$\{\{\s*([^}]+?)\s*\}\}/g)]
+        // Match `${{ ... }}` expressions even when they contain single-quoted
+        // strings or single `}` characters like `format('{0}', ...)`.
+        const matches = [...script.matchAll(/\$\{\{\s*((?:\u0027(?:\u0027\u0027|[^\u0027])*\u0027|[^}]|\}(?!\}))+?)\s*\}\}/g)]
         for (const m of matches) {
           const expr = m[1].trim()
-          if (isSafeExpression(expr))
+          if (isSafeExpression(expr, taintedEnvKeys))
             continue
 
           const surface = kind === 'github-script' ? 'an `actions/github-script` script' : 'a shell'
@@ -103,36 +111,63 @@ const EXPRESSION_KEYWORDS = new Set([
   'false',
   'null',
   'contains',
-  'startsWith',
-  'endsWith',
+  'startswith',
+  'endswith',
   'format',
   'join',
-  'toJSON',
-  'fromJSON',
-  'hashFiles',
+  'tojson',
+  'fromjson',
+  'hashfiles',
   'success',
   'always',
   'cancelled',
   'failure',
 ])
 
-function isSafeReference(ref: string): boolean {
-  if (SAFE_GITHUB_FIELDS.has(ref))
-    return true
-  return SAFE_PREFIXES.some(p => ref.startsWith(p))
+const EXPR_RE = /\$\{\{\s*((?:\u0027(?:\u0027\u0027|[^\u0027])*\u0027|[^}]|\}(?!\}))+?)\s*\}\}/g
+
+function collectTaintedEnvKeys(...scopes: Array<Record<string, unknown>>): Set<string> {
+  const tainted = new Set<string>()
+  for (const scope of scopes) {
+    for (const [key, value] of Object.entries(scope)) {
+      const lowerKey = key.toLowerCase()
+      if (typeof value !== 'string') {
+        tainted.delete(lowerKey)
+        continue
+      }
+      const exprs = [...value.matchAll(EXPR_RE)]
+      const isTainted = exprs.some(m => !isSafeExpression(m[1].trim(), tainted))
+      if (isTainted)
+        tainted.add(lowerKey)
+      else
+        tainted.delete(lowerKey)
+    }
+  }
+  return tainted
 }
 
-function isSafeExpression(expr: string): boolean {
+function isSafeReference(ref: string, taintedEnvKeys: Set<string>): boolean {
+  const lower = ref.toLowerCase()
+  if (SAFE_GITHUB_FIELDS.has(lower))
+    return true
+  if (lower.startsWith('env.')) {
+    const key = lower.slice(4).split(/[.[]/)[0]
+    return !taintedEnvKeys.has(key)
+  }
+  return SAFE_PREFIXES.some(p => lower.startsWith(p))
+}
+
+function isSafeExpression(expr: string, taintedEnvKeys: Set<string> = new Set()): boolean {
   // Strip single-quoted string literals (`'foo''bar'`) so words inside quotes
   // are not misclassified as context references.
   const withoutStrings = expr.replace(/\u0027(?:\u0027\u0027|[^\u0027])*\u0027/g, ' ')
   const refs = withoutStrings.match(/\b[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*/g) ?? []
-  const contextRefs = refs.filter(ref => !EXPRESSION_KEYWORDS.has(ref))
+  const contextRefs = refs.filter(ref => !EXPRESSION_KEYWORDS.has(ref.toLowerCase()))
 
   if (contextRefs.length === 0)
     return true
 
   // Every context reference in a compound expression (e.g. `env.A || github.head_ref`)
   // must be safe — matching only the leading prefix lets untrusted fallbacks slip past.
-  return contextRefs.every(isSafeReference)
+  return contextRefs.every(ref => isSafeReference(ref, taintedEnvKeys))
 }

@@ -1,5 +1,5 @@
 import type { ParsedWorkflow } from './types'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { parseWorkflow } from './parser'
 
@@ -14,21 +14,32 @@ export async function loadWorkflows(root: string): Promise<ParsedWorkflow[]> {
   if (!existsSync(dir))
     return []
 
-  const entries = readdirSync(dir)
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  }
+  catch {
+    return []
+  }
+
   const out: ParsedWorkflow[] = []
 
-  for (const name of entries) {
-    if (!name.endsWith('.yml') && !name.endsWith('.yaml'))
+  for (const entry of entries) {
+    if (!entry.isFile())
+      continue
+    if (!entry.name.endsWith('.yml') && !entry.name.endsWith('.yaml'))
       continue
 
-    const full = join(dir, name)
-    if (!statSync(full).isFile())
-      continue
-
-    const raw = await Bun.file(full).text()
-    const parsed = parseWorkflow(relative(root, full), raw)
-    if (parsed)
-      out.push(parsed)
+    const full = join(dir, entry.name)
+    try {
+      const raw = await Bun.file(full).text()
+      const parsed = parseWorkflow(relative(root, full), raw)
+      if (parsed)
+        out.push(parsed)
+    }
+    catch {
+      // Skip unreadable workflow files instead of aborting the entire audit.
+    }
   }
 
   return out

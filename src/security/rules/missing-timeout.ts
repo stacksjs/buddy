@@ -22,8 +22,12 @@ export const missingTimeout: Rule = {
         continue
 
       const timeout = job['timeout-minutes']
-      if (typeof timeout === 'number' && timeout > 0)
+      if (
+        (typeof timeout === 'number' && timeout > 0)
+        || (typeof timeout === 'string' && /\$\{\{[\s\S]+\}\}/.test(timeout))
+      ) {
         continue
+      }
 
       findings.push({
         ruleId: this.id,

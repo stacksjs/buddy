@@ -56,8 +56,11 @@ export function formatPretty(result: AuditResult, opts: { color?: boolean } = {}
 
   const errors = result.findings.filter(f => f.severity === 'error').length
   const warnings = result.findings.filter(f => f.severity === 'warning').length
-  const summary = `${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'} across ${grouped.size} workflow${grouped.size === 1 ? '' : 's'}`
-  lines.push(c(result.failed ? RED : YELLOW, summary))
+  const infos = result.findings.filter(f => f.severity === 'info').length
+  const infoSuffix = infos > 0 ? `, ${infos} info` : ''
+  const summary = `${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'}${infoSuffix} across ${grouped.size} workflow${grouped.size === 1 ? '' : 's'}`
+  const summaryColor = result.failed ? RED : warnings > 0 ? YELLOW : BLUE
+  lines.push(c(summaryColor, summary))
 
   return lines.join('\n')
 }

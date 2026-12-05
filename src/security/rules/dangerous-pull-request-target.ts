@@ -28,22 +28,42 @@ export const dangerousPullRequestTarget: Rule = {
 
     const findings: Finding[] = []
     for (const { jobId, step } of walkSteps(wf)) {
-      const uses = typeof step.uses === 'string' ? step.uses : ''
+      const uses = typeof step.uses === 'string' ? step.uses.toLowerCase() : ''
       if (!uses.startsWith('actions/checkout@'))
         continue
 
       const ref = typeof step.with?.ref === 'string' ? step.with.ref : null
-      if (!ref)
-        continue
+      const repository = typeof step.with?.repository === 'string' ? step.with.repository : null
+      const lowerRef = ref?.toLowerCase() ?? ''
+      const lowerRepo = repository?.toLowerCase() ?? ''
 
-      if (ref.includes('pull_request') || ref.includes('head.sha') || ref.includes('head.ref') || ref.includes('github.head_ref')) {
+      const unsafeRef = Boolean(
+        lowerRef
+        && !lowerRef.includes('pull_request.base')
+        && (
+          lowerRef.includes('refs/pull/')
+          || lowerRef.includes('pull_request.head')
+          || lowerRef.includes('head.sha')
+          || lowerRef.includes('head.ref')
+          || lowerRef.includes('github.head_ref')
+          || lowerRef.includes('github.event.number')
+          || lowerRef.includes('pull_request.number')
+        ),
+      )
+      const unsafeRepo = Boolean(
+        lowerRepo
+        && (lowerRepo.includes('pull_request.head') || lowerRepo.includes('head.repo')),
+      )
+
+      if (unsafeRef || unsafeRepo) {
+        const needle = (unsafeRef ? ref : repository) ?? ''
         findings.push({
           ruleId: this.id,
           severity: this.defaultSeverity,
           message: `Job \`${jobId}\` checks out PR-author code under \`pull_request_target\`.`,
           detail: 'This grants attacker-controlled code access to repository secrets and write tokens. Move the build to `pull_request` or run untrusted code in a sandboxed second workflow without secrets.',
           file: wf.file,
-          line: findLine(wf.raw, ref),
+          line: findLine(wf.raw, needle),
           fix: 'Either switch the trigger to `pull_request`, or split into two workflows: one privileged (no checkout of head) and one unprivileged (checkout of head, no secrets).',
         })
       }

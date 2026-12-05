@@ -16,7 +16,7 @@ const COMMAND: Record<Severity, string> = {
 export function formatGitHub(result: AuditResult): string {
   const lines: string[] = []
   for (const f of result.findings) {
-    const props = [`file=${f.file}`, `title=${f.ruleId}`]
+    const props = [`file=${escapeProperty(f.file)}`, `title=${escapeProperty(f.ruleId)}`]
     if (f.line !== undefined)
       props.push(`line=${f.line}`)
     const message = escape(`${f.message}${f.fix ? ` — ${f.fix}` : ''}`)
@@ -31,4 +31,10 @@ function escape(value: string): string {
     .replaceAll('%', '%25')
     .replaceAll('\r', '%0D')
     .replaceAll('\n', '%0A')
+}
+
+function escapeProperty(value: string): string {
+  return escape(value)
+    .replaceAll(':', '%3A')
+    .replaceAll(',', '%2C')
 }
