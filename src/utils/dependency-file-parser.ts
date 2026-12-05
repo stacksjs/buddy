@@ -14,15 +14,21 @@ export function isDependencyFile(filePath: string): boolean {
     return true
   }
 
-  // Check for .yml variants
-  const baseNameWithoutExt = fileName.replace(/\.(yaml|yml)$/, '')
+  // Check for .yaml / .yml variants (must carry an extension)
+  if (!/\.(?:yaml|yml)$/i.test(fileName))
+    return false
+  const baseNameWithoutExt = fileName.replace(/\.(?:yaml|yml)$/i, '')
   return ['deps', 'dependencies', 'pkgx', '.deps'].includes(baseNameWithoutExt)
 }
 
 /**
  * Parse a dependency file using ts-pantry (supports pkgx registry format)
  */
-export async function parseDependencyFile(filePath: string, content: string): Promise<PackageFile | null> {
+export async function parseDependencyFile(
+  filePath: string,
+  content: string,
+  resolvedPath: string = filePath,
+): Promise<PackageFile | null> {
   try {
     if (!isDependencyFile(filePath)) {
       return null
@@ -32,7 +38,7 @@ export async function parseDependencyFile(filePath: string, content: string): Pr
 
     try {
       // Use ts-pantry to resolve the dependency file
-      const resolvedDeps = await resolveDependencyFile(filePath)
+      const resolvedDeps = await resolveDependencyFile(resolvedPath)
 
       if (resolvedDeps && typeof resolvedDeps === 'object') {
         // Parse dependencies from the resolved structure
@@ -107,17 +113,25 @@ async function parseSimpleYamlDependencies(content: string, filePath: string): P
         continue
       }
 
-      // Parse dependency line: "  package-name: ^1.0.0"
+      if (!trimmed || trimmed.startsWith('#'))
+        continue
+
+      // Parse dependency line: "  gnu.org/readline: ^8.3.0 # comment"
+      // Supports domain-qualified pkgx/Pantry names (dots, slashes, @, -, _),
+      // optional quotes around key/value, and strips inline `# comments`.
       // eslint-disable-next-line regexp/no-super-linear-backtracking
-      const depMatch = trimmed.match(/^([\w@/-]+):\s*(.+)$/)
+      const depMatch = trimmed.match(/^(?:\u0022([^\u0022]+)\u0022|\u0027([^\u0027]+)\u0027|([\w.@/-]+))\s*:\s*(?:\u0022([^\u0022]+)\u0022|\u0027([^\u0027]+)\u0027|([^\s#]+))/)
       if (depMatch) {
-        const [, name, version] = depMatch
-        dependencies.push({
-          name: name.trim(),
-          currentVersion: version.trim(),
-          type: 'dependencies',
-          file: filePath,
-        })
+        const name = (depMatch[1] ?? depMatch[2] ?? depMatch[3] ?? '').trim()
+        const version = (depMatch[4] ?? depMatch[5] ?? depMatch[6] ?? '').trim()
+        if (name && version) {
+          dependencies.push({
+            name,
+            currentVersion: version,
+            type: 'dependencies',
+            file: filePath,
+          })
+        }
       }
     }
   }

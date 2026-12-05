@@ -300,6 +300,33 @@ devDependencies:
       }
     })
 
+    it('should reject extensionless files named deps or pkgx', () => {
+      expect(isDependencyFile('deps')).toBe(false)
+      expect(isDependencyFile('dependencies')).toBe(false)
+      expect(isDependencyFile('pkgx')).toBe(false)
+      expect(isDependencyFile('.deps')).toBe(false)
+    })
+
+    it('should parse domain-qualified pkgx/Pantry dependencies and strip inline comments in fallback YAML', async () => {
+      const stacksDepsYml = `dependencies:
+  bun: 1.4.4 # exact runtime pin
+  libexpat.github.io: "2.10.0.1"
+  gnu.org/readline: 8.3.0.1
+  invisible-island.net/ncurses: '6.6.0.1'
+  zlib.net: ^1.4
+`
+      // Pass a nonexistent path so ts-pantry falls back to the built-in YAML parser.
+      const parsed = await parseDependencyFile('nonexistent/deps.yml', stacksDepsYml)
+      expect(parsed).not.toBeNull()
+      expect(parsed?.dependencies).toEqual([
+        { name: 'bun', currentVersion: '1.4.4', type: 'dependencies', file: 'nonexistent/deps.yml' },
+        { name: 'libexpat.github.io', currentVersion: '2.10.0.1', type: 'dependencies', file: 'nonexistent/deps.yml' },
+        { name: 'gnu.org/readline', currentVersion: '8.3.0.1', type: 'dependencies', file: 'nonexistent/deps.yml' },
+        { name: 'invisible-island.net/ncurses', currentVersion: '6.6.0.1', type: 'dependencies', file: 'nonexistent/deps.yml' },
+        { name: 'zlib.net', currentVersion: '^1.4', type: 'dependencies', file: 'nonexistent/deps.yml' },
+      ])
+    })
+
     it('should preserve complex YAML formatting', async () => {
       const complexYaml = `# This is a comment
 dependencies:

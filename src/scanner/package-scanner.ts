@@ -238,7 +238,7 @@ export class PackageScanner {
     try {
       const fullPath = join(this.projectPath, filePath)
       const content = await readFile(fullPath, 'utf-8')
-      return await parseDepFile(filePath, content)
+      return await parseDepFile(filePath, content, fullPath)
     }
     catch (_error) {
       this.logger.warn(`Failed to parse dependency file ${filePath}:`, _error)
