@@ -273,9 +273,9 @@ describe('security-only, end to end', () => {
  */
 describe('rule-level auto-merge', () => {
   /** A config whose global conditions would refuse everything. */
-  function withRules(rules: unknown[]): BuddyConfig {
+  function withRules(rules: unknown[], conditions: string[] = ['patch-only']): BuddyConfig {
     return {
-      pullRequest: { autoMerge: { enabled: true, strategy: 'squash', conditions: ['patch-only'] } },
+      pullRequest: { autoMerge: { enabled: true, strategy: 'squash', conditions } },
       packages: { strategy: 'all', rules },
     } as unknown as BuddyConfig
   }

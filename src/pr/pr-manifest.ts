@@ -27,7 +27,6 @@ export const MANIFEST_MAX_LENGTH = 30000
  *
  * Non-greedy so a body containing several comments only yields the manifest.
  */
-const MANIFEST_REGEX = /<!--\s*buddy:manifest\s+v(\d+)\s*([\s\S]*?)-->/
 const MANIFEST_REGEX_GLOBAL = /<!--\s*buddy:manifest\s+v(\d+)\s*([\s\S]*?)-->/g
 
 function toManifestUpdate(update: PackageUpdate): PRManifestUpdate {

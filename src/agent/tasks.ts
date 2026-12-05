@@ -158,7 +158,7 @@ export const TOUCH_OFFER_MARKER = '<!-- buddy:touches -->'
 export function renderTouchOffer(names: string[] = Object.keys(FINISHING_TOUCHES)): string {
   const lines = names
     .map(name => (Object.hasOwn(FINISHING_TOUCHES, name) ? FINISHING_TOUCHES[name] : undefined))
-    .filter(Boolean)
+    .filter((touch): touch is NonNullable<typeof touch> => Boolean(touch))
     .map(touch => ` - [ ] <!-- buddy:touch=${touch.name} -->${touch.description}`)
 
   if (lines.length === 0)

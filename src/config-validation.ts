@@ -833,10 +833,11 @@ function validateReports(issues: ConfigIssue[], config: BuddyConfig): void {
 
   if (reports.enabled !== undefined && typeof reports.enabled !== 'boolean')
     issues.push({ path: 'reports.enabled', message: `expected a boolean, got ${quote(reports.enabled)}` })
-  if (reports.narrative !== undefined && typeof reports.narrative !== 'boolean')
-    issues.push({ path: 'reports.narrative', message: `expected a boolean, got ${quote(reports.narrative)}` })
   checkEnum(issues, 'reports.period', reports.period, REPORT_PERIODS)
-  checkCron(issues, 'reports.schedule', reports.schedule)
+  if (reports.prompt !== undefined && typeof reports.prompt !== 'string')
+    issues.push({ path: 'reports.prompt', message: `expected a string, got ${quote(reports.prompt)}` })
+  if (reports.title !== undefined && typeof reports.title !== 'string')
+    issues.push({ path: 'reports.title', message: `expected a string, got ${quote(reports.title)}` })
   checkStringArray(issues, 'reports.labels', reports.labels)
 }
 
@@ -849,12 +850,11 @@ function validateIssues(issues: ConfigIssue[], config: BuddyConfig): void {
     return
   }
 
-  for (const key of ['enabled', 'autoLabel', 'duplicateDetection', 'dependencyContext'] as const) {
+  for (const key of ['quickLinks', 'dependencyContext'] as const) {
     const value = issueConfig[key]
     if (value !== undefined && typeof value !== 'boolean')
       issues.push({ path: `issues.${key}`, message: `expected a boolean, got ${quote(value)}` })
   }
-  checkNumber(issues, 'issues.duplicateThreshold', issueConfig.duplicateThreshold, { min: 0, max: 1 })
 }
 
 /**
