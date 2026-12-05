@@ -11,7 +11,7 @@ export const DEFAULT_GITHUB_API_URL = 'https://api.github.com'
 export const DEFAULT_GITHUB_SERVER_URL = 'https://github.com'
 
 /** Canonical Buddy repository URL for tool metadata and SARIF reports. */
-export const BUDDY_REPOSITORY_URL = `${DEFAULT_GITHUB_SERVER_URL}/stacksjs/buddy`
+export const BUDDY_REPOSITORY_URL: string = `${DEFAULT_GITHUB_SERVER_URL}/stacksjs/buddy`
 
 /** Public npm registry host. */
 export const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org'
