@@ -114,7 +114,7 @@ export class BitbucketProvider implements GitProvider {
     method: string,
     path: string,
     body?: unknown,
-    options: { raw?: boolean, form?: Record<string, string> } = {},
+    options: { raw?: boolean, form?: Record<string, string> | URLSearchParams } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
@@ -126,7 +126,9 @@ export class BitbucketProvider implements GitProvider {
 
     if (options.form) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
-      payload = new URLSearchParams(options.form).toString()
+      payload = options.form instanceof URLSearchParams
+        ? options.form.toString()
+        : new URLSearchParams(options.form).toString()
     }
     else if (body) {
       headers['Content-Type'] = 'application/json'
@@ -256,7 +258,7 @@ export class BitbucketProvider implements GitProvider {
       params.append('parents', head)
 
     await this.request('POST', `/repositories/${this.slug}/src`, undefined, {
-      form: Object.fromEntries(params.entries()),
+      form: params,
     })
   }
 
