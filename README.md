@@ -83,7 +83,6 @@ Neither half requires the other. Run the reviewer with no dependency workflows, 
 - **CI/CD Ready**: _Pre-built GitHub Actions workflows for all use cases_
 - **API Access**: _Programmatic control for advanced automation_
 
-
 ## Buddy for Mac
 
 From this checkout, run `bun install --frozen-lockfile` and `bun run build:desktop`.
@@ -91,7 +90,7 @@ Open `storage/framework/desktop/macos/Buddy.app`. The app uses stx and Craft’s
 native AppKit controls and runs its own local agent.
 
 - **Issues** and **Pull Requests** show GitHub activity across registered local
-  Stacks checkouts. Use `buddy projects:scan` from the Stacks CLI if a checkout is
+  Stacks checkouts. Use `buddy stacks projects:scan` if a checkout is
   missing. Buddy uses your GitHub CLI login or `GH_TOKEN`/`GITHUB_TOKEN`.
   Your search, filters, selected item, and scroll position are saved between launches.
 - Select an issue or PR to see its description, linked work, and the Buddy
@@ -110,7 +109,6 @@ native AppKit controls and runs its own local agent.
 - **Tools** runs Buddy’s existing local review, dependency, report, audit, and
   diagnostics commands in the selected checkout. **Runs** keeps recent output
   from those commands, including the repository and issue or PR.
-
 
 ## Quick Start
 
