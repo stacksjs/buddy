@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { BUILTIN_ANALYZERS } from './analysis/engine'
 import { commandExists } from './analysis/analyzers/external'
+import { PROVIDER_KEY_ENV, PROVIDER_PRIORITY } from './ai/aliases'
 import { resolveAiProvider } from './ai/client'
 import { isStacksProject } from './config'
 import { validateConfig } from './config-validation'
@@ -31,6 +32,8 @@ export interface DoctorEnvironment {
   cwd: string
   /** Optional analyzer availability, injectable without installing those tools. */
   hasCommand: (command: string) => Promise<boolean>
+  /** Optional error captured while loading the config file before `diagnose()` ran. */
+  configLoadError?: string
 }
 
 /** Analyzers backed by a binary, and the binary each needs. */
@@ -105,15 +108,25 @@ export async function diagnose(
 
   const stacksRepo = isStacksProject(cwd)
   const expectedConfigFile = stacksRepo ? 'config/buddy-bot.ts' : 'buddy.config.ts'
-  const issues = validateConfig(config)
-  checks.push(issues.length === 0
-    ? { name: 'configuration', status: 'ok', detail: stacksRepo ? 'valid (Stacks project)' : 'valid' }
-    : {
-        name: 'configuration',
-        status: 'fail',
-        detail: `${issues.length} problem(s): ${issues.slice(0, 3).map(issue => `${issue.path} ${issue.message}`).join('; ')}`,
-        remediation: `Fix the paths reported above in ${expectedConfigFile}.`,
-      })
+  if (environment.configLoadError) {
+    checks.push({
+      name: 'configuration',
+      status: 'fail',
+      detail: `failed to load: ${environment.configLoadError}`,
+      remediation: `Fix the syntax or schema error in ${expectedConfigFile} (or the path passed to --config).`,
+    })
+  }
+  else {
+    const issues = validateConfig(config)
+    checks.push(issues.length === 0
+      ? { name: 'configuration', status: 'ok', detail: stacksRepo ? 'valid (Stacks project)' : 'valid' }
+      : {
+          name: 'configuration',
+          status: 'fail',
+          detail: `${issues.length} problem(s): ${issues.slice(0, 3).map(issue => `${issue.path} ${issue.message}`).join('; ')}`,
+          remediation: `Fix the paths reported above in ${expectedConfigFile}.`,
+        })
+  }
 
   const usesPantry = ['deps.yaml', 'deps.yml', 'pantry.lock'].some(file => existsSync(join(cwd, file)))
   if (usesPantry) {
@@ -141,8 +154,9 @@ export async function diagnose(
   // -- Credentials ---------------------------------------------------------
 
   const providerName = config.repository?.provider ?? 'github'
-  const token = config.repository?.token
-    ? { token: config.repository.token, source: 'repository.token' }
+  const trimmedConfigToken = config.repository?.token?.trim()
+  const token = trimmedConfigToken
+    ? { token: trimmedConfigToken, source: 'repository.token' }
     : resolveProviderToken(providerName as 'github', env)
 
   checks.push(token
@@ -154,15 +168,41 @@ export async function diagnose(
         remediation: `Set one of ${(PROVIDER_TOKEN_ENV[providerName as 'github'] ?? []).join(', ')}. Local review does not need one.`,
       })
 
-  const ai = resolveAiProvider(config, env)
-  checks.push(ai
-    ? { name: 'ai provider', status: 'ok', detail: `${ai.provider} via ${ai.apiKeyEnv}` }
-    : {
-        name: 'ai provider',
-        status: 'warn',
-        detail: 'no API key found',
-        remediation: 'Set ANTHROPIC_API_KEY (or OPENAI_API_KEY / GOOGLE_API_KEY). Dependency updates and static analysis work without one.',
-      })
+  if (config.ai?.enabled === false) {
+    checks.push({
+      name: 'ai provider',
+      status: 'ok',
+      detail: 'disabled by configuration (ai.enabled = false)',
+    })
+  }
+  else {
+    const ai = resolveAiProvider(config, env)
+    if (ai) {
+      checks.push({ name: 'ai provider', status: 'ok', detail: `${ai.provider} via ${ai.apiKeyEnv}` })
+    }
+    else {
+      // Check if an API key is set for a non-Anthropic provider that requires an explicit model name.
+      const configuredProvider = config.ai?.provider
+      const providersToCheck = configuredProvider ? [configuredProvider] : PROVIDER_PRIORITY
+      const keyWithoutModel = providersToCheck
+        .flatMap(p => (config.ai?.apiKeyEnv ? [config.ai.apiKeyEnv, ...PROVIDER_KEY_ENV[p]] : PROVIDER_KEY_ENV[p]).map(k => ({ provider: p, envVar: k })))
+        .find(({ envVar }) => Boolean(env[envVar]?.trim()))
+
+      checks.push(keyWithoutModel
+        ? {
+            name: 'ai provider',
+            status: 'warn',
+            detail: `${keyWithoutModel.envVar} is set for ${keyWithoutModel.provider}, but no model is configured`,
+            remediation: `Set ai.model in ${expectedConfigFile} or export BUDDY_MODEL (non-Anthropic providers require an explicit model name).`,
+          }
+        : {
+            name: 'ai provider',
+            status: 'warn',
+            detail: 'no API key found',
+            remediation: 'Set ANTHROPIC_API_KEY (or OPENAI_API_KEY / GOOGLE_API_KEY). Dependency updates and static analysis work without one.',
+          })
+    }
+  }
 
   // -- Analyzer tooling ----------------------------------------------------
 

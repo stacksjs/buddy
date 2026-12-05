@@ -33,6 +33,7 @@ interface GeminiResponse {
     content?: {
       parts?: Array<{
         text?: string
+        thought?: boolean
         functionCall?: { name?: string, args?: Record<string, unknown> }
       }>
     }
@@ -80,11 +81,17 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
 
       if (request.tools?.length) {
         body.tools = [{
-          functionDeclarations: request.tools.map(tool => ({
-            name: tool.name,
-            description: tool.description,
-            parameters: tool.parameters,
-          })),
+          functionDeclarations: request.tools.map((tool) => {
+            const normalized = normalizeGeminiSchema(tool.parameters) as Record<string, unknown> | undefined
+            // Gemini rejects function declarations with `type: 'object'` and empty `properties: {}`.
+            const isEmptyObject = normalized?.type === 'object'
+              && (!normalized.properties || Object.keys(normalized.properties as Record<string, unknown>).length === 0)
+            return {
+              name: tool.name,
+              description: tool.description,
+              ...(normalized && !isEmptyObject ? { parameters: normalized } : {}),
+            }
+          }),
         }]
       }
 
@@ -117,6 +124,9 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
       const toolCalls: AiToolCall[] = []
 
       for (const [index, part] of (candidate?.content?.parts ?? []).entries()) {
+        // Skip Gemini 2.5+ thinking parts so internal chain-of-thought is never mixed into output or JSON.
+        if (part.thought)
+          continue
         if (part.text)
           text += part.text
         if (part.functionCall?.name) {
@@ -130,11 +140,14 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
         }
       }
 
+      const stopReason = mapStopReason(candidate?.finishReason, toolCalls.length > 0)
+      const shouldParseJson = Boolean(request.jsonSchema) && stopReason !== 'refusal' && toolCalls.length === 0
+
       return {
         text,
         toolCalls,
-        json: request.jsonSchema ? parseJson(text) : undefined,
-        stopReason: mapStopReason(candidate?.finishReason, toolCalls.length > 0),
+        json: shouldParseJson ? parseJson(text) : undefined,
+        stopReason,
         usage: {
           inputTokens: payload.usageMetadata?.promptTokenCount ?? 0,
           outputTokens: payload.usageMetadata?.candidatesTokenCount ?? 0,

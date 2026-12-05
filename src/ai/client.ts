@@ -49,7 +49,7 @@ export function resolveAiProvider(
 
     const { key: apiKey, source: apiKeyEnv } = found
 
-    const model = resolveModel(provider, ai?.model)
+    const model = resolveModel(provider, ai?.model, env)
     if (!model)
       continue
 
@@ -180,8 +180,12 @@ function findApiKey(
  * be named, because inventing one would silently route requests to a model the
  * user never chose.
  */
-function resolveModel(provider: AiProviderName, configured?: string): string | undefined {
-  const override = process.env.BUDDY_MODEL || configured
+function resolveModel(
+  provider: AiProviderName,
+  configured: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const override = env.BUDDY_MODEL || configured
   if (override)
     return resolveModelAlias(override)
 

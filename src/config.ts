@@ -10,11 +10,16 @@ import { resolveRepositoryConfig } from './utils/repository'
 /** Known top-level keys that belong to Buddy's own configuration schema. */
 const BUDDY_CONFIG_KEYS = new Set([
   'verbose',
+  'logLevel',
+  'maxPRsPerRun',
   'repository',
+  'pullRequest',
   'security',
   'dashboard',
   'workflows',
   'packages',
+  'releaseNotes',
+  'analysis',
   'ai',
   'review',
   'gates',
@@ -167,7 +172,7 @@ async function loadConfigFile(configPath: string): Promise<BuddyConfig> {
     loaded = module.default ?? module.config
   }
 
-  if (typeof loaded !== 'object' || loaded === null)
+  if (typeof loaded !== 'object' || loaded === null || Array.isArray(loaded))
     throw new Error(`Config file ${absolute} does not export a configuration object`)
 
   return deepMerge(defaultConfig, loaded as Partial<BuddyConfig>) as BuddyConfig

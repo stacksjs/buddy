@@ -10,33 +10,56 @@ const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 
 /**
  * OpenAI `strict: true` JSON schemas require every object property to appear in
- * `required` (with optional fields typed as nullable) and `additionalProperties: false`.
+ * `required` (with optional fields typed as nullable) and `additionalProperties: false`,
+ * including nested combinators (`anyOf`/`oneOf`/`allOf`) and `$defs`/`definitions`.
  */
 function normalizeOpenAiStrictSchema(schema: Record<string, unknown>): Record<string, unknown> {
-  if (schema.type === 'array' && schema.items && typeof schema.items === 'object') {
-    return {
-      ...schema,
-      items: normalizeOpenAiStrictSchema(schema.items as Record<string, unknown>),
+  const result: Record<string, unknown> = { ...schema }
+
+  for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
+    if (Array.isArray(result[key])) {
+      result[key] = (result[key] as unknown[]).map(branch =>
+        branch && typeof branch === 'object'
+          ? normalizeOpenAiStrictSchema(branch as Record<string, unknown>)
+          : branch,
+      )
     }
   }
-  if (schema.type !== 'object' || !schema.properties || typeof schema.properties !== 'object')
-    return schema
 
-  const required = new Set(Array.isArray(schema.required) ? schema.required as string[] : [])
-  const properties = Object.fromEntries(
-    Object.entries(schema.properties as Record<string, unknown>).map(([key, value]) => {
-      const child = value && typeof value === 'object'
-        ? normalizeOpenAiStrictSchema(value as Record<string, unknown>)
-        : value
-      return [key, required.has(key) ? child : { anyOf: [child, { type: 'null' }] }]
-    }),
-  )
-  return {
-    ...schema,
-    properties,
-    required: Object.keys(properties),
-    additionalProperties: false,
+  for (const defsKey of ['$defs', 'definitions'] as const) {
+    if (result[defsKey] && typeof result[defsKey] === 'object' && !Array.isArray(result[defsKey])) {
+      result[defsKey] = Object.fromEntries(
+        Object.entries(result[defsKey] as Record<string, unknown>).map(([k, v]) => [
+          k,
+          v && typeof v === 'object' ? normalizeOpenAiStrictSchema(v as Record<string, unknown>) : v,
+        ]),
+      )
+    }
   }
+
+  if (result.type === 'array' && result.items && typeof result.items === 'object') {
+    result.items = normalizeOpenAiStrictSchema(result.items as Record<string, unknown>)
+  }
+
+  if (result.type === 'object') {
+    const rawProps = result.properties && typeof result.properties === 'object' && !Array.isArray(result.properties)
+      ? result.properties as Record<string, unknown>
+      : {}
+    const required = new Set(Array.isArray(result.required) ? result.required as string[] : [])
+    const properties = Object.fromEntries(
+      Object.entries(rawProps).map(([key, value]) => {
+        const child = value && typeof value === 'object'
+          ? normalizeOpenAiStrictSchema(value as Record<string, unknown>)
+          : value
+        return [key, required.has(key) ? child : { anyOf: [child, { type: 'null' }] }]
+      }),
+    )
+    result.properties = properties
+    result.required = Object.keys(properties)
+    result.additionalProperties = false
+  }
+
+  return result
 }
 
 interface ChatCompletionResponse {
@@ -106,9 +129,9 @@ export function createOpenAiProvider(options: {
         }
       }
 
-      // Providers that don't implement reasoning effort ignore the field; ones
-      // that do read it under this name.
-      if (request.effort)
+      // OpenAI's API returns 400 if `reasoning_effort` is sent to non-reasoning models
+      // like `gpt-4o`. Only attach it for reasoning models when targeting OpenAI directly.
+      if (request.effort && (name !== 'openai' || /^(?:o[134]|gpt-5)/i.test(model)))
         body.reasoning_effort = request.effort
 
       const headers: Record<string, string> = {
@@ -146,11 +169,14 @@ export function createOpenAiProvider(options: {
         input: safeParseArguments(call.function?.arguments, name),
       }))
 
+      const stopReason = mapStopReason(choice?.finish_reason, toolCalls.length > 0)
+      const shouldParseJson = Boolean(request.jsonSchema) && stopReason !== 'refusal' && toolCalls.length === 0
+
       return {
         text,
         toolCalls,
-        json: request.jsonSchema ? parseJson(text, name) : undefined,
-        stopReason: mapStopReason(choice?.finish_reason, toolCalls.length > 0),
+        json: shouldParseJson ? parseJson(text, name) : undefined,
+        stopReason,
         usage: {
           inputTokens: payload.usage?.prompt_tokens ?? 0,
           outputTokens: payload.usage?.completion_tokens ?? 0,
@@ -189,9 +215,14 @@ function safeParseArguments(args: string | undefined, provider: AiProviderName):
     return {}
 
   try {
-    return JSON.parse(args) as Record<string, unknown>
+    const parsed: unknown = JSON.parse(args)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      throw new AiProviderError('Model returned non-object JSON tool arguments', provider)
+    return parsed as Record<string, unknown>
   }
-  catch {
+  catch (error) {
+    if (error instanceof AiProviderError)
+      throw error
     throw new AiProviderError('Model returned malformed JSON tool arguments', provider)
   }
 }
