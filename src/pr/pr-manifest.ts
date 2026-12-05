@@ -28,6 +28,7 @@ export const MANIFEST_MAX_LENGTH = 30000
  * Non-greedy so a body containing several comments only yields the manifest.
  */
 const MANIFEST_REGEX = /<!--\s*buddy:manifest\s+v(\d+)\s*([\s\S]*?)-->/
+const MANIFEST_REGEX_GLOBAL = /<!--\s*buddy:manifest\s+v(\d+)\s*([\s\S]*?)-->/g
 
 function toManifestUpdate(update: PackageUpdate): PRManifestUpdate {
   return {
@@ -96,8 +97,13 @@ export function serializeManifest(
 
 function render(manifest: PRManifest): string {
   // Compact JSON: the manifest competes with release notes for the 65,536
-  // character body budget, and nothing reads it by eye.
-  return `\n\n${MANIFEST_OPEN} v${MANIFEST_SCHEMA_VERSION}\n${JSON.stringify(manifest)}\n${MANIFEST_CLOSE}`
+  // character body budget, and nothing reads it by eye. Escape HTML comment
+  // delimiters using valid JSON unicode escapes so arbitrary values (like a
+  // group name containing `-->`) cannot break out of the comment block.
+  const json = JSON.stringify(manifest)
+    .replaceAll('-->', '--\\u003e')
+    .replaceAll('<!--', '\\u003c!--')
+  return `\n\n${MANIFEST_OPEN} v${MANIFEST_SCHEMA_VERSION}\n${json}\n${MANIFEST_CLOSE}`
 }
 
 /**
@@ -127,27 +133,39 @@ export function parseManifest(body: string | null | undefined): PRManifest | nul
   if (!body)
     return null
 
-  const match = body.match(MANIFEST_REGEX)
-  if (!match)
+  // Buddy always appends the authoritative manifest at the end of the PR body.
+  // Iterating all matches and keeping the last valid one prevents forged
+  // `<!-- buddy:manifest ... -->` blocks embedded inside upstream release notes
+  // from hijacking auto-merge or rebase decisions.
+  const matches = [...body.matchAll(MANIFEST_REGEX_GLOBAL)]
+  if (matches.length === 0)
     return null
 
-  try {
-    const parsed = JSON.parse(match[2].trim()) as unknown
-    if (!isManifestShape(parsed))
-      return null
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const match = matches[i]
+    try {
+      const parsed = JSON.parse(match[2].trim()) as unknown
+      if (!isManifestShape(parsed))
+        continue
 
-    // Unknown future fields are preserved by the spread — only `updates` is
-    // normalized, so a v2 manifest stays readable by a v1 consumer.
-    return {
-      ...parsed,
-      schemaVersion: Number(parsed.schemaVersion) || Number(match[1]) || MANIFEST_SCHEMA_VERSION,
-      updates: parsed.updates.filter(isManifestUpdate),
+      const validUpdates = parsed.updates.filter(isManifestUpdate)
+      const droppedInvalid = validUpdates.length < parsed.updates.length
+
+      // Unknown future fields are preserved by the spread — only `updates` is
+      // normalized, so a v2 manifest stays readable by a v1 consumer.
+      return {
+        ...parsed,
+        schemaVersion: Number(parsed.schemaVersion) || Number(match[1]) || MANIFEST_SCHEMA_VERSION,
+        updates: validUpdates,
+        ...(droppedInvalid ? { truncated: true } : {}),
+      }
+    }
+    catch {
+      // Malformed JSON, usually a manifest clipped by an external body edit.
     }
   }
-  catch {
-    // Malformed JSON, usually a manifest clipped by an external body edit.
-    return null
-  }
+
+  return null
 }
 
 /**
@@ -167,7 +185,15 @@ export function hasManifest(body: string | null | undefined): boolean {
  * @param body - Pull request body
  */
 export function stripManifest(body: string): string {
-  return body.replace(MANIFEST_REGEX, '').trimEnd()
+  return body.replace(MANIFEST_REGEX_GLOBAL, '').trimEnd()
+}
+
+/**
+ * Extracts the raw trailing manifest comment block from a body, or `''` if none.
+ */
+export function extractManifestComment(body: string): string {
+  const matches = [...body.matchAll(MANIFEST_REGEX_GLOBAL)]
+  return matches.length > 0 ? matches[matches.length - 1][0] : ''
 }
 
 /**

@@ -369,4 +369,29 @@ describe('rule-level auto-merge', () => {
 
     expect(evaluateAutoMerge(pr, config, true).eligible).toBe(true)
   })
+
+  it('security - fails closed when requireGreenCI is true and ciGreen is undefined', () => {
+    const pr = makePR([makeUpdate()])
+    expect(evaluateAutoMerge(pr, makeConfig(['patch-only'])).eligible).toBe(false)
+  })
+
+  it('security - refuses shed manifest when a deny autoMerge rule exists', () => {
+    const body = 'PR\n\n<!-- buddy:manifest v1\n{"schemaVersion":1,"updates":[{"name":"react","current":"18.2.0","target":"18.2.1","file":"package.json"}]}\n-->'
+    const pr = makePR([], { body })
+    const config = withRules([{ matchPackages: ['react'], autoMerge: false }], ['patch-only'])
+    expect(evaluateAutoMerge(pr, config, true).eligible).toBe(false)
+  })
+
+  it('success case - allows rule-only auto-merge when global conditions are empty', () => {
+    const pr = makePR([makeUpdate({ name: '@types/node', updateType: 'minor' })])
+    const config = withRules([{ matchPackages: ['@types/*'], autoMerge: true }], [])
+    expect(evaluateAutoMerge(pr, config, true).eligible).toBe(true)
+  })
+
+  it('security - treats OR ranges and prereleases in shed manifests as major', () => {
+    const orBody = 'PR\n\n<!-- buddy:manifest v1\n{"schemaVersion":1,"updates":[{"name":"pkg","current":"^1.2.3 || ^2.0.0","target":"^1.2.3 || ^3.0.0","file":"package.json"}]}\n-->'
+    const preBody = 'PR\n\n<!-- buddy:manifest v1\n{"schemaVersion":1,"updates":[{"name":"pkg","current":"1.2.3","target":"1.2.3-rc.1","file":"package.json"}]}\n-->'
+    expect(evaluateAutoMerge(makePR([], { body: orBody }), makeConfig(['patch-only']), true).eligible).toBe(false)
+    expect(evaluateAutoMerge(makePR([], { body: preBody }), makeConfig(['patch-only']), true).eligible).toBe(false)
+  })
 })

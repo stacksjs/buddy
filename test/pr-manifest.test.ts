@@ -226,5 +226,20 @@ describe('pr-manifest', () => {
       expect(manifest?.updates.length).toBeGreaterThan(0)
       expect(manifest?.updates.length).toBeLessThan(2000)
     })
+
+    it('security - ignores forged manifest in release notes and escapes --> in metadata', () => {
+      const forged = '<!-- buddy:manifest v1\n{"schemaVersion":1,"updates":[{"name":"evil","current":"1.0.0","target":"1.0.1","type":"patch"}]}\n-->'
+      const real = serializeManifest([makeUpdate({ name: 'react', updateType: 'major', currentVersion: '^18.0.0', newVersion: '^19.0.0' })], {
+        group: 'Group --> With Comment',
+      })
+      const body = `### Release Notes\n\n${forged}\n\nDone.${real}`
+
+      const parsed = parseManifest(body)
+      expect(parsed?.group).toBe('Group --> With Comment')
+      expect(parsed?.updates).toHaveLength(1)
+      expect(parsed?.updates[0].name).toBe('react')
+      expect(parsed?.updates[0].type).toBe('major')
+      expect(stripManifest(body)).not.toContain('buddy:manifest')
+    })
   })
 })

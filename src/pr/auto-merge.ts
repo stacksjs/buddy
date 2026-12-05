@@ -93,9 +93,6 @@ export function evaluateAutoMerge(
   if (!settings.enabled)
     return { eligible: false, reason: 'auto-merge is disabled by config' }
 
-  if (settings.conditions.length === 0)
-    return { eligible: false, reason: 'no auto-merge conditions configured (set conditions to at least one of patch-only, minor-only, security-only, all)' }
-
   if (!isBuddyBranch(pr.head))
     return { eligible: false, reason: `PR #${pr.number} is not a buddy PR (branch: ${pr.head})` }
 
@@ -106,7 +103,7 @@ export function evaluateAutoMerge(
   if (labels.includes(settings.optOutLabel))
     return { eligible: false, reason: `PR #${pr.number} carries the ${settings.optOutLabel} label` }
 
-  if (settings.requireGreenCI && ciGreen === false)
+  if (settings.requireGreenCI && ciGreen !== true)
     return { eligible: false, reason: `PR #${pr.number} has failing or pending checks` }
 
   const manifest = parseManifest(pr.body)
@@ -147,12 +144,15 @@ function evaluateRuleAutoMerge(manifest: PRManifest, config: BuddyConfig): AutoM
     return null
 
   // A manifest sheds `type` and `dependencyType` before it sheds rows, and
-  // does not mark itself truncated when it does. Rules match on both, so
-  // evaluating one against a manifest missing them would decide on data that
-  // is not there — fall through to the conditions instead.
-  const complete = manifest.updates.every(update => update.type && update.dependencyType)
-  if (!complete)
+  // does not mark itself truncated when it does. If any configured rule
+  // explicitly blocks auto-merge, fail closed rather than falling through to
+  // global conditions and bypassing that deny rule.
+  const complete = manifest.updates.every(update => update.type && update.dependencyType && typeof update.file === 'string')
+  if (!complete) {
+    if (rules.some(rule => rule.autoMerge === false))
+      return { eligible: false, reason: 'manifest shed fields required to verify auto-merge deny rules' }
     return null
+  }
 
   const effects = manifest.updates.map(update => resolveRuleEffects(toPackageUpdate(update), rules))
 
@@ -179,7 +179,7 @@ function toPackageUpdate(row: PRManifestUpdate): PackageUpdate {
     currentVersion: row.current,
     newVersion: row.target,
     updateType: row.type,
-    file: row.file,
+    file: row.file ?? '',
     dependencyType: row.dependencyType,
   } as PackageUpdate
 }
@@ -189,11 +189,16 @@ function evaluateConditions(
   labels: string[],
   settings: { conditions: AutoMergeCondition[], securityLabel: string },
 ): AutoMergeDecision {
+  if (settings.conditions.length === 0)
+    return { eligible: false, reason: 'no auto-merge conditions configured (set conditions to at least one of patch-only, minor-only, security-only, all)' }
+
   // A PR qualifies when any configured condition accepts it.
   for (const condition of settings.conditions) {
     switch (condition) {
       case 'all':
-        return { eligible: true, reason: 'all updates qualify (condition: all)' }
+        if (manifest.updates.length > 0)
+          return { eligible: true, reason: 'all updates qualify (condition: all)' }
+        break
 
       case 'patch-only':
         if (manifest.updates.length > 0 && manifest.updates.every(update => updateTypeOf(update) === 'patch'))
@@ -206,7 +211,7 @@ function evaluateConditions(
         break
 
       case 'security-only':
-        if (labels.includes(settings.securityLabel))
+        if (manifest.updates.length > 0 && labels.includes(settings.securityLabel))
           return { eligible: true, reason: 'PR resolves a security advisory' }
         break
     }
@@ -244,7 +249,13 @@ function updateTypeOf(update: { type?: string, current: string, target: string }
 }
 
 function parseVersion(version: string): [number, number, number] | null {
-  const match = version.trim().match(/(\d+)\.(\d+)\.(\d+)/)
+  const trimmed = version.trim()
+  // Reject compound ranges (`||`, whitespace-separated bounds) and prereleases
+  // so they are conservatively treated as major rather than silently classified
+  // as patch updates.
+  if (trimmed.includes('||') || /\s/.test(trimmed))
+    return null
+  const match = trimmed.match(/^(?:[\^~]|>=|<=|>|<|=)?v?(\d+)\.(\d+)\.(\d+)$/)
   if (!match)
     return null
   return [Number(match[1]), Number(match[2]), Number(match[3])]
@@ -269,9 +280,6 @@ export function evaluateAutoMergeForUpdates(
 
   if (!settings.enabled)
     return { eligible: false, reason: 'auto-merge is disabled by config' }
-
-  if (settings.conditions.length === 0)
-    return { eligible: false, reason: 'no auto-merge conditions configured' }
 
   if (labels.includes(settings.optOutLabel))
     return { eligible: false, reason: `PR carries the ${settings.optOutLabel} label` }
