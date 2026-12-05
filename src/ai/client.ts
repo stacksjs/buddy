@@ -133,7 +133,7 @@ export function createAiClient(config: BuddyConfig, logger: Logger = getDefaultL
         const message = redactError(error)
         logger.warn(`⚠️ AI request failed (${resolution.provider}): ${message}`)
         throw error instanceof AiProviderError
-          ? error
+          ? new AiProviderError(message, error.provider, error.status)
           : new AiProviderError(message, resolution.provider)
       }
     },

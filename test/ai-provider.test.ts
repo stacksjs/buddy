@@ -514,14 +514,23 @@ describe('token budget', () => {
 })
 
 describe('secret redaction', () => {
-  it('success case - masks provider API keys', () => {
-    expect(redact('failed with sk-ant-api03-abcdefghijklmnopqrstuv')).toBe('failed with [redacted]')
+  it('success case - masks provider API keys including underscores', () => {
+    expect(redact('failed with sk-ant-api03-abcdef_ghijkl_mnopqrstuv')).toBe('failed with [redacted]')
+    expect(redact('failed with sk-proj-abc_def_1234567890abcdef')).toBe('failed with [redacted]')
     expect(redact('key AIzaSyABCDEFGHIJKLMNOPQRSTUVWX')).toBe('key [redacted]')
   })
 
-  it('success case - masks bearer headers and github tokens', () => {
-    expect(redact('Authorization: Bearer abcdefghijklmnopqrstuvwxyz')).toContain('[redacted]')
+  it('success case - masks bearer/basic headers, VCS, cloud, npm, slack, URL creds, and PEM keys', () => {
+    expect(redact('Authorization: Bearer abcdefghijklmnopqrstuvwxyz')).toBe('Authorization: Bearer [redacted]')
+    expect(redact('Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ1')).toBe('Authorization: Basic [redacted]')
     expect(redact('token ghp_abcdefghijklmnopqrstuvwxyz1234')).toBe('token [redacted]')
+    expect(redact('token github_pat_11ABCDEFG_0123456789abcdef')).toBe('token [redacted]')
+    expect(redact('gitlab glpat-abcdef1234567890_-xy')).toBe('gitlab [redacted]')
+    expect(redact('npm npm_1234567890abcdefghijklmnopqrst')).toBe('npm [redacted]')
+    expect(redact('aws AKIAIOSFODNN7EXAMPLE')).toBe('aws [redacted]')
+    expect(redact('slack xoxb-1234567890-abcdef')).toBe('slack [redacted]')
+    expect(redact('clone https://x-access-token:ghs_secret1234@github.com/org/repo.git')).toBe('clone https://x-access-token:[redacted]@github.com/org/repo.git')
+    expect(redact('-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----')).toBe('[redacted]')
   })
 
   it('success case - keeps the key name in assignment-shaped matches', () => {

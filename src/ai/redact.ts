@@ -6,18 +6,30 @@
  * often world-readable.
  */
 const SECRET_PATTERNS: RegExp[] = [
-  // Provider keys: sk-..., sk-ant-..., sk-or-v1-...
-  /\bsk-[a-z0-9-]*[a-z0-9]{16,}\b/gi,
+  // PEM private key blocks
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  // Provider keys: sk-..., sk-ant-api03-..._..., sk-proj-..._..., sk-or-v1-...
+  /\bsk-[A-Za-z0-9_-]{16,}\b/g,
   // Google API keys
   /\bAIza[\w-]{20,}\b/g,
-  // GitHub tokens
-  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
-  // Bearer headers
-  /\b(bearer\s+)[\w.\-~+/]{20,}=*/gi,
+  // GitHub classic & fine-grained PATs
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})\b/g,
+  // GitLab PATs
+  /\bglpat-[A-Za-z0-9_-]{20,}\b/g,
+  // npm access tokens
+  /\bnpm_[A-Za-z0-9]{30,}\b/g,
+  // AWS access key IDs
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  // Slack tokens
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,
+  // Authorization Bearer / Basic headers
+  /\b((?:bearer|basic)\s+)[\w.\-~+/=]{16,}/gi,
+  // Basic auth embedded in URLs (https://user:pass@host)
+  /(https?:\/\/[^/\s:@]+:)[^/\s@]+@/gi,
   // Anything shaped like an assignment to a secret-named variable
   // Quotes are written as escapes so the pattern reads the same under any
   // quote-style lint rule.
-  /\b([\w-]*(?:token|secret|password|api[_-]?key|credential)[\w-]*\s*[=:]\s*)([\u0022\u0027]?)[^\s\u0022\u0027,}]{8,}\2/gi,
+  /\b([\w-]*(?:token|secret|password|api[_-]?key|credential)[\w-]*\s*[=:]\s*)([\u0022\u0027]?)(?!\[redacted\])[^\s\u0022\u0027,}]{8,}\2/gi,
 ]
 
 /** Replacement written in place of a detected secret. */
@@ -42,11 +54,17 @@ export function redact(value: string): string {
   let masked = value
 
   for (const pattern of SECRET_PATTERNS) {
-    masked = masked.replace(pattern, (_match: string, prefix?: string, quote?: string) => {
-      // Assignment-shaped matches keep their key name so the log still says
-      // *which* credential was involved.
-      if (typeof prefix === 'string' && prefix.length > 0)
-        return `${prefix}${quote ?? ''}${REDACTED}${quote ?? ''}`
+    masked = masked.replace(pattern, (_match: string, prefix?: unknown, quote?: unknown) => {
+      // Preserve URL scheme+user prefix (`https://user:`) and reattach `@`
+      if (typeof prefix === 'string' && /^https?:\/\//i.test(prefix))
+        return `${prefix}${REDACTED}@`
+      // Assignment-shaped or auth-header matches keep their key/scheme prefix.
+      // Guard `typeof quote === 'string'` because JS passes the numeric match
+      // offset as the 3rd arg when a pattern has only one capture group.
+      if (typeof prefix === 'string' && prefix.length > 0) {
+        const q = typeof quote === 'string' ? quote : ''
+        return `${prefix}${q}${REDACTED}${q}`
+      }
       return REDACTED
     })
   }
