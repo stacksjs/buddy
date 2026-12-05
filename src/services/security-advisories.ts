@@ -1,6 +1,7 @@
 import type { Dependency, PackageUpdate, SecurityAdvisory, VulnerabilitySeverity } from '../types'
 import type { Logger } from '../utils/logger'
 import { AsyncMemo, chunk, mapWithConcurrency } from '../utils/concurrency'
+import { getGitHubAdvisoryUrl } from '../utils/endpoints'
 import { fetchWithTimeout } from '../utils/http'
 
 const OSV_API = 'https://api.osv.dev'
@@ -256,10 +257,10 @@ function formatRangeLabel(introduced?: string, fixed?: string, lastAffected?: st
 
 function resolveGhsaUrl(vuln: OsvVulnerability): string | undefined {
   if (vuln.id.startsWith('GHSA-'))
-    return `https://github.com/advisories/${vuln.id}`
+    return getGitHubAdvisoryUrl(vuln.id)
   const ghsaAlias = vuln.aliases?.find(alias => alias.startsWith('GHSA-'))
   if (ghsaAlias)
-    return `https://github.com/advisories/${ghsaAlias}`
+    return getGitHubAdvisoryUrl(ghsaAlias)
   return undefined
 }
 

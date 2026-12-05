@@ -10,6 +10,9 @@ export const DEFAULT_GITHUB_API_URL = 'https://api.github.com'
 /** Public GitHub web host, used for building human-facing links. */
 export const DEFAULT_GITHUB_SERVER_URL = 'https://github.com'
 
+/** Canonical Buddy repository URL for tool metadata and SARIF reports. */
+export const BUDDY_REPOSITORY_URL = `${DEFAULT_GITHUB_SERVER_URL}/stacksjs/buddy`
+
 /** Public npm registry host. */
 export const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org'
 
@@ -59,6 +62,16 @@ export function getGitHubServerUrl(config?: BuddyConfig): string {
     process.env.GITHUB_SERVER_URL,
     DEFAULT_GITHUB_SERVER_URL,
   )!)
+}
+
+/**
+ * Resolve the public GitHub Advisory Database URL for a GHSA identifier.
+ *
+ * GHSA identifiers always resolve against the public GitHub Advisory Database
+ * regardless of where the scanned repository itself is hosted.
+ */
+export function getGitHubAdvisoryUrl(ghsaId: string): string {
+  return `${DEFAULT_GITHUB_SERVER_URL}/advisories/${encodeURIComponent(ghsaId)}`
 }
 
 interface NpmrcRegistries {

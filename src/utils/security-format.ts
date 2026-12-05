@@ -1,4 +1,5 @@
 import type { PackageUpdate, SecurityAdvisory, VulnerabilityAuditReport, VulnerableDependency } from '../types'
+import { BUDDY_REPOSITORY_URL, getGitHubAdvisoryUrl } from './endpoints'
 
 /** Badge per advisory severity, so scanning the table conveys urgency. */
 const SEVERITY_BADGE: Record<string, string> = {
@@ -54,7 +55,7 @@ function formatAdvisoryIdentifiers(advisory: SecurityAdvisory): string {
     if (alias.startsWith('CVE-'))
       return `[${alias}](https://nvd.nist.gov/vuln/detail/${alias})`
     if (alias.startsWith('GHSA-'))
-      return `[${alias}](https://github.com/advisories/${alias})`
+      return `[${alias}](${getGitHubAdvisoryUrl(alias)})`
     return alias
   })
   return `${primaryLink} (${formattedAliases.join(', ')})`
@@ -288,7 +289,7 @@ export function formatAuditSarif(report: VulnerabilityAuditReport): string {
       tool: {
         driver: {
           name: 'Buddy Bot Security Audit',
-          informationUri: 'https://github.com/stacksjs/buddy',
+          informationUri: BUDDY_REPOSITORY_URL,
           rules: [...rulesMap.values()],
         },
       },
