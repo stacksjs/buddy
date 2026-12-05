@@ -11,7 +11,7 @@ const FIELD_RANGES: Array<[number, number]> = [
   [0, 23], // hour
   [1, 31], // day of month
   [1, 12], // month
-  [0, 6], // day of week
+  [0, 7], // day of week (0 and 7 both represent Sunday in POSIX cron)
 ]
 
 /**
@@ -57,7 +57,7 @@ function expandField(field: string, index: number): Set<number> | null {
       return null
 
     for (let value = from; value <= to; value += step)
-      values.add(value)
+      values.add(index === 4 && value === 7 ? 0 : value)
   }
 
   return values.size > 0 ? values : null
@@ -97,14 +97,25 @@ function partsIn(date: Date, timezone?: string): { hour: number, day: number, mo
     }
   }
 
-  const formatter = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    hour: 'numeric',
-    hour12: false,
-    day: 'numeric',
-    month: 'numeric',
-    weekday: 'short',
-  })
+  let formatter: Intl.DateTimeFormat
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      hour: 'numeric',
+      hour12: false,
+      day: 'numeric',
+      month: 'numeric',
+      weekday: 'short',
+    })
+  }
+  catch {
+    return {
+      hour: date.getHours(),
+      day: date.getDate(),
+      month: date.getMonth() + 1,
+      weekday: date.getDay(),
+    }
+  }
 
   const parts = Object.fromEntries(
     formatter.formatToParts(date).map(part => [part.type, part.value]),

@@ -82,6 +82,14 @@ describe('schedule windows', () => {
     // holding updates back was doing nothing at all.
     expect(matchesSchedule('not a cron', SATURDAY)).toBe(false)
   })
+
+  it('success case - normalizes POSIX cron Sunday (7) to 0 and tolerates invalid timezones', () => {
+    const sunday = new Date('2026-08-16T02:00:00Z')
+    expect(parseCronWindow('0 2 * * 6,7')?.daysOfWeek).toEqual(new Set([6, 0]))
+    expect(matchesSchedule('0 2 * * 7', sunday, 'UTC')).toBe(true)
+    expect(() => matchesSchedule('0 * * * *', sunday, 'Invalid/Zone')).not.toThrow()
+    expect(matchesSchedule('0 * * * *', sunday, 'Invalid/Zone')).toBe(true)
+  })
 })
 
 describe('matchCurrentVersion', () => {

@@ -233,10 +233,22 @@ export class Buddy {
         updates = updates.filter(update => !this.config.packages!.ignore!.includes(update.name))
       }
 
-      // Apply update strategy filtering
+      // Apply update strategy filtering. When a matching package rule declares
+      // its own strategy (e.g. `strategy: 'all'` overriding a global `'minor'`),
+      // honor the rule's strategy instead of dropping the update prematurely.
       const strategyStartTime = Date.now()
       if (this.config.packages?.strategy) {
-        updates = this.filterUpdatesByStrategy(updates, this.config.packages.strategy)
+        const globalStrategy = this.config.packages.strategy
+        const rules = this.config.packages.rules ?? []
+        if (rules.some(rule => rule.strategy !== undefined)) {
+          updates = updates.filter((update) => {
+            const effective = resolveRuleEffects(update, rules).strategy ?? globalStrategy
+            return this.filterUpdatesByStrategy([update], effective).length > 0
+          })
+        }
+        else {
+          updates = this.filterUpdatesByStrategy(updates, globalStrategy)
+        }
       }
       this.logger.info(`⏱️  Strategy filtering took ${Date.now() - strategyStartTime}ms`)
 
@@ -270,9 +282,13 @@ export class Buddy {
       updates = sortUpdatesByPriority(updates, { prioritizeSecurity })
       this.logger.info(`⏱️  Sorting took ${Date.now() - sortStartTime}ms`)
 
-      // Group updates
+      // Group updates — honor rule-assigned `groupName` even when legacy `packages.groups` is omitted.
       const groupStartTime = Date.now()
-      const groups = this.config.packages?.groups
+      const hasCustomGrouping = Boolean(
+        this.config.packages?.groups?.length
+        || this.config.packages?.rules?.some(rule => Boolean(rule.groupName)),
+      )
+      const groups = hasCustomGrouping
         ? this.groupUpdatesByConfig(updates)
         : groupUpdates(updates, { prioritizeSecurity })
       this.logger.info(`⏱️  Grouping took ${Date.now() - groupStartTime}ms`)
