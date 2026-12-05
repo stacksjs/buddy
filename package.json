@@ -5,7 +5,7 @@
   "description": "AI code review and dependency updates in one bot. Reviews pull requests and local changes, answers @buddy comments, gates merges, repairs failing CI, and keeps dependencies current across npm, Composer, Docker, GitHub Actions and more.",
   "author": "Chris Breuer <chris@stacksjs.org>",
   "license": "MIT",
-  "homepage": "https://github.com/stacksjs/buddy",
+  "homepage": "https://buddy.sh",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/stacksjs/buddy.git"
