@@ -1,8 +1,12 @@
 import type { AiClient } from '../ai/types'
 import type { Logger } from '../utils/logger'
 import type { GateMode, GateResult } from './checks'
-import { wrapUntrusted } from '../agent/runner'
 import { getDefaultLogger } from '../utils/logger'
+
+/** Neutralize embedded `<untrusted-content>` tags so untrusted input cannot break out of the data fence. */
+function escapeUntrustedTags(content: string): string {
+  return content.replace(/<(\/?)\s*untrusted-content\b/gi, '&lt;$1untrusted-content')
+}
 
 /** A natural-language assertion a pull request must satisfy. */
 export interface CustomAssertion {
@@ -101,7 +105,8 @@ export async function checkLinkedIssue(
           'A partial implementation that closes the issue is the failure worth catching:',
           'the issue leaves the backlog and the remaining work is never done.',
           '',
-          wrapUntrusted([
+          '<untrusted-content>',
+          escapeUntrustedTags([
             `Pull request: ${input.title}`,
             input.body,
             '',
@@ -110,6 +115,7 @@ export async function checkLinkedIssue(
             'Diff:',
             input.diff.slice(0, 40_000),
           ].join('\n')),
+          '</untrusted-content>',
         ].join('\n'),
       }],
       jsonSchema: VERDICT_SCHEMA,
@@ -179,13 +185,15 @@ export async function checkCustomAssertions(
             'Pass unless the change clearly violates it. An unclear case passes —',
             'a gate that blocks on uncertainty gets turned off.',
             '',
-            wrapUntrusted([
+            '<untrusted-content>',
+            escapeUntrustedTags([
               `Pull request: ${input.title}`,
               input.body,
               '',
               'Diff:',
               input.diff.slice(0, 40_000),
             ].join('\n')),
+            '</untrusted-content>',
           ].join('\n'),
         }],
         jsonSchema: VERDICT_SCHEMA,
@@ -240,19 +248,29 @@ export async function runAiGates(
   return results
 }
 
-/** `Closes #12`, `fixes #3`, and the rest of GitHub's closing keywords. */
-const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi
+/** `Closes #12`, `Fixes: #3`, and the rest of GitHub/GitLab's closing keywords. */
+const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi
 
 /**
  * Find the issues a pull request body says it closes.
+ *
+ * Strips HTML comments (such as PR template hints `<!-- Closes #123 -->`) and
+ * fenced/inline code spans so example text does not trigger linked-issue gates
+ * or post-merge comments on unrelated issues.
  *
  * @param body - Pull request body
  * @returns Issue numbers, deduplicated, in order of appearance
  */
 export function findLinkedIssues(body: string): number[] {
+  const cleaned = body
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+
   const numbers: number[] = []
 
-  for (const match of body.matchAll(CLOSING_KEYWORD)) {
+  for (const match of cleaned.matchAll(CLOSING_KEYWORD)) {
     const number = Number(match[1])
     if (!numbers.includes(number))
       numbers.push(number)

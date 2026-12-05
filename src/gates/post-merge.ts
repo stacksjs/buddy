@@ -22,42 +22,41 @@ export interface PostMergeOutcome {
   skipped: Array<{ action: string, reason: string }>
 }
 
-/** Where the changelog's unreleased section begins. */
-const UNRELEASED_HEADING = /^##\s+\[?unreleased\]?/im
+/** Where the changelog's unreleased section heading ends (including optional link targets). */
+const UNRELEASED_HEADING = /^##\s+\[?unreleased\]?[^\r\n]*/im
 
-/**
- * Insert an entry into a changelog's unreleased section.
- *
- * Appends under an existing `## Unreleased` heading when there is one, and
- * creates the section otherwise. Never rewrites a released section: those
- * describe versions that shipped, and editing one makes the file disagree with
- * what people already installed.
- *
- * @param content - Current changelog, empty for a new file
- * @param entry - The line to add, without its bullet
- * @returns The updated changelog
- */
 export function appendChangelogEntry(content: string, entry: string): string {
   const bullet = `- ${entry}`
+  const eol = content.includes('\r\n') ? '\r\n' : '\n'
+  const normalized = content.replace(/\r\n/g, '\n')
 
-  // Already recorded — a re-run of the workflow must not double the line.
-  if (content.includes(bullet))
+  // Already recorded — match full line so `- fix: a` does not suppress `- fix: abc`.
+  if (normalized.split('\n').some(line => line.trim() === bullet))
     return content
 
-  const match = UNRELEASED_HEADING.exec(content)
+  const match = UNRELEASED_HEADING.exec(normalized)
+  let updated: string
   if (!match) {
-    const header = content.trimStart().startsWith('#')
-      ? content.replace(/(^#[^\n]*\n)/, `$1\n## Unreleased\n\n${bullet}\n`)
-      : `# Changelog\n\n## Unreleased\n\n${bullet}\n\n${content}`
-    return header
+    if (normalized.trimStart().startsWith('#')) {
+      updated = normalized.replace(
+        /^([ \t]*#[^\n]*)(?:\n|$)/m,
+        (_full, heading: string) => `${heading}\n\n## Unreleased\n\n${bullet}\n`,
+      )
+    }
+    else {
+      updated = `# Changelog\n\n## Unreleased\n\n${bullet}\n\n${normalized}`
+    }
+  }
+  else {
+    const insertAt = match.index + match[0].length
+    const before = normalized.slice(0, insertAt)
+    const after = normalized.slice(insertAt)
+
+    // Placed directly under the heading, so the newest entry reads first.
+    updated = `${before}\n\n${bullet}${after.replace(/^\n+/, '\n')}`
   }
 
-  const insertAt = match.index + match[0].length
-  const before = content.slice(0, insertAt)
-  const after = content.slice(insertAt)
-
-  // Placed directly under the heading, so the newest entry reads first.
-  return `${before}\n\n${bullet}${after.replace(/^\n+/, '\n')}`
+  return eol === '\r\n' ? updated.replace(/\n/g, '\r\n') : updated
 }
 
 /**
@@ -137,9 +136,12 @@ export async function runPostMerge(
     else {
       for (const number of linked) {
         try {
-          // The issue is already closed by GitHub; this says *what* closed it,
-          // which is the part a reader coming back to the issue wants.
-          await provider.createComment(number, `Resolved by [#${pr.number}](${pr.url}) — ${pr.title}`)
+          // Prefer the dedicated issue-comment endpoint so GitLab/Bitbucket do
+          // not cross-post onto a PR/MR that shares the issue number.
+          const postIssueComment = provider.createIssueComment
+            ? (n: number, body: string) => provider.createIssueComment!(n, body)
+            : (n: number, body: string) => provider.createComment(n, body)
+          await postIssueComment(number, `Resolved by [#${pr.number}](${pr.url}) — ${pr.title}`)
           performed.push(`comment-on-issue-${number}`)
         }
         catch (error) {
@@ -185,7 +187,29 @@ export function isMergeEvent(event: unknown): boolean {
   if (typeof event !== 'object' || event === null)
     return false
 
-  const payload = event as { action?: string, pull_request?: { merged?: boolean } }
+  const payload = event as {
+    action?: string
+    pull_request?: { merged?: boolean }
+    object_kind?: string
+    object_attributes?: { state?: string, action?: string }
+    pullrequest?: { state?: string }
+  }
 
-  return payload.action === 'closed' && payload.pull_request?.merged === true
+  // GitHub pull_request webhook
+  if (payload.action === 'closed' && payload.pull_request?.merged === true)
+    return true
+
+  // GitLab merge_request webhook
+  if (
+    payload.object_kind === 'merge_request'
+    && (payload.object_attributes?.state === 'merged' || payload.object_attributes?.action === 'merge')
+  ) {
+    return true
+  }
+
+  // Bitbucket pullrequest:fulfilled webhook
+  if (payload.pullrequest?.state === 'MERGED')
+    return true
+
+  return false
 }

@@ -106,9 +106,10 @@ export function checkDescription(
     }
   }
 
-  const missing = (options.requireSections ?? []).filter(
-    section => !new RegExp(`^#{1,6}\\s*${escapeRegExp(section)}\\b`, 'im').test(text),
-  )
+  const missing = (options.requireSections ?? []).filter((section) => {
+    const trailingBoundary = /\w$/.test(section) ? '\\b' : '(?=$|[\\s:(\\-–—])'
+    return !new RegExp(`^#{1,6}\\s+${escapeRegExp(section)}${trailingBoundary}`, 'im').test(text)
+  })
 
   return {
     name: 'description',
@@ -147,11 +148,18 @@ export function checkDependencies(
     if (options.blockEol !== false && dependency.eol)
       problems.push(dependency.eol)
 
-    if (options.licenseAllowlist?.length && dependency.license) {
+    if (options.licenseAllowlist?.length) {
       // An unknown license is reported rather than assumed acceptable: the
       // point of an allowlist is that anything not on it needs a decision.
-      if (!options.licenseAllowlist.includes(dependency.license))
-        problems.push(`\`${dependency.name}\` is licensed \`${dependency.license}\`, which is not on the allowlist`)
+      const license = dependency.license?.trim()
+      if (!license) {
+        problems.push(`\`${dependency.name}\` has an unknown license, which is not on the allowlist`)
+      }
+      else {
+        const allowed = new Set(options.licenseAllowlist.map(entry => entry.trim().toLowerCase()))
+        if (!allowed.has(license.toLowerCase()))
+          problems.push(`\`${dependency.name}\` is licensed \`${license}\`, which is not on the allowlist`)
+      }
     }
   }
 
@@ -205,8 +213,8 @@ export function summarizeGates(results: GateResult[]): {
   if (results.length === 0)
     return { conclusion: 'neutral', title: 'No checks configured', summary: 'No pre-merge checks are enabled.' }
 
-  const blocking = results.filter(result => !result.passed && result.mode === 'error')
-  const warnings = results.filter(result => !result.passed && result.mode === 'warning')
+  const blocking = results.filter(result => !result.neutral && !result.passed && result.mode !== 'warning' && result.mode !== 'off')
+  const warnings = results.filter(result => !result.neutral && !result.passed && result.mode === 'warning')
   const skipped = results.filter(result => result.neutral)
 
   const lines = results.map((result) => {
