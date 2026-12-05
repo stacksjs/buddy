@@ -84,7 +84,7 @@ export class PullRequestGenerator {
         title,
         body,
         head: `buddy/update-${group.name.toLowerCase().replace(/\s+/g, '-')}`,
-        base: 'main',
+        base: this.config?.repository?.baseBranch || 'main',
         state: 'open',
         url: '',
         createdAt: new Date(),
@@ -444,25 +444,42 @@ export class PullRequestGenerator {
       const fetchStartTime = Date.now()
       this.log(`⏱️  Starting to fetch info for ${packageJsonUpdates.length} npm packages in parallel...`)
 
-      // PARALLEL FETCHING - fetch all packages concurrently. Skipped entirely
-      // when release notes are disabled: on a large group this is the bulk of
-      // the generator's wall time, and none of it would be rendered.
-      const fetchPromises = (this.releaseNotesSettings.enabled ? packageJsonUpdates : []).map(async (update) => {
+      // PARALLEL FETCHING - deduplicate by (cleanPackageName, currentVersion, newVersion)
+      // so monorepo updates to the same package do not issue redundant network calls.
+      // Skipped entirely when release notes are disabled.
+      const uniqueNpmFetches = new Map<string, { cleanName: string, currentVersion: string, newVersion: string, names: string[] }>()
+      if (this.releaseNotesSettings.enabled) {
+        for (const update of packageJsonUpdates) {
+          const cleanName = update.name.replace(/\s*\(dev\)$/, '').replace(/\s*\(peer\)$/, '').replace(/\s*\(optional\)$/, '')
+          const fetchKey = `${cleanName}@${update.currentVersion}=>${update.newVersion}`
+          const existing = uniqueNpmFetches.get(fetchKey)
+          if (existing) {
+            existing.names.push(update.name)
+          }
+          else {
+            uniqueNpmFetches.set(fetchKey, {
+              cleanName,
+              currentVersion: update.currentVersion,
+              newVersion: update.newVersion,
+              names: [update.name],
+            })
+          }
+        }
+      }
+
+      const fetchPromises = Array.from(uniqueNpmFetches.values()).map(async (entry) => {
         const singleFetchStart = Date.now()
         try {
-          // Clean package name (remove dependency type info) before fetching
-          const cleanPackageName = update.name.replace(/\s*\(dev\)$/, '').replace(/\s*\(peer\)$/, '').replace(/\s*\(optional\)$/, '')
-
           const result = await this.releaseNotesFetcher.fetchPackageInfo(
-            cleanPackageName,
-            update.currentVersion,
-            update.newVersion,
+            entry.cleanName,
+            entry.currentVersion,
+            entry.newVersion,
           )
-          this.log(`⏱️  Fetched ${cleanPackageName} in ${Date.now() - singleFetchStart}ms`)
-          return { name: update.name, result }
+          this.log(`⏱️  Fetched ${entry.cleanName} in ${Date.now() - singleFetchStart}ms`)
+          return { names: entry.names, result }
         }
         catch (error) {
-          this.logger.warn(`Failed to fetch info for ${update.name}:`, error)
+          this.logger.warn(`Failed to fetch info for ${entry.cleanName}:`, error)
           return null
         }
       })
@@ -473,7 +490,9 @@ export class PullRequestGenerator {
       // Store results in map
       results.forEach((item) => {
         if (item) {
-          packageInfos.set(item.name, item.result)
+          for (const name of item.names) {
+            packageInfos.set(name, item.result)
+          }
         }
       })
 
@@ -528,14 +547,21 @@ export class PullRequestGenerator {
 
     // Composer dependencies table (with full badges like npm)
     if (uniqueComposerUpdates.length > 0) {
-      // Fetch Composer package information first
-      for (const update of uniqueComposerUpdates) {
-        try {
-          const packageInfo = await this.releaseNotesFetcher.fetchComposerPackageInfo(update.name)
-          composerPackageInfos.set(update.name, packageInfo)
-        }
-        catch (error) {
-          this.logger.warn(`Failed to fetch Composer info for ${update.name}:`, error)
+      // Fetch Composer package information in parallel (gated on releaseNotes.enabled)
+      if (this.releaseNotesSettings.enabled) {
+        const composerResults = await Promise.all(uniqueComposerUpdates.map(async (update) => {
+          try {
+            const packageInfo = await this.releaseNotesFetcher.fetchComposerPackageInfo(update.name)
+            return { name: update.name, packageInfo }
+          }
+          catch (error) {
+            this.logger.warn(`Failed to fetch Composer info for ${update.name}:`, error)
+            return null
+          }
+        }))
+        for (const item of composerResults) {
+          if (item)
+            composerPackageInfos.set(item.name, item.packageInfo)
         }
       }
 
@@ -572,8 +598,10 @@ export class PullRequestGenerator {
         }
 
         // Generate constraint-style version change (e.g., ^3.0 -> ^3.10.0)
-        const constraintChange = this.getConstraintStyleChange(update.currentVersion, update.newVersion)
-        const diffUrl = `https://renovatebot.com/diffs/packagist/${encodeURIComponent(update.name)}/${update.currentVersion}/${update.newVersion}`
+        const constraintChange = this.escapeMarkdownTableValue(
+          this.getConstraintStyleChange(update.currentVersion, update.newVersion),
+        )
+        const diffUrl = `https://renovatebot.com/diffs/packagist/${encodeURIComponent(update.name)}/${encodeURIComponent(update.currentVersion)}/${encodeURIComponent(update.newVersion)}`
         const change = `[\`${constraintChange}\`](${diffUrl})`
 
         // Generate Composer confidence badges
@@ -743,12 +771,18 @@ export class PullRequestGenerator {
     const polyglotSections: Array<{
       heading: string
       updates: PackageUpdate[]
-      linkFor: (name: string) => string
+      linkFor: (name: string) => string | null
     }> = [
       {
         heading: '## 🐳 Docker Images',
         updates: dockerUpdates,
-        linkFor: name => name.includes('/') ? `https://hub.docker.com/r/${name}` : `https://hub.docker.com/_/${encodeURIComponent(name)}`,
+        linkFor: (name) => {
+          const firstSegment = name.split('/')[0] ?? ''
+          // Custom registry hosts (ghcr.io/..., gcr.io/..., localhost:5000/...) are not on Docker Hub.
+          if (name.includes('/') && (firstSegment.includes('.') || firstSegment.includes(':') || firstSegment === 'localhost'))
+            return null
+          return name.includes('/') ? `https://hub.docker.com/r/${name}` : `https://hub.docker.com/_/${encodeURIComponent(name)}`
+        },
       },
       {
         heading: '## 🐍 Python Packages',
@@ -788,7 +822,9 @@ export class PullRequestGenerator {
         const fileCell = this.config?.repository?.owner && this.config?.repository?.name
           ? `[\`${fileName}\`](${this.repositoryFileUrl(update.file)})`
           : `\`${fileName}\``
-        body += `| [${update.name}](${section.linkFor(update.name)}) | ${change} | ${typeEmoji} ${updateType} | ${fileCell} |\n`
+        const pkgUrl = section.linkFor(update.name)
+        const pkgCell = pkgUrl ? `[${update.name}](${pkgUrl})` : `\`${update.name}\``
+        body += `| ${pkgCell} | ${change} | ${typeEmoji} ${updateType} | ${fileCell} |\n`
       }
       body += `\n`
     }
@@ -800,10 +836,18 @@ export class PullRequestGenerator {
     if (!notesSettings.enabled)
       return this.finalizeBody(body, group)
 
+    const releaseNotesStart = body.length
     body += `### Release Notes\n\n`
 
-    // Process package.json updates with full release notes
+    // Deduplicate npm release-notes sections for monorepo updates to the same package.
+    const seenNpmNotes = new Set<string>()
     for (const update of packageJsonUpdates) {
+      const cleanPackageName = update.name.replace(/\s*\(dev\)$/, '').replace(/\s*\(peer\)$/, '').replace(/\s*\(optional\)$/, '')
+      const noteKey = `${cleanPackageName}@${update.currentVersion}=>${update.newVersion}`
+      if (seenNpmNotes.has(noteKey))
+        continue
+      seenNpmNotes.add(noteKey)
+
       const packageInfo = packageInfos.get(update.name)
       const info = packageInfo?.packageInfo || { name: update.name }
       const releaseNotes = packageInfo?.releaseNotes || []
@@ -813,9 +857,6 @@ export class PullRequestGenerator {
 
       // Generate summary title following Renovate's format
       let summaryTitle: string
-
-      // Clean package name (remove dependency type info like "(dev)")
-      const cleanPackageName = update.name.replace(/\s*\(dev\)$/, '').replace(/\s*\(peer\)$/, '').replace(/\s*\(optional\)$/, '')
 
       if (info.repository?.url) {
         const repoName = this.getRepositoryName(info.repository.url)
@@ -910,7 +951,7 @@ export class PullRequestGenerator {
       if (update.file) {
         const fileName = update.file.split('/').pop() || update.file
         const fileCell = this.config?.repository?.owner && this.config?.repository?.name
-          ? `📁 **File**: [\`${fileName}\`](https://github.com/${this.config.repository.owner}/${this.config.repository.name}/blob/main/${update.file})\n\n`
+          ? `📁 **File**: [\`${fileName}\`](${this.repositoryFileUrl(update.file)})\n\n`
           : `📁 **File**: \`${fileName}\`\n\n`
         body += fileCell
       }
@@ -956,10 +997,11 @@ export class PullRequestGenerator {
         .replace(/`/g, '') // Remove backticks for clean display in details
       body += `**${versionChange}**\n\n`
 
-      body += `Visit [${update.name}](https://github.com/${update.name}/releases) for release notes.\n\n`
+      body += `Visit [${update.name}](${getGitHubServerUrl(this.config)}/${update.name}/releases) for release notes.\n\n`
       body += `</details>\n\n`
     }
 
+    const releaseNotesSection = body.slice(releaseNotesStart).trim()
     body += `---\n\n`
 
     // Package statistics section (deduplicated)
@@ -1003,7 +1045,7 @@ export class PullRequestGenerator {
       body += `\n---\n\n`
     }
 
-    return this.finalizeBody(body, group)
+    return this.finalizeBody(body, group, releaseNotesSection)
   }
 
   /**
@@ -1015,9 +1057,10 @@ export class PullRequestGenerator {
    *
    * @param body - Body accumulated so far
    * @param group - Update group the body describes
+   * @param releaseNotes - Rendered release notes section, when enabled
    * @returns The finished pull request body
    */
-  private finalizeBody(body: string, group: UpdateGroup): string {
+  private finalizeBody(body: string, group: UpdateGroup, releaseNotes = ''): string {
     // A custom body template replaces the generated prose, but never the
     // manifest — rebase and auto-close read that back, so it is appended
     // below regardless of what the template produced.
@@ -1026,8 +1069,9 @@ export class PullRequestGenerator {
 
     if (template) {
       body = applyTemplate(template, {
-        ...templateTokensForGroup(group, {}, this.config?.packages?.strategy),
+        ...templateTokensForGroup(group, { title: this.generateTitle(group) }, this.config?.packages?.strategy),
         updatesTable: body,
+        releaseNotes,
         footer: rebaseCheckbox,
       })
 
@@ -1197,14 +1241,14 @@ export class PullRequestGenerator {
    * Generate a constraint-style version change (e.g., ^3.0 -> ^3.10.0)
    */
   private getConstraintStyleChange(currentVersion: string, newVersion: string): string {
-    // Extract base versions (remove any v prefix)
-    const cleanCurrent = currentVersion.replace(/^v/, '')
-    const cleanNew = newVersion.replace(/^v/, '')
+    const cleanCurrent = currentVersion.trim().replace(/^v/i, '')
+    const cleanNew = newVersion.trim().replace(/^v/i, '')
 
-    // For constraint updates, we want to show the constraint form
-    // e.g., 3.0 -> 3.10.0 becomes ^3.0 -> ^3.10.0
-    const currentConstraint = `^${cleanCurrent}`
-    const newConstraint = `^${cleanNew}`
+    // Preserve an existing constraint prefix without doubling `^`.
+    const hasConstraint = /^(?:[~^><=]|!=)/.test(cleanCurrent)
+    const currentConstraint = hasConstraint ? cleanCurrent : `^${cleanCurrent}`
+    const newHasConstraint = /^(?:[~^><=]|!=)/.test(cleanNew)
+    const newConstraint = newHasConstraint ? cleanNew : `^${cleanNew}`
 
     return `${currentConstraint} -> ${newConstraint}`
   }
@@ -1258,9 +1302,14 @@ export class PullRequestGenerator {
    * Clean and truncate release body content
    */
   private cleanReleaseBody(body: string): string {
-    // Remove excessive whitespace and limit length
+    // Remove excessive whitespace and neutralize HTML comments / closing details tags
+    // so third-party release notes cannot inject Buddy control markers (`<!-- rebase-check -->`)
+    // or prematurely close the enclosing `<details>` block.
     let cleaned = body
       .replace(/\r\n/g, '\n')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<!--|-->/g, '')
+      .replace(/<\/details\s*>/gi, '&lt;/details&gt;')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
 
@@ -1273,7 +1322,12 @@ export class PullRequestGenerator {
     // Limit to reasonable length for PR body (configurable, default: 1000)
     const maxLength = this.config?.releaseNotes?.maxBodyLength ?? 1000
     if (cleaned.length > maxLength) {
-      cleaned = `${cleaned.substring(0, maxLength)}...\n\n*[View full release notes]*`
+      let truncated = cleaned.substring(0, maxLength)
+      // Close any unclosed triple-backtick code fence caused by mid-block truncation
+      const fenceCount = (truncated.match(/```/g) ?? []).length
+      if (fenceCount % 2 === 1)
+        truncated += '\n```'
+      cleaned = `${truncated}...\n\n*[View full release notes]*`
     }
 
     return cleaned
@@ -1302,10 +1356,9 @@ export class PullRequestGenerator {
       return `__INLINE_CODE_PLACEHOLDER_${placeholders.length - 1}__`
     })
 
-    // Replace plain @mentions not part of emails/paths
-    // Negative lookbehind avoids letters, numbers, dot, slash, underscore before @ (emails/paths)
-    // Negative lookahead avoids treating trailing slash or part of longer tokens
-    protectedText = protectedText.replace(/(?<![\w./])@([A-Z0-9-]+)(?![A-Z0-9-])/gi, (_m, user: string) => {
+    // Replace plain @mentions not part of emails, scoped npm packages (`@types/node`),
+    // or already-linked markdown labels (`[@alice](...)`).
+    protectedText = protectedText.replace(/(?<![\w./[])@([A-Z0-9-]+)(?![A-Z0-9-/\]])/gi, (_m, user: string) => {
       // Strip '@' in rendered text to prevent any possibility of pings
       return `[${user}](https://github.com/${user})`
     })
@@ -1354,15 +1407,15 @@ export class PullRequestGenerator {
     // https://github.com/org/repo/pull/123 -> `org/repo#123`
     // https://github.com/org/repo/issues/456 -> `org/repo#456`
     protectedText = protectedText.replace(
-      /https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:pull|issues)\/(\d+)/g,
+      /https?:\/\/github\.com\/([^\s/)]+)\/([^\s/)]+)\/(?:pull|issues)\/(\d+)/g,
       (_match, owner: string, repo: string, num: string) => `\`${owner}/${repo}#${num}\``,
     )
 
     // Replace standalone issue/PR references #123 with backtick-wrapped version
     // This prevents GitHub from creating links/notifications
-    // Negative lookbehind: don't match if preceded by ` or alphanumeric (part of URL or already wrapped)
+    // Negative lookbehind: don't match if preceded by `, [, or alphanumeric (URL, markdown link, or already wrapped)
     // Negative lookahead: don't match if followed by alphanumeric
-    protectedText = protectedText.replace(/(?<![`\w])#(\d+)(?!\d)/g, '`#$1`')
+    protectedText = protectedText.replace(/(?<![`\w[])#(\d+)(?!\d)/g, '`#$1`')
 
     // Restore inline code placeholders
     protectedText = protectedText.replace(/__INLINE_CODE_PLACEHOLDER_(\d+)__/g, (_m, i: string) => inlineCode[Number(i)])
@@ -1392,10 +1445,11 @@ export class PullRequestGenerator {
       '{date}': new Date().toISOString().split('T')[0],
     }
 
-    // Replace variables
+    // Replace variables literally (avoiding RegExp metacharacter & `$` replacement pitfalls)
     const allVars = { ...defaultVars, ...variables }
     for (const [key, value] of Object.entries(allVars)) {
-      result = result.replace(new RegExp(key, 'g'), value)
+      if (key)
+        result = result.replaceAll(key, () => value)
     }
 
     return result
@@ -1405,18 +1459,17 @@ export class PullRequestGenerator {
    * Format version change preserving constraint prefixes
    */
   private formatVersionChange(currentVersion: string, newVersion: string): string {
-    // Check if current version has constraint prefix (^, ~, >=, etc.)
-    const constraintMatch = currentVersion.match(/^(\D+)/)
-    const constraintPrefix = constraintMatch ? constraintMatch[1] : ''
-
-    // If there's a constraint prefix, preserve it in the new version display
-    if (constraintPrefix) {
-      const cleanCurrent = currentVersion.replace(/^\D+/, '')
-      const cleanNew = newVersion.replace(/^\D+/, '')
+    // Only preserve actual version constraint/v prefixes when both versions look numeric,
+    // so GitHub Action commit SHAs (`a1b2c3d -> def4567`) and named Docker tags are never mangled.
+    const constraintMatch = currentVersion.match(/^((?:>=|<=|[~^><=])v?|v)(\d.*)$/i)
+    if (constraintMatch && /^(?:>=|<=|[~^><=])?v?\d/i.test(newVersion)) {
+      const constraintPrefix = constraintMatch[1]
+      const cleanCurrent = constraintMatch[2]
+      const cleanNew = newVersion.replace(/^(?:>=|<=|[~^><=])?v?/i, '')
       return `\`${constraintPrefix}${cleanCurrent}\` → \`${constraintPrefix}${cleanNew}\``
     }
 
-    // No constraint prefix, display as-is
+    // No numeric constraint prefix, display as-is
     return `\`${currentVersion}\` → \`${newVersion}\``
   }
 

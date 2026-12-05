@@ -39,11 +39,18 @@ const TOKEN_ALIASES: Record<string, keyof TemplateTokens> = {
   strategy: 'strategy',
   update_type: 'updateType',
   updateType: 'updateType',
+  updatetype: 'updateType',
   packages: 'packages',
   updates_table: 'updatesTable',
+  updatesTable: 'updatesTable',
+  updatestable: 'updatesTable',
   release_notes: 'releaseNotes',
+  releaseNotes: 'releaseNotes',
+  releasenotes: 'releaseNotes',
   footer: 'footer',
   package_count: 'packageCount',
+  packageCount: 'packageCount',
+  packagecount: 'packageCount',
 }
 
 /**
@@ -63,7 +70,12 @@ const TOKEN_ALIASES: Record<string, keyof TemplateTokens> = {
  */
 export function applyTemplate(template: string, tokens: TemplateTokens): string {
   return template.replace(TOKEN_PATTERN, (match, name: string) => {
-    const key = TOKEN_ALIASES[name] ?? TOKEN_ALIASES[name.toLowerCase()]
+    const lower = name.toLowerCase()
+    const key = Object.hasOwn(TOKEN_ALIASES, name)
+      ? TOKEN_ALIASES[name]
+      : Object.hasOwn(TOKEN_ALIASES, lower)
+        ? TOKEN_ALIASES[lower]
+        : undefined
     if (!key)
       return match
 

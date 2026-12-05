@@ -11,12 +11,14 @@ export interface DashboardActions {
   manualRun: boolean
 }
 
-/** A ticked checkbox: `- [x]` with optional leading whitespace. */
-const CHECKED = String.raw`^\s*-\s*\[[xX]\]\s*`
+/** A ticked checkbox: `- [x]` with optional leading horizontal whitespace. */
+const CHECKED = String.raw`^[ \t]*-[ \t]*\[[xX]\][ \t]*`
 
-const REBASE_BRANCH_LINE = new RegExp(`${CHECKED}<!--\\s*rebase-branch=([^>]*?)\\s*-->`, 'gm')
-const REBASE_ALL_LINE = new RegExp(`${CHECKED}<!--\\s*rebase-all-open-prs\\s*-->`, 'm')
-const MANUAL_JOB_LINE = new RegExp(`${CHECKED}<!--\\s*manual job\\s*-->`, 'm')
+const REBASE_BRANCH_LINE = new RegExp(`${CHECKED}<!--[ \\t]*rebase-branch=([^\\r\\n<>]*?)[ \\t]*-->`)
+const REBASE_ALL_LINE = new RegExp(`${CHECKED}<!--[ \\t]*rebase-all-open-prs[ \\t]*-->`)
+const MANUAL_JOB_LINE = new RegExp(`${CHECKED}<!--[ \\t]*manual job[ \\t]*-->`)
+const FENCE_LINE = /^[ \t]*(`{3,}|~{3,})/
+const UNCHECK_LINE = /^([ \t]*-[ \t]*)\[[xX]\]([ \t]*<!--[ \t]*(?:rebase-branch=[^\r\n<>]*?|rebase-all-open-prs|manual job)[ \t]*-->)/
 
 /**
  * Reads the checkboxes a maintainer ticked on the dashboard issue.
@@ -38,16 +40,41 @@ export function parseDashboardActions(body: string | null | undefined): Dashboar
     return { rebaseBranches: [], rebaseAll: false, manualRun: false }
 
   const rebaseBranches: string[] = []
-  for (const match of body.matchAll(REBASE_BRANCH_LINE)) {
-    const branch = match[1].trim()
-    if (branch && !rebaseBranches.includes(branch))
-      rebaseBranches.push(branch)
+  let rebaseAll = false
+  let manualRun = false
+  let activeFence: { char: string, len: number } | null = null
+
+  for (const line of body.split(/\r?\n/)) {
+    const fence = FENCE_LINE.exec(line)
+    if (fence) {
+      const ch = fence[1][0]
+      const len = fence[1].length
+      if (!activeFence)
+        activeFence = { char: ch, len }
+      else if (activeFence.char === ch && len >= activeFence.len && /^[ \t]*$/.test(line.slice(fence[0].length)))
+        activeFence = null
+      continue
+    }
+    if (activeFence)
+      continue
+
+    const branchMatch = REBASE_BRANCH_LINE.exec(line)
+    if (branchMatch) {
+      const branch = branchMatch[1].trim()
+      if (branch && !rebaseBranches.includes(branch))
+        rebaseBranches.push(branch)
+      continue
+    }
+    if (REBASE_ALL_LINE.test(line))
+      rebaseAll = true
+    if (MANUAL_JOB_LINE.test(line))
+      manualRun = true
   }
 
   return {
     rebaseBranches,
-    rebaseAll: REBASE_ALL_LINE.test(body),
-    manualRun: MANUAL_JOB_LINE.test(body),
+    rebaseAll,
+    manualRun,
   }
 }
 
@@ -71,8 +98,20 @@ export function hasDashboardActions(actions: DashboardActions): boolean {
  * @returns The body with all buddy checkboxes cleared
  */
 export function uncheckDashboardActions(body: string): string {
-  return body.replace(
-    /^(\s*-\s*)\[[xX]\](\s*<!--\s*(?:rebase-branch=[^>]*?|rebase-all-open-prs|manual job)\s*-->)/gm,
-    '$1[ ]$2',
-  )
+  let activeFence: { char: string, len: number } | null = null
+  return body.split('\n').map((line) => {
+    const fence = FENCE_LINE.exec(line)
+    if (fence) {
+      const ch = fence[1][0]
+      const len = fence[1].length
+      if (!activeFence)
+        activeFence = { char: ch, len }
+      else if (activeFence.char === ch && len >= activeFence.len && /^[ \t]*\r?$/.test(line.slice(fence[0].length)))
+        activeFence = null
+      return line
+    }
+    if (activeFence)
+      return line
+    return line.replace(UNCHECK_LINE, '$1[ ]$2')
+  }).join('\n')
 }
