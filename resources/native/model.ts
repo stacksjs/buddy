@@ -13,7 +13,7 @@ export interface WorkItem {
   labels: string[]
 }
 
-const excludedAuthors = new Set(['chrisbbreuer', 'glennmichael123'])
+const excludedAuthors = new Set<string>()
 
 export function workKey(item: WorkItem): string { return `${item.repository}#${item.number}` }
 

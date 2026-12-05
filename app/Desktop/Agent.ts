@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -183,7 +183,11 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
   const worktree = run.appliedFixes?.[fixIndex]
   if (action === 'apply' && worktree) return respond({ path: worktree })
   if (action !== 'apply' && !worktree) return respond({ message: 'Apply the fix in a worktree first.' }, 409)
-  if (run.fixCommits?.[fixIndex]) return respond(run.fixCommits[fixIndex])
+  if (run.fixCommits?.[fixIndex]) {
+    if (action === 'test')
+      return respond({ message: 'This fix has already been committed.' }, 409)
+    return respond(run.fixCommits[fixIndex])
+  }
   const message = typeof body.message === 'string' ? body.message.trim() : ''
   if (action === 'commit') {
     if (run.fixChecks?.[fixIndex]?.status !== 'passed') return respond({ message: 'Run the tests successfully before committing.' }, 409)
@@ -250,14 +254,20 @@ export default async function handleNativeRequest(request: Request): Promise<Res
       if (request.method === 'GET') return respond(loadBuddyProjects())
       if (request.method === 'POST') {
         const body = await request.json().catch(() => null) as { path?: unknown } | null
-        if (!body || typeof body.path !== 'string' || !body.path.trim() || !existsSync(body.path.trim()))
+        const target = typeof body?.path === 'string' ? body.path.trim() : ''
+        if (!target || !existsSync(target) || !statSync(target).isDirectory())
           return respond({ message: 'Select an existing local repository directory.' }, 400)
-        return respond(registerBuddyProject(body.path.trim()), 201)
+        const registered = registerBuddyProject(target)
+        workspace.invalidate()
+        return respond(registered, 201)
       }
       if (request.method === 'DELETE') {
         const id = url.searchParams.get('id') ?? ''
         if (!id) return respond({ message: 'Missing project id.' }, 400)
-        return respond({ removed: unregisterBuddyProject(id) })
+        const removed = unregisterBuddyProject(id)
+        if (removed)
+          workspace.invalidate()
+        return respond({ removed })
       }
       return respond({ message: 'Method unavailable.' }, 405)
     }

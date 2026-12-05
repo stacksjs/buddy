@@ -34,7 +34,14 @@ test('filters by repository, issue kind, text, author and bot identity', () => {
     { ...issue, number: 46, kind: 'pull' },
     { ...issue, repository: 'stacksjs/stx' },
   ]
-  const filters = { kind: 'issue' as const, repository: issue.repository, query: ' PERFORMANCE ', otherAuthors: true, hideBots: true }
+  const filters = {
+    kind: 'issue' as const,
+    repository: issue.repository,
+    query: ' PERFORMANCE ',
+    otherAuthors: true,
+    hideBots: true,
+    excludeAuthors: ['chrisbbreuer', 'glennmichael123'],
+  }
   expect(visibleItems(items, filters)).toEqual([issue])
   expect(visibleItems(items, { ...filters, kind: 'pull' }).map(item => item.number)).toEqual([46])
   expect(visibleItems(items, { ...filters, query: '#44', otherAuthors: false }).map(item => item.number)).toEqual([44])

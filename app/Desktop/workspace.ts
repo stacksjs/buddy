@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
@@ -49,8 +50,10 @@ export function registerBuddyProject(directory: string): BuddyProjectEntry {
     return already
 
   const name = basename(absolute) || absolute
+  // Hash the full canonical path so projects sharing a common prefix (e.g. `/Users/alice/Code/...`) never collide.
+  const idHash = createHash('sha256').update(absolute).digest('hex').slice(0, 16)
   const entry: BuddyProjectEntry = {
-    id: `buddy-${Buffer.from(absolute).toString('base64url').slice(0, 16)}`,
+    id: `buddy-${idHash}`,
     name,
     path: absolute,
   }
@@ -151,8 +154,8 @@ export async function discoverCheckouts(): Promise<{ projects: Checkout[], regis
 }
 
 export async function githubToken(): Promise<string | undefined> {
-  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || process.env.BUDDY_TOKEN
-  if (token) return token.trim() || undefined
+  const token = process.env.GH_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim() || process.env.BUDDY_TOKEN?.trim()
+  if (token) return token
   try {
     const result = await command(['gh', 'auth', 'token', '--hostname', 'github.com'], { timeout: 4_000 })
     return result.code === 0 ? result.output.trim() || undefined : undefined
@@ -180,7 +183,7 @@ export async function github<T>(path: string, token?: string, fetcher: (url: URL
     if (!target || redirects >= 3) throw new Error('GitHub could not resolve the repository’s current address.')
     url = new URL(target, url)
   }
-  if (response.status === 429 || response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))
+  if (response.status === 429 || ((response.status === 403 || !response.ok) && (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))))
     throw new Error('GitHub rate limit reached. Try again after it resets.')
   if (response.status === 401 || response.status === 403 || response.status === 404)
     throw new Error('Repository unavailable with the current GitHub credentials.')
@@ -228,6 +231,7 @@ interface Workspace {
   checkout: (id: string) => Checkout | undefined
   detail: (repository: string, number: number, kind: ItemKind) => Promise<(WorkItem & { body: string, related: WorkItem[] }) | null>
   token: () => string | undefined
+  invalidate: () => void
 }
 
 export function createWorkspace(): Workspace {
@@ -261,7 +265,7 @@ export function createWorkspace(): Workspace {
         if (!repository) return
         try {
           for (let page = 1; page <= MAX_PAGES_PER_REPO; page++) {
-            const data = await github<GitHubRecord[]>(`/repos/${repository}/issues?state=${status}&sort=created&direction=desc&per_page=100&page=${page}`, credential)
+            const data = await github<GitHubRecord[]>(`/repos/${repository}/issues?state=${status}&sort=updated&direction=desc&per_page=100&page=${page}`, credential)
             feed.items.push(...data.map(item => record(repository, item)))
             if (data.length < 100) break
           }
@@ -304,5 +308,10 @@ export function createWorkspace(): Workspace {
       return { ...record(repository, kind === 'pull' ? { ...detail, pull_request: {} } : detail), body: detail.body ?? '', related: references }
     },
     token() { return token },
+    invalidate() {
+      checkouts = undefined
+      feeds.clear()
+      starting.clear()
+    },
   }
 }
