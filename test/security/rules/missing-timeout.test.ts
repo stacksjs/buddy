@@ -29,4 +29,9 @@ describe('missing-timeout rule', () => {
     expect(f.length).toBe(1)
     expect(f[0].message).toContain('`a`')
   })
+
+  it('skips reusable workflow caller jobs where timeout-minutes is forbidden', () => {
+    const f = check(`name: t\non: push\njobs:\n  call:\n    uses: org/repo/.github/workflows/ci.yml@v1\n`)
+    expect(f).toEqual([])
+  })
 })

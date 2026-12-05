@@ -16,6 +16,11 @@ export const missingTimeout: Rule = {
   check(wf): Finding[] {
     const findings: Finding[] = []
     for (const { jobId, job } of walkJobs(wf)) {
+      // Reusable workflow caller jobs (`uses:`) are not allowed by GitHub
+      // Actions to declare `timeout-minutes`; flagging them is a false positive.
+      if (typeof job.uses === 'string' && job.uses.trim().length > 0)
+        continue
+
       const timeout = job['timeout-minutes']
       if (typeof timeout === 'number' && timeout > 0)
         continue

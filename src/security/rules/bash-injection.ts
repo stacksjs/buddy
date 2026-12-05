@@ -21,29 +21,39 @@ import { walkSteps } from './walk'
 export const bashInjection: Rule = {
   id: 'bash-injection',
   defaultSeverity: 'error',
-  description: 'Avoid `${{ }}` interpolation of untrusted input inside `run:` blocks.',
+  description: 'Avoid `${{ }}` interpolation of untrusted input inside `run:` or `github-script` blocks.',
   check(wf): Finding[] {
     const findings: Finding[] = []
     for (const { jobId, step, stepIndex } of walkSteps(wf)) {
-      const run = typeof step.run === 'string' ? step.run : null
-      if (!run)
-        continue
+      const targets: Array<{ script: string, kind: 'shell' | 'github-script' }> = []
+      if (typeof step.run === 'string')
+        targets.push({ script: step.run, kind: 'shell' })
 
-      const matches = [...run.matchAll(/\$\{\{\s*([^}]+?)\s*\}\}/g)]
-      for (const m of matches) {
-        const expr = m[1].trim()
-        if (isSafeExpression(expr))
-          continue
+      const uses = typeof step.uses === 'string' ? step.uses.toLowerCase() : ''
+      const withBlock = step.with && typeof step.with === 'object' ? step.with as Record<string, unknown> : null
+      if (uses.startsWith('actions/github-script@') && typeof withBlock?.script === 'string')
+        targets.push({ script: withBlock.script, kind: 'github-script' })
 
-        findings.push({
-          ruleId: this.id,
-          severity: this.defaultSeverity,
-          message: `Job \`${jobId}\`, step ${stepIndex + 1}: \`${expr}\` is interpolated into a shell.`,
-          detail: 'GitHub evaluates `${{ ... }}` before the shell runs, so attacker-controlled values become part of the command line. Move the value into `env:` and reference it as a shell variable.',
-          file: wf.file,
-          line: findLine(wf.raw, m[0]),
-          fix: 'Put the value in `env:` and reference it with `"$NAME"` instead.',
-        })
+      for (const { script, kind } of targets) {
+        const matches = [...script.matchAll(/\$\{\{\s*([^}]+?)\s*\}\}/g)]
+        for (const m of matches) {
+          const expr = m[1].trim()
+          if (isSafeExpression(expr))
+            continue
+
+          const surface = kind === 'github-script' ? 'an `actions/github-script` script' : 'a shell'
+          findings.push({
+            ruleId: this.id,
+            severity: this.defaultSeverity,
+            message: `Job \`${jobId}\`, step ${stepIndex + 1}: \`${expr}\` is interpolated into ${surface}.`,
+            detail: 'GitHub evaluates `${{ ... }}` before the script runs, so attacker-controlled values become executable code. Move the value into `env:` and reference it from the environment.',
+            file: wf.file,
+            line: findLine(wf.raw, m[0]),
+            fix: kind === 'github-script'
+              ? 'Put the value in `env:` and read `process.env.NAME` inside `script:` instead.'
+              : 'Put the value in `env:` and reference it with `"$NAME"` instead.',
+          })
+        }
       }
     }
     return findings
@@ -72,7 +82,6 @@ const SAFE_GITHUB_FIELDS = new Set([
   'github.run_attempt',
   'github.event_name',
   'github.sha',
-  'github.ref_name', // Author-controllable but the runner sanitises slashes; leave a finding only when in a riskier context
   'github.token',
   'github.actor', // Author-controllable; intentionally accepted with a known caveat
   'github.actor_id',
@@ -89,8 +98,41 @@ const SAFE_GITHUB_FIELDS = new Set([
   'github.job_workflow_sha',
 ])
 
-function isSafeExpression(expr: string): boolean {
-  if (SAFE_GITHUB_FIELDS.has(expr))
+const EXPRESSION_KEYWORDS = new Set([
+  'true',
+  'false',
+  'null',
+  'contains',
+  'startsWith',
+  'endsWith',
+  'format',
+  'join',
+  'toJSON',
+  'fromJSON',
+  'hashFiles',
+  'success',
+  'always',
+  'cancelled',
+  'failure',
+])
+
+function isSafeReference(ref: string): boolean {
+  if (SAFE_GITHUB_FIELDS.has(ref))
     return true
-  return SAFE_PREFIXES.some(p => expr.startsWith(p))
+  return SAFE_PREFIXES.some(p => ref.startsWith(p))
+}
+
+function isSafeExpression(expr: string): boolean {
+  // Strip single-quoted string literals (`'foo''bar'`) so words inside quotes
+  // are not misclassified as context references.
+  const withoutStrings = expr.replace(/\u0027(?:\u0027\u0027|[^\u0027])*\u0027/g, ' ')
+  const refs = withoutStrings.match(/\b[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*/g) ?? []
+  const contextRefs = refs.filter(ref => !EXPRESSION_KEYWORDS.has(ref))
+
+  if (contextRefs.length === 0)
+    return true
+
+  // Every context reference in a compound expression (e.g. `env.A || github.head_ref`)
+  // must be safe — matching only the leading prefix lets untrusted fallbacks slip past.
+  return contextRefs.every(isSafeReference)
 }

@@ -39,4 +39,20 @@ describe('bash-injection rule', () => {
     const f = check(`name: t\non: pull_request\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo "\${{ github.event.pull_request.body }}"\n          echo "\${{ github.event.head_commit.message }}"\n`)
     expect(f.length).toBe(2)
   })
+
+  it('flags compound expressions with a safe prefix and untrusted fallback', () => {
+    const f = check(`name: t\non: pull_request\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "\${{ env.DEFAULT || github.event.pull_request.title }}"\n`)
+    expect(f.length).toBe(1)
+  })
+
+  it('flags untrusted github.ref_name interpolation', () => {
+    const f = check(`name: t\non: pull_request\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "\${{ github.ref_name }}"\n`)
+    expect(f.length).toBe(1)
+  })
+
+  it('flags untrusted interpolation inside actions/github-script', () => {
+    const f = check(`name: t\non: issues\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/github-script@v7\n        with:\n          script: |\n            console.log('\${{ github.event.issue.title }}')\n`)
+    expect(f.length).toBe(1)
+    expect(f[0].message).toContain('actions/github-script')
+  })
 })
