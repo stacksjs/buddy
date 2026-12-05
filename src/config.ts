@@ -1,10 +1,100 @@
 import type { BuddyConfig } from './types'
-import { resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { deepMerge, loadConfig } from 'bunfig'
 import { assertValidConfig } from './config-validation'
 import { getDefaultLogger } from './utils/logger'
 import { resolveRepositoryConfig } from './utils/repository'
+
+/** Known top-level keys that belong to Buddy's own configuration schema. */
+const BUDDY_CONFIG_KEYS = new Set([
+  'verbose',
+  'repository',
+  'security',
+  'dashboard',
+  'workflows',
+  'packages',
+  'ai',
+  'review',
+  'gates',
+  'issues',
+  'reports',
+  'registries',
+  'hooks',
+  'plugins',
+  'schedule',
+  'notifications',
+])
+
+/**
+ * Detect whether a directory is a Stacks framework project.
+ *
+ * Used by setup, doctor, and config discovery so Buddy complements Stacks
+ * checkouts (e.g. writing `config/buddy-bot.ts` instead of colliding with
+ * Stacks' own `buddy.config.ts` / `config/buddy.json`) while remaining
+ * zero-assumption for non-Stacks repositories.
+ */
+export function isStacksProject(cwd: string = process.cwd()): boolean {
+  if (existsSync(join(cwd, 'config', 'app.ts')) || existsSync(join(cwd, 'storage', 'framework')))
+    return true
+
+  const pkgPath = join(cwd, 'package.json')
+  if (!existsSync(pkgPath))
+    return false
+
+  try {
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as Record<string, any>
+    if (pkg?.stacks && typeof pkg.stacks === 'object')
+      return true
+    const allDeps = {
+      ...(pkg?.dependencies ?? {}),
+      ...(pkg?.devDependencies ?? {}),
+    }
+    return Object.keys(allDeps).some(dep => dep === 'stacks' || dep === '@stacksjs/buddy' || dep === '@stacksjs/actions')
+  }
+  catch {
+    return false
+  }
+}
+
+/**
+ * True when `config/buddy.json` is a Stacks background-generation config
+ * (e.g. `{ "generation": { "enabled": true } }`) rather than a Buddy config.
+ *
+ * Without this guard, `bunfig` loads `config/buddy.json` before `config/buddy-bot.ts`
+ * and silently shadows a Stacks project's entire Buddy configuration.
+ */
+function hasOnlyStacksDaemonBuddyJson(cwd: string): boolean {
+  const higherPriorityBuddyFiles = [
+    join(cwd, 'buddy.config.ts'),
+    join(cwd, 'buddy.config.js'),
+    join(cwd, 'buddy.config.mjs'),
+    join(cwd, 'buddy.config.json'),
+    join(cwd, '.config', 'buddy.ts'),
+    join(cwd, '.config', 'buddy.js'),
+    join(cwd, '.config', 'buddy.json'),
+    join(cwd, 'config', 'buddy.ts'),
+    join(cwd, 'config', 'buddy.js'),
+  ]
+  if (higherPriorityBuddyFiles.some(file => existsSync(file)))
+    return false
+
+  const stacksBuddyJson = join(cwd, 'config', 'buddy.json')
+  if (!existsSync(stacksBuddyJson))
+    return false
+
+  try {
+    const parsed = JSON.parse(readFileSync(stacksBuddyJson, 'utf-8')) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return false
+    const keys = Object.keys(parsed as Record<string, unknown>)
+    return keys.length > 0 && keys.every(key => !BUDDY_CONFIG_KEYS.has(key))
+  }
+  catch {
+    return false
+  }
+}
 
 export const defaultConfig: BuddyConfig = {
   verbose: true,
@@ -107,16 +197,24 @@ export async function getConfig(configPath?: string): Promise<BuddyConfig> {
   }
 
   if (!_config) {
-    const loaded = await loadConfig({
-      name: 'buddy',
-      // The pre-rename name. Every repository set up before 0.11 has a
-      // `buddy-bot.config.ts` or `config/buddy-bot.ts`, and without this the
-      // rename silently ignores it: the run falls back to empty defaults and
-      // reports success. A `buddy` config still wins when both exist.
-      alias: 'buddy-bot',
-      cwd: process.cwd(),
-      defaultConfig,
-    })
+    const cwd = process.cwd()
+    const skipStacksBuddyJson = hasOnlyStacksDaemonBuddyJson(cwd)
+    const loaded = await loadConfig(skipStacksBuddyJson
+      ? {
+          name: 'buddy-bot',
+          cwd,
+          defaultConfig,
+        }
+      : {
+          name: 'buddy',
+          // The pre-rename name. Every repository set up before 0.11 has a
+          // `buddy-bot.config.ts` or `config/buddy-bot.ts`, and without this the
+          // rename silently ignores it: the run falls back to empty defaults and
+          // reports success. A `buddy` config still wins when both exist.
+          alias: 'buddy-bot',
+          cwd,
+          defaultConfig,
+        })
 
     // Reconcile the configured repository with GITHUB_REPOSITORY before any
     // consumer reads it, so the CLI and Buddy always agree on the target repo.

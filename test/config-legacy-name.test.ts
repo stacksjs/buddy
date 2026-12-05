@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
-import { getConfig, resetConfigCache } from '../src/config'
+import { getConfig, isStacksProject, resetConfigCache } from '../src/config'
 
 // The rename to `buddy` moved the config lookup to `buddy.ts`. Repositories set
 // up before it carry `config/buddy-bot.ts` (Stacks apps among them, where
@@ -50,5 +50,33 @@ describe('config lookup under the pre-rename name', () => {
     write('config/buddy.ts', 'current')
     const config = await getConfig()
     expect(config.repository?.name).toBe('current')
+  })
+
+  it('ignores Stacks daemon config/buddy.json so config/buddy-bot.ts is not shadowed', async () => {
+    write('config/buddy-bot.ts', 'stacks-app')
+    fs.writeFileSync(join(dir, 'config', 'buddy.json'), JSON.stringify({
+      generation: { enabled: true, autoCommit: false },
+    }))
+    const config = await getConfig()
+    expect(config.repository?.owner).toBe('acme')
+    expect(config.repository?.name).toBe('stacks-app')
+  })
+
+  it('still loads config/buddy.json when it carries Buddy settings', async () => {
+    fs.mkdirSync(join(dir, 'config'), { recursive: true })
+    fs.writeFileSync(join(dir, 'config', 'buddy.json'), JSON.stringify({
+      repository: { provider: 'github', owner: 'acme', name: 'json-repo' },
+    }))
+    const config = await getConfig()
+    expect(config.repository?.name).toBe('json-repo')
+  })
+
+  it('detects Stacks projects without misclassifying non-Stacks projects', () => {
+    expect(isStacksProject(dir)).toBe(false)
+    fs.writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'plain-app', dependencies: { react: '^19.0.0' } }))
+    expect(isStacksProject(dir)).toBe(false)
+    fs.mkdirSync(join(dir, 'config'), { recursive: true })
+    fs.writeFileSync(join(dir, 'config', 'app.ts'), 'export default {}\n')
+    expect(isStacksProject(dir)).toBe(true)
   })
 })
