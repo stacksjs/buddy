@@ -5,7 +5,7 @@ import type {
 } from '../types'
 import { Glob } from 'bun'
 import { lstat, readdir, readFile } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { BuddyError } from '../types'
 import { isDependencyFile, parseDependencyFile as parseDepFile } from '../utils/dependency-file-parser'
 import { isDockerfile, parseDockerfile as parseDockerfileUtil } from '../utils/dockerfile-parser'
@@ -198,7 +198,10 @@ export class PackageScanner {
 
       let type: PackageFile['type']
 
-      if (fileName === 'bun.lockb') {
+      if (fileName === 'bun.lock') {
+        type = 'bun.lock'
+      }
+      else if (fileName === 'bun.lockb') {
         type = 'bun.lockb'
       }
       else if (fileName === 'package-lock.json') {
@@ -529,8 +532,9 @@ export class PackageScanner {
             if (packagePath && packagePath !== '' && packageInfo && typeof packageInfo === 'object') {
               const pkg = packageInfo as any
               if (pkg.version) {
-                const name = packagePath.startsWith('node_modules/')
-                  ? packagePath.replace('node_modules/', '')
+                const nmIdx = packagePath.lastIndexOf('node_modules/')
+                const name = nmIdx !== -1
+                  ? packagePath.slice(nmIdx + 'node_modules/'.length)
                   : packagePath
 
                 dependencies.push({
@@ -709,12 +713,10 @@ export class PackageScanner {
       return false
     }
 
-    // If the path is already relative (doesn't start with /), use it as-is
-    // Otherwise, convert to relative path
-    let relativePath = filePath
-    if (filePath.startsWith('/') || filePath.includes(':')) {
-      relativePath = this.getRelativePath(filePath)
-    }
+    // If the path is already relative, normalize it directly; otherwise convert from absolute.
+    const relativePath = isAbsolute(filePath)
+      ? this.getRelativePath(filePath)
+      : filePath.split(sep).join('/').replace(/^\.\//, '')
 
     // Check if any ignore pattern matches this path
     for (const glob of this.ignoreGlobs) {
@@ -728,10 +730,12 @@ export class PackageScanner {
   }
 
   /**
-   * Get relative path from project root
+   * Get relative path from project root (without double-relativizing paths that are already relative)
    */
-  private getRelativePath(absolutePath: string): string {
-    const relativePath = relative(this.projectPath, absolutePath)
+  private getRelativePath(filePath: string): string {
+    if (!isAbsolute(filePath))
+      return filePath.split(sep).join('/').replace(/^\.\//, '')
+    const relativePath = relative(this.projectPath, filePath)
     // Normalize path separators to forward slashes for consistency
     return relativePath.split(sep).join('/')
   }

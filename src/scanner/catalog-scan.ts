@@ -3,6 +3,8 @@ import type { Logger } from '../utils/logger'
 import type { CatalogEntry } from './workspace-catalog'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isLocationRange } from '../utils/dependency-file-parser'
+import { getUpdateType } from '../utils/helpers'
 import { getDefaultLogger } from '../utils/logger'
 import { applyCatalogUpdate, parseWorkspaceCatalogs } from './workspace-catalog'
 
@@ -61,6 +63,18 @@ export async function scanCatalogs(
       if (ignore.has(entry.name))
         return null
 
+      const rawVersion = entry.version.trim()
+      // Skip location ranges (`workspace:*`, `file:`, `npm:`, `jsr:`, etc.),
+      // dynamic indicators (`latest`, `*`), and compound ranges (`||`, spaces).
+      if (
+        !rawVersion
+        || isLocationRange(rawVersion)
+        || ['latest', '*', 'main', 'master', 'develop', 'dev', 'next', 'canary'].includes(rawVersion.toLowerCase())
+        || /\s|\|\|/.test(rawVersion)
+      ) {
+        return null
+      }
+
       try {
         const latest = await resolveLatest(entry.name)
         if (!latest)
@@ -68,24 +82,24 @@ export async function scanCatalogs(
 
         // The declared version carries an operator; comparing the operator
         // against a bare version would report every entry as outdated.
-        const declared = entry.version.replace(/^[\^~>=<\s]+/, '').trim()
+        const declared = rawVersion.replace(/^[\^~>=<\s]+/, '').trim()
         if (!declared || declared === latest)
           return null
 
-        // Never propose a downgrade when the catalog already pins a version ahead of npm `latest`.
+        // Never propose a downgrade or update on non-semver strings.
         try {
           if (Bun.semver.order(latest, declared) <= 0)
             return null
         }
         catch {
-          // Non-semver strings fall through to equality check above
+          return null
         }
 
         return {
           name: entry.name,
           currentVersion: entry.version,
           newVersion: preserveOperator(entry.version, latest),
-          updateType: classify(declared, latest),
+          updateType: getUpdateType(declared, latest),
           dependencyType: 'catalog' as const,
           file: candidate,
           resolved: { catalog: entry.catalog },
@@ -111,19 +125,6 @@ export async function scanCatalogs(
 function preserveOperator(declared: string, version: string): string {
   const operator = /^([\^~]|>=|<=|>|<)?/.exec(declared.trim())?.[1] ?? ''
   return `${operator}${version}`
-}
-
-/** Classify a change between two dotted versions. */
-function classify(from: string, to: string): 'major' | 'minor' | 'patch' {
-  const parse = (value: string): number[] => value.split('.').map(part => Number.parseInt(part, 10) || 0)
-  const a = parse(from)
-  const b = parse(to)
-
-  if ((a[0] ?? 0) !== (b[0] ?? 0))
-    return 'major'
-  if ((a[1] ?? 0) !== (b[1] ?? 0))
-    return 'minor'
-  return 'patch'
 }
 
 /**

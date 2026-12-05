@@ -11,7 +11,7 @@ import { isLocationRange } from '../utils/dependency-file-parser'
 import { getComposerRegistryUrl, getGitHubApiUrl, getNpmRegistryUrl } from '../utils/endpoints'
 import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
-import { shouldSkipPackageDirectory } from '../utils/package-paths'
+import { shouldSkipPackageDirectory, shouldSkipRelativePackagePath } from '../utils/package-paths'
 
 export interface BunOutdatedResult {
   name: string
@@ -25,6 +25,7 @@ export interface BunOutdatedResult {
 interface PackageDeclaration {
   file: string
   version: string
+  dependencyType: 'dependencies' | 'devDependencies' | 'peerDependencies' | 'optionalDependencies'
   workspace?: string
 }
 
@@ -92,11 +93,9 @@ interface PackagistResponse {
   }
 }
 
-// Package / workspace identifiers are the only things we ever pass to `bun`
-// as CLI args. spawn() doesn't invoke a shell, but permissive args could still
-// inject unintended flags (e.g. `--cwd=…`) or confuse the parser. Constrain to
-// npm package name characters + common glob/workspace punctuation.
-const SAFE_PKG_ARG = /^[\w.@/*+-]+$/
+// Package / workspace identifiers are the only things we ever pass to `bun` / `composer`
+// as CLI args. Disallow a leading `-` so flag injection (e.g. `--cwd=…`) is impossible.
+const SAFE_PKG_ARG = /^(?!-)[\w.@/*+-]+$/
 
 function assertSafePkgArg(arg: string, label: string): void {
   if (!SAFE_PKG_ARG.test(arg)) {
@@ -277,14 +276,31 @@ export class RegistryClient {
     this.logger.info('Checking for outdated packages...')
 
     try {
-      // Get updates from bun outdated (compares installed vs available)
-      const bunResults = await this.runBunOutdated(filter)
+      // Skip `bun outdated` when the project clearly uses a different JS lockfile
+      // (npm/yarn/pnpm without bun.lock/bun.lockb) or is a non-JS repo (no package.json
+      // alongside a Composer/Rust/Go/Python/Ruby manifest).
+      const hasRootPackageJson = fs.existsSync(path.join(this.projectPath, 'package.json'))
+      const hasBunLock = fs.existsSync(path.join(this.projectPath, 'bun.lock')) || fs.existsSync(path.join(this.projectPath, 'bun.lockb'))
+      const hasOtherJsLock = fs.existsSync(path.join(this.projectPath, 'package-lock.json'))
+        || fs.existsSync(path.join(this.projectPath, 'yarn.lock'))
+        || fs.existsSync(path.join(this.projectPath, 'pnpm-lock.yaml'))
+      const isNonJsRepo = !hasRootPackageJson && (
+        fs.existsSync(path.join(this.projectPath, 'composer.json'))
+        || fs.existsSync(path.join(this.projectPath, 'Cargo.toml'))
+        || fs.existsSync(path.join(this.projectPath, 'go.mod'))
+        || fs.existsSync(path.join(this.projectPath, 'pyproject.toml'))
+        || fs.existsSync(path.join(this.projectPath, 'Gemfile'))
+      )
+      const shouldRunBunOutdated = !isNonJsRepo && (!hasOtherJsLock || hasBunLock)
 
-      // Get updates from workspace packages using bun outdated --filter
-      const workspaceResults = await this.getWorkspaceOutdatedPackages()
+      // Get updates from bun outdated (compares installed vs available)
+      const bunResults = shouldRunBunOutdated ? await this.runBunOutdated(filter) : []
+
+      // Get updates from workspace packages
+      const workspaceResults = isNonJsRepo ? [] : await this.getWorkspaceOutdatedPackages(shouldRunBunOutdated)
 
       // Get updates from package.json comparison (package.json version vs latest available)
-      const packageJsonResults = await this.getPackageJsonOutdated(filter)
+      const packageJsonResults = isNonJsRepo ? [] : await this.getPackageJsonOutdated(filter)
 
       // Merge results, prioritizing bun outdated for current version info
       const allResults = new Map<string, BunOutdatedResult>()
@@ -326,7 +342,7 @@ export class RegistryClient {
       const updatesByPackage = await mapWithConcurrency(
         candidates,
         async (result): Promise<PackageUpdate[]> => {
-          const locations = declarations.get(result.name) ?? [{ file: 'package.json', version: result.current }]
+          const locations = declarations.get(result.name) ?? [{ file: 'package.json', version: result.current, dependencyType: 'dependencies' as const }]
           const applicable = locations.flatMap((location) => {
             if (ignoredPaths.some(glob => glob.match(location.file)) || isLocationRange(location.version) || this.shouldRespectVersion(location.version))
               return []
@@ -337,7 +353,16 @@ export class RegistryClient {
               : result.workspace
                 ? location.workspace === result.workspace
                 : location.file === 'package.json'
-            const currentVersion = matchesResult && Bun.semver.satisfies(result.current, location.version)
+            let satisfiesDeclared = false
+            if (matchesResult) {
+              try {
+                satisfiesDeclared = Bun.semver.satisfies(result.current, location.version)
+              }
+              catch {
+                satisfiesDeclared = false
+              }
+            }
+            const currentVersion = satisfiesDeclared
               ? result.current
               : this.cleanVersionRange(location.version)
             if (!currentVersion)
@@ -355,7 +380,7 @@ export class RegistryClient {
             if (updateType === 'major' && this.config?.packages?.excludeMajor)
               return []
 
-            return [{ file: location.file, currentVersion, updateType }]
+            return [{ file: location.file, currentVersion, updateType, dependencyType: location.dependencyType }]
           })
           if (applicable.length === 0)
             return []
@@ -365,7 +390,6 @@ export class RegistryClient {
             ...location,
             name: result.name,
             newVersion: result.latest,
-            dependencyType: 'dependencies',
             metadata,
             releaseNotesUrl: this.getReleaseNotesUrl(result.name, metadata),
             changelogUrl: this.getChangelogUrl(result.name, metadata),
@@ -508,9 +532,16 @@ export class RegistryClient {
 
     const packument = await this.fetchPackument(packageName)
     const includePrerelease = this.config?.packages?.includePrerelease ?? false
-    return Object.keys(packument?.versions ?? {}).filter(version =>
-      (includePrerelease || !this.isPrerelease(version))
-      && Bun.semver.order(version, latest) <= 0)
+    return Object.keys(packument?.versions ?? {}).filter((version) => {
+      if (!includePrerelease && this.isPrerelease(version))
+        return false
+      try {
+        return Bun.semver.order(version, latest) <= 0
+      }
+      catch {
+        return false
+      }
+    })
   }
 
   /**
@@ -555,11 +586,11 @@ export class RegistryClient {
   }
 
   /**
-   * Check if a version is a prerelease (contains alpha, beta, rc, dev, etc.)
+   * Check if a version is a semver prerelease (anything with a `-prerelease` segment
+   * before any `+build` metadata, e.g. `1.0.0-0`, `1.0.0-alpha.1`, `2.0.0-pre.1`).
    */
   private isPrerelease(version: string): boolean {
-    const prereleasePattern = /-(?:alpha|beta|rc|dev|canary|next|experimental|snapshot|nightly)/i
-    return prereleasePattern.test(version)
+    return version.split('+')[0].includes('-')
   }
 
   /**
@@ -774,9 +805,10 @@ export class RegistryClient {
           : {}
       }
       const allDeps: Record<string, string> = {
-        ...depsOf('dependencies'),
-        ...depsOf('devDependencies'),
+        ...depsOf('optionalDependencies'),
         ...depsOf('peerDependencies'),
+        ...depsOf('devDependencies'),
+        ...depsOf('dependencies'),
       }
 
       const packageNames = Object.keys(allDeps)
@@ -791,10 +823,13 @@ export class RegistryClient {
         ? packageNames.filter(name => filter.split(' ').some(f => name.includes(f)))
         : packageNames
       ).flatMap((packageName) => {
-        if (!allDeps[packageName] || ignoredPackages.includes(packageName))
+        const declared = allDeps[packageName]
+        if (!declared || ignoredPackages.includes(packageName))
+          return []
+        if (isLocationRange(declared) || this.shouldRespectVersion(declared))
           return []
         // A `workspace:` protocol version has no semver meaning to compare.
-        const cleanVersion = this.cleanVersionRange(allDeps[packageName])
+        const cleanVersion = this.cleanVersionRange(declared)
         return cleanVersion ? [{ packageName, cleanVersion }] : []
       })
 
@@ -807,8 +842,13 @@ export class RegistryClient {
           if (!latestVersion)
             return null
 
-          if (Bun.semver.order(cleanVersion, latestVersion) >= 0)
+          try {
+            if (Bun.semver.order(cleanVersion, latestVersion) >= 0)
+              return null
+          }
+          catch {
             return null
+          }
 
           if (excludeMajor && getUpdateType(cleanVersion, latestVersion) === 'major')
             return null
@@ -1097,6 +1137,7 @@ export class RegistryClient {
             // Get all available versions by querying composer show
             let availableVersions: string[] = []
             try {
+              assertSafePkgArg(pkg.name, 'composer package name')
               this.logger.info(`   🔍 Getting available versions for ${pkg.name}...`)
               const showOutput = await this.runCommand('composer', ['show', pkg.name, '--available', '--format=json'])
               const showData = JSON.parse(showOutput)
@@ -1253,31 +1294,24 @@ export class RegistryClient {
         return null
       }
 
-      // Get stable versions only (exclude dev, alpha, beta)
+      // Get stable versions only (exclude dev, alpha, beta, rc — case-insensitively)
       const versions = Object.keys(packageData.versions)
-      const stableVersions = versions.filter(v =>
-        !v.includes('dev')
-        && !v.includes('alpha')
-        && !v.includes('beta')
-        && !v.includes('rc'),
-      )
+      const stableVersions = versions.filter(v => !/(?:dev|alpha|beta|rc)/i.test(v))
 
       if (stableVersions.length === 0) {
         return versions[0] || null
       }
 
-      // Sort versions and get the latest stable
+      // Sort versions and get the latest stable (stripping leading `v` for semver ordering)
       const sortedVersions = stableVersions.sort((a, b) => {
         try {
-          // Use built-in version comparison if available
           if (typeof Bun !== 'undefined' && Bun.semver) {
-            return Bun.semver.order(a, b)
+            return Bun.semver.order(a.replace(/^v/i, ''), b.replace(/^v/i, ''))
           }
-          // Fallback to string comparison
           return a.localeCompare(b, undefined, { numeric: true })
         }
         catch {
-          return a.localeCompare(b)
+          return this.compareVersions(a, b) || a.localeCompare(b, undefined, { numeric: true })
         }
       })
 
@@ -1354,8 +1388,8 @@ export class RegistryClient {
     let bestMajor: string | null = null
 
     for (const version of availableVersions) {
-      // Skip dev/alpha/beta versions for now (could be enhanced later)
-      if (version.includes('dev') || version.includes('alpha') || version.includes('beta') || version.includes('RC')) {
+      // Skip dev/alpha/beta/rc versions (case-insensitive)
+      if (/(?:dev|alpha|beta|rc)/i.test(version)) {
         continue
       }
 
@@ -1407,10 +1441,10 @@ export class RegistryClient {
   /**
    * Get outdated packages from all workspace packages
    */
-  private async getWorkspaceOutdatedPackages(): Promise<BunOutdatedResult[]> {
+  private async getWorkspaceOutdatedPackages(useBunOutdated = true): Promise<BunOutdatedResult[]> {
     try {
       // Get both workspace names and direct package.json file scanning
-      const workspaceNames = await this.getWorkspaceNames()
+      const workspaceNames = useBunOutdated ? await this.getWorkspaceNames() : []
       const packageJsonFiles = await this.findPackageJsonFiles()
       const allResults: BunOutdatedResult[] = []
 
@@ -1430,9 +1464,16 @@ export class RegistryClient {
       // Also directly check packages in each package.json for better coverage
       this.logger.info(`Checking ${packageJsonFiles.length} package.json files directly`)
 
+      const ignoredPackages = new Set(this.config?.packages?.ignore ?? [])
+      const ignoredPaths = this.config?.packages?.ignorePaths?.map(pattern => new Glob(pattern)) ?? []
+      const seenNames = new Set(allResults.map(r => r.name))
+      const directCandidates: Array<{ packageName: string, cleanVersion: string, filePath: string }> = []
+
       for (const filePath of packageJsonFiles) {
         if (filePath === 'package.json')
           continue // Skip root, already checked
+        if (ignoredPaths.some(glob => glob.match(filePath)))
+          continue
 
         try {
           const fullPath = path.join(this.projectPath, filePath)
@@ -1440,48 +1481,57 @@ export class RegistryClient {
           const packageData = JSON.parse(content)
 
           const allDeps = {
-            ...packageData.dependencies,
-            ...packageData.devDependencies,
-            ...packageData.peerDependencies,
             ...packageData.optionalDependencies,
+            ...packageData.peerDependencies,
+            ...packageData.devDependencies,
+            ...packageData.dependencies,
           }
 
           for (const [packageName, currentVersion] of Object.entries(allDeps)) {
-            // Skip workspace dependencies and invalid versions
-            if (typeof currentVersion !== 'string' || currentVersion.startsWith('workspace:')) {
+            if (typeof currentVersion !== 'string' || ignoredPackages.has(packageName))
               continue
-            }
+            if (isLocationRange(currentVersion) || this.shouldRespectVersion(currentVersion))
+              continue
+            if (seenNames.has(packageName))
+              continue
 
-            // Check if already found in workspace results
-            if (allResults.some(r => r.name === packageName)) {
+            const cleanVersion = this.cleanVersionRange(currentVersion)
+            if (!cleanVersion)
               continue
-            }
 
-            try {
-              const latestVersion = await this.getLatestVersion(packageName)
-              if (latestVersion) {
-                const cleanCurrentVersion = this.cleanVersionRange(currentVersion)
-                if (cleanCurrentVersion && Bun.semver.order(cleanCurrentVersion, latestVersion) < 0) {
-                  allResults.push({
-                    name: packageName,
-                    current: cleanCurrentVersion,
-                    update: latestVersion,
-                    latest: latestVersion,
-                    file: filePath, // Store which file contains this package
-                  })
-                }
-              }
-            }
-            catch {
-              // Continue if version check fails for this package
-              continue
-            }
+            seenNames.add(packageName)
+            directCandidates.push({ packageName, cleanVersion, filePath })
           }
         }
         catch (error) {
           this.logger.warn(`Failed to check packages in ${filePath}:`, error)
         }
       }
+
+      const directResults = await mapWithConcurrency(
+        directCandidates,
+        async ({ packageName, cleanVersion, filePath }): Promise<BunOutdatedResult | null> => {
+          try {
+            const latestVersion = await this.getLatestVersion(packageName)
+            if (latestVersion && Bun.semver.order(cleanVersion, latestVersion) < 0) {
+              return {
+                name: packageName,
+                current: cleanVersion,
+                update: latestVersion,
+                latest: latestVersion,
+                file: filePath,
+              }
+            }
+          }
+          catch {
+            // Continue if version check fails for this package
+          }
+          return null
+        },
+        this.concurrency,
+      )
+
+      allResults.push(...directResults.filter((r): r is BunOutdatedResult => r !== null))
 
       this.logger.info(`Found ${allResults.length} outdated packages across workspaces`)
       return allResults
@@ -1532,12 +1582,19 @@ export class RegistryClient {
 
         for (const entry of entries) {
           const fullPath = path.join(dir, entry)
-          const relativePath = currentPath ? path.join(currentPath, entry) : entry
-          const stats = await fs.promises.lstat(fullPath)
+          const relativePath = (currentPath ? `${currentPath}/${entry}` : entry).replace(/\\/g, '/')
+          let stats: fs.Stats
+          try {
+            stats = await fs.promises.lstat(fullPath)
+          }
+          catch {
+            // Skip broken symlinks or unreadable entries without aborting the directory
+            continue
+          }
 
           if (stats.isDirectory()) {
-            // Skip node_modules and other common ignored directories
-            if (!this.shouldSkipDirectory(entry)) {
+            // Skip node_modules, generated output trees, and Stacks runtime caches
+            if (!this.shouldSkipDirectory(entry) && !shouldSkipRelativePackagePath(relativePath)) {
               await findFiles(fullPath, relativePath)
             }
           }
@@ -1564,26 +1621,35 @@ export class RegistryClient {
 
   /**
    * Index dependency declarations in the project manifests using the same
-   * section precedence as the package.json writer.
+   * section precedence as the package.json writer, preserving each entry's section.
    */
   private async findPackageDeclarations(): Promise<Map<string, PackageDeclaration[]>> {
     const declarations = new Map<string, PackageDeclaration[]>()
+    const sections = [
+      'optionalDependencies',
+      'peerDependencies',
+      'devDependencies',
+      'dependencies',
+    ] as const
+
     for (const file of await this.findPackageJsonFiles()) {
       try {
         const content = fs.readFileSync(path.join(this.projectPath, file), 'utf-8')
         const packageData = JSON.parse(content)
-        const allDeps = {
-          ...packageData.optionalDependencies,
-          ...packageData.peerDependencies,
-          ...packageData.devDependencies,
-          ...packageData.dependencies,
+        const byName = new Map<string, { version: string, dependencyType: PackageDeclaration['dependencyType'] }>()
+
+        for (const section of sections) {
+          const block = packageData[section]
+          if (!block || typeof block !== 'object' || Array.isArray(block))
+            continue
+          for (const [name, version] of Object.entries(block)) {
+            if (typeof version === 'string')
+              byName.set(name, { version, dependencyType: section })
+          }
         }
 
-        for (const [name, version] of Object.entries(allDeps)) {
-          if (typeof version !== 'string')
-            continue
-
-          const location = { file, version, workspace: packageData.name }
+        for (const [name, { version, dependencyType }] of byName) {
+          const location: PackageDeclaration = { file, version, dependencyType, workspace: packageData.name }
           const locations = declarations.get(name)
           if (locations)
             locations.push(location)
@@ -1608,13 +1674,14 @@ export class RegistryClient {
    * already looked at.
    *
    * @param packageName - Package to inspect
-   * @param version - Exact version whose publish date is wanted
+   * @param version - Exact version (or range whose leading operator is stripped)
    * @returns Publish date, or `null` when the registry does not report one
    */
   async getPackageVersionReleaseDate(packageName: string, version: string): Promise<Date | null> {
     try {
+      const cleanVersion = version.trim().replace(/^[\^~>=<\s]+/, '').replace(/^v/i, '')
       const packument = await this.fetchPackument(packageName)
-      const published = packument?.time?.[version]
+      const published = packument?.time?.[version] ?? packument?.time?.[cleanVersion]
       if (!published)
         return null
 
@@ -1736,9 +1803,17 @@ export class RegistryClient {
       case 'docker-image':
         releaseDate = await this.getDockerImageReleaseDate(packageName, version)
         break
-      default:
-        // For npm/bun packages (dependencies, devDependencies, etc.)
+      case undefined:
+      case 'dependencies':
+      case 'devDependencies':
+      case 'peerDependencies':
+      case 'optionalDependencies':
+      case 'catalog':
+        // Only query npm for actual npm/catalog dependency types (never for python/rust/go/ruby/zig/engines)
         releaseDate = await this.getPackageVersionReleaseDate(packageName, version)
+        break
+      default:
+        releaseDate = null
         break
     }
 
