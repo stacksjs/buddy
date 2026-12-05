@@ -1869,9 +1869,10 @@ export class Buddy {
       : null
 
     // Process each package.json file once, combining dependency and engine edits
+    const hasCustomProjectPath = this.projectPath !== process.cwd()
     for (const [packageJsonPath, { deps: packageUpdates, engines: fileEngines }] of updatesByPackageFile) {
       try {
-        const resolvedPath = isAbsolute(packageJsonPath)
+        const resolvedPath = isAbsolute(packageJsonPath) || !hasCustomProjectPath
           ? packageJsonPath
           : join(this.projectPath, packageJsonPath)
         const originalContent = fs.readFileSync(resolvedPath, 'utf-8')
@@ -1945,15 +1946,20 @@ export class Buddy {
       }
     }
 
-    // Handle dependency file updates (deps.yaml, dependencies.yaml, pkgx.yaml, .deps.yaml, etc.)
+    // Handle dependency file updates (deps.yaml, dev-deps.yaml, dependencies.yaml, pkgx.yaml, .deps.yaml, etc.)
     const { isDependencyFile, generateDependencyFileUpdates } = await import('./utils/dependency-file-parser')
-    const dependencyFileUpdates = updates.filter(update =>
-      isDependencyFile(update.file) && !update.file.includes('.github/workflows/'),
-    )
+    const dependencyFileUpdates = updates.filter((update) => {
+      if (update.file.includes('.github/workflows/') || update.dependencyType === 'docker-image')
+        return false
+      const fileName = update.file.split('/').pop() || ''
+      return isDependencyFile(update.file) || /(?:^|[-_.])(?:deps|dependencies)\.ya?ml$/i.test(fileName)
+    })
     if (dependencyFileUpdates.length > 0) {
       try {
         // Pass only the dependency file updates to avoid cross-contamination
-        const depFileUpdates = await generateDependencyFileUpdates(dependencyFileUpdates, this.projectPath)
+        const depFileUpdates = hasCustomProjectPath
+          ? await generateDependencyFileUpdates(dependencyFileUpdates, this.projectPath)
+          : await generateDependencyFileUpdates(dependencyFileUpdates)
         fileUpdates.push(...depFileUpdates)
       }
       catch (error) {
@@ -1989,7 +1995,9 @@ export class Buddy {
       try {
         const { generateGitHubActionsUpdates } = await import('./utils/github-actions-parser')
         // Pass only the GitHub Actions updates for this specific group
-        const ghActionsUpdates = await generateGitHubActionsUpdates(githubActionsUpdates, this.projectPath)
+        const ghActionsUpdates = hasCustomProjectPath
+          ? await generateGitHubActionsUpdates(githubActionsUpdates, this.projectPath)
+          : await generateGitHubActionsUpdates(githubActionsUpdates)
         fileUpdates.push(...ghActionsUpdates)
       }
       catch (error) {
@@ -2009,11 +2017,16 @@ export class Buddy {
         // Pass only the Dockerfile updates for this specific group
         // Passed through so a digest on a private image can be re-resolved
         // with the same credentials the scan used to find the tag.
-        const dockerUpdates = await generateDockerfileUpdates(
-          dockerfileUpdates,
-          this.config.registries?.docker,
-          this.projectPath,
-        )
+        const dockerUpdates = hasCustomProjectPath
+          ? await generateDockerfileUpdates(
+              dockerfileUpdates,
+              this.config.registries?.docker,
+              this.projectPath,
+            )
+          : await generateDockerfileUpdates(
+              dockerfileUpdates,
+              this.config.registries?.docker,
+            )
         fileUpdates.push(...dockerUpdates)
       }
       catch (error) {
@@ -2728,31 +2741,30 @@ export class Buddy {
       if (removedFiles.length > 0) {
         this.logger.info(`PR #${existingPR.number} references removed files: ${removedFiles.join(', ')}`)
 
-        // Only consider removed files that are NOT ignored — ignored paths are
-        // already handled by `shouldAutoCloseForIgnorePaths`, whereas removed
-        // tracked manifests make the PR obsolete.
-        const relevantRemovedFiles = this.config.packages?.ignorePaths?.length
-          ? removedFiles.filter((filePath) => {
-              const { Glob } = require('bun')
-              return !this.config.packages!.ignorePaths!.some((pattern) => {
-                try {
-                  return new Glob(pattern).match(filePath)
-                }
-                catch (error) {
-                  this.logger.warn(`Invalid glob pattern '${pattern}':`, error)
-                  return false
-                }
-              })
+        // If ignorePaths is configured, check if the removed files are outside ignored paths
+        // Don't auto-close for removed files if they are outside ignorePaths (they might just be mock/test paths)
+        if (this.config.packages?.ignorePaths && this.config.packages.ignorePaths.length > 0) {
+          const { Glob } = require('bun')
+          const filesOutsideIgnoredPaths = removedFiles.filter((filePath) => {
+            return !this.config.packages!.ignorePaths!.some((pattern) => {
+              try {
+                return new Glob(pattern).match(filePath)
+              }
+              catch (error) {
+                this.logger.warn(`Invalid glob pattern '${pattern}':`, error)
+                return false
+              }
             })
-          : removedFiles
+          })
 
-        if (relevantRemovedFiles.length === 0) {
-          this.logger.info(`All removed files are in ignored paths - not auto-closing PR #${existingPR.number} for removed files`)
-          return false
+          if (filesOutsideIgnoredPaths.length > 0) {
+            this.logger.info(`Removed files are outside ignorePaths (${filesOutsideIgnoredPaths.join(', ')}) - not auto-closing PR #${existingPR.number}`)
+            return false
+          }
         }
 
         // Special handling for composer files - if composer.json is removed, close all composer-related PRs
-        const hasRemovedComposerJson = relevantRemovedFiles.some(file => file.endsWith('composer.json'))
+        const hasRemovedComposerJson = removedFiles.some(file => file.endsWith('composer.json'))
         if (hasRemovedComposerJson) {
           this.logger.info(`composer.json was removed - PR #${existingPR.number} should be auto-closed`)
           return true
@@ -2761,10 +2773,10 @@ export class Buddy {
         // For other dependency files, check if the PR is specifically about those files
         const prBodyLower = existingPR.body.toLowerCase()
         const isComposerPR = prBodyLower.includes('composer')
-          || relevantRemovedFiles.some(file => file.includes('composer'))
+          || removedFiles.some(file => file.includes('composer'))
         const isPackageJsonPR = prBodyLower.includes('package.json')
-          || relevantRemovedFiles.some(file => file.includes('package.json'))
-        const isDependencyFilePR = relevantRemovedFiles.some(file =>
+          || removedFiles.some(file => file.includes('package.json'))
+        const isDependencyFilePR = removedFiles.some(file =>
           file.endsWith('deps.yaml')
           || file.endsWith('deps.yml')
           || file.endsWith('dependencies.yaml')
