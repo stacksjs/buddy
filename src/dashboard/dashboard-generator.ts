@@ -1,5 +1,6 @@
 import type { Drift } from '../scanner/resolution-drift'
 import type { DashboardData, DeprecatedDependency, PackageFile, PullRequest, VulnerableDependency } from '../types'
+import { parseManifest } from '../pr/pr-manifest'
 import { buildSuggestedOverrides, formatVulnerableDependenciesTable } from '../utils/security-format'
 
 export class DashboardGenerator {
@@ -134,10 +135,10 @@ The following packages are held below their latest version by a range declared e
 
     for (const drift of capped) {
       const cappedBy = drift.capping
-        .map(declaration => `\`${this.sanitizeReferences(declaration.by)}\` (\`${declaration.range}\`)`)
+        .map(declaration => `\`${this.escapeTableCell(this.sanitizeReferences(declaration.by))}\` (\`${this.escapeTableCell(declaration.range)}\`)`)
         .join(', ')
 
-      section += `| \`${this.sanitizeReferences(drift.name)}\` | \`${drift.installed}\` | \`${drift.reachable}\` | \`${drift.latest}\` | ${cappedBy} |\n`
+      section += `| \`${this.escapeTableCell(this.sanitizeReferences(drift.name))}\` | \`${this.escapeTableCell(drift.installed)}\` | \`${this.escapeTableCell(drift.reachable)}\` | \`${this.escapeTableCell(drift.latest)}\` | ${cappedBy} |\n`
     }
 
     return `${section}\n`
@@ -168,10 +169,14 @@ The following updates have all been created. To force a retry/rebase of any, cli
       // URLs that happen to contain the substring (e.g. `?x=github.com/pull/1`).
       const relativeUrl = this.toRelativePrUrl(pr.url, pr.number) ?? pr.url
 
-      // Sanitize PR title to prevent #123 references from creating links/notifications
+      // Sanitize PR title to prevent #123 references or markdown brackets from breaking links
       const sanitizedTitle = this.sanitizeReferences(pr.title)
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/\[/g, '\\[')
+        .replace(/\]/g, '\\]')
+      const safeUrl = relativeUrl.replace(/\)/g, '%29').replace(/\s+/g, '%20')
 
-      section += ` - [ ] <!-- rebase-branch=${rebaseBranch} -->[${sanitizedTitle}](${relativeUrl})`
+      section += ` - [ ] <!-- rebase-branch=${rebaseBranch} -->[${sanitizedTitle}](${safeUrl})`
 
       // Show clean package names like Renovate does (without version info)
       if (packageInfo.length > 0) {
@@ -210,9 +215,10 @@ The following updates have all been created. To force a retry/rebase of any, cli
       file.path === 'composer.json' || file.path.endsWith('/composer.json'),
     )
 
-    // Split composer.json from root vs vendor files
-    const rootComposerFiles = composerFiles.filter(file => file.path === 'composer.json')
-    const vendorComposerFiles = composerFiles.filter(file => file.path !== 'composer.json')
+    // Split project composer.json files from vendor/ composer.json files
+    const isVendorComposer = (filePath: string): boolean => /(?:^|\/)vendor\//.test(filePath)
+    const rootComposerFiles = composerFiles.filter(file => !isVendorComposer(file.path))
+    const vendorComposerFiles = composerFiles.filter(file => isVendorComposer(file.path))
 
     if (rootComposerFiles.length > 0) {
       section += this.generateComposerSection(rootComposerFiles)
@@ -245,17 +251,19 @@ The following updates have all been created. To force a retry/rebase of any, cli
 `
 
     for (const file of packageFiles) {
-      const fileName = file.path.split('/').pop() || file.path
+      const fileName = packageFiles.length > 1 ? file.path : (file.path.split('/').pop() || file.path)
       section += `<details><summary>${fileName}</summary>
 
 `
 
-      // Group dependencies by type
+      // Group dependencies by type (including engines and workspace catalogs)
       const depsByType = {
         dependencies: file.dependencies.filter(d => d.type === 'dependencies'),
         devDependencies: file.dependencies.filter(d => d.type === 'devDependencies'),
         peerDependencies: file.dependencies.filter(d => d.type === 'peerDependencies'),
         optionalDependencies: file.dependencies.filter(d => d.type === 'optionalDependencies'),
+        engines: file.dependencies.filter(d => d.type === 'engines'),
+        catalog: file.dependencies.filter(d => d.type === 'catalog'),
       }
 
       for (const [_type, deps] of Object.entries(depsByType)) {
@@ -467,11 +475,11 @@ The following updates have all been created. To force a retry/rebase of any, cli
 `
 
     for (const dep of deprecatedDependencies) {
-      const nameDisplay = `\`${dep.name}\``
+      const nameDisplay = `\`${this.escapeTableCell(dep.name)}\``
       const replacementStatus = dep.replacementAvailable ? 'available' : 'unavailable'
       const replacementBadge = replacementStatus === 'available' ? '![available](https://img.shields.io/badge/available-green)' : '![unavailable](https://img.shields.io/badge/unavailable-orange)'
 
-      section += `| ${dep.datasource} | ${nameDisplay} | ${replacementBadge} |\n`
+      section += `| ${this.escapeTableCell(dep.datasource)} | ${nameDisplay} | ${replacementBadge} |\n`
     }
 
     section += '\n'
@@ -488,10 +496,20 @@ The following updates have all been created. To force a retry/rebase of any, cli
 `
   }
 
+  private escapeTableCell(value: string): string {
+    return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  }
+
   /**
    * Extract package names from PR title or body (like Renovate does)
    */
   private extractPackageInfo(pr: PullRequest): string[] {
+    const body = pr.body ?? ''
+    const manifest = parseManifest(body)
+    if (manifest && manifest.updates.length > 0) {
+      return [...new Set(manifest.updates.map(update => update.name))]
+    }
+
     const packages: string[] = []
 
     // Pattern 1: Extract from common dependency update titles
@@ -521,15 +539,15 @@ The following updates have all been created. To force a retry/rebase of any, cli
     // Split the body into sections and process each table
     const tableSections = [
       // npm Dependencies table
-      { name: 'npm', pattern: /### npm Dependencies[\s\S]*?(?=###|\n\n---|z)/i },
+      { name: 'npm', pattern: /### npm Dependencies[\s\S]*?(?=###|\n\n---|$)/i },
       // Launchpad/pkgx Dependencies table
-      { name: 'pkgx', pattern: /### Launchpad\/pkgx Dependencies[\s\S]*?(?=###|\n\n---|z)/i },
+      { name: 'pkgx', pattern: /### Launchpad\/pkgx Dependencies[\s\S]*?(?=###|\n\n---|$)/i },
       // GitHub Actions table
-      { name: 'actions', pattern: /### GitHub Actions[\s\S]*?(?=###|\n\n---|z)/i },
+      { name: 'actions', pattern: /### GitHub Actions[\s\S]*?(?=###|\n\n---|$)/i },
     ]
 
     for (const section of tableSections) {
-      const sectionMatch = pr.body.match(section.pattern)
+      const sectionMatch = body.match(section.pattern)
       if (sectionMatch) {
         const sectionContent = sectionMatch[0]
 
@@ -555,7 +573,13 @@ The following updates have all been created. To force a retry/rebase of any, cli
                   const diffUrlMatch = url.match(/\/diffs\/npm\/([^/]+)\//)
                   if (diffUrlMatch && diffUrlMatch[1]) {
                     // Decode URL encoding like %40types%2Fbun -> @types/bun
-                    const extractedPackage = decodeURIComponent(diffUrlMatch[1])
+                    let extractedPackage = diffUrlMatch[1]
+                    try {
+                      extractedPackage = decodeURIComponent(diffUrlMatch[1])
+                    }
+                    catch {
+                      // Malformed percent-encoding — keep raw segment safely.
+                    }
 
                     if (extractedPackage && extractedPackage.length > 1 && !packages.includes(extractedPackage)) {
                       packages.push(extractedPackage)
@@ -592,7 +616,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
     // This handles cases where the title doesn't contain specific package names
     // but the body lists them like: `@types/bun`, `cac`, `ts-pantry`
     if (packages.length < 3) { // Allow backtick extraction to supplement table extraction
-      const bodyMatches = pr.body.match(/`([^`]+)`/g)
+      const bodyMatches = body.match(/`([^`]+)`/g)
       if (bodyMatches) {
         for (const match of bodyMatches) {
           let packageName = match.replace(/`/g, '').trim()

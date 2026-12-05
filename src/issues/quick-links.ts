@@ -31,7 +31,7 @@ export interface QuickSelection {
   actions: string[]
 }
 
-const CHECKED_ACTION = /- \[x\]\s*<!--\s*quick-action=([\w-]+)\s*-->/gi
+const CHECKED_ACTION = /^\s*-\s*\[[xX]\]\s*<!--\s*quick-action=([\w-]+)\s*-->/gm
 
 /**
  * Parse which quick actions were ticked.
@@ -49,7 +49,7 @@ export function parseQuickSelection(body: string | null | undefined): QuickSelec
 
   const actions: string[] = []
   for (const match of body.matchAll(CHECKED_ACTION)) {
-    const id = match[1].trim()
+    const id = match[1].trim().toLowerCase()
     // Only actions this version knows how to run: an unknown id from a newer
     // or hand-edited comment must not reach a dispatcher.
     if (QUICK_ACTIONS.some(action => action.id === id) && !actions.includes(id))
@@ -69,7 +69,7 @@ export function parseQuickSelection(body: string | null | undefined): QuickSelec
  * @returns The body with every quick-action box cleared
  */
 export function clearQuickSelection(body: string): string {
-  return body.replace(/- \[x\](\s*<!--\s*quick-action=[\w-]+\s*-->)/gi, '- [ ]$1')
+  return body.replace(/^(\s*-\s*)\[[xX]\](\s*<!--\s*quick-action=[\w-]+\s*-->)/gm, '$1[ ]$2')
 }
 
 /**
@@ -113,7 +113,9 @@ export function renderQuickLinks(options: {
 
   if (mentioned.length > 0) {
     const context = options.packages!.filter(entry => mentioned.includes(entry.name))
-    lines.push('', renderPackageContext(context))
+    const rendered = renderPackageContext(context)
+    if (rendered)
+      lines.push('', rendered)
   }
 
   return lines.join('\n')

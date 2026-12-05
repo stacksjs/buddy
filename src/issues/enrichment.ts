@@ -44,10 +44,13 @@ export function findMentionedPackages(text: string, knownPackages: string[]): st
   const found: string[] = []
 
   for (const name of knownPackages) {
-    const needle = name.toLowerCase()
-    // Word-boundary match so `vite` does not match inside `vitest`, while
-    // scoped names and dotted names still match as written.
-    const pattern = new RegExp(`(?:^|[^\\w@/.-])${escapeRegExp(needle)}(?![\\w/.-])`)
+    const needle = name.trim().toLowerCase()
+    if (!needle)
+      continue
+    // Word-boundary match so `vite` does not match inside `vitest` and `bun`
+    // does not match `bun.lock`, while trailing sentence punctuation like
+    // `"Please update lodash."` still matches.
+    const pattern = new RegExp(`(?:^|[^\\w@/.-])${escapeRegExp(needle)}(?![\\w/-]|\\.\\w)`)
     if (pattern.test(haystack) && !found.includes(name))
       found.push(name)
   }
@@ -84,7 +87,10 @@ export function renderPackageContext(packages: PackageContext[]): string {
     if (entry.openPRs?.length)
       notes.push(`open PR ${entry.openPRs.map(number => `#${number}`).join(', ')}`)
 
-    body += `| \`${entry.name}\` | ${entry.declaredVersion ?? '—'} | ${entry.latestVersion ?? '—'} | ${
+    const safeName = escapeTableCell(entry.name)
+    const safeDeclared = entry.declaredVersion ? escapeTableCell(entry.declaredVersion) : '—'
+    const safeLatest = entry.latestVersion ? escapeTableCell(entry.latestVersion) : '—'
+    body += `| \`${safeName}\` | ${safeDeclared} | ${safeLatest} | ${
       notes.join(', ') || '—'
     } |\n`
   }
@@ -142,7 +148,9 @@ export function similarity(a: string, b: string): number {
       shared++
   }
 
-  return shared / Math.min(left.size, right.size)
+  // Sørensen–Dice coefficient avoids 1.0 false positives when a 1-2 token
+  // issue happens to share a single package name with a long unrelated issue.
+  return (2 * shared) / (left.size + right.size)
 }
 
 /**
@@ -181,6 +189,10 @@ function tokenize(text: string): Set<string> {
       .split(/[^\w.-]+/)
       .filter(token => token.length > 2 && !STOP_WORDS.has(token)),
   )
+}
+
+function escapeTableCell(value: string): string {
+  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 }
 
 function escapeRegExp(value: string): string {
