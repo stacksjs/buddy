@@ -123,9 +123,10 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
 
   if (plan.changes.length === 0) {
     logger.info('🔧 No breaking changes affect this repository; nothing to migrate')
-    return { plan, report: renderMigrationReport(plan, undefined, usage), draft: false, status: 'analysis-only' }
+    return { plan, report: renderMigrationReport(plan, undefined, usage), draft, status: 'analysis-only' }
   }
 
+  const beforeFiles = listGitChangedFiles(options.workspace)
   const run = options.agent ?? runAgent
   const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? 1))
   const task = buildMigrationTask(plan)
@@ -141,7 +142,7 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
     logger,
   })
   let attempts = 1
-  let applied = result.toolCalls > 0
+  let anyToolCalls = result.toolCalls > 0
 
   // A run that stopped short — out of tool calls, out of time, gave up — is
   // handed its own output and asked to continue from the workspace as it now
@@ -162,7 +163,22 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
       },
       logger,
     })
-    applied = applied || result.toolCalls > 0
+    anyToolCalls = anyToolCalls || result.toolCalls > 0
+  }
+
+  const afterFiles = listGitChangedFiles(options.workspace)
+  let changedFiles: string[]
+  let applied: boolean
+
+  if (beforeFiles !== null && afterFiles !== null) {
+    const beforeSet = new Set(beforeFiles)
+    const newlyChanged = afterFiles.filter(file => !beforeSet.has(file))
+    changedFiles = newlyChanged.length > 0 ? newlyChanged : afterFiles
+    applied = changedFiles.length > 0
+  }
+  else {
+    applied = anyToolCalls
+    changedFiles = applied ? knownFiles : []
   }
 
   const verified = result.stopReason === 'completed'
@@ -170,8 +186,8 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
     applied,
     verified,
     attempts,
-    changedFiles: knownFiles,
-    unresolved: verified ? [] : plan.changes.filter(change => !change.automatable).map(change => change.action),
+    changedFiles,
+    unresolved: verified ? [] : plan.changes.map(change => change.action),
     ...(verified ? {} : { verificationOutput: result.output }),
   }
 
@@ -210,4 +226,31 @@ function buildMigrationTask(plan: MigrationPlan): string {
     'Run the repository\'s tests when you are done. If they fail and you cannot fix it,',
     'stop and report what failed — do not report success you have not verified.',
   ].filter(Boolean).join('\n')
+}
+
+/**
+ * Inspect actual working-tree changes via git, returning null when the
+ * workspace is not a git repository.
+ */
+function listGitChangedFiles(workspace: string): string[] | null {
+  try {
+    const proc = Bun.spawnSync(['git', 'status', '--porcelain'], {
+      cwd: workspace,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    if (proc.exitCode !== 0)
+      return null
+
+    return proc.stdout
+      .toString()
+      .split('\n')
+      .map(line => line.trimEnd())
+      .filter(line => line.length >= 4)
+      .map(line => line.slice(3).replace(/^"|"$/g, '').split(' -> ').pop() ?? '')
+      .filter(Boolean)
+  }
+  catch {
+    return null
+  }
 }

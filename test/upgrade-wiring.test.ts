@@ -219,6 +219,15 @@ describe('report placement', () => {
   it('success case - a body with no manifest still takes the report', () => {
     expect(appendUpgradeReport('## Tables', 'report')).toContain('report')
   })
+
+  it('success case - preserves the manifest cleanly even when trailing notes follow it', () => {
+    const body = `${withManifest('## Tables', [makeUpdate()])}\n\n_Edited by maintainer_`
+    const spliced = appendUpgradeReport(body, '## Major upgrade analysis\n\nreport')
+
+    expect(spliced).toContain('## Major upgrade analysis')
+    expect(spliced).toContain('_Edited by maintainer_')
+    expect(spliced.trimEnd().endsWith('-->')).toBe(true)
+  })
 })
 
 /**

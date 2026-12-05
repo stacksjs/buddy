@@ -60,8 +60,10 @@ export function renderMigrationReport(
     body += '\n🔧 applied automatically · ✋ needs a person\n\n'
   }
 
-  if (plan.codemod)
-    body += `### Codemod\n\nRan \`${escape(plan.codemod.command)}\` (${escape(plan.codemod.source)}).\n\n`
+  if (plan.codemod) {
+    const verb = outcome?.applied ? 'Ran' : 'Available codemod:'
+    body += `### Codemod\n\n${verb} \`${escape(plan.codemod.command)}\` (${escape(plan.codemod.source)}).\n\n`
+  }
 
   if (outcome) {
     body += `### What was done\n\n`

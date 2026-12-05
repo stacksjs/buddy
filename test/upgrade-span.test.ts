@@ -127,6 +127,26 @@ describe('release span collection', () => {
   it('success case - the default budget is generous enough for a real span', () => {
     expect(DEFAULT_SPAN_BUDGET).toBeGreaterThan(10_000)
   })
+
+  it('success case - parses ranged versions and filters untagged prereleases', () => {
+    const span = collectSpanNotes([
+      release('v2.0.0', 'stable release'),
+      release('v2.0.0-beta.1', 'beta release'),
+      release('v1.5.0', 'minor release'),
+    ], '^1.2.0', '>=2.0.0')
+
+    expect(span.included).toEqual(['v2.0.0', 'v1.5.0'])
+    expect(collectSpanNotes([], '^2.0.0', '2.0.0').truncated).toBe(false)
+  })
+
+  it('success case - enforces budget including section separators', () => {
+    const span = collectSpanNotes([
+      release('3.0.0', 'a'.repeat(40)),
+      release('2.0.0', 'b'.repeat(40)),
+    ], '1.0.0', '3.0.0', 100)
+
+    expect(span.notes.length).toBeLessThanOrEqual(100)
+  })
 })
 
 describe('span gap reporting', () => {

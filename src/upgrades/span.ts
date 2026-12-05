@@ -29,11 +29,17 @@ export interface ReleaseSpan {
 export const DEFAULT_SPAN_BUDGET = 24_000
 
 const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)/
+const PRERELEASE_TAG = /^v?\d+\.\d+\.\d+-/
 
-/** Parse a tag into a comparable triple, or null when it is not semver. */
+/** Parse a tag or range floor into a comparable triple, or null when it is not semver. */
 function parse(version: string): [number, number, number] | null {
-  const match = SEMVER.exec(version.trim())
+  const cleaned = version.trim().replace(/^(?:>=|<=|[~^><=])+\s*/, '')
+  const match = SEMVER.exec(cleaned)
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+}
+
+function isPrereleaseRelease(release: SpanRelease): boolean {
+  return Boolean(release.isPrerelease) || PRERELEASE_TAG.test(release.version.trim())
 }
 
 function compare(a: [number, number, number], b: [number, number, number]): number {
@@ -89,7 +95,7 @@ export function collectSpanNotes(
   budget: number = DEFAULT_SPAN_BUDGET,
 ): ReleaseSpan {
   const inSpan = releases.filter(release =>
-    !release.isPrerelease && isInSpan(release.version, fromVersion, toVersion),
+    !isPrereleaseRelease(release) && isInSpan(release.version, fromVersion, toVersion),
   )
 
   const omitted: ReleaseSpan['omitted'] = []
@@ -110,28 +116,36 @@ export function collectSpanNotes(
   // worth spending budget on if the span does not fit.
   kept.sort((a, b) => compare(parse(b.version) ?? [0, 0, 0], parse(a.version) ?? [0, 0, 0]))
 
+  const separator = '\n\n---\n\n'
   const sections: string[] = []
   const included: string[] = []
   let spent = 0
 
   for (const release of kept) {
     const section = renderRelease(release)
-    if (spent + section.length > budget) {
+    const addition = (sections.length > 0 ? separator.length : 0) + section.length
+    if (spent + addition > budget) {
       omitted.push({ version: release.version, reason: 'budget' })
       continue
     }
     sections.push(section)
     included.push(release.version)
-    spent += section.length
+    spent += addition
   }
 
+  const parsedFrom = parse(fromVersion)
+  const parsedTo = parse(toVersion)
+  const isDifferentVersion = parsedFrom && parsedTo
+    ? compare(parsedFrom, parsedTo) !== 0
+    : fromVersion.trim() !== toVersion.trim()
+
   return {
-    notes: sections.join('\n\n---\n\n'),
+    notes: sections.join(separator),
     included,
     omitted,
     // Nothing in the span at all, when the span is real, means the release
     // list did not reach back far enough.
-    truncated: inSpan.length === 0 && fromVersion !== toVersion,
+    truncated: inSpan.length === 0 && isDifferentVersion,
   }
 }
 

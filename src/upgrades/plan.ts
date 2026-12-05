@@ -169,8 +169,11 @@ export function normalizePlan(
       automatable: change.automatable === true,
     }))
 
-  const codemod = payload.codemod && isAllowedCodemod(payload.codemod.command)
-    ? payload.codemod
+  const codemod = payload.codemod
+    && typeof payload.codemod.command === 'string'
+    && typeof payload.codemod.source === 'string'
+    && isAllowedCodemod(payload.codemod.command)
+    ? { command: payload.codemod.command.trim(), source: payload.codemod.source.trim() }
     : undefined
 
   return {

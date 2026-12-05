@@ -2,7 +2,7 @@ import type { AiClient } from '../ai/types'
 import type { BuddyConfig, PackageUpdate } from '../types'
 import type { Logger } from '../utils/logger'
 import type { UpgradeResult } from './migrate'
-import { stripManifest } from '../pr/pr-manifest'
+import { extractManifestComment, stripManifest } from '../pr/pr-manifest'
 import { groupsToRules, resolveRuleEffects } from '../rules/engine'
 import { getDefaultLogger } from '../utils/logger'
 import { attemptMajorUpgrade } from './migrate'
@@ -192,7 +192,8 @@ export function appendUpgradeReport(body: string, report: string): string {
     return body
 
   const withoutManifest = stripManifest(body)
-  const manifest = body.slice(withoutManifest.length)
+  const manifestComment = extractManifestComment(body)
+  const manifest = manifestComment ? `\n\n${manifestComment}` : ''
 
   return `${withoutManifest}\n\n---\n\n${report}${manifest}`
 }
