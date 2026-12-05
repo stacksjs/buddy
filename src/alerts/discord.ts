@@ -36,6 +36,7 @@ interface DiscordAlertOptions {
   botToken: string
   after?: string
   hqSources?: ReadonlyMap<string, HqSource>
+  maxPages?: number
 }
 
 interface DiscordAlertBatch {
@@ -59,14 +60,16 @@ function readAlert(message: DiscordMessage, sourceIds: Set<string>, hqSources?: 
   if (!message.content?.trim() && !message.embeds?.length)
     throw new Error(`Discord alert ${message.id} has no text or embeds. Check the bot's Message Content intent.`)
 
-  const { id, timestamp, content, embeds } = message
+  const { id, timestamp } = message
+  const content = message.content ?? ''
+  const embeds = message.embeds ?? []
   const hqSource = hqSources?.get(sourceId)
   return {
     id,
     sourceId,
     timestamp,
     content,
-    ...(hqSource ? { hq: classifyHqAlert(hqSource, message) } : {}),
+    ...(hqSource ? { hq: classifyHqAlert(hqSource, { content, embeds }) } : {}),
     embeds: embeds.map(({ title, description, url, footer, fields }) => ({
       title,
       description,
@@ -84,7 +87,7 @@ function readAlert(message: DiscordMessage, sourceIds: Set<string>, hqSources?: 
  * first, and the caller commits the cursor after handling the batch.
  */
 export async function readDiscordAlerts(
-  { channelId, sourceIds, botToken, after, hqSources }: DiscordAlertOptions,
+  { channelId, sourceIds, botToken, after, hqSources, maxPages = 20 }: DiscordAlertOptions,
   request: typeof fetchWithTimeout = fetchWithTimeout,
 ): Promise<DiscordAlertBatch> {
   if (!isSnowflake(channelId))
@@ -102,7 +105,11 @@ export async function readDiscordAlerts(
   let nextCursor = after ?? null
   let before: string | undefined
 
-  while (true) {
+  const pageLimit = Number.isInteger(maxPages) && maxPages > 0 ? maxPages : 20
+  let pages = 0
+
+  while (pages < pageLimit) {
+    pages++
     const url = new URL(`${DISCORD_API}/channels/${channelId}/messages`)
     url.searchParams.set('limit', String(PAGE_SIZE))
     if (before)

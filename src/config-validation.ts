@@ -181,6 +181,9 @@ export function validateConfig(config: BuddyConfig): ConfigIssue[] {
   validateNotifications(issues, config)
   validateAi(issues, config)
   validateAnalysis(issues, config)
+  validateGates(issues, config)
+  validateReports(issues, config)
+  validateIssues(issues, config)
 
   return issues
 }
@@ -313,29 +316,30 @@ function validatePackages(issues: ConfigIssue[], config: BuddyConfig): void {
   if (packages.groups !== undefined) {
     if (!Array.isArray(packages.groups)) {
       issues.push({ path: 'packages.groups', message: `expected an array of groups, got ${quote(packages.groups)}` })
-      return
     }
-    packages.groups.forEach((group, index) => {
-      const base = `packages.groups[${index}]`
-      if (!isPlainObject(group)) {
-        issues.push({ path: base, message: `expected an object, got ${quote(group)}` })
-        return
-      }
-      if (typeof group.name !== 'string' || !group.name.trim())
-        issues.push({ path: `${base}.name`, message: `expected a non-empty string, got ${quote(group.name)}` })
+    else {
+      packages.groups.forEach((group, index) => {
+        const base = `packages.groups[${index}]`
+        if (!isPlainObject(group)) {
+          issues.push({ path: base, message: `expected an object, got ${quote(group)}` })
+          return
+        }
+        if (typeof group.name !== 'string' || !group.name.trim())
+          issues.push({ path: `${base}.name`, message: `expected a non-empty string, got ${quote(group.name)}` })
 
-      if (!Array.isArray(group.patterns) || group.patterns.length === 0) {
-        issues.push({
-          path: `${base}.patterns`,
-          message: `expected a non-empty array of patterns, got ${quote(group.patterns)}`,
-        })
-      }
-      else {
-        checkStringArray(issues, `${base}.patterns`, group.patterns)
-      }
+        if (!Array.isArray(group.patterns) || group.patterns.length === 0) {
+          issues.push({
+            path: `${base}.patterns`,
+            message: `expected a non-empty array of patterns, got ${quote(group.patterns)}`,
+          })
+        }
+        else {
+          checkStringArray(issues, `${base}.patterns`, group.patterns)
+        }
 
-      checkEnum(issues, `${base}.strategy`, group.strategy, UPDATE_STRATEGIES)
-    })
+        checkEnum(issues, `${base}.strategy`, group.strategy, UPDATE_STRATEGIES)
+      })
+    }
   }
 
   validateRules(issues, packages.rules)
@@ -397,12 +401,22 @@ function validateRules(issues: ConfigIssue[], rules: unknown): void {
       }
     }
 
-    const hasMatcher = RULE_MATCHERS.some(matcher => rule[matcher] !== undefined)
+    const hasMatcher = RULE_MATCHERS.some((matcher) => {
+      const value = rule[matcher]
+      if (value === undefined)
+        return false
+      return Array.isArray(value) ? value.length > 0 : true
+    })
     if (!hasMatcher) {
       issues.push({
         path: base,
-        message: 'has no matchers, so it applies to every update — add `matchPackages: ["*"]` if that is intended',
+        message: 'has no non-empty matchers, so it applies to every update — add `matchPackages: ["*"]` if that is intended',
       })
+    }
+
+    for (const matcherKey of ['matchPackages', 'matchEcosystems', 'matchDepTypes', 'matchUpdateTypes', 'matchFiles'] as const) {
+      if (Array.isArray(rule[matcherKey]) && rule[matcherKey].length === 0)
+        issues.push({ path: `${base}.${matcherKey}`, message: 'must not be an empty array' })
     }
 
     checkStringArray(issues, `${base}.matchPackages`, rule.matchPackages)
@@ -417,8 +431,8 @@ function validateRules(issues: ConfigIssue[], rules: unknown): void {
     checkEnum(issues, `${base}.strategy`, rule.strategy, UPDATE_STRATEGIES)
     checkNumber(issues, `${base}.minimumReleaseAge`, rule.minimumReleaseAge, { min: 0 })
 
-    if (rule.prPriority !== undefined && typeof rule.prPriority !== 'number')
-      issues.push({ path: `${base}.prPriority`, message: `expected a number, got ${quote(rule.prPriority)}` })
+    if (rule.prPriority !== undefined && (typeof rule.prPriority !== 'number' || !Number.isFinite(rule.prPriority)))
+      issues.push({ path: `${base}.prPriority`, message: `expected a finite number, got ${quote(rule.prPriority)}` })
 
     for (const key of ['enabled', 'autoMerge', 'autoMigrate'] as const) {
       if (rule[key] !== undefined && typeof rule[key] !== 'boolean')
@@ -444,6 +458,7 @@ function validatePullRequest(issues: ConfigIssue[], config: BuddyConfig): void {
   }
 
   checkStringArray(issues, 'pullRequest.reviewers', pullRequest.reviewers)
+  checkStringArray(issues, 'pullRequest.teamReviewers', pullRequest.teamReviewers)
   checkStringArray(issues, 'pullRequest.assignees', pullRequest.assignees)
   checkStringArray(issues, 'pullRequest.labels', pullRequest.labels)
 
@@ -460,15 +475,7 @@ function validatePullRequest(issues: ConfigIssue[], config: BuddyConfig): void {
       })
     }
     checkEnum(issues, 'pullRequest.autoMerge.strategy', autoMerge.strategy, MERGE_STRATEGIES)
-    checkStringArray(issues, 'pullRequest.autoMerge.conditions', autoMerge.conditions)
-
-    // Unknown conditions are rejected rather than ignored: silently dropping
-    // a misspelled `patch_only` would widen what merges without review.
-    if (Array.isArray(autoMerge.conditions)) {
-      for (const [index, condition] of autoMerge.conditions.entries()) {
-        checkEnum(issues, `pullRequest.autoMerge.conditions[${index}]`, condition, AUTO_MERGE_CONDITIONS)
-      }
-    }
+    checkArrayEnum(issues, 'pullRequest.autoMerge.conditions', autoMerge.conditions, AUTO_MERGE_CONDITIONS)
 
     if (autoMerge.requireGreenCI !== undefined && typeof autoMerge.requireGreenCI !== 'boolean') {
       issues.push({
@@ -752,6 +759,102 @@ function validateNotifications(issues: ConfigIssue[], config: BuddyConfig): void
     checkEnvName(`${base}.secretEnv`, webhook.secretEnv)
     checkEvents(`${base}.events`, webhook.events)
   })
+}
+
+const GATE_MODES = ['off', 'warning', 'error'] as const
+const REPORT_PERIODS = ['7d', '30d', '90d'] as const
+
+function validateGates(issues: ConfigIssue[], config: BuddyConfig): void {
+  const gates = config.gates
+  if (gates === undefined)
+    return
+  if (!isPlainObject(gates)) {
+    issues.push({ path: 'gates', message: `expected an object, got ${quote(gates)}` })
+    return
+  }
+
+  checkEnum(issues, 'gates.titleFormat', gates.titleFormat, GATE_MODES)
+  checkEnum(issues, 'gates.linkedIssue', gates.linkedIssue, GATE_MODES)
+
+  if (gates.description !== undefined) {
+    if (!isPlainObject(gates.description)) {
+      issues.push({ path: 'gates.description', message: `expected an object, got ${quote(gates.description)}` })
+    }
+    else {
+      checkEnum(issues, 'gates.description.mode', gates.description.mode, GATE_MODES)
+      checkStringArray(issues, 'gates.description.requireSections', gates.description.requireSections)
+    }
+  }
+
+  if (gates.dependencyGate !== undefined) {
+    if (!isPlainObject(gates.dependencyGate)) {
+      issues.push({ path: 'gates.dependencyGate', message: `expected an object, got ${quote(gates.dependencyGate)}` })
+    }
+    else {
+      checkEnum(issues, 'gates.dependencyGate.mode', gates.dependencyGate.mode, GATE_MODES)
+      checkStringArray(issues, 'gates.dependencyGate.licenseAllowlist', gates.dependencyGate.licenseAllowlist)
+      for (const key of ['blockVulnerable', 'blockDeprecated', 'blockEol'] as const) {
+        const value = gates.dependencyGate[key]
+        if (value !== undefined && typeof value !== 'boolean')
+          issues.push({ path: `gates.dependencyGate.${key}`, message: `expected a boolean, got ${quote(value)}` })
+      }
+    }
+  }
+
+  if (gates.custom !== undefined) {
+    if (!Array.isArray(gates.custom)) {
+      issues.push({ path: 'gates.custom', message: `expected an array of assertions, got ${quote(gates.custom)}` })
+    }
+    else {
+      gates.custom.forEach((entry, index) => {
+        const base = `gates.custom[${index}]`
+        if (!isPlainObject(entry)) {
+          issues.push({ path: base, message: `expected an object, got ${quote(entry)}` })
+          return
+        }
+        if (typeof entry.name !== 'string' || !entry.name.trim())
+          issues.push({ path: `${base}.name`, message: `expected a non-empty string, got ${quote(entry.name)}` })
+        if (typeof entry.assertion !== 'string' || !entry.assertion.trim())
+          issues.push({ path: `${base}.assertion`, message: `expected a non-empty string, got ${quote(entry.assertion)}` })
+        checkEnum(issues, `${base}.mode`, entry.mode, GATE_MODES)
+      })
+    }
+  }
+}
+
+function validateReports(issues: ConfigIssue[], config: BuddyConfig): void {
+  const reports = config.reports
+  if (reports === undefined)
+    return
+  if (!isPlainObject(reports)) {
+    issues.push({ path: 'reports', message: `expected an object, got ${quote(reports)}` })
+    return
+  }
+
+  if (reports.enabled !== undefined && typeof reports.enabled !== 'boolean')
+    issues.push({ path: 'reports.enabled', message: `expected a boolean, got ${quote(reports.enabled)}` })
+  if (reports.narrative !== undefined && typeof reports.narrative !== 'boolean')
+    issues.push({ path: 'reports.narrative', message: `expected a boolean, got ${quote(reports.narrative)}` })
+  checkEnum(issues, 'reports.period', reports.period, REPORT_PERIODS)
+  checkCron(issues, 'reports.schedule', reports.schedule)
+  checkStringArray(issues, 'reports.labels', reports.labels)
+}
+
+function validateIssues(issues: ConfigIssue[], config: BuddyConfig): void {
+  const issueConfig = config.issues
+  if (issueConfig === undefined)
+    return
+  if (!isPlainObject(issueConfig)) {
+    issues.push({ path: 'issues', message: `expected an object, got ${quote(issueConfig)}` })
+    return
+  }
+
+  for (const key of ['enabled', 'autoLabel', 'duplicateDetection', 'dependencyContext'] as const) {
+    const value = issueConfig[key]
+    if (value !== undefined && typeof value !== 'boolean')
+      issues.push({ path: `issues.${key}`, message: `expected a boolean, got ${quote(value)}` })
+  }
+  checkNumber(issues, 'issues.duplicateThreshold', issueConfig.duplicateThreshold, { min: 0, max: 1 })
 }
 
 /**

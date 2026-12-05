@@ -33,8 +33,15 @@ interface HqMessage {
 /** Parse operator-supplied Discord sender IDs and their known HQ apps. */
 export function parseHqSources(input?: string): Map<string, HqSource> {
   const sources = new Map<string, HqSource>()
-  for (const entry of input?.split(',') ?? []) {
-    const [source, id, ...extra] = entry.trim().split('=')
+  if (!input?.trim())
+    return sources
+  for (const entry of input.split(',')) {
+    const trimmed = entry.trim()
+    if (!trimmed)
+      continue
+    const [rawSource, rawId, ...extra] = trimmed.split('=')
+    const source = rawSource?.trim()
+    const id = rawId?.trim()
     if ((source !== 'bughq' && source !== 'loghq' && source !== 'statushq') || !id || extra.length)
       throw new Error('Use --hq-sources with comma-separated bughq=ID, loghq=ID, or statushq=ID entries.')
     if (sources.has(id))
@@ -44,8 +51,8 @@ export function parseHqSources(input?: string): Map<string, HqSource> {
   return sources
 }
 
-function classifyStatus(content: string): Omit<HqAlert, 'source'> {
-  const heading = content.split('\n', 1)[0]?.trim()
+function classifyStatus(content: string | undefined): Omit<HqAlert, 'source'> {
+  const heading = (content ?? '').split('\n', 1)[0]?.trim()
   if (heading === '**Test notification**')
     return { kind: 'test' }
   if (heading?.startsWith('**📢 ') && heading.endsWith('**'))
@@ -67,7 +74,7 @@ export function classifyHqAlert(source: HqSource, message: HqMessage): HqAlert {
   if (source === 'statushq')
     return { source, ...classifyStatus(message.content) }
 
-  const embed = message.embeds.find(item => item.footer?.text === source)
+  const embed = (message.embeds ?? []).find(item => item.footer?.text === source)
   const field = (name: string): string | undefined => embed?.fields?.find(item => item.name === name)?.value
   const project = field('Project')
   const environment = field('Environment')
