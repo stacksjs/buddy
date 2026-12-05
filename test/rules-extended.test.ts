@@ -300,4 +300,45 @@ describe('renovate rule conversion', () => {
     expect(convertRenovateRules([null, 'x', 42]).rules).toEqual([])
     expect(convertRenovateRules(undefined).rules).toEqual([])
   })
+
+  it('failure case - drops a rule rather than widening when all matchUpdateTypes or matchManagers are unsupported', () => {
+    const digestOnly = convertRenovateRules([{
+      matchPackageNames: ['react'],
+      matchUpdateTypes: ['digest'],
+      automerge: true,
+    }])
+    expect(digestOnly.rules).toEqual([])
+    expect(digestOnly.incompatible.some(m => m.includes('dropped'))).toBe(true)
+
+    const mavenOnly = convertRenovateRules([{
+      matchPackageNames: ['react'],
+      matchManagers: ['maven'],
+      automerge: true,
+    }])
+    expect(mavenOnly.rules).toEqual([])
+    expect(mavenOnly.incompatible.some(m => m.includes('dropped'))).toBe(true)
+
+    const exclDepType = convertRenovateRules([{
+      matchPackageNames: ['react'],
+      excludeDepTypes: ['dependencies'],
+      automerge: true,
+    }])
+    expect(exclDepType.rules).toEqual([])
+    expect(exclDepType.incompatible.some(m => m.includes('excludeDepTypes'))).toBe(true)
+  })
+
+  it('success case - maps regex names, escaped dots, exclusions, and multi-ecosystem managers', () => {
+    const { rules, warnings } = convertRenovateRules([{
+      matchPackageNames: ['/^@types\\//'],
+      excludePackageNames: ['@types/node'],
+      matchPackagePatterns: ['^lodash\\.merge$'],
+      matchManagers: ['cargo', 'gomod', 'poetry', 'bundler', 'zig'],
+    }])
+    expect(warnings).toEqual([])
+    expect(rules[0].matchPackages).toEqual(['@types/*', 'lodash.merge', '!@types/node'])
+    expect(rules[0].matchEcosystems).toEqual(['rust', 'go', 'python', 'ruby', 'zig'])
+
+    const unescapedDot = convertRenovateRules([{ matchPackagePatterns: ['^lodash.merge$'] }])
+    expect(unescapedDot.warnings).toHaveLength(1)
+  })
 })

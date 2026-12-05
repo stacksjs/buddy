@@ -31,6 +31,7 @@ describe('ecosystem inference', () => {
     expect(ecosystemOf(makeUpdate({ dependencyType: 'docker-image' }))).toBe('docker')
     expect(ecosystemOf(makeUpdate({ dependencyType: 'zig-dependencies' }))).toBe('zig')
     expect(ecosystemOf(makeUpdate({ file: 'deps.yaml' }))).toBe('pkgx')
+    expect(ecosystemOf(makeUpdate({ file: 'pnpm-workspace.yaml', dependencyType: 'catalog' }))).toBe('npm')
   })
 })
 
@@ -42,6 +43,10 @@ describe('rule matching', () => {
 
   it('success case - matches by glob', () => {
     expect(ruleMatches({ matchPackages: ['@types/*'] }, makeUpdate({ name: '@types/node' }))).toBe(true)
+    expect(ruleMatches({ matchPackages: ['*'] }, makeUpdate({ name: '@types/node' }))).toBe(true)
+    expect(ruleMatches({ matchPackages: ['*'] }, makeUpdate({ name: 'actions/checkout' }))).toBe(true)
+    expect(ruleMatches({ matchPackages: ['*', '!@types/*'] }, makeUpdate({ name: '@types/node' }))).toBe(false)
+    expect(ruleMatches({ matchPackages: ['*', '!@types/*'] }, makeUpdate({ name: 'react' }))).toBe(true)
   })
 
   it('success case - matches by update type', () => {
@@ -163,13 +168,19 @@ describe('group effect merging', () => {
     expect(merged.assignees).toEqual(['bob'])
   })
 
-  it('success case - takes the highest priority in the group', () => {
+  it('success case - takes the highest priority in the group including negative priorities', () => {
     const merged = mergeGroupEffects([
       { enabled: true, labels: [], reviewers: [], assignees: [], prPriority: 1 },
       { enabled: true, labels: [], reviewers: [], assignees: [], prPriority: 9 },
     ])
 
     expect(merged.prPriority).toBe(9)
+
+    const negative = mergeGroupEffects([
+      { enabled: true, labels: [], reviewers: [], assignees: [], prPriority: -5 },
+      { enabled: true, labels: [], reviewers: [], assignees: [], prPriority: -2 },
+    ])
+    expect(negative.prPriority).toBe(-2)
   })
 
   it('failure case - one package forbidding auto-merge holds back the group', () => {

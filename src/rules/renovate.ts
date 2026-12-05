@@ -20,6 +20,13 @@ const MANAGER_ECOSYSTEMS: Record<string, RuleEcosystem> = {
   'dockerfile': 'docker',
   'docker-compose': 'docker',
   'docker': 'docker',
+  'pip_requirements': 'python',
+  'poetry': 'python',
+  'pep621': 'python',
+  'cargo': 'rust',
+  'gomod': 'go',
+  'bundler': 'ruby',
+  'zig': 'zig',
 }
 
 /** Update types Renovate has that buddy does not model. */
@@ -44,24 +51,37 @@ const UNSUPPORTED_UPDATE_TYPES = new Set([
  */
 function patternToGlob(pattern: string): { glob: string, exact: boolean } {
   const trimmed = pattern.trim()
+  const hasStart = trimmed.startsWith('^')
+  const hasEnd = trimmed.endsWith('$') && !trimmed.endsWith('\\$')
+  const core = trimmed.slice(hasStart ? 1 : 0, hasEnd ? -1 : undefined)
 
-  // `^foo` — anchored prefix, the overwhelmingly common shape.
-  if (/^\^[\w@\-./]+$/.test(trimmed))
-    return { glob: `${trimmed.slice(1)}*`, exact: true }
-
-  // `^foo$` — an anchored literal is just the name.
-  if (/^\^[\w@\-./]+\$$/.test(trimmed))
-    return { glob: trimmed.slice(1, -1), exact: true }
-
-  // `foo$` — anchored suffix.
-  if (/^[\w@\-./]+\$$/.test(trimmed))
-    return { glob: `*${trimmed.slice(0, -1)}`, exact: true }
-
-  // A bare literal with no regex metacharacters is a substring match.
-  if (/^[\w@\-./]+$/.test(trimmed))
-    return { glob: `*${trimmed}*`, exact: true }
+  // Only pure literals (plus escaped literal dots `\.` and slashes `\/`)
+  // convert losslessly; an unescaped `.` in a regex matches any character.
+  if (core.length > 0 && /^(?:[\w@\-/]|\\[./])+$/.test(core)) {
+    const literal = core.replace(/\\([./])/g, '$1')
+    if (hasStart && hasEnd)
+      return { glob: literal, exact: true }
+    if (hasStart)
+      return { glob: `${literal}*`, exact: true }
+    if (hasEnd)
+      return { glob: `*${literal}`, exact: true }
+    return { glob: `*${literal}*`, exact: true }
+  }
 
   return { glob: trimmed, exact: false }
+}
+
+function parseRenovateNameOrRegex(entry: string): { glob: string, exact: boolean, rawPattern?: string } {
+  const regexLiteral = /^\/(.+)\/([a-z]*)$/.exec(entry)
+  if (!regexLiteral)
+    return { glob: entry, exact: true }
+
+  const [, inner, flags] = regexLiteral
+  if (flags)
+    return { glob: entry, exact: false, rawPattern: entry }
+
+  const converted = patternToGlob(inner)
+  return { ...converted, rawPattern: entry }
 }
 
 /**
@@ -127,8 +147,12 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
 
     const packages = new Set<string>()
 
-    for (const name of asStringArray(source.matchPackageNames))
-      packages.add(name)
+    for (const name of asStringArray(source.matchPackageNames)) {
+      const { glob, exact, rawPattern } = parseRenovateNameOrRegex(name)
+      packages.add(glob)
+      if (!exact)
+        warnings.push(`${label}: pattern ${JSON.stringify(rawPattern ?? name)} is a regular expression and was copied verbatim as a glob — check it matches what you expect`)
+    }
 
     for (const prefix of asStringArray(source.matchPackagePrefixes))
       packages.add(`${prefix}*`)
@@ -138,6 +162,23 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
       packages.add(glob)
       if (!exact)
         warnings.push(`${label}: pattern ${JSON.stringify(pattern)} is a regular expression and was copied verbatim as a glob — check it matches what you expect`)
+    }
+
+    for (const name of asStringArray(source.excludePackageNames)) {
+      const { glob, exact, rawPattern } = parseRenovateNameOrRegex(name)
+      packages.add(`!${glob}`)
+      if (!exact)
+        warnings.push(`${label}: exclusion pattern ${JSON.stringify(rawPattern ?? name)} is a regular expression and was copied verbatim as a glob — check it matches what you expect`)
+    }
+
+    for (const prefix of asStringArray(source.excludePackagePrefixes))
+      packages.add(`!${prefix}*`)
+
+    for (const pattern of asStringArray(source.excludePackagePatterns)) {
+      const { glob, exact } = patternToGlob(pattern)
+      packages.add(`!${glob}`)
+      if (!exact)
+        warnings.push(`${label}: exclusion pattern ${JSON.stringify(pattern)} is a regular expression and was copied verbatim as a glob — check it matches what you expect`)
     }
 
     if (packages.size > 0)
@@ -151,23 +192,41 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
     if (files.length > 0)
       rule.matchFiles = files
 
+    let mustDropToAvoidWidening = false
+
     const updateTypes = asStringArray(source.matchUpdateTypes ?? source.updateTypes)
     const supported = updateTypes.filter(type => type === 'major' || type === 'minor' || type === 'patch')
-    const dropped = updateTypes.filter(type => UNSUPPORTED_UPDATE_TYPES.has(type))
+    const dropped = updateTypes.filter(type => UNSUPPORTED_UPDATE_TYPES.has(type) || (type !== 'major' && type !== 'minor' && type !== 'patch'))
     if (supported.length > 0)
       rule.matchUpdateTypes = supported as Array<'major' | 'minor' | 'patch'>
     if (dropped.length > 0)
       incompatible.push(`${label}: update types ${dropped.join(', ')} have no equivalent`)
+    if (updateTypes.length > 0 && supported.length === 0) {
+      mustDropToAvoidWidening = true
+      incompatible.push(`${label}: all matchUpdateTypes were unsupported, so the rule was dropped rather than widened to all update types`)
+    }
 
-    const ecosystems = asStringArray(source.matchManagers)
+    const managers = asStringArray(source.matchManagers)
+    const ecosystems = managers
       .map(manager => MANAGER_ECOSYSTEMS[manager])
       .filter((ecosystem): ecosystem is RuleEcosystem => Boolean(ecosystem))
     if (ecosystems.length > 0)
       rule.matchEcosystems = [...new Set(ecosystems)]
 
-    const unmappedManagers = asStringArray(source.matchManagers).filter(manager => !MANAGER_ECOSYSTEMS[manager])
+    const unmappedManagers = managers.filter(manager => !MANAGER_ECOSYSTEMS[manager])
     if (unmappedManagers.length > 0)
       incompatible.push(`${label}: managers ${unmappedManagers.join(', ')} are not supported`)
+    if (managers.length > 0 && ecosystems.length === 0) {
+      mustDropToAvoidWidening = true
+      incompatible.push(`${label}: all matchManagers were unsupported, so the rule was dropped rather than widened to all ecosystems`)
+    }
+
+    const unsupportedExclusions = ['excludeDepTypes', 'excludeManagers', 'excludePaths', 'excludeFileNames']
+      .filter(key => asStringArray(source[key]).length > 0)
+    if (unsupportedExclusions.length > 0) {
+      mustDropToAvoidWidening = true
+      incompatible.push(`${label}: ${unsupportedExclusions.join(', ')} cannot be represented, so the rule was dropped rather than widened`)
+    }
 
     if (typeof source.matchCurrentVersion === 'string')
       rule.matchCurrentVersion = source.matchCurrentVersion
@@ -216,6 +275,9 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
       || rule.matchUpdateTypes || rule.matchEcosystems || rule.matchCurrentVersion,
     )
 
+    if (mustDropToAvoidWidening)
+      return
+
     if (!hasMatcher) {
       if (Object.keys(rule).length > 0)
         incompatible.push(`${label}: no matcher could be converted, so the rule was dropped rather than applied to every package`)
@@ -229,9 +291,13 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
 }
 
 function asStringArray(value: unknown): string[] {
-  if (typeof value === 'string')
-    return [value]
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    return trimmed.length > 0 ? [trimmed] : []
+  }
   if (!Array.isArray(value))
     return []
-  return value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+  return value
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .map(entry => entry.trim())
 }

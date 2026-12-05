@@ -64,6 +64,44 @@ export interface ResolvedEffects {
   autoMigrate?: boolean
 }
 
+/**
+ * Match a package name against glob patterns where `*` crosses `/`.
+ *
+ * Package names are identifiers (`@types/node`, `actions/checkout`), not file
+ * paths, so `matchPackages: ['*']` must match scoped and slashed names too.
+ * Leading `!` negates a pattern.
+ */
+function packageGlobToRegExp(pattern: string): RegExp {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  const regex = escaped.replace(/\*+/g, '.*').replace(/\?/g, '.')
+  return new RegExp(`^${regex}$`)
+}
+
+function matchesPackagePatterns(patterns: string[], name: string): boolean {
+  const positives: RegExp[] = []
+  const negatives: RegExp[] = []
+
+  for (const raw of patterns) {
+    const pattern = raw.trim()
+    if (!pattern)
+      continue
+    if (pattern.startsWith('!')) {
+      const negated = pattern.slice(1).trim()
+      if (negated)
+        negatives.push(packageGlobToRegExp(negated))
+    }
+    else {
+      positives.push(packageGlobToRegExp(pattern))
+    }
+  }
+
+  if (positives.length > 0 && !positives.some(re => re.test(name)))
+    return false
+  if (negatives.some(re => re.test(name)))
+    return false
+  return positives.length > 0 || negatives.length > 0
+}
+
 /** Which ecosystem an update belongs to, inferred from its file and type. */
 export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
   if (update.dependencyType === 'github-actions')
@@ -72,14 +110,19 @@ export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
     return 'docker'
   if (update.dependencyType === 'zig-dependencies')
     return 'zig'
+  if (update.dependencyType === 'catalog')
+    return 'npm'
   if (update.dependencyType === 'python' || update.dependencyType === 'rust'
     || update.dependencyType === 'go' || update.dependencyType === 'ruby') {
     return update.dependencyType
   }
   if (update.file.endsWith('composer.json') || update.file.endsWith('composer.lock'))
     return 'composer'
-  if (update.file.endsWith('package.json'))
+  if (update.file.endsWith('package.json')
+    || update.file.endsWith('pnpm-workspace.yaml')
+    || update.file.endsWith('pnpm-workspace.yml')) {
     return 'npm'
+  }
 
   return 'pkgx'
 }
@@ -98,8 +141,7 @@ export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
  */
 export function ruleMatches(rule: PackageRule, update: PackageUpdate, now: Date = new Date()): boolean {
   if (rule.matchPackages?.length) {
-    const matcher = createPathMatcher(rule.matchPackages)
-    if (!matcher.matches(update.name))
+    if (!matchesPackagePatterns(rule.matchPackages, update.name))
       return false
   }
 
@@ -262,7 +304,7 @@ export function mergeGroupEffects(effects: ResolvedEffects[]): {
   const labels = new Set<string>()
   const reviewers = new Set<string>()
   const assignees = new Set<string>()
-  let prPriority = 0
+  let prPriority = effects.length > 0 ? Number.NEGATIVE_INFINITY : 0
 
   for (const entry of effects) {
     entry.labels.forEach(label => labels.add(label))
