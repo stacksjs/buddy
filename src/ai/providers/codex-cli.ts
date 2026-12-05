@@ -1,5 +1,5 @@
 import type { AiClient, AiCompletionRequest, AiResponse, AiUsage } from '../types'
-import { accessSync, constants, lstatSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, lstatSync, mkdtempSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -16,7 +16,10 @@ export function createCodexCliClient(): AiClient | null {
   const bundle = 'ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
   const executable = [process.env.CODEX_APP_RUNTIME_CLI_PATH, join('/Applications', bundle), join(homedir(), 'Applications', bundle), Bun.which('codex')].find((path) => {
     if (!path) return false
-    try { accessSync(path, constants.X_OK); return true }
+    try {
+      accessSync(path, constants.X_OK)
+      return statSync(path).isFile()
+    }
     catch { return false }
   })
   if (!executable) return null
@@ -76,7 +79,8 @@ async function completeWithCodex(executable: string, home: string, model: string
       stdout: 'pipe', stderr: 'pipe', timeout: 240_000,
     })
     const [exit, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
-    return parseCodexReview(stdout, exit, stderr, model || 'Codex default', !!request.jsonSchema)
+    const signalDetail = child.signalCode ? `Codex CLI terminated by signal ${child.signalCode} (possible timeout).` : ''
+    return parseCodexReview(stdout, exit, stderr || signalDetail, model || 'Codex default', !!request.jsonSchema)
   }
   finally {
     if (request.jsonSchema) {
@@ -116,7 +120,11 @@ export function parseCodexReview(stdout: string, exit: number, stderr: string, m
         throw new Error('Codex reported an unexpected tool action during a Buddy review.')
       if (event.type === 'item.completed' && item?.type === 'agent_message' && typeof item.text === 'string')
         text = item.text
+      if (item?.type === 'error' && typeof item.message === 'string' && !failure)
+        failure = item.message
     }
+    if (event.type === 'error' && typeof event.message === 'string' && !failure)
+      failure = event.message
     if (event.type === 'turn.failed') failure = event.error?.message || 'Codex failed to finish the review.'
     if (event.type === 'turn.completed') {
       completed = true
@@ -132,5 +140,16 @@ export function parseCodexReview(stdout: string, exit: number, stderr: string, m
     const message = redactError(new Error(failure || stderr.split('\n').filter(Boolean).at(-1) || 'The CLI returned no review.'))
     throw new Error(`Codex could not complete the Buddy review. ${redact(message).slice(0, 800)}`)
   }
-  return { text, ...(structured ? { json: JSON.parse(text) as unknown } : {}), toolCalls: [], stopReason: 'end', usage, model }
+
+  let parsedJson: unknown
+  if (structured) {
+    try {
+      parsedJson = JSON.parse(text) as unknown
+    }
+    catch {
+      throw new Error('Codex returned malformed JSON for a structured Buddy review.')
+    }
+  }
+
+  return { text, ...(structured ? { json: parsedJson } : {}), toolCalls: [], stopReason: 'end', usage, model }
 }

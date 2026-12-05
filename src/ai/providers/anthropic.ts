@@ -45,6 +45,7 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
 
     client = new AnthropicCtor({
       apiKey: options.apiKey,
+      timeout: 180_000,
       ...(options.baseUrl ? { baseURL: options.baseUrl } : {}),
     })
     return client
@@ -60,25 +61,40 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
       if (request.jsonSchema)
         outputConfig.format = { type: 'json_schema', schema: request.jsonSchema }
 
-      const response = await (await getClient()).messages.create({
-        model,
-        max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-        ...(request.system ? { system: request.system } : {}),
-        messages: request.messages.map(message => ({
-          role: message.role,
-          content: message.content,
-        })),
-        ...(request.tools?.length
-          ? {
-              tools: request.tools.map(tool => ({
-                name: tool.name,
-                description: tool.description,
-                input_schema: tool.parameters as Anthropic.Tool['input_schema'],
-              })),
-            }
-          : {}),
-        ...(Object.keys(outputConfig).length > 0 ? { output_config: outputConfig } : {}),
-      } as Anthropic.MessageCreateParamsNonStreaming)
+      let response: Anthropic.Message
+      try {
+        response = await (await getClient()).messages.create({
+          model,
+          max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+          ...(request.system ? { system: request.system } : {}),
+          messages: request.messages.map(message => ({
+            role: message.role,
+            content: message.content,
+          })),
+          ...(request.tools?.length
+            ? {
+                tools: request.tools.map(tool => ({
+                  name: tool.name,
+                  description: tool.description,
+                  input_schema: tool.parameters as Anthropic.Tool['input_schema'],
+                })),
+              }
+            : {}),
+          ...(Object.keys(outputConfig).length > 0 ? { output_config: outputConfig } : {}),
+        } as Anthropic.MessageCreateParamsNonStreaming)
+      }
+      catch (error) {
+        if (error instanceof AiProviderError)
+          throw error
+        const status = typeof (error as { status?: unknown })?.status === 'number'
+          ? (error as { status: number }).status
+          : undefined
+        throw new AiProviderError(
+          error instanceof Error ? error.message : String(error),
+          'anthropic',
+          status,
+        )
+      }
 
       let text = ''
       const toolCalls: AiToolCall[] = []
@@ -90,11 +106,16 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
           toolCalls.push({ id: block.id, name: block.name, input: block.input as Record<string, unknown> })
       }
 
+      const stopReason = mapStopReason(response.stop_reason)
+      const shouldParseJson = request.jsonSchema !== undefined
+        && stopReason !== 'refusal'
+        && stopReason !== 'tool_use'
+
       return {
         text,
         toolCalls,
-        json: parseJson(text, request.jsonSchema !== undefined),
-        stopReason: mapStopReason(response.stop_reason),
+        json: parseJson(text, shouldParseJson, stopReason),
+        stopReason,
         usage: {
           inputTokens: response.usage.input_tokens,
           outputTokens: response.usage.output_tokens,
@@ -131,7 +152,7 @@ function mapStopReason(reason: string | null): AiResponse['stopReason'] {
   }
 }
 
-function parseJson(text: string, expected: boolean): unknown {
+function parseJson(text: string, expected: boolean, stopReason: AiResponse['stopReason']): unknown {
   if (!expected)
     return undefined
 
@@ -139,6 +160,9 @@ function parseJson(text: string, expected: boolean): unknown {
     return JSON.parse(text)
   }
   catch {
-    throw new AiProviderError('Model returned malformed JSON for a schema-constrained request', 'anthropic')
+    const detail = stopReason === 'max_tokens'
+      ? 'Model response was truncated at max_tokens before finishing JSON output'
+      : 'Model returned malformed JSON for a schema-constrained request'
+    throw new AiProviderError(detail, 'anthropic')
   }
 }

@@ -1,5 +1,5 @@
 import type { AgentMode } from './types'
-import { implementMode, reviewMode } from './modes'
+import { implementMode, planMode } from './modes'
 
 /** Where a finishing touch puts its result. */
 export type TouchOutput = 'commit' | 'stacked-pr' | 'suggestion'
@@ -104,7 +104,7 @@ export const simplifyTouch: FinishingTouch = {
 export const planTouch: FinishingTouch = {
   name: 'plan',
   description: 'Produce an implementation plan',
-  mode: reviewMode,
+  mode: planMode,
   defaultOutput: 'suggestion',
   buildTask: ({ summary }) => [
     'Produce an implementation plan for the request below.',
@@ -134,7 +134,7 @@ export const FINISHING_TOUCHES: Record<string, FinishingTouch> = {
  * @throws {Error} When the name is unknown, rather than silently doing nothing
  */
 export function getFinishingTouch(name: string): FinishingTouch {
-  const touch = FINISHING_TOUCHES[name]
+  const touch = Object.hasOwn(FINISHING_TOUCHES, name) ? FINISHING_TOUCHES[name] : undefined
   if (!touch) {
     throw new Error(
       `Unknown finishing touch: ${name}. Available: ${Object.keys(FINISHING_TOUCHES).join(', ')}`,
@@ -157,7 +157,7 @@ export const TOUCH_OFFER_MARKER = '<!-- buddy:touches -->'
  */
 export function renderTouchOffer(names: string[] = Object.keys(FINISHING_TOUCHES)): string {
   const lines = names
-    .map(name => FINISHING_TOUCHES[name])
+    .map(name => (Object.hasOwn(FINISHING_TOUCHES, name) ? FINISHING_TOUCHES[name] : undefined))
     .filter(Boolean)
     .map(touch => ` - [ ] <!-- buddy:touch=${touch.name} -->${touch.description}`)
 
@@ -208,7 +208,7 @@ export function parseTouchSelections(body: string | null | undefined): string[] 
   const pattern = /^\s*-\s*\[[xX]\]\s*<!--\s*buddy:touch=([\w-]+)\s*-->/gm
 
   for (const match of body.matchAll(pattern)) {
-    if (FINISHING_TOUCHES[match[1]] && !selected.includes(match[1]))
+    if (Object.hasOwn(FINISHING_TOUCHES, match[1]) && !selected.includes(match[1]))
       selected.push(match[1])
   }
 

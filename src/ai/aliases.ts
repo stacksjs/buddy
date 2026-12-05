@@ -57,5 +57,6 @@ export const PROVIDER_PRIORITY: AiProviderName[] = ['anthropic', 'openai', 'goog
  * ```
  */
 export function resolveModelAlias(model: string): string {
-  return MODEL_ALIASES[model.toLowerCase().trim()] ?? model
+  const key = model.toLowerCase().trim()
+  return Object.hasOwn(MODEL_ALIASES, key) ? MODEL_ALIASES[key] : model
 }

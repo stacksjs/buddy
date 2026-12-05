@@ -98,7 +98,7 @@ export const AGENT_MODES: Record<string, AgentMode> = {
  * to a more permissive one
  */
 export function getAgentMode(name: string): AgentMode {
-  const mode = AGENT_MODES[name]
+  const mode = Object.hasOwn(AGENT_MODES, name) ? AGENT_MODES[name] : undefined
   if (!mode)
     throw new Error(`Unknown agent mode: ${name}. Available: ${Object.keys(AGENT_MODES).join(', ')}`)
 

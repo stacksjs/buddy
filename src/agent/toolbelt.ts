@@ -17,6 +17,7 @@ export const BUILTIN_TOOLS: AgentTool[] = [...fsTools, shellTool]
  */
 export class Toolbelt {
   private readonly tools = new Map<string, AgentTool>()
+  private readonly denied = new Map<string, AgentTool>()
 
   constructor(
     private readonly mode: AgentMode,
@@ -25,6 +26,8 @@ export class Toolbelt {
     for (const tool of tools) {
       if (mode.tiers.includes(tool.tier))
         this.tools.set(tool.name, tool)
+      else
+        this.denied.set(tool.name, tool)
     }
   }
 
@@ -68,7 +71,7 @@ export class Toolbelt {
     const tool = this.tools.get(name)
 
     if (!tool) {
-      const known = BUILTIN_TOOLS.find(candidate => candidate.name === name)
+      const known = this.denied.get(name) ?? BUILTIN_TOOLS.find(candidate => candidate.name === name)
       if (known)
         throw new ToolPermissionError(name, known.tier, this.mode.name)
 
