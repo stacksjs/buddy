@@ -247,6 +247,15 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
     }
   }
 
+  if (options.dryRun) {
+    return {
+      failure,
+      action: 'reported',
+      fixed: false,
+      report: report(failure, `Dry run — would ask the AI agent to diagnose and repair this ${failure.kind} failure.`),
+    }
+  }
+
   if (!options.ai) {
     return {
       failure,

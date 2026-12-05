@@ -3101,15 +3101,25 @@ cli
 
     try {
       let issueNumber = options.issue ? Number.parseInt(options.issue, 10) : Number.NaN
+      let event: Record<string, any> | undefined
+
+      const payloadPath = options.payload || process.env.GITHUB_EVENT_PATH
+      if (payloadPath) {
+        try {
+          event = await Bun.file(payloadPath).json() as Record<string, any>
+        }
+        catch {
+          if (Number.isNaN(issueNumber))
+            throw new Error(`Could not read event payload: ${payloadPath}`)
+        }
+      }
 
       if (Number.isNaN(issueNumber)) {
-        const payloadPath = options.payload || process.env.GITHUB_EVENT_PATH
-        if (!payloadPath) {
+        if (!event) {
           logger.error('❌ No event payload. Pass --issue or --payload, or run inside CI.')
           process.exit(1)
         }
 
-        const event = await Bun.file(payloadPath).json()
         issueNumber = Number(event?.issue?.number)
 
         if (Number.isNaN(issueNumber)) {
@@ -3142,6 +3152,23 @@ cli
 
         if (options.dryRun)
           return
+
+        // Guard against untrusted contributors ticking quick-link boxes in a
+        // public repository to invoke write/shell agent modes. Whenever an
+        // event payload or CI actor is present, require verified write access.
+        const actorLogin = String(event?.sender?.login ?? process.env.GITHUB_ACTOR ?? '')
+        const actorIsBot = event?.sender?.type === 'Bot' || actorLogin.endsWith('[bot]')
+        if (event || process.env.CI || process.env.GITHUB_ACTIONS) {
+          const canWrite = !actorIsBot
+            && Boolean(actorLogin)
+            && supports(provider, 'permissionLookup', 'hasWriteAccess')
+            && await provider.hasWriteAccess(actorLogin)
+
+          if (!canWrite) {
+            logger.warn(`🚫 Refusing quick-link action(s) from @${actorLogin || 'unknown'} without repository write access`)
+            return
+          }
+        }
 
         const { createAiClient } = await import('../src/ai')
         const ai = createAiClient(config, logger)

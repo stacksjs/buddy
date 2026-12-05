@@ -348,4 +348,29 @@ describe('asking whether the base branch already fails', () => {
 
     expect(outcome.action).not.toBe('skipped')
   })
+
+  it('success case - dryRun reports diagnosis without invoking AI agent on code failures', async () => {
+    let called = false
+    const ai = {
+      provider: 'anthropic' as const,
+      model: 'test-model',
+      tokensUsed: 0,
+      async complete() {
+        called = true
+        return { text: '', toolCalls: [], stopReason: 'end' as const, usage: { inputTokens: 0, outputTokens: 0 }, model: 'test-model' }
+      },
+    }
+
+    const outcome = await attemptFix({
+      ...base,
+      log: TYPE_ERROR_LOG,
+      dryRun: true,
+      ai,
+    })
+
+    expect(called).toBe(false)
+    expect(outcome.action).toBe('reported')
+    expect(outcome.fixed).toBe(false)
+    expect(outcome.report).toContain('Dry run')
+  })
 })
