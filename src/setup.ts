@@ -6,6 +6,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { confirm, multiselect, select, text as askText } from '@stacksjs/clapp'
+import { isStacksProject } from './config'
 import { convertRenovateRules } from './rules/renovate'
 import { ciTemplateFor } from './templates/gitlab-ci'
 import { GitHubActionsTemplate } from './templates/github-actions'
@@ -1000,8 +1001,8 @@ export async function analyzeProject(): Promise<ProjectAnalysis> {
     }
   }
 
-  // Detect package manager
-  if (fs.existsSync('bun.lockb')) {
+  // Detect package manager (check both text bun.lock from Bun 1.2+ and legacy binary bun.lockb)
+  if (fs.existsSync('bun.lock') || fs.existsSync('bun.lockb')) {
     analysis.packageManager = 'bun'
     analysis.hasLockFile = true
     analysis.recommendations.push('Bun detected. Optimal performance expected.')
@@ -1359,7 +1360,13 @@ const config: BuddyConfig = {
 export default config
 `
 
-  const configPath = 'buddy.config.ts'
+  // In a Stacks project, root `buddy.config.ts` collides with the Stacks CLI's
+  // own configuration schema — write `config/buddy-bot.ts` instead so both tools
+  // coexist cleanly. Non-Stacks repos get the standard root `buddy.config.ts`.
+  const stacksRepo = isStacksProject()
+  const configPath = stacksRepo ? 'config/buddy-bot.ts' : 'buddy.config.ts'
+  if (stacksRepo)
+    fs.mkdirSync('config', { recursive: true })
   fs.writeFileSync(configPath, configContent)
   getDefaultLogger().info(`✅ Created ${configPath} with your repository settings.`)
   getDefaultLogger().info(`💡 You can edit this file to customize Buddy's behavior.`)

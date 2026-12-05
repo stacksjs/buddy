@@ -554,6 +554,10 @@ cli
       // The preset supplies the update strategy and auto-merge policy for the generated config.
       const preset = getWorkflowPreset(useCase)
 
+      if (useCase === 'custom' && !options.nonInteractive) {
+        await setupCustomWorkflow(preset, logger)
+      }
+
       // Step 5: Generate Configuration File
       updateProgress(progress, 'Configuration File', true)
       displayProgress(progress)
@@ -567,10 +571,7 @@ cli
 
       console.log('\n🔄 Workflow Generation')
 
-      if (useCase === 'custom' && !options.nonInteractive) {
-        await setupCustomWorkflow(preset, logger)
-      }
-      else {
+      if (useCase !== 'custom' || options.nonInteractive) {
         console.log(`✨ Setting up ${preset.name}...`)
         console.log(`📋 ${preset.description}`)
       }
@@ -586,9 +587,10 @@ cli
 
       // Validate each generated workflow
       const workflowFiles = [
-        { name: 'buddy-dashboard.yml', content: '' },
-        { name: 'buddy-check.yml', content: '' },
-        { name: 'buddy-update.yml', content: '' },
+        { name: 'buddy.yml', content: '' },
+        { name: 'buddy-security.yml', content: '' },
+        { name: 'buddy-cleanup.yml', content: '' },
+        { name: 'buddy-review.yml', content: '' },
       ]
 
       let validationPassed = true
