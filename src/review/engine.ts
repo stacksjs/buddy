@@ -145,7 +145,9 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
   })
 
   const payload = (response.json ?? {}) as Partial<ReviewResult>
-  const anchors = anchorMap(parsed)
+  // Anchor only against files that survived path filtering, so excluded/lock/generated
+  // files cannot receive analyzer or hallucinated findings.
+  const anchors = new Map(rendered.files.map(file => [file.path, file.commentableLines]))
 
   const raw = Array.isArray(payload.findings) ? payload.findings as ReviewFinding[] : []
   const { valid, dropped } = validateFindings(raw, anchors)
@@ -157,13 +159,21 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
   // reporting a line outside the diff is as unanchorable as a model doing it.
   const { valid: validAnalyzer } = validateFindings(options.analyzerFindings ?? [], anchors)
 
+  const totalValid = validAnalyzer.length + valid.length
   const fresh = dedupeFindings([...validAnalyzer, ...valid], new Set(options.seenFingerprints ?? []))
-  if (fresh.length < valid.length)
-    logger.debug(`🔍 Skipped ${valid.length - fresh.length} finding(s) already reported`)
+  if (fresh.length < totalValid)
+    logger.debug(`🔍 Skipped ${totalValid - fresh.length} finding(s) already reported`)
+
+  const walkthrough = Array.isArray(payload.walkthrough)
+    ? payload.walkthrough.filter(
+        (entry): entry is { path: string, description: string } =>
+          Boolean(entry && typeof entry.path === 'string' && typeof entry.description === 'string'),
+      )
+    : []
 
   return {
     summary: typeof payload.summary === 'string' ? payload.summary : '',
-    walkthrough: Array.isArray(payload.walkthrough) ? payload.walkthrough : [],
+    walkthrough,
     findings: options.summaryOnly ? [] : fresh,
     effort: clampEffort(payload.effort),
     omittedFiles: rendered.omitted,

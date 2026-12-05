@@ -24,8 +24,12 @@ export interface ResolveThreadsOptions {
   logger?: Logger
 }
 
-/** Logins a review posted by Buddy appears under. */
-const BOT_LOGINS = ['github-actions[bot]', 'buddy', 'buddy[bot]']
+/** Normalized bot logins (lowercase, without trailing `[bot]` suffix) a review posted by Buddy appears under. */
+const BOT_LOGINS = new Set(['github-actions', 'buddy'])
+
+function normalizeLogin(login: string): string {
+  return login.trim().toLowerCase().replace(/\[bot\]$/, '')
+}
 
 /**
  * Whether a thread is Buddy's to close.
@@ -33,6 +37,10 @@ const BOT_LOGINS = ['github-actions[bot]', 'buddy', 'buddy[bot]']
  * Judged by who *started* it, not who is in it. A maintainer replying to a
  * finding does not make the thread theirs, and a teammate's thread that Buddy
  * happened to comment on is still not Buddy's to close.
+ *
+ * GitHub GraphQL returns bot logins without the `[bot]` suffix (`github-actions`)
+ * whereas REST includes it (`github-actions[bot]`), and platform logins are
+ * case-insensitive — normalizing both keeps `@buddy resolve` working everywhere.
  *
  * @param thread - The thread in question
  * @param author - Login to match, when the caller knows it
@@ -42,7 +50,8 @@ function startedByBuddy(thread: ReviewThread, author?: string): boolean {
   if (!opener)
     return false
 
-  return author ? opener === author : BOT_LOGINS.includes(opener)
+  const normalizedOpener = normalizeLogin(opener)
+  return author ? normalizedOpener === normalizeLogin(author) : BOT_LOGINS.has(normalizedOpener)
 }
 
 /**

@@ -115,6 +115,21 @@ export function validateFindings(
   const dropped: ReviewFinding[] = []
 
   for (const finding of findings) {
+    const wellFormed = Boolean(
+      finding
+      && typeof finding.path === 'string'
+      && Number.isInteger(finding.line)
+      && typeof finding.message === 'string'
+      && finding.message.trim().length > 0
+      && typeof finding.category === 'string'
+      && finding.category.trim().length > 0
+      && SEVERITY_ORDER.includes(finding.severity),
+    )
+    if (!wellFormed) {
+      dropped.push(finding)
+      continue
+    }
+
     const lines = anchors.get(finding.path)
     if (lines?.has(finding.line))
       valid.push(finding)

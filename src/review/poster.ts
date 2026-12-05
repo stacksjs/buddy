@@ -55,9 +55,18 @@ export function renderFinding(finding: ReviewFinding, options?: { suggestions?: 
   let body = `**${SEVERITY_BADGE[finding.severity]}** · \`${finding.category}\`${source}\n\n${finding.message}`
 
   if (finding.suggestion) {
+    // Use a fence strictly longer than any backtick run inside the suggestion
+    // so suggestions containing triple backticks (e.g. Markdown or JSDoc)
+    // cannot prematurely close the suggestion block.
+    let longestRun = 0
+    for (const match of finding.suggestion.matchAll(/`+/g)) {
+      if (match[0].length > longestRun)
+        longestRun = match[0].length
+    }
+    const fence = '`'.repeat(Math.max(3, longestRun + 1))
     body += options?.suggestions === false
-      ? `\n\nSuggested replacement:\n\n\`\`\`\n${finding.suggestion}\n\`\`\``
-      : `\n\n\`\`\`suggestion\n${finding.suggestion}\n\`\`\``
+      ? `\n\nSuggested replacement:\n\n${fence}\n${finding.suggestion}\n${fence}`
+      : `\n\n${fence}suggestion\n${finding.suggestion}\n${fence}`
   }
 
   return body
@@ -155,12 +164,14 @@ function renderSummary(
 
 function countBySeverity(findings: ReviewFinding[]): Record<ReviewFinding['severity'], number> {
   const counts = { critical: 0, major: 0, minor: 0, nit: 0 }
-  for (const finding of findings)
-    counts[finding.severity]++
+  for (const finding of findings) {
+    if (Object.hasOwn(counts, finding.severity))
+      counts[finding.severity]++
+  }
   return counts
 }
 
 /** Keep a table cell from breaking the table or opening a reference link. */
 function escapeCell(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\n/g, ' ').replace(/#(\d)/g, '#​$1')
+  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').replace(/#(\d)/g, '#​$1')
 }
