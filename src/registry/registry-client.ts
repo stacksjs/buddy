@@ -840,8 +840,8 @@ export class RegistryClient {
       return null
     }
 
-    // Remove common range indicators
-    return version.replace(/^[\^~>=<]/, '').trim()
+    // Remove common range indicators (^, ~, >=, <=, >, <, =)
+    return version.replace(/^[\^~>=<\s]+/, '').trim()
   }
 
   /**

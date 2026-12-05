@@ -473,7 +473,7 @@ export class ReleaseNotesFetcher {
         if (response.ok) {
           const data = await response.json() as GitHubContentsResponse
           if (data.content) {
-            const content = atob(data.content)
+            const content = Buffer.from(data.content, 'base64').toString('utf-8')
             return this.parseChangelog(content)
           }
         }
@@ -647,7 +647,8 @@ export class ReleaseNotesFetcher {
     }
 
     try {
-      const response = await fetchWithTimeout(`${getComposerRegistryUrl()}/packages/${encodeURIComponent(packageName)}.json`, {
+      const encodedPackage = packageName.split('/').map(encodeURIComponent).join('/')
+      const response = await fetchWithTimeout(`${getComposerRegistryUrl()}/packages/${encodedPackage}.json`, {
         headers: { 'User-Agent': this.userAgent },
       })
 

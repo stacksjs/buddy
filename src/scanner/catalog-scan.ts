@@ -72,6 +72,15 @@ export async function scanCatalogs(
         if (!declared || declared === latest)
           return null
 
+        // Never propose a downgrade when the catalog already pins a version ahead of npm `latest`.
+        try {
+          if (Bun.semver.order(latest, declared) <= 0)
+            return null
+        }
+        catch {
+          // Non-semver strings fall through to equality check above
+        }
+
         return {
           name: entry.name,
           currentVersion: entry.version,
