@@ -94,6 +94,7 @@ function extractZipLogText(buffer: Buffer): string {
   while (pos + 46 <= cdEnd && buffer.readUInt32LE(pos) === 0x02014B50 && totalChars < MAX_LOG_CHARS) {
     const compressionMethod = buffer.readUInt16LE(pos + 10)
     const compressedSize = buffer.readUInt32LE(pos + 20)
+    const uncompressedSize = buffer.readUInt32LE(pos + 24)
     const fileNameLen = buffer.readUInt16LE(pos + 28)
     const extraLen = buffer.readUInt16LE(pos + 30)
     const commentLen = buffer.readUInt16LE(pos + 32)
@@ -102,6 +103,9 @@ function extractZipLogText(buffer: Buffer): string {
     pos += 46 + fileNameLen + extraLen + commentLen
 
     if (fileName.endsWith('/') || compressedSize === 0)
+      continue
+    const maxBytes = Math.max(1, (MAX_LOG_CHARS - totalChars) * 4)
+    if (uncompressedSize > maxBytes)
       continue
     if (localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034B50)
       continue
@@ -116,9 +120,9 @@ function extractZipLogText(buffer: Buffer): string {
     try {
       const slice = buffer.subarray(dataStart, dataEnd)
       const content = compressionMethod === 0
-        ? slice.toString('utf-8')
+        ? slice.subarray(0, maxBytes).toString('utf-8')
         : compressionMethod === 8
-          ? inflateRawSync(slice).toString('utf-8')
+          ? inflateRawSync(slice, { maxOutputLength: maxBytes }).toString('utf-8')
           : ''
       if (content) {
         const entry = `=== ${fileName} ===\n${content}`
@@ -140,7 +144,7 @@ function extractZipLogText(buffer: Buffer): string {
 // to replace scattered `as any` casts with narrowed types at the API boundary.
 interface GitHubUser { login: string }
 interface GitHubLabel { name: string }
-interface GitHubRef { ref: string }
+interface GitHubRef { ref: string, sha?: string, repo?: { id?: number, full_name?: string } | null }
 interface GitHubPullResponse {
   number: number
   title: string
@@ -360,7 +364,8 @@ export class GitHubProvider implements GitProvider {
       // The token cannot write workflow files. Commit what it can write, or
       // report the gap; the API path would be refused too.
       if (isWorkflowPermissionRefusal(gitError)) {
-        const nonWorkflowFiles = files.filter(f => !f.path.includes('.github/workflows/'))
+        const isWorkflowPath = (p: string) => p.replaceAll('\\', '/').replace(/^\.\//, '').startsWith('.github/workflows/')
+        const nonWorkflowFiles = files.filter(f => !isWorkflowPath(f.path))
         const workflowCount = files.length - nonWorkflowFiles.length
         if (nonWorkflowFiles.length === 0) {
           throw new WorkflowPermissionError(
@@ -383,10 +388,14 @@ export class GitHubProvider implements GitProvider {
   }
 
   private async commitChangesWithGit(branchName: string, message: string, files: FileChange[], baseBranch: string = 'main'): Promise<void> {
+    if (!branchName || branchName.startsWith('-') || !baseBranch || baseBranch.startsWith('-'))
+      throw new Error(`Refusing to commit with invalid branch name: ${branchName} (base: ${baseBranch})`)
+
     try {
       // Handle workflow files based on token permissions
-      const workflowFiles = files.filter(f => f.path.includes('.github/workflows/'))
-      const nonWorkflowFiles = files.filter(f => !f.path.includes('.github/workflows/'))
+      const isWorkflowPath = (p: string) => p.replaceAll('\\', '/').replace(/^\.\//, '').startsWith('.github/workflows/')
+      const workflowFiles = files.filter(f => isWorkflowPath(f.path))
+      const nonWorkflowFiles = files.filter(f => !isWorkflowPath(f.path))
 
       if (workflowFiles.length > 0 && !this.hasWorkflowPermissions) {
         this.logger.warn(`⚠️ Detected ${workflowFiles.length} workflow file(s). These require elevated permissions.`)
@@ -399,34 +408,10 @@ export class GitHubProvider implements GitProvider {
           files = nonWorkflowFiles
         }
         else {
-          this.logger.warn(`⚠️ All files are workflow files. No files will be committed in this PR.`)
-          this.logger.warn(`💡 To update workflow files, ensure BUDDY_TOKEN is set with workflow:write permissions.`)
-          // Don't return early - we'll create an empty commit to avoid "No commits between branches" error
-          this.logger.info(`📝 Creating empty commit to avoid "No commits between branches" error...`)
-          try {
-            await this.runCommand('git', ['commit', '--allow-empty', '-m', 'Workflow files require elevated permissions - no changes committed'])
-            this.logger.info(`✅ Created empty commit for workflow-only PR`)
-          }
-          catch (error) {
-            this.logger.warn(`⚠️ Failed to create empty commit: ${error}`)
-            // Try to create a minimal README update instead
-            try {
-              const readmePath = 'README.md'
-              const readmeFile = Bun.file(readmePath)
-              if (await readmeFile.exists()) {
-                const content = await readmeFile.text()
-                const updatedContent = `${content}\n\n<!-- Updated by Buddy -->\n`
-                await Bun.write(readmePath, updatedContent)
-                await this.runCommand('git', ['add', readmePath])
-                await this.runCommand('git', ['commit', '-m', 'Update README for workflow-only PR'])
-                this.logger.info(`✅ Created README update for workflow-only PR`)
-              }
-            }
-            catch (readmeError) {
-              this.logger.error(`❌ Failed to create any commit: ${readmeError}`)
-            }
-          }
-          return
+          throw new WorkflowPermissionError(
+            `The token may not update workflow files (${workflowFiles.length} in this change). `
+            + 'Grant the GitHub App the Workflows permission, or use a PAT with the workflow scope as BUDDY_TOKEN.',
+          )
         }
       }
       else if (workflowFiles.length > 0) {
@@ -511,7 +496,7 @@ export class GitHubProvider implements GitProvider {
 
         if (file.type === 'delete') {
           try {
-            await this.runCommand('git', ['rm', cleanPath])
+            await this.runCommand('git', ['rm', '--', cleanPath])
             updatedPaths.push(cleanPath)
           }
           catch {
@@ -521,7 +506,7 @@ export class GitHubProvider implements GitProvider {
         else {
           // Bun.write creates parent directories automatically and is async
           await Bun.write(cleanPath, file.content)
-          await this.runCommand('git', ['add', cleanPath])
+          await this.runCommand('git', ['add', '--', cleanPath])
           updatedPaths.push(cleanPath)
         }
       }
@@ -622,8 +607,9 @@ export class GitHubProvider implements GitProvider {
   private async commitChangesWithAPI(branchName: string, message: string, files: FileChange[], baseBranch: string = 'main'): Promise<void> {
     try {
       // Handle workflow files based on token permissions
-      const workflowFiles = files.filter(f => f.path.includes('.github/workflows/'))
-      const nonWorkflowFiles = files.filter(f => !f.path.includes('.github/workflows/'))
+      const isWorkflowPath = (p: string) => p.replaceAll('\\', '/').replace(/^\.\//, '').startsWith('.github/workflows/')
+      const workflowFiles = files.filter(f => isWorkflowPath(f.path))
+      const nonWorkflowFiles = files.filter(f => !isWorkflowPath(f.path))
 
       if (workflowFiles.length > 0 && !this.hasWorkflowPermissions) {
         this.logger.warn(`⚠️ Detected ${workflowFiles.length} workflow file(s). These require elevated permissions.`)
@@ -648,7 +634,9 @@ export class GitHubProvider implements GitProvider {
       // Renovate-style: base the new commit on the base branch (e.g. main), not the PR branch.
       // This recreates the branch from scratch, eliminating any merge conflicts.
       this.logger.info(`🔄 Recreating ${branchName} from ${baseBranch} via API (Renovate-style)...`)
-      const baseRef = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/ref/heads/${baseBranch}`)
+      const baseRef = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/ref/heads/${encodePathSegments(baseBranch)}`)
+      if (Array.isArray(baseRef) || !baseRef?.object?.sha)
+        throw new Error(`Could not resolve exact base branch ref: ${baseBranch}`)
       const baseSha = baseRef.object.sha
 
       // Get base branch tree
@@ -662,7 +650,8 @@ export class GitHubProvider implements GitProvider {
           return true
         }
         catch (error: any) {
-          if (error.message?.includes('404'))
+          if ((error instanceof GitHubApiError && error.isNotFound)
+            || (error instanceof Error && /\b404\b.*not found|status(?:\s+code)?\s*404|^404\b/i.test(error.message)))
             return false
           throw error
         }
@@ -916,19 +905,19 @@ export class GitHubProvider implements GitProvider {
         draft: options.draft || false,
       }, tokenOverride)
 
-      // Add reviewers if specified
-      if (options.reviewers && options.reviewers.length > 0) {
+      // Add reviewers / team reviewers if specified
+      if ((options.reviewers && options.reviewers.length > 0) || (options.teamReviewers && options.teamReviewers.length > 0)) {
         try {
-          this.logger.info(`🔍 Adding reviewers to PR #${response.number}: ${options.reviewers.join(', ')}`)
+          this.logger.info(`🔍 Adding reviewers to PR #${response.number}: ${(options.reviewers ?? []).join(', ')}`)
           await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/pulls/${response.number}/requested_reviewers`, {
-            reviewers: options.reviewers,
-            team_reviewers: options.teamReviewers || [],
-          })
-          this.logger.info(`✅ Successfully added reviewers: ${options.reviewers.join(', ')}`)
+            reviewers: options.reviewers ?? [],
+            team_reviewers: options.teamReviewers ?? [],
+          }, tokenOverride)
+          this.logger.info(`✅ Successfully added reviewers: ${(options.reviewers ?? []).join(', ')}`)
         }
         catch (reviewerError) {
           this.logger.error(`❌ Failed to add reviewers: ${reviewerError}`)
-          this.logger.error(`   Reviewers: ${options.reviewers.join(', ')}`)
+          this.logger.error(`   Reviewers: ${(options.reviewers ?? []).join(', ')}`)
           this.logger.error(`   Repository: ${this.owner}/${this.repo}`)
           this.logger.error(`   PR: #${response.number}`)
         }
@@ -939,7 +928,7 @@ export class GitHubProvider implements GitProvider {
         try {
           await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/issues/${response.number}/assignees`, {
             assignees: options.assignees,
-          })
+          }, tokenOverride)
         }
         catch (assigneeError) {
           this.logger.warn(`⚠️ Failed to add assignees: ${assigneeError}`)
@@ -951,7 +940,7 @@ export class GitHubProvider implements GitProvider {
         try {
           await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/issues/${response.number}/labels`, {
             labels: options.labels,
-          })
+          }, tokenOverride)
         }
         catch (labelError) {
           this.logger.warn(`⚠️ Failed to add labels: ${labelError}`)
@@ -960,7 +949,7 @@ export class GitHubProvider implements GitProvider {
             try {
               await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/issues/${response.number}/labels`, {
                 labels: [label],
-              })
+              }, tokenOverride)
             }
             catch (singleLabelError) {
               this.logger.warn(`⚠️ Failed to add label '${label}': ${singleLabelError}`)
@@ -1111,6 +1100,7 @@ export class GitHubProvider implements GitProvider {
           break
       }
 
+      const repoSlug = `${this.owner}/${this.repo}`.toLowerCase()
       const prs: PullRequest[] = all.map(pr => ({
         number: pr.number,
         title: pr.title,
@@ -1127,6 +1117,10 @@ export class GitHubProvider implements GitProvider {
         assignees: pr.assignees?.map(a => a.login) ?? [],
         labels: pr.labels?.map(l => l.name) ?? [],
         draft: pr.draft,
+        ...(pr.head.repo !== undefined
+          ? { isFromFork: pr.head.repo === null || pr.head.repo.full_name?.toLowerCase() !== repoSlug }
+          : {}),
+        ...(pr.head.sha ? { headSha: pr.head.sha } : {}),
       }))
 
       // Cache the result
@@ -1147,19 +1141,17 @@ export class GitHubProvider implements GitProvider {
 
     try {
       const updateData: any = {}
-      if (options.title)
+      if (options.title !== undefined)
         updateData.title = options.title
-      if (options.body)
+      if (options.body !== undefined)
         updateData.body = options.body
-      if (options.base)
+      if (options.base !== undefined)
         updateData.base = options.base
-      if (options.draft !== undefined)
-        updateData.draft = options.draft
 
       const response = await this.apiRequest(`PATCH /repos/${this.owner}/${this.repo}/pulls/${prNumber}`, updateData)
 
       // Update labels if specified
-      if (options.labels && options.labels.length > 0) {
+      if (options.labels !== undefined) {
         try {
           await this.apiRequest(`PUT /repos/${this.owner}/${this.repo}/issues/${prNumber}/labels`, {
             labels: options.labels,
@@ -1182,19 +1174,19 @@ export class GitHubProvider implements GitProvider {
         }
       }
 
-      // Update reviewers if specified
-      if (options.reviewers && options.reviewers.length > 0) {
+      // Update reviewers / team reviewers if specified
+      if ((options.reviewers && options.reviewers.length > 0) || (options.teamReviewers && options.teamReviewers.length > 0)) {
         try {
-          this.logger.info(`🔍 Adding reviewers to existing PR #${prNumber}: ${options.reviewers.join(', ')}`)
+          this.logger.info(`🔍 Adding reviewers to existing PR #${prNumber}: ${(options.reviewers ?? []).join(', ')}`)
           await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/pulls/${prNumber}/requested_reviewers`, {
-            reviewers: options.reviewers,
-            team_reviewers: options.teamReviewers || [],
+            reviewers: options.reviewers ?? [],
+            team_reviewers: options.teamReviewers ?? [],
           })
-          this.logger.info(`✅ Updated reviewers for PR #${prNumber}: ${options.reviewers.join(', ')}`)
+          this.logger.info(`✅ Updated reviewers for PR #${prNumber}: ${(options.reviewers ?? []).join(', ')}`)
         }
         catch (reviewerError) {
           this.logger.error(`❌ Failed to update reviewers for PR #${prNumber}: ${reviewerError}`)
-          this.logger.error(`   Reviewers: ${options.reviewers.join(', ')}`)
+          this.logger.error(`   Reviewers: ${(options.reviewers ?? []).join(', ')}`)
           this.logger.error(`   Repository: ${this.owner}/${this.repo}`)
         }
       }
@@ -1202,8 +1194,9 @@ export class GitHubProvider implements GitProvider {
       // Update assignees if specified
       if (options.assignees && options.assignees.length > 0) {
         try {
-          // Use GitHub CLI for assignees (more reliable with permissions)
-          await this.runCommand('gh', ['issue', 'edit', prNumber.toString(), '--add-assignee', options.assignees.join(',')])
+          await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/issues/${prNumber}/assignees`, {
+            assignees: options.assignees,
+          })
           this.logger.info(`✅ Updated assignees for PR #${prNumber}: ${options.assignees.join(', ')}`)
         }
         catch (assigneeError) {
@@ -1216,17 +1209,18 @@ export class GitHubProvider implements GitProvider {
       return {
         number: response.number,
         title: response.title,
-        body: response.body || '',
+        body: response.body ?? '',
         head: response.head.ref,
         base: response.base.ref,
-        state: response.state,
+        state: response.merged_at ? 'merged' : response.state,
         url: response.html_url,
         createdAt: new Date(response.created_at),
         updatedAt: new Date(response.updated_at),
+        ...(response.merged_at ? { mergedAt: new Date(response.merged_at) } : {}),
         author: response.user.login,
-        reviewers: [],
-        assignees: [],
-        labels: options.labels || [],
+        reviewers: response.requested_reviewers?.map((r: any) => r.login) ?? [],
+        assignees: response.assignees?.map((a: any) => a.login) ?? [],
+        labels: options.labels ?? response.labels?.map((l: any) => l.name) ?? [],
         draft: response.draft,
       }
     }
@@ -1287,24 +1281,34 @@ export class GitHubProvider implements GitProvider {
     try {
       const mergeMethod = strategy === 'rebase' ? 'rebase' : strategy === 'squash' ? 'squash' : 'merge'
 
-      // Get PR details to know the branch name for cleanup
+      // Get PR details to know the branch name and head SHA for safe merge & cleanup
       const prDetails = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/pulls/${prNumber}`)
       const branchName = prDetails.head.ref
+      const headSha = prDetails.head?.sha
 
       await this.apiRequest(`PUT /repos/${this.owner}/${this.repo}/pulls/${prNumber}/merge`, {
         merge_method: mergeMethod,
+        ...(headSha ? { sha: headSha } : {}),
       })
 
       this.cache.pullRequests.clear()
       this.logger.info(`✅ Merged PR #${prNumber} using ${strategy}`)
 
-      // Clean up the branch after successful merge
-      try {
-        await this.deleteBranch(branchName)
-        this.logger.info(`🧹 Cleaned up branch ${branchName} after merge`)
-      }
-      catch (cleanupError) {
-        this.logger.warn(`⚠️ Failed to clean up branch ${branchName}:`, cleanupError)
+      // Only delete the branch when it lives in this repository (never delete
+      // an upstream branch with the same name as a fork PR's head, or the base branch).
+      const repoSlug = `${this.owner}/${this.repo}`.toLowerCase()
+      const headRepoFullName = prDetails.head?.repo?.full_name?.toLowerCase()
+      const isSameRepo = headRepoFullName === undefined ? true : headRepoFullName === repoSlug
+      const isBaseBranch = branchName === prDetails.base?.ref
+
+      if (isSameRepo && !isBaseBranch) {
+        try {
+          await this.deleteBranch(branchName)
+          this.logger.info(`🧹 Cleaned up branch ${branchName} after merge`)
+        }
+        catch (cleanupError) {
+          this.logger.warn(`⚠️ Failed to clean up branch ${branchName}:`, cleanupError)
+        }
       }
     }
     catch (error) {
@@ -1567,8 +1571,19 @@ export class GitHubProvider implements GitProvider {
       if (!response || Array.isArray(response) || typeof response.content !== 'string')
         return null
 
-      if (response.content.length === 0)
+      // GitHub's Contents API returns `{ content: "", encoding: "none", size > 0 }`
+      // for files > 1 MB (such as large lockfiles). Fall back to the Git Blobs API.
+      if (response.content.length === 0) {
+        if (response.encoding === 'none' && typeof response.size === 'number' && response.size > 0 && typeof response.sha === 'string') {
+          const blob = await this.apiRequest(
+            `GET /repos/${this.owner}/${this.repo}/git/blobs/${encodeURIComponent(response.sha)}`,
+          )
+          if (blob && typeof blob.content === 'string') {
+            return Buffer.from(blob.content, blob.encoding === 'base64' ? 'base64' : 'utf-8').toString('utf-8')
+          }
+        }
         return ''
+      }
 
       return Buffer.from(response.content, response.encoding === 'base64' ? 'base64' : 'utf-8').toString('utf-8')
     }
@@ -1711,10 +1726,11 @@ export class GitHubProvider implements GitProvider {
    * @returns Threads, oldest first; `[]` when unreadable
    */
   async listReviewThreads(prNumber: number): Promise<ReviewThread[]> {
-    const query = `query($owner: String!, $repo: String!, $number: Int!) {
+    const query = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
       repository(owner: $owner, name: $repo) {
         pullRequest(number: $number) {
-          reviewThreads(first: 100) {
+          reviewThreads(first: 100, after: $cursor) {
+            pageInfo { hasNextPage endCursor }
             nodes {
               id
               isResolved
@@ -1727,28 +1743,52 @@ export class GitHubProvider implements GitProvider {
     }`
 
     try {
-      const response = await this.graphqlRequest(query, {
-        owner: this.owner,
-        repo: this.repo,
-        number: prNumber,
-      })
+      const threads: ReviewThread[] = []
+      let cursor: string | null = null
+      const maxPages = 10
 
-      if (response.errors?.length) {
-        this.logger.debug(`Could not read review threads on #${prNumber}: ${
-          response.errors.map((error: { message: string }) => error.message).join('; ')
-        }`)
-        return []
+      for (let page = 0; page < maxPages; page++) {
+        const response = await this.graphqlRequest(query, {
+          owner: this.owner,
+          repo: this.repo,
+          number: prNumber,
+          cursor,
+        })
+
+        if (response.errors?.length) {
+          this.logger.debug(`Could not read review threads on #${prNumber}: ${
+            response.errors.map((error: { message: string }) => error.message).join('; ')
+          }`)
+          return threads
+        }
+
+        const connection = response.data?.repository?.pullRequest?.reviewThreads
+        const nodes = connection?.nodes ?? []
+        for (const node of nodes) {
+          if (!node)
+            continue
+          threads.push({
+            id: String(node.id),
+            isResolved: Boolean(node.isResolved),
+            ...(node.path ? { path: String(node.path) } : {}),
+            // Preserve a deleted opener at index 0 as '' so a later Buddy reply
+            // can never shift into index 0 and close a human-opened thread.
+            authorLogins: (node.comments?.nodes ?? [])
+              .map((comment: { author?: { login?: string } | null }, idx: number) =>
+                typeof comment?.author?.login === 'string'
+                  ? comment.author.login
+                  : (idx === 0 ? '' : undefined),
+              )
+              .filter((login: unknown): login is string => typeof login === 'string'),
+          })
+        }
+
+        if (!connection?.pageInfo?.hasNextPage || !connection.pageInfo.endCursor)
+          break
+        cursor = String(connection.pageInfo.endCursor)
       }
 
-      const nodes = response.data?.repository?.pullRequest?.reviewThreads?.nodes ?? []
-      return nodes.filter(Boolean).map((node: Record<string, any>) => ({
-        id: String(node.id),
-        isResolved: Boolean(node.isResolved),
-        ...(node.path ? { path: String(node.path) } : {}),
-        authorLogins: (node.comments?.nodes ?? [])
-          .map((comment: { author?: { login?: string } }) => comment?.author?.login)
-          .filter((login: unknown): login is string => typeof login === 'string'),
-      }))
+      return threads
     }
     catch (error) {
       this.logger.debug(`Could not read review threads on #${prNumber}: ${formatError(error)}`)
@@ -1801,12 +1841,25 @@ export class GitHubProvider implements GitProvider {
       const pr = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/pulls/${prNumber}`)
       const ref = pr.head.sha
 
-      const [status, checks] = await Promise.all([
+      const [status, firstChecks] = await Promise.all([
         this.apiRequest(`GET /repos/${this.owner}/${this.repo}/commits/${ref}/status`),
-        this.apiRequest(`GET /repos/${this.owner}/${this.repo}/commits/${ref}/check-runs?per_page=100`),
+        this.apiRequest(`GET /repos/${this.owner}/${this.repo}/commits/${ref}/check-runs?per_page=100&page=1`),
       ])
 
-      const runs: Array<{ status: string, conclusion: string | null }> = checks?.check_runs ?? []
+      const runs: Array<{ status: string, conclusion: string | null }> = [...(firstChecks?.check_runs ?? [])]
+      const totalCount = typeof firstChecks?.total_count === 'number' ? firstChecks.total_count : runs.length
+      for (let page = 2; runs.length < totalCount && page <= 10; page++) {
+        const nextChecks = await this.apiRequest(
+          `GET /repos/${this.owner}/${this.repo}/commits/${ref}/check-runs?per_page=100&page=${page}`,
+        )
+        const pageRuns = nextChecks?.check_runs ?? []
+        if (pageRuns.length === 0)
+          break
+        runs.push(...pageRuns)
+        if (pageRuns.length < 100)
+          break
+      }
+
       const hasLegacyStatuses = (status?.statuses?.length ?? 0) > 0
 
       if (runs.length === 0 && !hasLegacyStatuses)
@@ -1819,7 +1872,11 @@ export class GitHubProvider implements GitProvider {
       if (failed || (hasLegacyStatuses && (status?.state === 'failure' || status?.state === 'error')))
         return 'failure'
 
-      const running = runs.some(run => run.status !== 'completed')
+      const running = runs.some(run =>
+        run.status !== 'completed'
+        || run.conclusion === null
+        || run.conclusion === 'stale',
+      )
       if (running || (hasLegacyStatuses && status?.state === 'pending'))
         return 'pending'
 
@@ -1841,12 +1898,12 @@ export class GitHubProvider implements GitProvider {
    */
   /** Resolve the GraphQL endpoint for GitHub.com or GitHub Enterprise Server. */
   private graphqlUrl(): string {
+    if (this.apiUrl !== 'https://api.github.com')
+      return `${this.apiUrl.replace(/\/api\/v3\/?$/, '')}/api/graphql`
     const envUrl = process.env.GITHUB_GRAPHQL_URL?.trim()
     if (envUrl)
       return envUrl
-    if (this.apiUrl === 'https://api.github.com')
-      return 'https://api.github.com/graphql'
-    return `${this.apiUrl.replace(/\/api\/v3\/?$/, '')}/api/graphql`
+    return 'https://api.github.com/graphql'
   }
 
   private async graphqlRequest(query: string, variables: Record<string, unknown>): Promise<any> {
@@ -1943,20 +2000,21 @@ export class GitHubProvider implements GitProvider {
         if (!isBuddyBranch(branchName))
           continue
 
-        try {
-          const lastCommitDate = new Date(dateStr)
-          branches.push({
-            name: branchName,
-            sha,
-            lastCommitDate,
-          })
-        }
-        catch {
+        const lastCommitDate = new Date(dateStr)
+        if (Number.isNaN(lastCommitDate.getTime())) {
           this.logger.warn(`⚠️ Failed to parse date for branch ${branchName}: ${dateStr}`)
           branches.push({
             name: branchName,
             sha,
-            lastCommitDate: new Date(0), // Fallback to epoch
+            // Fail safe: unknown dates must not look ancient to stale-branch cleanup.
+            lastCommitDate: new Date(),
+          })
+        }
+        else {
+          branches.push({
+            name: branchName,
+            sha,
+            lastCommitDate,
           })
         }
       }
@@ -1981,8 +2039,9 @@ export class GitHubProvider implements GitProvider {
       let allBranches: any[] = []
       let page = 1
       const perPage = 100
+      const maxPages = 50
 
-      while (true) {
+      while (page <= maxPages) {
         const branches = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/branches?per_page=${perPage}&page=${page}`)
 
         if (!branches || branches.length === 0) {
@@ -2234,7 +2293,9 @@ export class GitHubProvider implements GitProvider {
    * @throws {GitHubApiError} On any non-2xx response
    */
   private async apiRequest(endpoint: string, data?: any, tokenOverride?: string, retries = 0): Promise<any> {
-    const [method, path] = endpoint.split(' ')
+    const spaceIdx = endpoint.indexOf(' ')
+    const method = spaceIdx === -1 ? 'GET' : endpoint.slice(0, spaceIdx)
+    const path = spaceIdx === -1 ? endpoint : endpoint.slice(spaceIdx + 1)
     const url = `${this.apiUrl}${path}`
     const effectiveToken = tokenOverride || this.token
 
@@ -2319,7 +2380,7 @@ export class GitHubProvider implements GitProvider {
       return {
         number: response.number,
         title: response.title,
-        body: response.body,
+        body: response.body ?? '',
         state: response.state,
         url: response.html_url,
         createdAt: new Date(response.created_at),
@@ -2417,7 +2478,7 @@ export class GitHubProvider implements GitProvider {
       return {
         number: response.number,
         title: response.title,
-        body: response.body,
+        body: response.body ?? '',
         state: response.state,
         url: response.html_url,
         createdAt: new Date(response.created_at),

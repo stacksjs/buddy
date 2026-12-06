@@ -88,6 +88,8 @@ interface GitLabMergeRequest {
   draft?: boolean
   work_in_progress?: boolean
   sha?: string
+  source_project_id?: number
+  target_project_id?: number
   author?: { username: string }
   reviewers?: Array<{ username: string }>
   assignees?: Array<{ username: string }>
@@ -357,7 +359,9 @@ export class GitLabProvider implements GitProvider {
         source_branch: options.head,
         target_branch: options.base,
         // GitLab marks a draft by prefixing the title, not with a flag.
-        title: options.draft ? `Draft: ${options.title}` : options.title,
+        title: options.draft
+          ? `Draft: ${options.title.replace(/^(?:draft|wip):\s*/i, '')}`
+          : options.title,
         description: options.body,
         ...(options.labels?.length ? { labels: options.labels.join(',') } : {}),
         remove_source_branch: true,
@@ -489,7 +493,7 @@ export class GitLabProvider implements GitProvider {
         `diff --git a/${change.old_path} b/${change.new_path}`,
         change.new_file ? '--- /dev/null' : `--- a/${change.old_path}`,
         change.deleted_file ? '+++ /dev/null' : `+++ b/${change.new_path}`,
-        change.diff.replace(/\n$/, ''),
+        (change.diff ?? '').replace(/\n$/, ''),
       ].join('\n'))
       .join('\n')
   }
@@ -543,8 +547,7 @@ export class GitLabProvider implements GitProvider {
   async getIssues(state: 'open' | 'closed' | 'all' = 'open'): Promise<Issue[]> {
     const query = state === 'all' ? 'state=all' : `state=${state === 'open' ? 'opened' : 'closed'}`
 
-    const issues = await this.request<GitLabIssue[]>(
-      'GET',
+    const issues = await this.collect<GitLabIssue>(
       `/projects/${this.projectId}/issues?${query}&per_page=100`,
     )
 
@@ -600,25 +603,42 @@ export class GitLabProvider implements GitProvider {
   }
 
   async getPullRequestChecksState(prNumber: number): Promise<'success' | 'failure' | 'pending' | 'none'> {
-    const pipelines = await this.optional<Array<{ status: string }>>(
-      'GET',
-      `/projects/${this.projectId}/merge_requests/${prNumber}/pipelines`,
-    )
+    try {
+      const [mr, pipelines] = await Promise.all([
+        this.optional<GitLabMergeRequest>('GET', `/projects/${this.projectId}/merge_requests/${prNumber}`),
+        this.optional<Array<{ status: string, sha?: string }>>(
+          'GET',
+          `/projects/${this.projectId}/merge_requests/${prNumber}/pipelines`,
+        ),
+      ])
 
-    const latest = pipelines?.[0]?.status
-    if (!latest)
-      return 'none'
+      const list = pipelines ?? []
+      if (list.length === 0)
+        return 'none'
 
-    if (latest === 'success')
-      return 'success'
-    if (['failed', 'canceled'].includes(latest))
-      return 'failure'
-    // `skipped` and `manual` are neither pass nor fail; treating them as
-    // success would merge on a pipeline nobody ran.
-    if (['running', 'pending', 'created', 'waiting_for_resource', 'preparing', 'scheduled'].includes(latest))
+      // If the MR reports its current head SHA and pipelines carry SHAs, ensure
+      // we inspect the pipeline for the current head commit rather than an older push.
+      const headSha = mr?.sha
+      const latestPipeline = headSha && list.some(p => typeof p.sha === 'string')
+        ? list.find(p => p.sha === headSha)
+        : list[0]
+
+      if (!latestPipeline)
+        return 'pending'
+
+      const latest = latestPipeline.status
+      if (latest === 'success')
+        return 'success'
+      if (['failed', 'canceled'].includes(latest))
+        return 'failure'
+      // `skipped`, `manual`, in-progress, and unknown states must NOT return
+      // `'none'` (which callers treat as "repo has no CI" / green).
       return 'pending'
-
-    return 'none'
+    }
+    catch (error) {
+      this.logger.warn(`⚠️ Could not read pipeline state for !${prNumber}: ${formatError(error)}`)
+      return 'pending'
+    }
   }
 
   async createReview(prNumber: number, review: ReviewSubmission): Promise<ReviewSubmissionResult> {
@@ -711,14 +731,23 @@ export class GitLabProvider implements GitProvider {
   }
 
   async hasWriteAccess(username: string): Promise<boolean> {
-    const members = await this.optional<Array<{ username: string, access_level: number }>>(
-      'GET',
-      `/projects/${this.projectId}/members/all?query=${encodeURIComponent(username)}`,
-    )
+    const normalized = username.trim().toLowerCase()
+    if (!normalized)
+      return false
 
-    // 30 is Developer — the level at which a user can push. Anything below
-    // that is Reporter or Guest, who cannot.
-    return (members ?? []).some(member => member.username === username && member.access_level >= 30)
+    try {
+      const members = await this.collect<{ username: string, access_level: number }>(
+        `/projects/${this.projectId}/members/all?query=${encodeURIComponent(username.trim())}&per_page=100`,
+      )
+
+      // 30 is Developer — the level at which a user can push. Anything below
+      // that is Reporter or Guest, who cannot.
+      return members.some(member => member.username.toLowerCase() === normalized && member.access_level >= 30)
+    }
+    catch (error) {
+      this.logger.debug(`Could not check GitLab write access for ${username}: ${formatError(error)}`)
+      return false
+    }
   }
 
   async getWorkflowRunLogs(runId: number): Promise<string | null> {
@@ -811,12 +840,11 @@ export class GitLabProvider implements GitProvider {
    */
   async listReviewThreads(prNumber: number): Promise<ReviewThread[]> {
     try {
-      const discussions = await this.request<GitLabDiscussion[]>(
-        'GET',
+      const discussions = await this.collect<GitLabDiscussion>(
         `/projects/${this.projectId}/merge_requests/${prNumber}/discussions?per_page=100`,
       )
 
-      return (discussions ?? [])
+      return discussions
         .filter(discussion => (discussion.notes ?? []).some(note => note.resolvable))
         .map(discussion => ({
           id: discussion.id,
@@ -825,7 +853,11 @@ export class GitLabProvider implements GitProvider {
             ? { path: discussion.notes[0].position!.new_path! }
             : {}),
           authorLogins: (discussion.notes ?? [])
-            .map(note => note.author?.username)
+            .map((note, idx) =>
+              typeof note.author?.username === 'string'
+                ? note.author.username
+                : (idx === 0 ? '' : undefined),
+            )
             .filter((login): login is string => typeof login === 'string'),
         }))
     }
@@ -860,8 +892,7 @@ export class GitLabProvider implements GitProvider {
   // -- Housekeeping --------------------------------------------------------
 
   async getBuddyBranches(): Promise<ProviderBranch[]> {
-    const branches = await this.request<GitLabBranch[]>(
-      'GET',
+    const branches = await this.collect<GitLabBranch>(
       `/projects/${this.projectId}/repository/branches?search=buddy&per_page=100`,
     )
 
@@ -872,7 +903,7 @@ export class GitLabProvider implements GitProvider {
         sha: branch.commit?.id ?? '',
         lastCommitDate: branch.commit?.committed_date
           ? new Date(branch.commit.committed_date)
-          : new Date(0),
+          : new Date(),
       }))
   }
 
@@ -937,6 +968,10 @@ export class GitLabProvider implements GitProvider {
       assignees: (mr.assignees ?? []).map(user => user.username),
       labels: mr.labels ?? [],
       draft: isDraft,
+      ...(mr.source_project_id !== undefined && mr.target_project_id !== undefined
+        ? { isFromFork: mr.source_project_id !== mr.target_project_id }
+        : {}),
+      ...(mr.sha ? { headSha: mr.sha } : {}),
     }
   }
 

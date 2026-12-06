@@ -25,14 +25,21 @@ interface BitbucketPullRequest {
   id: number
   title: string
   description?: string
-  source?: { branch?: { name?: string }, commit?: { hash?: string } }
-  destination?: { branch?: { name?: string } }
+  source?: {
+    branch?: { name?: string }
+    commit?: { hash?: string }
+    repository?: { full_name?: string }
+  }
+  destination?: {
+    branch?: { name?: string }
+    repository?: { full_name?: string }
+  }
   state: string
   links?: { html?: { href?: string } }
   created_on: string
   updated_on: string
-  author?: { nickname?: string, display_name?: string }
-  reviewers?: Array<{ nickname?: string, display_name?: string }>
+  author?: { nickname?: string, display_name?: string, uuid?: string, account_id?: string }
+  reviewers?: Array<{ nickname?: string, display_name?: string, uuid?: string, account_id?: string }>
 }
 
 /** Bitbucket's issue, from the optional issue tracker. */
@@ -180,28 +187,29 @@ export class BitbucketProvider implements GitProvider {
   /** Walk every page of a paginated collection. */
   private async collect<T>(path: string, maxPages = 10): Promise<T[]> {
     const values: T[] = []
-    const baseOrigin = new URL(this.apiUrl).origin
+    const baseUrl = new URL(this.apiUrl)
+    const baseOrigin = baseUrl.origin
+    const basePath = baseUrl.pathname.replace(/\/$/, '')
     let next: string | undefined = `${this.apiUrl}${path}`
 
     for (let page = 0; page < maxPages && next; page++) {
       let nextPath: string
-      if (next.startsWith(this.apiUrl)) {
-        nextPath = next.slice(this.apiUrl.length)
-      }
-      else {
-        try {
-          const parsed = new URL(next, this.apiUrl)
-          // Refuse cross-origin pagination redirects so the Bearer token is never leaked.
-          if (parsed.origin !== baseOrigin)
-            break
-          const basePath = new URL(this.apiUrl).pathname.replace(/\/$/, '')
-          nextPath = parsed.pathname.startsWith(basePath)
-            ? `${parsed.pathname.slice(basePath.length)}${parsed.search}`
-            : `${parsed.pathname}${parsed.search}`
-        }
-        catch {
+      try {
+        const parsed = new URL(next, this.apiUrl)
+        // Always validate origin via URL parsing so a prefix collision like
+        // `https://bb.corp.evil.com` can never leak the Bearer token.
+        if (parsed.origin !== baseOrigin)
           break
-        }
+        if (basePath && parsed.pathname !== basePath && !parsed.pathname.startsWith(`${basePath}/`))
+          break
+        nextPath = basePath
+          ? `${parsed.pathname.slice(basePath.length)}${parsed.search}`
+          : `${parsed.pathname}${parsed.search}`
+        if (!nextPath.startsWith('/'))
+          break
+      }
+      catch {
+        break
       }
 
       const response: Paged<T> | null = await this.optional<Paged<T>>('GET', nextPath)
@@ -354,15 +362,16 @@ export class BitbucketProvider implements GitProvider {
   }
 
   async updatePullRequest(prNumber: number, options: Partial<PullRequestOptions>): Promise<PullRequest> {
-    // Bitbucket Cloud's PUT /pullrequests/{id} requires `title` on every update.
-    let title = options.title
-    if (title === undefined) {
-      const current = await this.request<BitbucketPullRequest>(
-        'GET',
-        `/repositories/${this.slug}/pullrequests/${prNumber}`,
-      )
-      title = current.title
-    }
+    // Bitbucket Cloud's PUT /pullrequests/{id} requires `title` and replaces
+    // `reviewers` when omitted, so always read the current PR to preserve them.
+    const current = await this.request<BitbucketPullRequest>(
+      'GET',
+      `/repositories/${this.slug}/pullrequests/${prNumber}`,
+    )
+    const title = options.title ?? current.title
+    const preservedReviewers = (current.reviewers ?? [])
+      .map(reviewer => reviewer.uuid ? { uuid: reviewer.uuid } : reviewer.account_id ? { account_id: reviewer.account_id } : null)
+      .filter((r): r is { uuid: string } | { account_id: string } => r !== null)
 
     const updated = await this.request<BitbucketPullRequest>(
       'PUT',
@@ -371,6 +380,7 @@ export class BitbucketProvider implements GitProvider {
         title,
         ...(options.body !== undefined ? { description: options.body } : {}),
         ...(options.base !== undefined ? { destination: { branch: { name: options.base } } } : {}),
+        ...(preservedReviewers.length > 0 ? { reviewers: preservedReviewers } : {}),
       },
     )
 
@@ -481,25 +491,31 @@ export class BitbucketProvider implements GitProvider {
   // -- Capability-gated ----------------------------------------------------
 
   async getPullRequestChecksState(prNumber: number): Promise<'success' | 'failure' | 'pending' | 'none'> {
-    const sha = await this.getPullRequestHeadSha(prNumber)
-    if (!sha)
-      return 'none'
+    try {
+      const sha = await this.getPullRequestHeadSha(prNumber)
+      if (!sha)
+        return 'none'
 
-    const statuses = await this.collect<{ state?: string }>(
-      `/repositories/${this.slug}/commit/${sha}/statuses?pagelen=50`,
-    )
+      const statuses = await this.collect<{ state?: string }>(
+        `/repositories/${this.slug}/commit/${sha}/statuses?pagelen=50`,
+      )
 
-    if (statuses.length === 0)
-      return 'none'
+      if (statuses.length === 0)
+        return 'none'
 
-    if (statuses.some(status => status.state === 'FAILED' || status.state === 'STOPPED'))
-      return 'failure'
-    if (statuses.some(status => status.state === 'INPROGRESS'))
+      if (statuses.some(status => status.state === 'FAILED' || status.state === 'STOPPED'))
+        return 'failure'
+      if (statuses.some(status => status.state === 'INPROGRESS'))
+        return 'pending'
+      if (statuses.every(status => status.state === 'SUCCESSFUL'))
+        return 'success'
+
       return 'pending'
-    if (statuses.every(status => status.state === 'SUCCESSFUL'))
-      return 'success'
-
-    return 'pending'
+    }
+    catch (error) {
+      this.logger.warn(`⚠️ Could not read build status for PR #${prNumber}: ${formatError(error)}`)
+      return 'pending'
+    }
   }
 
   async createReview(prNumber: number, review: ReviewSubmission): Promise<ReviewSubmissionResult> {
@@ -558,17 +574,29 @@ export class BitbucketProvider implements GitProvider {
   }
 
   async hasWriteAccess(username: string): Promise<boolean> {
+    const target = username.trim()
+    if (!target)
+      return false
+
     try {
-      const entries = await this.collect<{ permission?: string, user?: { nickname?: string } }>(
+      const entries = await this.collect<{
+        permission?: string
+        user?: { account_id?: string, uuid?: string, nickname?: string }
+      }>(
         `/repositories/${this.slug}/permissions-config/users?pagelen=50`,
       )
-      const entry = entries.find(value => value.user?.nickname === username)
+      // Prefer immutable Bitbucket identifiers (`account_id` / `uuid`), falling
+      // back to `nickname` only when neither immutable identifier is present.
+      const entry = entries.find(value =>
+        (value.user?.account_id && value.user.account_id === target)
+        || (value.user?.uuid && value.user.uuid === target)
+        || (!value.user?.account_id && !value.user?.uuid && value.user?.nickname === target),
+      )
       return entry?.permission === 'write' || entry?.permission === 'admin'
     }
     catch (error) {
-      if (error instanceof BitbucketApiError && (error.status === 403 || error.status === 404))
-        return false
-      throw error
+      this.logger.debug(`Could not check Bitbucket write access for ${username}: ${formatError(error)}`)
+      return false
     }
   }
 
@@ -656,6 +684,13 @@ export class BitbucketProvider implements GitProvider {
       // Bitbucket pull requests have no labels.
       labels: [],
       draft: false,
+      ...(pr.source?.repository?.full_name && pr.destination?.repository?.full_name
+        ? {
+            isFromFork: pr.source.repository.full_name.toLowerCase()
+              !== pr.destination.repository.full_name.toLowerCase(),
+          }
+        : {}),
+      ...(pr.source?.commit?.hash ? { headSha: pr.source.commit.hash } : {}),
     }
   }
 
