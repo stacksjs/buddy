@@ -187,12 +187,18 @@ function tokenize(text: string): Set<string> {
     text
       .toLowerCase()
       .split(/[^\w.-]+/)
+      .map(token => token.replace(/^[.-]+|[.-]+$/g, ''))
       .filter(token => token.length > 2 && !STOP_WORDS.has(token)),
   )
 }
 
 function escapeTableCell(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  return value
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\r\n]+/g, ' ')
 }
 
 function escapeRegExp(value: string): string {

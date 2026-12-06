@@ -56,18 +56,25 @@ export function validateAgainstSchema(value: unknown, schema: unknown, path: str
   const at = path || '(root)'
   const violations: SchemaViolation[] = []
 
-  if (typeof spec.type === 'string') {
-    const actual = jsonTypeOf(value)
-    // JSON Schema treats an integer as a number; the reverse is not true.
-    const matches = spec.type === 'integer'
-      ? Number.isInteger(value)
-      : actual === spec.type || (spec.type === 'number' && actual === 'integer')
+  if (typeof spec.type === 'string' || Array.isArray(spec.type)) {
+    const allowedTypes = Array.isArray(spec.type)
+      ? spec.type.filter((entry): entry is string => typeof entry === 'string')
+      : [spec.type]
+    if (allowedTypes.length > 0) {
+      const actual = jsonTypeOf(value)
+      // JSON Schema treats an integer as a number; the reverse is not true.
+      const matches = allowedTypes.some(expected =>
+        expected === 'integer'
+          ? Number.isInteger(value)
+          : actual === expected || (expected === 'number' && actual === 'integer'),
+      )
 
-    if (!matches) {
-      violations.push({ path: at, message: `expected ${spec.type}, got ${actual}` })
-      // Everything below is typed against a shape this value does not have,
-      // so continuing would produce cascading noise about the same mistake.
-      return violations
+      if (!matches) {
+        violations.push({ path: at, message: `expected ${allowedTypes.join(' | ')}, got ${actual}` })
+        // Everything below is typed against a shape this value does not have,
+        // so continuing would produce cascading noise about the same mistake.
+        return violations
+      }
     }
   }
 
@@ -154,7 +161,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
     if (!options.schema)
       return { result: response.text, valid: true, attempts: attempt }
 
-    const parsed = response.json ?? parseJson(response.text)
+    const parsed = response.json !== undefined ? response.json : parseJson(response.text)
     if (parsed === undefined) {
       lastError = 'the output was not valid JSON'
       logger.warn(`⚠️ Attempt ${attempt}: ${lastError}`)
@@ -185,8 +192,9 @@ function parseJson(text: string): unknown {
     // Fall through to fenced and embedded extraction.
   }
 
-  // 2. Markdown code fence (```json ... ``` or ``` ... ```).
-  const fenced = trimmed.match(/```(?:json)?\s*\n?([\s\S]*?)```/i)
+  // 2. Markdown code fence (```json ... ``` or ``` ... ```), closing on its own line.
+  const fenced = trimmed.match(/```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```(?:[ \t]*$|\r?\n)/i)
+    ?? trimmed.match(/```(?:json)?\s*\n?([\s\S]*?)```/i)
   if (fenced) {
     try {
       return JSON.parse(fenced[1].trim())

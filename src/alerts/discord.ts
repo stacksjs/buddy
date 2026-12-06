@@ -19,6 +19,10 @@ interface DiscordMessage {
   timestamp: string
   content: string
   embeds: Embed[]
+  attachments?: unknown[]
+  components?: unknown[]
+  stickers?: unknown[]
+  sticker_items?: unknown[]
 }
 
 interface DiscordAlert {
@@ -57,8 +61,13 @@ function readAlert(message: DiscordMessage, sourceIds: Set<string>, hqSources?: 
   if (!sourceId || !sourceIds.has(sourceId))
     return
 
-  if (!message.content?.trim() && !message.embeds?.length)
+  if (!message.content?.trim() && !message.embeds?.length) {
+    // Attachment/sticker/component-only messages legitimately have empty text
+    // and embeds; skip them instead of entering an infinite crash loop.
+    if (message.attachments?.length || message.components?.length || message.stickers?.length || message.sticker_items?.length)
+      return
     throw new Error(`Discord alert ${message.id} has no text or embeds. Check the bot's Message Content intent.`)
+  }
 
   const { id, timestamp } = message
   const content = message.content ?? ''
@@ -107,6 +116,7 @@ export async function readDiscordAlerts(
 
   const pageLimit = Number.isInteger(maxPages) && maxPages > 0 ? maxPages : 20
   let pages = 0
+  let reachedCutoff = cutoff === undefined
 
   while (pages < pageLimit) {
     pages++
@@ -138,6 +148,7 @@ export async function readDiscordAlerts(
     if (!newest) {
       if (!before && after)
         throw new Error('Discord returned an empty channel history. Check the bot’s Read Message History permission.')
+      reachedCutoff = true
       break
     }
 
@@ -161,9 +172,17 @@ export async function readDiscordAlerts(
     }
 
     const oldest = messages[messages.length - 1].id
-    if (cutoff === undefined || messages.length < PAGE_SIZE || BigInt(oldest) <= cutoff)
+    if (cutoff === undefined || messages.length < PAGE_SIZE || BigInt(oldest) <= cutoff) {
+      reachedCutoff = true
       break
+    }
     before = oldest
+  }
+
+  if (!reachedCutoff) {
+    throw new Error(
+      `Discord alert backlog exceeded maxPages (${pageLimit} pages) before reaching cursor ${after}; refusing to advance cursor and skip alerts.`,
+    )
   }
 
   return { alerts: redactDeep(alerts.reverse()) as DiscordAlert[], nextCursor }

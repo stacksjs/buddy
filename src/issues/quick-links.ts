@@ -47,8 +47,15 @@ export function parseQuickSelection(body: string | null | undefined): QuickSelec
   if (!body)
     return { actions: [] }
 
+  // Only inspect checkboxes in the Buddy quick-links block (after the marker)
+  // when the marker is present, and strip fenced code blocks so quoted examples
+  // cannot trigger actions.
+  const markerIndex = body.lastIndexOf(QUICK_LINKS_MARKER)
+  const region = (markerIndex !== -1 ? body.slice(markerIndex) : body)
+    .replace(/(`{3,}|~{3,})[\s\S]*?\1/g, ' ')
+
   const actions: string[] = []
-  for (const match of body.matchAll(CHECKED_ACTION)) {
+  for (const match of region.matchAll(CHECKED_ACTION)) {
     const id = match[1].trim().toLowerCase()
     // Only actions this version knows how to run: an unknown id from a newer
     // or hand-edited comment must not reach a dispatcher.
@@ -69,6 +76,13 @@ export function parseQuickSelection(body: string | null | undefined): QuickSelec
  * @returns The body with every quick-action box cleared
  */
 export function clearQuickSelection(body: string): string {
+  const markerIndex = body.lastIndexOf(QUICK_LINKS_MARKER)
+  if (markerIndex !== -1) {
+    const head = body.slice(0, markerIndex)
+    const tail = body.slice(markerIndex)
+      .replace(/^(\s*-\s*)\[[xX]\](\s*<!--\s*quick-action=[\w-]+\s*-->)/gm, '$1[ ]$2')
+    return head + tail
+  }
   return body.replace(/^(\s*-\s*)\[[xX]\](\s*<!--\s*quick-action=[\w-]+\s*-->)/gm, '$1[ ]$2')
 }
 
@@ -87,6 +101,7 @@ export function clearQuickSelection(body: string): string {
  * ```
  */
 export function renderQuickLinks(options: {
+  title?: string
   body?: string
   /** Dependency metadata, for the context section */
   packages?: PackageContext[]
@@ -107,8 +122,9 @@ export function renderQuickLinks(options: {
   // Dependency context is added only when the issue actually names a package
   // this repository depends on; a section that says nothing is noise on every
   // issue that is not about dependencies.
-  const mentioned = options.packages?.length && options.body
-    ? findMentionedPackages(options.body, options.packages.map(entry => entry.name))
+  const searchText = [options.title, options.body].filter(Boolean).join('\n')
+  const mentioned = options.packages?.length && searchText
+    ? findMentionedPackages(searchText, options.packages.map(entry => entry.name))
     : []
 
   if (mentioned.length > 0) {

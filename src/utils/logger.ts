@@ -53,13 +53,16 @@ function levelFromEnv(): LogLevel | undefined {
  */
 export class Logger {
   private readonly level: LogLevel
+  private readonly useStderr: boolean
 
   /**
    * @param verbose - Convenience flag: `true` selects `debug`, `false` selects `info`
    * @param level - Explicit level, overriding `verbose` when provided
+   * @param useStderr - Write all levels to stderr (keeps stdout clean for JSON pipes)
    */
-  constructor(verbose: boolean = false, level?: LogLevel) {
+  constructor(verbose: boolean = false, level?: LogLevel, useStderr: boolean = false) {
     this.level = level ?? levelFromEnv() ?? (verbose ? 'debug' : 'info')
+    this.useStderr = useStderr
   }
 
   /** Whether a message at `level` should be emitted. */
@@ -72,7 +75,7 @@ export class Logger {
    */
   info(message: string, ...args: any[]): void {
     if (this.enabled('info'))
-      console.log(message, ...redactErrorArgs(args))
+      (this.useStderr ? console.error : console.log)(message, ...redactErrorArgs(args))
   }
 
   /**
@@ -96,7 +99,7 @@ export class Logger {
    */
   debug(message: string, ...args: any[]): void {
     if (this.enabled('debug'))
-      console.log(`\x1B[90m🐛\x1B[0m ${message}`, ...redactErrorArgs(args))
+      (this.useStderr ? console.error : console.log)(`\x1B[90m🐛\x1B[0m ${message}`, ...redactErrorArgs(args))
   }
 
   /**
@@ -104,7 +107,7 @@ export class Logger {
    */
   success(message: string, ...args: any[]): void {
     if (this.enabled('info'))
-      console.log(`\x1B[32m✓\x1B[0m ${message}`, ...redactErrorArgs(args))
+      (this.useStderr ? console.error : console.log)(`\x1B[32m✓\x1B[0m ${message}`, ...redactErrorArgs(args))
   }
 
   /** The level this logger emits at. */
@@ -115,8 +118,8 @@ export class Logger {
   /**
    * Create a logger with verbose (debug) output enabled.
    */
-  static verbose(): Logger {
-    return new Logger(true, 'debug')
+  static verbose(useStderr = false): Logger {
+    return new Logger(true, 'debug', useStderr)
   }
 
   /**

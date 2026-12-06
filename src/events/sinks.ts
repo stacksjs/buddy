@@ -52,6 +52,48 @@ export function createSinks(config: NotificationConfig | undefined): EventSink[]
   return sinks
 }
 
+/** Reject non-HTTPS or internal/private/metadata webhook targets to prevent SSRF. */
+function validateWebhookUrl(rawUrl: string): URL {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  }
+  catch {
+    throw new Error('Invalid webhook URL')
+  }
+
+  if (parsed.protocol !== 'https:')
+    throw new Error(`Refusing non-HTTPS webhook URL (protocol: ${parsed.protocol})`)
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (
+    host === 'localhost'
+    || host.endsWith('.localhost')
+    || host === '0.0.0.0'
+    || host === '::1'
+    || host === '::'
+    || /^127\./.test(host)
+    || /^10\./.test(host)
+    || /^192\.168\./.test(host)
+    || /^169\.254\./.test(host)
+    || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host)
+    || /^(?:fc|fd)[0-9a-f]{2}:/i.test(host)
+    || /^fe[89ab][0-9a-f]:/i.test(host)
+    || /^::ffff:(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(host)
+  ) {
+    throw new Error(`Refusing private or loopback webhook host: ${host}`)
+  }
+
+  return parsed
+}
+
+/** Truncate on Unicode code-point boundaries so surrogate pairs are never split. */
+function truncateCodePoints(value: string, max: number): string {
+  if (value.length <= max)
+    return value
+  return Array.from(value).slice(0, max).join('')
+}
+
 /** Escape Slack mrkdwn special characters to prevent mention/link injection. */
 function escapeSlackMrkdwn(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -63,10 +105,10 @@ export function createSlackSink(url: string, events?: Array<keyof BuddyEvents>):
     name: 'slack',
     ...(events?.length ? { events } : {}),
     async deliver(event, payload) {
-      const description = describeEvent(event, payload)
-      const safeMrkdwn = escapeSlackMrkdwn(description).slice(0, 2900)
+      const description = truncateCodePoints(describeEvent(event, payload), 2500)
+      const safeMrkdwn = escapeSlackMrkdwn(description)
       await post(url, {
-        text: `Buddy: ${description.slice(0, 2900)}`,
+        text: `Buddy: ${safeMrkdwn}`,
         blocks: [{
           type: 'section',
           text: { type: 'mrkdwn', text: `*Buddy*\n${safeMrkdwn}` },
@@ -84,9 +126,10 @@ export function createDiscordSink(url: string, events?: Array<keyof BuddyEvents>
     async deliver(event, payload) {
       const isAlert = event === 'security.advisories' || event === 'run.failed' || event === 'gate.failed'
       await post(url, {
+        allowed_mentions: { parse: [] },
         embeds: [{
           title: 'Buddy',
-          description: describeEvent(event, payload).slice(0, 4000),
+          description: truncateCodePoints(describeEvent(event, payload), 4000),
           color: isAlert ? 0xE0_1E_5A : 0x2E_B6_7D,
           timestamp: new Date().toISOString(),
         }],
@@ -133,24 +176,24 @@ export function sign(body: string, secret: string): string {
 }
 
 async function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<void> {
+  const parsed = validateWebhookUrl(url)
+  const host = parsed.host
+
   let response: Response
   try {
-    response = await fetchWithTimeout(url, {
+    response = await fetchWithTimeout(parsed.href, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: typeof body === 'string' ? body : JSON.stringify(body),
+      redirect: 'error',
     })
   }
   catch (error) {
     // Never leak the full webhook URL (which contains the secret token for Slack/Discord).
-    let host = 'webhook'
-    try {
-      host = new URL(url).host
-    }
-    catch {
-      // Malformed URL — keep generic label.
-    }
-    const reason = error instanceof Error ? error.message.replaceAll(url, `https://${host}/[redacted]`) : String(error)
+    const raw = error instanceof Error ? error.message : String(error)
+    const reason = raw
+      .replaceAll(url, `https://${host}/[redacted]`)
+      .replaceAll(parsed.href, `https://${host}/[redacted]`)
     throw new Error(`POST ${host} failed: ${redact(reason)}`)
   }
 

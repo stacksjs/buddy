@@ -3296,7 +3296,7 @@ cli
         ? await collectPackageContext(config, logger)
         : []
 
-      const block = renderQuickLinks({ body: issue.body, packages })
+      const block = renderQuickLinks({ title: issue.title, body: issue.body, packages })
 
       if (options.dryRun) {
         logger.info(block)
@@ -3677,7 +3677,7 @@ cli
       const { parseHqSources } = await import('../src/alerts/hq')
       const batch = await readDiscordAlerts({
         channelId,
-        sourceIds: options.sourceIds?.split(',').map(id => id.trim()) ?? [],
+        sourceIds: options.sourceIds?.split(',').map(id => id.trim()).filter(Boolean) ?? [],
         hqSources: parseHqSources(options.hqSources),
         after: options.after,
         botToken: process.env.DISCORD_BOT_TOKEN ?? '',
@@ -3711,7 +3711,7 @@ cli
   }) => {
     // stdout carries the result, which a pipeline step parses; diagnostics go
     // to stderr via the logger so they cannot corrupt it.
-    const logger = options.verbose ? Logger.verbose() : Logger.silent()
+    const logger = options.verbose ? Logger.verbose(true) : Logger.silent()
     const config = await resolveConfig(options.config)
 
     try {
@@ -3731,7 +3731,12 @@ cli
       let schema: Record<string, unknown> | undefined
       if (schemaText) {
         try {
-          schema = JSON.parse(schemaText)
+          const parsedSchema = JSON.parse(schemaText)
+          if (typeof parsedSchema !== 'object' || parsedSchema === null || Array.isArray(parsedSchema)) {
+            process.stderr.write('❌ --output-schema must be a JSON object\n')
+            process.exit(1)
+          }
+          schema = parsedSchema as Record<string, unknown>
         }
         catch (error) {
           process.stderr.write(`❌ --output-schema is not valid JSON: ${formatError(error)}\n`)

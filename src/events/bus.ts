@@ -1,5 +1,5 @@
 import type { Logger } from '../utils/logger'
-import { redact } from '../ai/redact'
+import { redact, redactDeep } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
 
 /** Events emitted from buddy's real code paths. */
@@ -76,9 +76,11 @@ export class EventBus {
     if (interested.length === 0)
       return
 
+    const safePayload = redactDeep(payload) as BuddyEvents[K]
+
     await Promise.all(interested.map(async (sink) => {
       try {
-        await sink.deliver(event, payload)
+        await sink.deliver(event, safePayload)
         this.logger.debug(`📣 Delivered ${event} to ${sink.name}`)
       }
       catch (error) {
@@ -133,7 +135,7 @@ export function describeEvent<K extends keyof BuddyEvents>(event: K, payload: Bu
     }
     case 'run.failed': {
       const failure = payload as BuddyEvents['run.failed']
-      return `\`${failure.command}\` failed: ${failure.error}`
+      return `\`${failure.command}\` failed: ${redact(failure.error)}`
     }
     default:
       return event
