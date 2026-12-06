@@ -130,14 +130,14 @@ export function applyCatalogUpdate(content: string, entry: CatalogEntry, newVers
     if (!trimmed || trimmed.startsWith('#'))
       continue
 
-    if (indent === 0 && /^(?:["']?)catalog\1\s*:\s*(?:#.*)?$/.test(trimmed)) {
+    if (indent === 0 && /^(["']?)catalog\1\s*:\s*(?:#.*)?$/.test(trimmed)) {
       currentCatalog = 'default'
       currentCatalogIndent = indent
       inCatalogsTable = false
       continue
     }
 
-    if (indent === 0 && /^(?:["']?)catalogs\1\s*:\s*(?:#.*)?$/.test(trimmed)) {
+    if (indent === 0 && /^(["']?)catalogs\1\s*:\s*(?:#.*)?$/.test(trimmed)) {
       inCatalogsTable = true
       catalogsIndent = indent
       currentCatalog = null

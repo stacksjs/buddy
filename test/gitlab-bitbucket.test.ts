@@ -319,7 +319,22 @@ describe('CI templates', () => {
     // A template that does not parse is one nobody finds out about until CI
     // rejects it.
     expect(() => Bun.YAML.parse(generateGitLabPipeline({ review: true }))).not.toThrow()
-    expect(() => Bun.YAML.parse(generateBitbucketPipeline())).not.toThrow()
+    expect(() => Bun.YAML.parse(generateBitbucketPipeline({ review: true }))).not.toThrow()
+  })
+
+  it('security case - templates avoid running untrusted project bun install and pin oven/bun:1', () => {
+    const gl = generateGitLabPipeline({ review: true })
+    const bb = generateBitbucketPipeline({ review: true })
+
+    for (const yaml of [gl, bb]) {
+      expect(yaml).toContain('image: oven/bun:1')
+      expect(yaml).not.toContain('oven/bun:latest')
+      expect(yaml).not.toContain('bun install')
+      expect(yaml).not.toContain('dashboard --pin')
+      expect(yaml).toContain('--light')
+    }
+    expect(gl).toContain('"$CI_MERGE_REQUEST_IID"')
+    expect(bb).toContain('"$BITBUCKET_PR_ID"')
   })
 
   it('success case - resolves a template per provider', () => {

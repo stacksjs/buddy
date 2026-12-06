@@ -42,11 +42,21 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
     '#',
     '# Set GITLAB_TOKEN as a masked CI/CD variable with `api` scope. The',
     '# ambient CI_JOB_TOKEN cannot open merge requests.',
+  ]
+
+  if (options.review) {
+    lines.push(
+      '#',
+      '# For full AI code reviews, also set a masked provider key such as',
+      '# ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY, or OPENROUTER_API_KEY.',
+      '# Without one, buddy:review automatically falls back to --light mode.',
+    )
+  }
+
+  lines.push(
     '',
     '.buddy:',
-    '  image: oven/bun:latest',
-    '  before_script:',
-    '    - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
+    '  image: oven/bun:1',
     '',
     'buddy:update:',
     '  extends: .buddy',
@@ -62,7 +72,7 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
     '    - if: $CI_PIPELINE_SOURCE == "schedule" && $BUDDY_JOB == "dashboard"',
     '    - if: $CI_PIPELINE_SOURCE == "web" && $BUDDY_JOB == "dashboard"',
     '  script:',
-    '    - bunx @buddysh/buddy dashboard --pin',
+    '    - bunx @buddysh/buddy dashboard',
     '',
     'buddy:check:',
     '  extends: .buddy',
@@ -72,7 +82,7 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
     '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
     '  script:',
     '    - bunx @buddysh/buddy update-check --verbose',
-  ]
+  )
 
   if (options.review) {
     lines.push(
@@ -82,7 +92,14 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
       '  rules:',
       '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
       '  script:',
-      '    - bunx @buddysh/buddy review $CI_MERGE_REQUEST_IID --auto --verbose',
+      '    - |',
+      '      if [ -n "$CI_MERGE_REQUEST_IID" ]; then',
+      '        if [ -n "$ANTHROPIC_API_KEY$OPENAI_API_KEY$GOOGLE_API_KEY$GEMINI_API_KEY$OPENROUTER_API_KEY" ]; then',
+      '          bunx @buddysh/buddy review "$CI_MERGE_REQUEST_IID" --auto --verbose',
+      '        else',
+      '          bunx @buddysh/buddy review "$CI_MERGE_REQUEST_IID" --auto --light --verbose',
+      '        fi',
+      '      fi',
     )
   }
 
@@ -92,10 +109,9 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
 /**
  * Generate a `bitbucket-pipelines.yml` that runs Buddy.
  *
- * Bitbucket's scheduled pipelines are also configured in the UI, and they can
- * only run a *branch* pipeline — a schedule cannot target a custom pipeline
- * directly. The custom pipelines below are what a schedule points at, and the
- * instructions say so rather than leaving a file that silently never fires.
+ * Bitbucket's scheduled pipelines are configured in the UI and point at one of
+ * the `custom:` pipelines below, so the header instructions explain how to wire
+ * them up rather than leaving a file that silently never fires.
  *
  * @param options - Whether to include the review pipeline
  * @returns YAML to write to `bitbucket-pipelines.yml`
@@ -111,8 +127,20 @@ export function generateBitbucketPipeline(options: { review?: boolean } = {}): s
     '#',
     '# Set BITBUCKET_TOKEN as a secured repository variable. It needs',
     '# pull-request write and repository write.',
+  ]
+
+  if (options.review) {
+    lines.push(
+      '#',
+      '# For full AI code reviews, also set a secured provider key such as',
+      '# ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY, or OPENROUTER_API_KEY.',
+      '# Without one, Buddy review automatically falls back to --light mode.',
+    )
+  }
+
+  lines.push(
     '',
-    'image: oven/bun:latest',
+    'image: oven/bun:1',
     '',
     'pipelines:',
     '  custom:',
@@ -120,32 +148,35 @@ export function generateBitbucketPipeline(options: { review?: boolean } = {}): s
     '      - step:',
     '          name: Dependency updates',
     '          script:',
-    '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
     '            - bunx @buddysh/buddy update --verbose',
     '',
     '    buddy-dashboard:',
     '      - step:',
     '          name: Dependency dashboard',
     '          script:',
-    '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
-    '            - bunx @buddysh/buddy dashboard --pin',
+    '            - bunx @buddysh/buddy dashboard',
     '',
     '  pull-requests:',
     '    \'**\':',
     '      - step:',
     '          name: Buddy check',
     '          script:',
-    '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
     '            - bunx @buddysh/buddy update-check --verbose',
-  ]
+  )
 
   if (options.review) {
     lines.push(
       '      - step:',
       '          name: Buddy review',
       '          script:',
-      '            - if [ -f bun.lock ] || [ -f bun.lockb ]; then bun install --frozen-lockfile; fi',
-      '            - bunx @buddysh/buddy review $BITBUCKET_PR_ID --auto --verbose',
+      '            - |',
+      '              if [ -n "$BITBUCKET_PR_ID" ]; then',
+      '                if [ -n "$ANTHROPIC_API_KEY$OPENAI_API_KEY$GOOGLE_API_KEY$GEMINI_API_KEY$OPENROUTER_API_KEY" ]; then',
+      '                  bunx @buddysh/buddy review "$BITBUCKET_PR_ID" --auto --verbose',
+      '                else',
+      '                  bunx @buddysh/buddy review "$BITBUCKET_PR_ID" --auto --light --verbose',
+      '                fi',
+      '              fi',
     )
   }
 

@@ -190,6 +190,70 @@ describe('config-validation', () => {
 
       expect(issues.length).toBeGreaterThanOrEqual(3)
     })
+
+    it('failure case - handles non-object root config without throwing', () => {
+      expect(validateConfig(null as any)).toHaveLength(1)
+      expect(validateConfig('invalid' as any)).toHaveLength(1)
+    })
+
+    it('failure case - ignores prototype properties when checking repository.provider', () => {
+      const issues = validateConfig({
+        repository: { provider: 'toString' as any, owner: 'a', name: 'b' },
+      })
+
+      expect(issues).toHaveLength(1)
+      expect(issues[0].path).toBe('repository.provider')
+      expect(issues[0].message).not.toContain('function toString')
+    })
+
+    it('failure case - rejects invalid cron characters, quotes, and newlines', () => {
+      expect(pathsOf({ schedule: { cron: '0 9 * * *\n  run: evil' } })).toContain('schedule.cron')
+      expect(pathsOf({ schedule: { cron: '0 9 * * \'1\'' } })).toContain('schedule.cron')
+      expect(pathsOf({ schedule: { cron: 'foo bar baz qux quux' } })).toContain('schedule.cron')
+    })
+
+    it('failure case - validates IANA timezones in schedule and package rules', () => {
+      expect(validateConfig({ schedule: { timezone: 'America/New_York' } })).toEqual([])
+      expect(pathsOf({ schedule: { timezone: 'Mars/Olympus' } })).toContain('schedule.timezone')
+      expect(pathsOf({
+        packages: { strategy: 'all', rules: [{ matchPackages: ['*'], scheduleTimezone: 'Not/A_Zone' }] },
+      })).toContain('packages.rules[0].scheduleTimezone')
+    })
+
+    it('failure case - rejects inline secrets, URLs, and invalid env var names', () => {
+      expect(pathsOf({ ai: { apiKeyEnv: 'sk-ant-12345' } })).toContain('ai.apiKeyEnv')
+      expect(pathsOf({
+        notifications: { slack: { webhookEnv: 'https://hooks.slack.com/services/a/b/c' } },
+      })).toContain('notifications.slack.webhookEnv')
+      expect(pathsOf({
+        registries: { docker: { 'ghcr.io': { tokenEnv: 'BAD NAME' } } },
+      })).toContain('registries.docker.ghcr.io.tokenEnv')
+    })
+
+    it('failure case - validates ai.baseUrl, ai.majorUpgrades, dashboard booleans, and custom workflow schedules', () => {
+      expect(pathsOf({ ai: { baseUrl: 'not-a-url', maxTokensPerRun: 1.5 } })).toEqual(
+        expect.arrayContaining(['ai.baseUrl', 'ai.maxTokensPerRun']),
+      )
+      expect(pathsOf({
+        ai: { majorUpgrades: { enabled: 'yes' as any, draftBelowConfidence: 'low' as any, maxAttempts: 0 } },
+      })).toEqual(
+        expect.arrayContaining([
+          'ai.majorUpgrades.enabled',
+          'ai.majorUpgrades.draftBelowConfidence',
+          'ai.majorUpgrades.maxAttempts',
+        ]),
+      )
+      expect(pathsOf({
+        dashboard: { enabled: 'true' as any, pin: 1 as any, bodyTemplate: 123 as any },
+      })).toEqual(
+        expect.arrayContaining(['dashboard.enabled', 'dashboard.pin', 'dashboard.bodyTemplate']),
+      )
+      expect(pathsOf({
+        workflows: { enabled: 'yes' as any, custom: [{ name: 'daily' } as any] },
+      })).toEqual(
+        expect.arrayContaining(['workflows.enabled', 'workflows.custom[0].schedule']),
+      )
+    })
   })
 
   describe('notifications', () => {

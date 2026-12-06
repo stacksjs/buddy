@@ -27,7 +27,12 @@ export interface ConfigIssue {
 }
 
 function quote(value: unknown): string {
-  return JSON.stringify(value)
+  try {
+    return JSON.stringify(value) ?? String(value)
+  }
+  catch {
+    return String(value)
+  }
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -119,13 +124,57 @@ function checkUrl(issues: ConfigIssue[], path: string, value: unknown): void {
   }
 }
 
+const CRON_NUMERIC_FIELD_RE = /^[\d*,/-]+$/
+const CRON_NAMED_FIELD_RE = /^(?:[\d*,/-]+|(?:SUN|MON|TUE|WED|THU|FRI|SAT|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:[-,/](?:SUN|MON|TUE|WED|THU|FRI|SAT|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d+))*)$/i
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const SECRET_LIKE_RE = /^(?:sk-|AIza|ghp_|gho_|ghu_|ghs_|glpat-)/
+
+/** Collect issues for a value that must be a valid environment variable name (not an inline secret or URL). */
+function checkEnvName(issues: ConfigIssue[], path: string, value: unknown): void {
+  if (value === undefined)
+    return
+  if (typeof value !== 'string' || !value.trim()) {
+    issues.push({ path, message: `expected an environment variable name, got ${quote(value)}` })
+    return
+  }
+  if (SECRET_LIKE_RE.test(value) || value.includes('://')) {
+    issues.push({
+      path,
+      message: 'expected the NAME of an environment variable, not an inline secret or URL',
+    })
+    return
+  }
+  if (!ENV_VAR_NAME_RE.test(value)) {
+    issues.push({
+      path,
+      message: `expected a valid environment variable name (letters, digits, underscores), got ${quote(value)}`,
+    })
+  }
+}
+
+/** Collect issues for an IANA timezone identifier. */
+function checkTimezone(issues: ConfigIssue[], path: string, value: unknown): void {
+  if (value === undefined)
+    return
+  if (typeof value !== 'string' || !value.trim()) {
+    issues.push({ path, message: `expected a non-empty IANA timezone string, got ${quote(value)}` })
+    return
+  }
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: value })
+  }
+  catch {
+    issues.push({ path, message: `unknown IANA timezone ${quote(value)}` })
+  }
+}
+
 /**
  * Validate a cron expression's shape.
  *
  * Deliberately structural rather than semantic: the schedule is handed to
  * GitHub Actions or the local scheduler, which do the real parsing. Catching
- * a wrong field count here turns a silently-never-runs workflow into a
- * startup error.
+ * a wrong field count, stray quotes/newlines, or invalid tokens here turns a
+ * broken or YAML-injectable workflow into a startup error.
  */
 function checkCron(issues: ConfigIssue[], path: string, value: unknown): void {
   if (value === undefined)
@@ -134,11 +183,30 @@ function checkCron(issues: ConfigIssue[], path: string, value: unknown): void {
     issues.push({ path, message: `expected a cron expression string, got ${quote(value)}` })
     return
   }
+  if (/[\r\n'"]/.test(value)) {
+    issues.push({
+      path,
+      message: `cron expression must not contain newlines or quotes (${quote(value)})`,
+    })
+    return
+  }
   const fields = value.trim().split(/\s+/)
   if (fields.length !== 5 && fields.length !== 6) {
     issues.push({
       path,
       message: `expected 5 or 6 whitespace-separated fields, got ${fields.length} (${quote(value)})`,
+    })
+    return
+  }
+  const offset = fields.length === 6 ? 1 : 0
+  const invalidField = fields.find((field, idx) => {
+    const isMonthOrDow = idx >= offset + 3
+    return isMonthOrDow ? !CRON_NAMED_FIELD_RE.test(field) : !CRON_NUMERIC_FIELD_RE.test(field)
+  })
+  if (invalidField !== undefined) {
+    issues.push({
+      path,
+      message: `invalid cron field ${quote(invalidField)} in ${quote(value)}`,
     })
   }
 }
@@ -162,6 +230,11 @@ function checkCron(issues: ConfigIssue[], path: string, value: unknown): void {
  */
 export function validateConfig(config: BuddyConfig): ConfigIssue[] {
   const issues: ConfigIssue[] = []
+
+  if (!isPlainObject(config)) {
+    issues.push({ path: '', message: `expected a configuration object, got ${quote(config)}` })
+    return issues
+  }
 
   if (config.verbose !== undefined && typeof config.verbose !== 'boolean')
     issues.push({ path: 'verbose', message: `expected a boolean, got ${quote(config.verbose)}` })
@@ -197,24 +270,32 @@ function validateDockerRegistries(issues: ConfigIssue[], docker: unknown): void 
   }
 
   for (const [host, auth] of Object.entries(docker)) {
+    if (!host.trim()) {
+      issues.push({ path: 'registries.docker', message: 'registry host key must be a non-empty string' })
+      continue
+    }
     const base = `registries.docker.${host}`
     if (!isPlainObject(auth)) {
       issues.push({ path: base, message: `expected an object, got ${quote(auth)}` })
       continue
     }
 
-    for (const key of ['username', 'passwordEnv', 'tokenEnv'] as const) {
-      const value = auth[key]
-      if (value !== undefined && (typeof value !== 'string' || !value.trim()))
-        issues.push({ path: `${base}.${key}`, message: `expected a non-empty string, got ${quote(value)}` })
-    }
+    if (auth.username !== undefined && (typeof auth.username !== 'string' || !auth.username.trim()))
+      issues.push({ path: `${base}.username`, message: `expected a non-empty string, got ${quote(auth.username)}` })
+
+    checkEnvName(issues, `${base}.passwordEnv`, auth.passwordEnv)
+    checkEnvName(issues, `${base}.tokenEnv`, auth.tokenEnv)
+
+    const hasUsername = typeof auth.username === 'string' && auth.username.trim().length > 0
+    const hasPasswordEnv = typeof auth.passwordEnv === 'string' && auth.passwordEnv.trim().length > 0
+    const hasTokenEnv = typeof auth.tokenEnv === 'string' && auth.tokenEnv.trim().length > 0
 
     // A username with no password names half a credential, which fails at the
     // registry rather than here unless it is caught.
-    if (auth.username && !auth.passwordEnv && !auth.tokenEnv)
+    if (hasUsername && !hasPasswordEnv && !hasTokenEnv)
       issues.push({ path: `${base}.passwordEnv`, message: 'is required when a username is given' })
 
-    if (auth.passwordEnv && !auth.username)
+    if (hasPasswordEnv && !hasUsername)
       issues.push({ path: `${base}.username`, message: 'is required when passwordEnv is given' })
   }
 }
@@ -261,12 +342,15 @@ function validateRepository(issues: ConfigIssue[], config: BuddyConfig): void {
     // A provider that is planned but unbuilt gets its tracking issue rather
     // than a bare "unsupported", so the user finds the thread instead of
     // filing a duplicate.
-    const tracking = PROVIDER_TRACKING_ISSUES[String(repository.provider)]
+    const providerKey = String(repository.provider)
+    const tracking = Object.hasOwn(PROVIDER_TRACKING_ISSUES, providerKey)
+      ? PROVIDER_TRACKING_ISSUES[providerKey]
+      : undefined
     issues.push({
       path: 'repository.provider',
       message: tracking
         ? `${quote(repository.provider)} support is not implemented yet — follow ${tracking}`
-        : `only ${IMPLEMENTED_PROVIDERS.map(quote).join(', ')} is supported, got ${quote(repository.provider)}`,
+        : `only ${IMPLEMENTED_PROVIDERS.map(quote).join(', ')} are supported, got ${quote(repository.provider)}`,
     })
   }
 
@@ -439,11 +523,12 @@ function validateRules(issues: ConfigIssue[], rules: unknown): void {
         issues.push({ path: `${base}.${key}`, message: `expected a boolean, got ${quote(rule[key])}` })
     }
 
-    for (const key of ['groupName', 'matchCurrentVersion', 'scheduleTimezone'] as const) {
+    for (const key of ['groupName', 'matchCurrentVersion'] as const) {
       if (rule[key] !== undefined && (typeof rule[key] !== 'string' || !String(rule[key]).trim()))
         issues.push({ path: `${base}.${key}`, message: `expected a non-empty string, got ${quote(rule[key])}` })
     }
 
+    checkTimezone(issues, `${base}.scheduleTimezone`, rule.scheduleTimezone)
     checkCron(issues, `${base}.schedule`, rule.schedule)
   })
 }
@@ -509,18 +594,26 @@ function validateAi(issues: ConfigIssue[], config: BuddyConfig): void {
   checkEnum(issues, 'ai.provider', ai.provider, AI_PROVIDERS)
   checkEnum(issues, 'ai.effort', ai.effort, AI_EFFORTS)
 
-  for (const key of ['model', 'apiKeyEnv', 'baseUrl'] as const) {
-    if (ai[key] !== undefined && typeof ai[key] !== 'string')
-      issues.push({ path: `ai.${key}`, message: `expected a string, got ${quote(ai[key])}` })
-  }
+  if (ai.model !== undefined && (typeof ai.model !== 'string' || !ai.model.trim()))
+    issues.push({ path: 'ai.model', message: `expected a non-empty string, got ${quote(ai.model)}` })
 
-  // A key inline in config would be committed to the repository; the option
-  // names an environment variable instead, so reject anything key-shaped.
-  if (typeof ai.apiKeyEnv === 'string' && /^sk-|^AIza/.test(ai.apiKeyEnv)) {
-    issues.push({
-      path: 'ai.apiKeyEnv',
-      message: 'expected the NAME of an environment variable, not an API key',
-    })
+  checkEnvName(issues, 'ai.apiKeyEnv', ai.apiKeyEnv)
+  checkUrl(issues, 'ai.baseUrl', ai.baseUrl)
+
+  const majorUpgrades = ai.majorUpgrades as Record<string, unknown> | undefined
+  if (majorUpgrades !== undefined) {
+    if (!isPlainObject(majorUpgrades)) {
+      issues.push({ path: 'ai.majorUpgrades', message: `expected an object, got ${quote(majorUpgrades)}` })
+    }
+    else {
+      for (const key of ['enabled', 'autoMigrate'] as const) {
+        if (majorUpgrades[key] !== undefined && typeof majorUpgrades[key] !== 'boolean')
+          issues.push({ path: `ai.majorUpgrades.${key}`, message: `expected a boolean, got ${quote(majorUpgrades[key])}` })
+      }
+      checkEnum(issues, 'ai.majorUpgrades.draftBelowConfidence', majorUpgrades.draftBelowConfidence, ['high', 'medium'] as const)
+      checkNumber(issues, 'ai.majorUpgrades.maxAttempts', majorUpgrades.maxAttempts, { min: 1, integer: true })
+      checkStringArray(issues, 'ai.majorUpgrades.packages', majorUpgrades.packages)
+    }
   }
 
   const review = ai.review as Record<string, unknown> | undefined
@@ -571,14 +664,7 @@ function validateAi(issues: ConfigIssue[], config: BuddyConfig): void {
     }
   }
 
-  if (ai.maxTokensPerRun !== undefined) {
-    if (typeof ai.maxTokensPerRun !== 'number' || !Number.isFinite(ai.maxTokensPerRun) || ai.maxTokensPerRun <= 0) {
-      issues.push({
-        path: 'ai.maxTokensPerRun',
-        message: `expected a positive number, got ${quote(ai.maxTokensPerRun)}`,
-      })
-    }
-  }
+  checkNumber(issues, 'ai.maxTokensPerRun', ai.maxTokensPerRun, { min: 1, integer: true })
 }
 
 function validateRegistries(issues: ConfigIssue[], config: BuddyConfig): void {
@@ -634,12 +720,25 @@ function validateSchedules(issues: ConfigIssue[], config: BuddyConfig): void {
     }
     else {
       checkCron(issues, 'schedule.cron', config.schedule.cron)
-      if (config.schedule.timezone !== undefined && typeof config.schedule.timezone !== 'string')
-        issues.push({ path: 'schedule.timezone', message: `expected a string, got ${quote(config.schedule.timezone)}` })
+      checkTimezone(issues, 'schedule.timezone', config.schedule.timezone)
     }
   }
 
-  const custom = config.workflows?.custom
+  const workflows = config.workflows
+  if (workflows === undefined)
+    return
+  if (!isPlainObject(workflows)) {
+    issues.push({ path: 'workflows', message: `expected an object, got ${quote(workflows)}` })
+    return
+  }
+
+  if (workflows.enabled !== undefined && typeof workflows.enabled !== 'boolean')
+    issues.push({ path: 'workflows.enabled', message: `expected a boolean, got ${quote(workflows.enabled)}` })
+
+  if (workflows.outputDir !== undefined && (typeof workflows.outputDir !== 'string' || !workflows.outputDir.trim()))
+    issues.push({ path: 'workflows.outputDir', message: `expected a non-empty string, got ${quote(workflows.outputDir)}` })
+
+  const custom = workflows.custom
   if (custom === undefined)
     return
   if (!Array.isArray(custom)) {
@@ -654,8 +753,13 @@ function validateSchedules(issues: ConfigIssue[], config: BuddyConfig): void {
     }
     if (typeof workflow.name !== 'string' || !workflow.name.trim())
       issues.push({ path: `${base}.name`, message: `expected a non-empty string, got ${quote(workflow.name)}` })
-    checkCron(issues, `${base}.schedule`, workflow.schedule)
+    if (workflow.schedule === undefined)
+      issues.push({ path: `${base}.schedule`, message: 'a custom workflow needs a cron schedule' })
+    else
+      checkCron(issues, `${base}.schedule`, workflow.schedule)
     checkEnum(issues, `${base}.strategy`, workflow.strategy, UPDATE_STRATEGIES)
+    if (workflow.autoMerge !== undefined && typeof workflow.autoMerge !== 'boolean')
+      issues.push({ path: `${base}.autoMerge`, message: `expected a boolean, got ${quote(workflow.autoMerge)}` })
     checkStringArray(issues, `${base}.reviewers`, workflow.reviewers)
     checkStringArray(issues, `${base}.assignees`, workflow.assignees)
     checkStringArray(issues, `${base}.labels`, workflow.labels)
@@ -689,12 +793,30 @@ function validateDashboard(issues: ConfigIssue[], config: BuddyConfig): void {
     return
   }
 
+  for (const key of [
+    'enabled',
+    'pin',
+    'includePackageJson',
+    'includeDependencyFiles',
+    'includeGitHubActions',
+    'showOpenPRs',
+    'showDetectedDependencies',
+    'showDeprecatedDependencies',
+  ] as const) {
+    const value = dashboard[key]
+    if (value !== undefined && typeof value !== 'boolean')
+      issues.push({ path: `dashboard.${key}`, message: `expected a boolean, got ${quote(value)}` })
+  }
+
   checkStringArray(issues, 'dashboard.labels', dashboard.labels)
   checkStringArray(issues, 'dashboard.assignees', dashboard.assignees)
   checkNumber(issues, 'dashboard.issueNumber', dashboard.issueNumber, { min: 1, integer: true })
 
   if (dashboard.title !== undefined && (typeof dashboard.title !== 'string' || !dashboard.title.trim()))
     issues.push({ path: 'dashboard.title', message: `expected a non-empty string, got ${quote(dashboard.title)}` })
+
+  if (dashboard.bodyTemplate !== undefined && typeof dashboard.bodyTemplate !== 'string')
+    issues.push({ path: 'dashboard.bodyTemplate', message: `expected a string, got ${quote(dashboard.bodyTemplate)}` })
 }
 
 function validateNotifications(issues: ConfigIssue[], config: BuddyConfig): void {
@@ -722,11 +844,6 @@ function validateNotifications(issues: ConfigIssue[], config: BuddyConfig): void
     })
   }
 
-  const checkEnvName = (path: string, value: unknown): void => {
-    if (value !== undefined && (typeof value !== 'string' || !value.trim()))
-      issues.push({ path, message: `expected an environment variable name, got ${quote(value)}` })
-  }
-
   for (const channel of ['slack', 'discord'] as const) {
     const target = notifications[channel]
     if (target === undefined)
@@ -735,7 +852,7 @@ function validateNotifications(issues: ConfigIssue[], config: BuddyConfig): void
       issues.push({ path: `notifications.${channel}`, message: `expected an object, got ${quote(target)}` })
       continue
     }
-    checkEnvName(`notifications.${channel}.webhookEnv`, target.webhookEnv)
+    checkEnvName(issues, `notifications.${channel}.webhookEnv`, target.webhookEnv)
     checkEvents(`notifications.${channel}.events`, target.events)
   }
 
@@ -756,7 +873,7 @@ function validateNotifications(issues: ConfigIssue[], config: BuddyConfig): void
       issues.push({ path: `${base}.url`, message: 'a webhook needs a url' })
     else
       checkUrl(issues, `${base}.url`, webhook.url)
-    checkEnvName(`${base}.secretEnv`, webhook.secretEnv)
+    checkEnvName(issues, `${base}.secretEnv`, webhook.secretEnv)
     checkEvents(`${base}.events`, webhook.events)
   })
 }

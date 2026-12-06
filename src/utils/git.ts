@@ -117,7 +117,7 @@ async function ensureGitAuthorArgs(cwd?: string): Promise<string[]> {
   catch {
     // Missing git identity on a clean CI runner -> supply Buddy bot fallback.
   }
-  return ['-c', 'user.name=buddy[bot]', '-c', 'user.email=buddy[bot]@users.noreply.github.com']
+  return ['-c', 'user.name=buddy', '-c', 'user.email=buddy@buddy.sh']
 }
 
 /**
