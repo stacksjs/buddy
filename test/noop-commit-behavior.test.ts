@@ -1,8 +1,24 @@
 import type { FileChange } from '../src/types'
-import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { GitHubProvider } from '../src/git/github-provider'
 
 describe('No-op commit prevention', () => {
+  const originalCwd = process.cwd()
+  let tempDir = ''
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'buddy-noop-commit-'))
+    process.chdir(tempDir)
+  })
+
+  afterEach(() => {
+    process.chdir(originalCwd)
+    rmSync(tempDir, { recursive: true, force: true })
+  })
+
   const filesChanged: FileChange[] = [
     { path: 'test-package.json', content: '{"name":"test-package"}', type: 'update' },
   ]

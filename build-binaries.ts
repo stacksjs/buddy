@@ -26,19 +26,26 @@ export const TARGETS: Target[] = [
   { target: 'bun-darwin-arm64', name: 'buddy-darwin-arm64', suffix: '' },
 ]
 
-const OUT_DIR = 'bin'
+const ROOT_DIR = import.meta.dir
+const OUT_DIR = join(ROOT_DIR, 'bin')
+const ENTRY_POINT = join(ROOT_DIR, 'bin', 'entry.ts')
 
 /** Run a command, returning its combined output and whether it succeeded. */
 async function run(command: string[]): Promise<{ ok: boolean, output: string }> {
-  const proc = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe' })
+  try {
+    const proc = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe' })
 
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ])
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
 
-  return { ok: exitCode === 0, output: `${stdout}${stderr}`.trim() }
+    return { ok: exitCode === 0, output: `${stdout}${stderr}`.trim() }
+  }
+  catch (error) {
+    return { ok: false, output: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 /**
@@ -62,7 +69,7 @@ async function buildTarget(target: Target): Promise<string | null> {
     // depend on shell setup rather than on anything visible here.
     process.execPath,
     'build',
-    './bin/entry.ts',
+    ENTRY_POINT,
     '--compile',
     // The launcher chooses the project before its Bun config and environment
     // are loaded by the project runtime.
@@ -82,14 +89,17 @@ async function buildTarget(target: Target): Promise<string | null> {
   // `-j` stores the file without its directory, so the archive contains just
   // the executable rather than a `bin/` folder the user has to dig through.
   await rm(archivePath, { force: true })
-  const zipped = await run(['zip', '-jq', archivePath, binaryPath])
+  try {
+    const zipped = await run(['zip', '-jq', archivePath, binaryPath])
 
-  if (!zipped.ok) {
-    console.error(`✗ ${target.name}: zip failed\n${zipped.output}`)
-    return null
+    if (!zipped.ok) {
+      console.error(`✗ ${target.name}: zip failed\n${zipped.output}`)
+      return null
+    }
   }
-
-  await rm(binaryPath, { force: true })
+  finally {
+    await rm(binaryPath, { force: true })
+  }
 
   const size = (Bun.file(archivePath).size / 1024 / 1024).toFixed(1)
   console.log(`✓ ${target.name}.zip (${size} MB)`)
@@ -106,6 +116,12 @@ async function buildTarget(target: Target): Promise<string | null> {
  */
 async function main(): Promise<void> {
   const only = process.argv.slice(2).filter(argument => !argument.startsWith('-'))
+  const unknown = only.filter(arg => !TARGETS.some(target => target.name === arg || target.target === arg))
+  if (unknown.length > 0) {
+    console.error(`Unknown target(s): ${unknown.join(', ')}. Available: ${TARGETS.map(target => target.name).join(', ')}`)
+    process.exit(1)
+  }
+
   const targets = only.length > 0
     ? TARGETS.filter(target => only.includes(target.name) || only.includes(target.target))
     : TARGETS

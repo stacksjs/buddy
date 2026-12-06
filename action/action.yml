@@ -68,30 +68,50 @@ runs:
         set -euo pipefail
 
         args=()
+        prompt_tmp=""
+        cleanup() {
+          if [ -n "$prompt_tmp" ]; then
+            rm -f "$prompt_tmp"
+          fi
+        }
+        trap cleanup EXIT
 
-        if [ -n "$BUDDY_PROMPT_FILE" ]; then
-          args+=(--prompt-file "$BUDDY_PROMPT_FILE")
+        if [ -n "$BUDDY_PROMPT_FILE" ] && [ -n "$BUDDY_PROMPT" ]; then
+          echo "::error::Provide either 'prompt' or 'prompt-file', not both"
+          exit 1
+        elif [ -n "$BUDDY_PROMPT_FILE" ]; then
+          args+=("--prompt-file=${BUDDY_PROMPT_FILE}")
         elif [ -n "$BUDDY_PROMPT" ]; then
-          args+=(--prompt "$BUDDY_PROMPT")
+          # Write the prompt to a temporary file so prompts starting with `-`
+          # (e.g. markdown horizontal rules or PR text) can never be parsed as CLI flags.
+          prompt_tmp="$(mktemp)"
+          printf '%s' "$BUDDY_PROMPT" > "$prompt_tmp"
+          args+=("--prompt-file=${prompt_tmp}")
         else
           echo "::error::Provide either 'prompt' or 'prompt-file'"
           exit 1
         fi
 
         if [ -n "$BUDDY_OUTPUT_SCHEMA" ]; then
-          args+=(--output-schema "$BUDDY_OUTPUT_SCHEMA")
+          args+=("--output-schema=${BUDDY_OUTPUT_SCHEMA}")
         fi
 
         if [ -n "$BUDDY_MODEL" ]; then
-          args+=(--model "$BUDDY_MODEL")
+          args+=("--model=${BUDDY_MODEL}")
         fi
 
         if [ -n "$BUDDY_RETRIES" ]; then
-          args+=(--retries "$BUDDY_RETRIES")
+          args+=("--retries=${BUDDY_RETRIES}")
         fi
 
         if [ "$BUDDY_VERBOSE" = "true" ]; then
           args+=(--verbose)
         fi
 
-        bunx "@buddysh/buddy@${BUDDY_VERSION}" run "${args[@]}"
+        version="${BUDDY_VERSION:-latest}"
+        if [[ ! "$version" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+          echo "::error::Invalid Buddy version: $version"
+          exit 1
+        fi
+
+        bunx "@buddysh/buddy@${version}" run "${args[@]}"

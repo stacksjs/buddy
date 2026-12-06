@@ -19,7 +19,9 @@ later steps can consume it with `fromJSON()` and trust its shape.
   env:
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
-- run: echo '${{ fromJSON(steps.notes.outputs.result).markdown }}'
+- env:
+    RELEASE_NOTES: ${{ fromJSON(steps.notes.outputs.result).markdown }}
+  run: printf '%s\n' "$RELEASE_NOTES"
 ```
 
 ## The schema contract
