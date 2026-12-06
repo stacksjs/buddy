@@ -729,12 +729,9 @@ export class Buddy {
 
           // (#1360) For pantry/pkgx-style deps, generateAllFileUpdates may
           // legitimately return [] (no JS lock/yaml writer for that dep type).
-          // The branch-ops paths below would then delete + recreate the branch
-          // and skip PR creation, leaving a fresh orphan every run. Check for
-          // actual file changes up front and skip the whole group if there's
-          // nothing to commit. File generation reads the current working tree,
-          // so first reset to base in case a previous group iteration left us
-          // on its branch.
+          // Check for actual file changes up front so candidates with nothing
+          // to commit leave the remote branch untouched. Reset to base first
+          // because file generation reads the current working tree.
           const baseBranch = this.config.repository.baseBranch || 'main'
           await this.resetWorkingTree(baseBranch, 'early file-change check')
 
@@ -919,6 +916,7 @@ export class Buddy {
 
           // Generate deterministic branch name (no timestamp - allows reuse of existing branches)
           const branchName = this.generateBranchName(group)
+          let attemptedReopen: number | undefined
 
           // Check if branch already exists and has an open PR
           // This prevents creating duplicate PRs when the detection above failed
@@ -978,6 +976,7 @@ export class Buddy {
               })
 
               if (recentlyClosed) {
+                attemptedReopen = recentlyClosed.number
                 this.logger.info(`🔄 Found recently-closed PR #${recentlyClosed.number} for branch ${branchName}, reopening...`)
 
                 // Update the branch with fresh changes before reopening
@@ -1010,15 +1009,6 @@ export class Buddy {
 
             if (reopened)
               continue
-
-            // Branch exists but no open or reopenable PR - delete the orphaned branch and create fresh
-            this.logger.info(`🧹 Branch ${branchName} exists but has no open PR, cleaning up...`)
-            try {
-              await gitProvider.deleteBranch(branchName)
-            }
-            catch (deleteError) {
-              this.logger.warn(`⚠️ Failed to delete orphaned branch ${branchName}:`, deleteError)
-            }
           }
 
           // Before creating a fresh PR, check if there's a recently-closed PR
@@ -1032,6 +1022,8 @@ export class Buddy {
               ? await gitProvider.getPullRequests('closed')
               : []
             const recentlyClosed = closedPRs.find((pr) => {
+              if (pr.number === attemptedReopen)
+                return false
               // Match by branch name or similar title
               if (pr.head !== branchName && !this.isSimilarPRTitle(pr.title, prTitle))
                 return false
@@ -1086,8 +1078,10 @@ export class Buddy {
           if (reopenedFromClosed)
             continue
 
-          // Create branch
-          await gitProvider.createBranch(branchName, baseBranch)
+          // A closed PR may be unreopenable even though its head can still
+          // carry a new PR. A failed reopen can also leave a newly restored ref.
+          if (!(await gitProvider.branchExists(branchName)))
+            await gitProvider.createBranch(branchName, baseBranch)
 
           // Ensure we're on a clean base branch before generating updates
           // This prevents reading modified files from previous PR generations

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { Buddy } from '../src/buddy'
+import { GitHubProvider } from '../src/git/github-provider'
 import { serializeManifest } from '../src/pr/pr-manifest'
 
 /**
@@ -763,6 +764,45 @@ describe('buddy orchestration', () => {
   })
 
   describe('createPullRequests guard clauses', () => {
+    it.each([
+      { state: 'already exists', initiallyExists: true, creations: 0 },
+      { state: 'gets restored', initiallyExists: false, creations: 1 },
+    ])('publishes fresh updates when the head branch $state and its closed PR cannot reopen', async ({ initiallyExists, creations }) => {
+      process.env.GITHUB_TOKEN = 'test-token'
+      const buddy = new Buddy(baseConfig())
+      const update = makeUpdate()
+      const group = { name: 'Non-Major Updates', updates: [update], updateType: 'patch' as const, title: 'chore(deps): update all non-major dependencies', body: 'x' }
+      const head = 'buddy/update-non-major-updates'
+      const closed = makePR({ head, state: 'closed', updatedAt: new Date() })
+      let branchExists = initiallyExists
+      const reset = spyOn(buddy as any, 'resetWorkingTree').mockResolvedValue(undefined)
+      const generate = spyOn(buddy as any, 'generateAllFileUpdates').mockResolvedValue([
+        { path: 'package.json', content: '{"changed":true}\n', type: 'update' },
+      ])
+      const pulls = spyOn(GitHubProvider.prototype, 'getPullRequests').mockImplementation(async state => state === 'closed' ? [closed] : [])
+      const exists = spyOn(GitHubProvider.prototype, 'branchExists').mockImplementation(async () => branchExists)
+      const remove = spyOn(GitHubProvider.prototype, 'deleteBranch').mockImplementation(async () => { branchExists = false })
+      const create = spyOn(GitHubProvider.prototype, 'createBranch').mockImplementation(async () => {
+        if (branchExists)
+          throw new Error('422 Reference already exists')
+        branchExists = true
+      })
+      const commit = spyOn(GitHubProvider.prototype, 'commitChanges').mockResolvedValue()
+      const reopen = spyOn(GitHubProvider.prototype, 'reopenPullRequest').mockRejectedValue(new Error('422 The branch was force-pushed or recreated.'))
+      const publish = spyOn(GitHubProvider.prototype, 'createPullRequest').mockResolvedValue(makePR({ number: 102, head }))
+      restorers.push(...[reset, generate, pulls, exists, remove, create, commit, reopen, publish].map(spy => () => spy.mockRestore()))
+
+      await buddy.createPullRequests({ ...makeScanResult([update]), groups: [group] })
+
+      expect(reopen).toHaveBeenCalledTimes(1)
+      expect(reopen).toHaveBeenCalledWith(closed.number)
+      expect(remove).not.toHaveBeenCalled()
+      expect(create).toHaveBeenCalledTimes(creations)
+      expect(commit).toHaveBeenLastCalledWith(head, expect.any(String), expect.any(Array), 'main')
+      expect(publish).toHaveBeenCalledTimes(1)
+      expect(publish).toHaveBeenCalledWith(expect.objectContaining({ head, base: 'main' }))
+    })
+
     it('failure case - returns early when no repository is configured', async () => {
       const buddy = new Buddy({ logLevel: 'silent' } as BuddyConfig)
       const errorSpy = loggerSpy(buddy, 'error')
