@@ -27,15 +27,17 @@ export interface PathMatcher {
  */
 /** Normalize path separators, leading `./`, and leading `/` consistently. */
 function normalizePath(input: string): string {
-  return input.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '')
+  return input.replaceAll('\\', '/').replace(/^(?:\/+|\.\/)+/, '')
 }
 
-/** Normalize a glob pattern, turning trailing `/` into `/**` (gitignore directory semantics). */
+/** Normalize a glob pattern while preserving escaped glob metacharacters (`\[`, `\]`, `\*`). */
 function normalizePattern(raw: string): string {
-  const normalized = normalizePath(raw.trim())
-  if (!normalized)
+  const trimmed = raw.trim()
+  // Only convert Windows directory backslashes — never backslashes escaping glob metacharacters.
+  const withSlashes = trimmed.replace(/\\(?![*?[\]{}!\\])/g, '/').replace(/^(?:\/+|\.\/)+/, '')
+  if (!withSlashes)
     return ''
-  return normalized.endsWith('/') ? `${normalized}**` : normalized
+  return withSlashes.endsWith('/') ? `${withSlashes}**` : withSlashes
 }
 
 function compileGlob(pattern: string): Glob | null {
@@ -51,9 +53,12 @@ export function createPathMatcher(patterns?: string[]): PathMatcher {
   if (!patterns || patterns.length === 0)
     return { matches: () => true }
 
-  const compiled = patterns
-    .map((raw) => {
-      const trimmed = raw.trim()
+  const rawEntries = patterns.map(raw => raw.trim()).filter(Boolean)
+  if (rawEntries.length === 0)
+    return { matches: () => true }
+
+  const compiled = rawEntries
+    .map((trimmed) => {
       const negated = trimmed.startsWith('!')
       const pattern = normalizePattern(negated ? trimmed.slice(1) : trimmed)
       if (!pattern)

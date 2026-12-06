@@ -1,95 +1,146 @@
 import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
+import process from 'node:process'
 import { redact } from '../ai/redact'
 import { normalizeRepositoryPath } from './file-changes'
 
 export interface SimpleFileUpdate { path: string, content: string }
 
-async function runGit(args: string[], cwd?: string): Promise<string> {
+const GIT_TIMEOUT_MS = 120_000
+
+function isValidBranchRef(branch: string): boolean {
+  if (!branch || branch.startsWith('-') || branch.startsWith('/') || branch.endsWith('/') || branch.endsWith('.') || branch.endsWith('.lock'))
+    return false
+  if (/\.\.|\/\/|@\{|[\s~^:?*[\\\0-\x1F\x7F]/.test(branch))
+    return false
+  return true
+}
+
+async function runGit(args: string[], cwd?: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { stdio: 'pipe', cwd })
+    const child = spawn('git', args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      cwd,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    })
     const stdoutChunks: Buffer[] = []
     const stderrChunks: Buffer[] = []
+    let finished = false
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+
+    const timer = setTimeout(() => {
+      if (finished)
+        return
+      child.kill('SIGTERM')
+      killTimer = setTimeout(() => {
+        if (!finished)
+          child.kill('SIGKILL')
+      }, 5_000)
+    }, timeoutMs)
+
     child.stdout?.on('data', d => stdoutChunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d)))
     child.stderr?.on('data', d => stderrChunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d)))
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
+      finished = true
+      clearTimeout(timer)
+      if (killTimer)
+        clearTimeout(killTimer)
       const stdout = Buffer.concat(stdoutChunks).toString('utf8')
       const stderr = Buffer.concat(stderrChunks).toString('utf8')
       if (code === 0)
         resolve(stdout)
-      else reject(new Error(redact(stderr) || `git exited with code ${code}`))
+      else
+        reject(new Error(redact(stderr).trim() || (signal ? `git killed by signal ${signal}` : `git exited with code ${code}`)))
     })
-    child.on('error', reject)
+    child.on('error', (error) => {
+      finished = true
+      clearTimeout(timer)
+      if (killTimer)
+        clearTimeout(killTimer)
+      reject(error)
+    })
   })
+}
+
+async function resolveAuthoritativeBranchRef(branchName: string, cwd?: string): Promise<string | null> {
+  if (!isValidBranchRef(branchName))
+    return null
+  for (const ref of [`refs/remotes/origin/${branchName}`, `refs/heads/${branchName}`]) {
+    try {
+      await runGit(['rev-parse', '--verify', '--quiet', ref], cwd)
+      return ref
+    }
+    catch {
+      // Try next candidate ref.
+    }
+  }
+  return null
 }
 
 /**
  * Compare generated file updates with the current content on a branch.
  * Returns true if any file differs, false if all are identical.
  *
- * Checks `origin/<branch>` first (the remote truth), then the local branch.
+ * Resolves the authoritative branch ref (`origin/<branch>` when present, else
+ * local `<branch>`) once so a file missing on remote never falls back to a
+ * stale local branch.
  */
 export async function hasBranchDifferences(fileUpdates: SimpleFileUpdate[], branchName: string, cwd?: string): Promise<boolean> {
+  const ref = await resolveAuthoritativeBranchRef(branchName, cwd)
+  if (!ref)
+    return true
+
   for (const update of fileUpdates) {
     const cleanPath = normalizeRepositoryPath(update.path)
-
-    // Try remote branch first, then local branch using git plumbing (cat-file blob)
-    let matched = false
-    for (const ref of [`refs/remotes/origin/${branchName}`, `refs/heads/${branchName}`]) {
-      try {
-        const content = await runGit(['cat-file', 'blob', `${ref}:${cleanPath}`], cwd)
-        if (content !== update.content)
-          return true
-        matched = true
-        break
-      }
-      catch {}
+    try {
+      const content = await runGit(['cat-file', 'blob', `${ref}:${cleanPath}`], cwd)
+      if (content !== update.content)
+        return true
     }
-
-    if (!matched) {
-      // If neither ref exists, conservatively treat as changed
+    catch {
+      // File does not exist on the authoritative branch -> treat as changed.
       return true
     }
   }
   return false
 }
 
+async function ensureGitAuthorArgs(cwd?: string): Promise<string[]> {
+  if ((process.env.GIT_AUTHOR_NAME && process.env.GIT_AUTHOR_EMAIL) || (process.env.GIT_COMMITTER_NAME && process.env.GIT_COMMITTER_EMAIL))
+    return []
+  try {
+    const name = (await runGit(['config', 'user.name'], cwd)).trim()
+    const email = (await runGit(['config', 'user.email'], cwd)).trim()
+    if (name && email)
+      return []
+  }
+  catch {
+    // Missing git identity on a clean CI runner -> supply Buddy bot fallback.
+  }
+  return ['-c', 'user.name=buddy[bot]', '-c', 'user.email=buddy[bot]@users.noreply.github.com']
+}
+
 /**
  * Commit the given paths and push them to the current (or specified) branch.
- *
- * Used by the mechanical CI repair, which runs in a job that has already
- * checked the failing branch out with credentials. Deliberately not
- * `GitProvider.commitChanges`: that recreates a branch from its base, which is
- * right for a dependency update Buddy owns end to end and catastrophic here,
- * where the branch carries someone else's commits.
- *
- * @param paths - Repository-relative paths to stage
- * @param message - Commit message
- * @param cwd - Repository root (default: the current directory)
- * @param branch - Explicit target branch name (required when checked out on detached HEAD)
- * @returns Whether a commit was made and pushed
- * @example
- * ```ts
- * const pushed = await commitAndPush(['bun.lock'], 'fix(deps): regenerate the lock file')
- * ```
  */
 export async function commitAndPush(paths: string[], message: string, cwd?: string, branch?: string): Promise<boolean> {
   if (paths.length === 0)
     return false
 
-  await runGit(['add', '--', ...paths], cwd)
+  const cleanPaths = paths.map(path => normalizeRepositoryPath(path))
+  await runGit(['add', '--', ...cleanPaths], cwd)
 
-  // Nothing staged means the regeneration produced an identical file, which is
-  // a success with nothing to record rather than a failure.
-  const staged = await runGit(['diff', '--cached', '--name-only'], cwd)
+  // Nothing staged for the requested paths means regeneration produced identical files.
+  const staged = await runGit(['diff', '--cached', '--name-only', '--', ...cleanPaths], cwd)
   if (!staged.trim())
     return false
 
   const targetBranch = branch?.trim() || (await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], cwd)).trim()
-  if (!targetBranch || targetBranch === 'HEAD')
-    throw new Error('Cannot push from a detached HEAD without an explicit target branch name')
+  if (!targetBranch || targetBranch === 'HEAD' || !isValidBranchRef(targetBranch))
+    throw new Error('Cannot push without a valid target branch name')
 
-  await runGit(['commit', '-m', message], cwd)
+  const authorArgs = await ensureGitAuthorArgs(cwd)
+  await runGit([...authorArgs, 'commit', '-m', message, '--', ...cleanPaths], cwd)
 
   // Pushing HEAD to refs/heads/<branch> works on detached HEAD checkouts
   // (standard in GitHub Actions `pull_request` and GitLab CI) and avoids

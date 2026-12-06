@@ -189,6 +189,101 @@ function backoffDelay(attempt: number, baseMs: number, maxMs: number): number {
  *   console.log(await response.json())
  * ```
  */
+const SENSITIVE_HEADERS = new Set([
+  'authorization',
+  'cookie',
+  'private-token',
+  'x-api-key',
+  'x-goog-api-key',
+  'proxy-authorization',
+])
+
+function hasSensitiveHeaders(headers?: HeadersInit): boolean {
+  if (!headers)
+    return false
+  if (headers instanceof Headers) {
+    for (const key of headers.keys()) {
+      if (SENSITIVE_HEADERS.has(key.toLowerCase()))
+        return true
+    }
+    return false
+  }
+  const entries = Array.isArray(headers) ? headers : Object.entries(headers)
+  return entries.some(([key]) => SENSITIVE_HEADERS.has(key.toLowerCase()))
+}
+
+function stripSensitiveHeaders(headers?: HeadersInit): Headers {
+  const next = new Headers(headers)
+  for (const key of [...next.keys()]) {
+    if (SENSITIVE_HEADERS.has(key.toLowerCase()))
+      next.delete(key)
+  }
+  return next
+}
+
+/** Strip userinfo, query secrets, and Slack/Discord webhook tokens before embedding a URL in errors. */
+function sanitizeUrlForError(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    parsed.username = ''
+    parsed.password = ''
+    if (/hooks\.slack\.com$/i.test(parsed.hostname) || (/discord(?:app)?\.com$/i.test(parsed.hostname) && parsed.pathname.includes('/webhooks/'))) {
+      return `${parsed.origin}/[redacted]`
+    }
+    if (parsed.search) {
+      for (const key of [...parsed.searchParams.keys()]) {
+        if (/token|key|secret|auth|sig|password/i.test(key))
+          parsed.searchParams.set(key, '[redacted]')
+      }
+    }
+    return parsed.toString()
+  }
+  catch {
+    return rawUrl
+  }
+}
+
+async function fetchFollowingRedirectsSafely(
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+): Promise<Response> {
+  if (init.redirect === 'error' || init.redirect === 'manual' || !hasSensitiveHeaders(init.headers))
+    return await fetch(url, { ...init, signal })
+
+  let currentUrl = url
+  let currentInit: RequestInit = { ...init, redirect: 'manual', signal }
+
+  for (let hop = 0; hop <= 5; hop++) {
+    const response = await fetch(currentUrl, currentInit)
+    if (response.status < 300 || response.status >= 400)
+      return response
+
+    const location = response.headers.get('location')
+    if (!location)
+      return response
+
+    await response.body?.cancel().catch(() => {})
+    const nextUrl = new URL(location, currentUrl)
+    if (nextUrl.protocol !== 'https:' && nextUrl.protocol !== 'http:')
+      throw new Error(`Refusing redirect to unsupported protocol: ${nextUrl.protocol}`)
+
+    const sameOrigin = nextUrl.origin === new URL(currentUrl).origin
+    const nextHeaders = sameOrigin ? currentInit.headers : stripSensitiveHeaders(currentInit.headers)
+    const switchToGet = response.status === 303
+      || ((response.status === 301 || response.status === 302) && (currentInit.method ?? 'GET').toUpperCase() === 'POST')
+
+    currentUrl = nextUrl.toString()
+    currentInit = {
+      ...currentInit,
+      headers: nextHeaders,
+      ...(switchToGet ? { method: 'GET', body: undefined } : {}),
+    }
+  }
+
+  throw new Error('Too many redirects')
+}
+
 export async function fetchWithTimeout(url: string, options: HttpRequestOptions = {}): Promise<Response> {
   const {
     timeoutMs,
@@ -202,7 +297,8 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
   } = options
 
   const method = (init.method ?? 'GET').toUpperCase()
-  const canReplayFreely = retryNonIdempotent || IDEMPOTENT_METHODS.has(method)
+  const isReplayableBody = !(init.body instanceof ReadableStream)
+  const canReplayFreely = isReplayableBody && (retryNonIdempotent || IDEMPOTENT_METHODS.has(method))
   const effectiveTimeout = resolveTimeout(timeoutMs)
   const safeRetries = Number.isFinite(retries) ? Math.max(0, Math.floor(retries)) : DEFAULT_RETRIES
   const maxAttempts = safeRetries + 1
@@ -219,9 +315,9 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
       : timeoutSignal
 
     try {
-      const response = await fetch(url, { ...init, signal })
+      const response = await fetchFollowingRedirectsSafely(url, init, signal)
 
-      if (attempt < maxAttempts && isRetryableResponse(response)) {
+      if (attempt < maxAttempts && isReplayableBody && isRetryableResponse(response)) {
         // A write may only be replayed when the status proves the server
         // refused it outright.
         if (canReplayFreely || isSafeToReplay(response)) {
@@ -263,13 +359,14 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
     }
   }
 
+  const safeUrl = sanitizeUrlForError(url)
   const detail = lastTimedOut
     ? `timed out after ${effectiveTimeout}ms`
     : `network error: ${lastError instanceof Error ? lastError.message : String(lastError)}`
 
   throw new HttpRequestError(
-    `${method} ${url} failed after ${attempts} attempt(s): ${detail}`,
-    url,
+    `${method} ${safeUrl} failed after ${attempts} attempt(s): ${detail}`,
+    safeUrl,
     method,
     attempts,
     lastTimedOut,

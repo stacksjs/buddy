@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
+import { redact } from '../ai/redact'
 import { getDefaultLogger } from './logger'
 
 export type PackageManagerType = 'bun' | 'npm' | 'yarn' | 'pnpm' | 'composer' | 'pantry'
@@ -47,13 +48,19 @@ const STRIPPED_LOCKFILE_ENV_KEYS = new Set([
   'OPENROUTER_API_KEY',
   'DISCORD_BOT_TOKEN',
   'PANTRY_TOKEN',
+  'ACTIONS_RUNTIME_TOKEN',
+  'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+  'SLACK_WEBHOOK_URL',
+  'DISCORD_WEBHOOK_URL',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
 ])
 
 /** Build the child environment for lockfile regeneration, stripping VCS and AI secrets. */
 export function buildLockFileEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(source)) {
-    if (!STRIPPED_LOCKFILE_ENV_KEYS.has(key))
+    if (!STRIPPED_LOCKFILE_ENV_KEYS.has(key.toUpperCase()))
       env[key] = value
   }
   env.CI = 'true'
@@ -108,7 +115,6 @@ export async function regenerateLockFile(
       env: buildLockFileEnv(process.env),
     })
 
-    let stdout = ''
     let stderr = ''
     let killed = false
     let exited = false
@@ -129,12 +135,12 @@ export async function regenerateLockFile(
       }, 10_000)
     }, timeoutMs)
 
-    child.stdout?.on('data', (data) => {
-      stdout += data.toString()
-    })
+    // Drain stdout without accumulating unbounded memory.
+    child.stdout?.resume()
 
     child.stderr?.on('data', (data) => {
-      stderr += data.toString()
+      if (stderr.length < 4096)
+        stderr += data.toString()
     })
 
     child.on('close', (code) => {
@@ -161,13 +167,14 @@ export async function regenerateLockFile(
         })
       }
       else {
+        const safeStderr = redact(stderr)
         getDefaultLogger().warn(`⚠️ ${packageManager} install exited with code ${code}`)
-        if (stderr)
-          getDefaultLogger().warn(`   stderr: ${stderr.slice(0, 500)}`)
+        if (safeStderr)
+          getDefaultLogger().warn(`   stderr: ${safeStderr.slice(0, 500)}`)
         resolve({
           success: false,
           packageManager,
-          message: `Install exited with code ${code}: ${stderr.slice(0, 200)}`,
+          message: `Install exited with code ${code}: ${safeStderr.slice(0, 200)}`,
         })
       }
     })

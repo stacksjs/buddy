@@ -36,7 +36,11 @@ export async function mapWithConcurrency<T, R>(
   if (items.length === 0)
     return []
 
-  const safeConcurrency = Number.isFinite(concurrency) ? Math.floor(concurrency) : DEFAULT_CONCURRENCY
+  const safeConcurrency = concurrency === Number.POSITIVE_INFINITY
+    ? items.length
+    : Number.isFinite(concurrency)
+      ? Math.floor(concurrency)
+      : DEFAULT_CONCURRENCY
   const limit = Math.max(1, Math.min(safeConcurrency, items.length))
   const results = Array.from({ length: items.length }) as R[]
   let cursor = 0
@@ -69,7 +73,11 @@ export async function mapWithConcurrency<T, R>(
  * @returns Array of chunks, the last possibly shorter than `size`
  */
 export function chunk<T>(items: readonly T[], size: number): T[][] {
-  const step = Number.isFinite(size) ? Math.max(1, Math.floor(size)) : 1
+  const step = size === Number.POSITIVE_INFINITY
+    ? Math.max(1, items.length)
+    : Number.isFinite(size)
+      ? Math.max(1, Math.floor(size))
+      : 1
   const chunks: T[][] = []
   for (let i = 0; i < items.length; i += step)
     chunks.push(items.slice(i, i + step))

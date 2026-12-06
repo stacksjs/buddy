@@ -12,7 +12,7 @@ export class FileChangeValidationError extends Error {
  * Convert a user or scanner supplied path into a safe repository-relative path.
  */
 export function normalizeRepositoryPath(filePath: string): string {
-  if (!filePath || filePath.includes('\0')) {
+  if (!filePath || !/[^\s]/.test(filePath) || /[\0\r\n]/.test(filePath)) {
     throw new FileChangeValidationError(`Refusing unsafe repository path: ${JSON.stringify(filePath)}`)
   }
 
@@ -29,7 +29,7 @@ export function normalizeRepositoryPath(filePath: string): string {
     || normalized === '..'
     || normalized.startsWith('../')
     || posix.isAbsolute(normalized)
-    || normalized.split('/').some(segment => segment.toLowerCase() === '.git')
+    || normalized.split('/').some(segment => /^(?:\.git[. ]*|git~1)$/i.test(segment))
   ) {
     throw new FileChangeValidationError(`Refusing unsafe repository path: ${JSON.stringify(filePath)}`)
   }

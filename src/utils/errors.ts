@@ -62,6 +62,7 @@ function extractMessage(error: unknown, seen = new Set<unknown>()): string {
     let base = error.message
     if (!base && error instanceof AggregateError && error.errors.length > 0)
       base = error.errors.map(entry => extractMessage(entry, seen)).join('; ')
+    base = base || error.name || 'Error'
 
     const cause = error.cause
     // Only surface a cause when it adds something the message does not already say
