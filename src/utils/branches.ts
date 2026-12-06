@@ -12,5 +12,13 @@ export const BUDDY_BRANCH_PREFIXES = ['buddy/', 'buddy-bot/'] as const
 
 /** Whether a branch is one buddy opened a pull request from. */
 export function isBuddyBranch(name: string | undefined | null): boolean {
-  return typeof name === 'string' && BUDDY_BRANCH_PREFIXES.some(prefix => name.startsWith(prefix) && name.length > prefix.length)
+  if (typeof name !== 'string')
+    return false
+  const normalized = name.replace(/^refs\/heads\//, '')
+  return BUDDY_BRANCH_PREFIXES.some((prefix) => {
+    if (!normalized.startsWith(prefix))
+      return false
+    const suffix = normalized.slice(prefix.length)
+    return suffix.trim().length > 0 && !suffix.startsWith('/') && !suffix.includes('..')
+  })
 }

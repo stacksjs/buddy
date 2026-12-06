@@ -200,24 +200,29 @@ export function formatPRBody(updates: PackageUpdate[], template?: string): strin
  * maps to the same branch, preventing duplicate PRs across runs.
  */
 export function generateBranchName(updates: PackageUpdate[], prefix = 'buddy'): string {
+  const cleanPrefix = prefix.replace(/^\/+|\/+$/g, '') || 'buddy'
   if (updates.length === 1) {
     const update = updates[0]
-    const safeName = update.name.replace(/[^a-z0-9-]/gi, '-')
+    const safeName = update.name
+      .replace(/[^a-z0-9-]/gi, '-')
+      .replace(/-{2,}/g, '-')
+      .replace(/^-+|-+$/g, '') || 'pkg'
     const safeVersion = update.newVersion
       .replace(/^[\^~>=<\s]+/, '')
       .replace(/[^a-z0-9._-]/gi, '-')
       .replace(/\.{2,}/g, '.')
-      .replace(/^-+|-+$/g, '') || 'latest'
-    return `${prefix}/update-${safeName}-to-${safeVersion}`
+      .replace(/\.lock$/i, '-lock')
+      .replace(/^[-.]+|[-.]+$/g, '') || 'latest'
+    return `${cleanPrefix}/update-${safeName}-to-${safeVersion}`
   }
 
   const majorUpdates = updates.filter(u => u.updateType === 'major')
 
   if (majorUpdates.length > 0) {
-    return `${prefix}/update-major-dependencies`
+    return `${cleanPrefix}/update-major-dependencies`
   }
 
-  return `${prefix}/update-dependencies`
+  return `${cleanPrefix}/update-dependencies`
 }
 
 /**
@@ -576,7 +581,19 @@ export async function checkForRebaseRequests(token: string, owner: string, repo:
 
       const linkHeader = response.headers.get('link') ?? ''
       const nextMatch = linkHeader.match(/<([^>]+)>;\s*rel=\u0022next\u0022/)
-      nextUrl = nextMatch ? nextMatch[1] : null
+      if (nextMatch) {
+        try {
+          const baseOrigin = new URL(getGitHubApiUrl()).origin
+          const parsedNext = new URL(nextMatch[1])
+          nextUrl = parsedNext.origin === baseOrigin ? parsedNext.toString() : null
+        }
+        catch {
+          nextUrl = null
+        }
+      }
+      else {
+        nextUrl = null
+      }
     }
 
     // Filter PRs that have the rebase checkbox checked
@@ -606,7 +623,9 @@ export async function checkForRebaseRequests(token: string, owner: string, repo:
  * Reads the embedded manifest when present, falling back to scraping the
  * rendered tables for PRs opened before manifests existed.
  */
-export function extractPackageNamesFromPRBody(body: string): string[] {
+export function extractPackageNamesFromPRBody(body: string | null | undefined): string[] {
+  if (!body)
+    return []
   const manifest = parseManifest(body)
   if (manifest)
     return [...new Set(manifest.updates.map(update => update.name))]
@@ -756,7 +775,9 @@ async function checkForAutoCloseIgnorePaths(pr: any, config: any, logger: Logger
  * Reads the embedded manifest when present, falling back to scraping the
  * rendered tables for PRs opened before manifests existed.
  */
-function extractFilePathsFromPRBody(prBody: string): string[] {
+function extractFilePathsFromPRBody(prBody: string | null | undefined): string[] {
+  if (!prBody)
+    return []
   const manifest = parseManifest(prBody)
   if (manifest)
     return manifestFiles(manifest)

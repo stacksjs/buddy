@@ -18,7 +18,19 @@ const SARIF_LEVEL: Record<string, 'error' | 'warning' | 'note'> = {
 }
 
 function escapeTableCell(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim()
+  return value.replace(/\|/g, '\\|').replace(/`/g, '\\`').replace(/\s*[\r\n]+\s*/g, ' ').trim()
+}
+
+function isSafeHttpUrl(url: string | undefined): url is string {
+  if (!url)
+    return false
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  }
+  catch {
+    return false
+  }
 }
 
 /** Compute highest recommended override per transitive npm package. */
@@ -26,6 +38,8 @@ export function buildSuggestedOverrides(vulnerabilities: readonly VulnerableDepe
   const best = new Map<string, string>()
   for (const item of vulnerabilities) {
     if (item.ecosystem !== 'npm' || !item.isTransitive || !item.recommendedVersion)
+      continue
+    if (item.name === '__proto__' || item.name === 'constructor' || item.name === 'prototype')
       continue
     const existing = best.get(item.name)
     if (!existing) {
@@ -35,24 +49,26 @@ export function buildSuggestedOverrides(vulnerabilities: readonly VulnerableDepe
     if (compareNumeric(item.recommendedVersion, existing) > 0)
       best.set(item.name, item.recommendedVersion)
   }
-  const snippet: Record<string, string> = {}
+  const snippet: Record<string, string> = Object.create(null)
   for (const [name, version] of best)
     snippet[name] = `>=${version}`
-  return snippet
+  return { ...snippet }
 }
 
 function formatAdvisoryIdentifiers(advisory: SecurityAdvisory): string {
   const primaryUrl = advisory.ghsaUrl ?? advisory.url
-  const primaryLink = primaryUrl ? `[${advisory.id}](${primaryUrl})` : advisory.id
+  const safeId = escapeTableCell(advisory.id)
+  const primaryLink = isSafeHttpUrl(primaryUrl) ? `[${safeId}](${primaryUrl})` : safeId
   if (advisory.aliases.length === 0)
     return primaryLink
 
   const formattedAliases = advisory.aliases.map((alias) => {
+    const safeAlias = escapeTableCell(alias)
     if (alias.startsWith('CVE-'))
-      return `[${alias}](https://nvd.nist.gov/vuln/detail/${alias})`
+      return `[${safeAlias}](https://nvd.nist.gov/vuln/detail/${encodeURIComponent(alias)})`
     if (alias.startsWith('GHSA-'))
-      return `[${alias}](${getGitHubAdvisoryUrl(alias)})`
-    return alias
+      return `[${safeAlias}](${getGitHubAdvisoryUrl(alias)})`
+    return safeAlias
   })
   return `${primaryLink} (${formattedAliases.join(', ')})`
 }
@@ -81,10 +97,13 @@ export function formatSecurityAdvisorySection(updates: readonly PackageUpdate[])
     for (const advisory of update.securityAdvisories ?? []) {
       const severity = SEVERITY_BADGE[advisory.severity] ?? advisory.severity
       const cvss = advisory.cvssScore !== undefined ? `\`${advisory.cvssScore.toFixed(1)}\`` : '-'
-      const link = advisory.url ? `[${advisory.id}](${advisory.url})` : advisory.id
-      const aliases = advisory.aliases.length > 0 ? ` (${advisory.aliases.join(', ')})` : ''
+      const primaryUrl = advisory.ghsaUrl ?? advisory.url
+      const safeId = escapeTableCell(advisory.id)
+      const link = isSafeHttpUrl(primaryUrl) ? `[${safeId}](${primaryUrl})` : safeId
+      const aliases = advisory.aliases.length > 0 ? ` (${advisory.aliases.map(escapeTableCell).join(', ')})` : ''
       const summary = escapeTableCell(advisory.summary)
-      section += `| \`${update.name}\` | ${severity} | ${cvss} | ${link}${aliases} | \`${advisory.fixedVersion ?? 'n/a'}\` | ${summary} |\n`
+      const fixed = escapeTableCell(advisory.fixedVersion ?? 'n/a')
+      section += `| \`${escapeTableCell(update.name)}\` | ${severity} | ${cvss} | ${link}${aliases} | \`${fixed}\` | ${summary} |\n`
     }
   }
 
@@ -274,7 +293,9 @@ export function formatAuditSarif(report: VulnerabilityAuditReport): string {
         },
         locations: [{
           physicalLocation: {
-            artifactLocation: { uri: vuln.file.replaceAll('\\', '/') },
+            artifactLocation: {
+              uri: encodeURI(vuln.file.replaceAll('\\', '/').replace(/^(?:\/+|\.\/)+/, '')),
+            },
             region: { startLine: 1 },
           },
         }],
