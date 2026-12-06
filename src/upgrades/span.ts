@@ -28,22 +28,51 @@ export interface ReleaseSpan {
 /** How much of a release span to spend on prose. */
 export const DEFAULT_SPAN_BUDGET = 24_000
 
-const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)/
-const PRERELEASE_TAG = /^v?\d+\.\d+\.\d+-/
+const SEMVER = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?/
 
-/** Parse a tag or range floor into a comparable triple, or null when it is not semver. */
-function parse(version: string): [number, number, number] | null {
-  const cleaned = version.trim().replace(/^(?:>=|<=|[~^><=])+\s*/, '')
+interface ParsedVersion {
+  major: number
+  minor: number
+  patch: number
+  prerelease: string
+}
+
+/** Parse a tag (including monorepo `pkg@1.2.3`) or range floor into a comparable version. */
+function parse(version: string): ParsedVersion | null {
+  let cleaned = version.trim().replace(/^(?:>=|<=|[~^><=])+\s*/, '')
+  // Monorepo release tags use `<pkg>@<version>` (e.g. `vitest@3.0.0`, `@scope/pkg@5.0.0`).
+  const atIndex = cleaned.lastIndexOf('@')
+  if (atIndex > 0)
+    cleaned = cleaned.slice(atIndex + 1).trim()
   const match = SEMVER.exec(cleaned)
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+  if (!match)
+    return null
+  return {
+    major: Number(match[1]),
+    minor: match[2] !== undefined ? Number(match[2]) : 0,
+    patch: match[3] !== undefined ? Number(match[3]) : 0,
+    prerelease: match[4] ?? '',
+  }
 }
 
 function isPrereleaseRelease(release: SpanRelease): boolean {
-  return Boolean(release.isPrerelease) || PRERELEASE_TAG.test(release.version.trim())
+  if (release.isPrerelease)
+    return true
+  const parsed = parse(release.version)
+  return Boolean(parsed?.prerelease)
 }
 
-function compare(a: [number, number, number], b: [number, number, number]): number {
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+function compare(a: ParsedVersion, b: ParsedVersion): number {
+  const core = a.major - b.major || a.minor - b.minor || a.patch - b.patch
+  if (core !== 0)
+    return core
+  if (!a.prerelease && !b.prerelease)
+    return 0
+  if (!a.prerelease)
+    return 1
+  if (!b.prerelease)
+    return -1
+  return a.prerelease.localeCompare(b.prerelease)
 }
 
 /**
@@ -62,7 +91,7 @@ function isInSpan(version: string, from: string, to: string): boolean {
 
 /** Whether a version is a major or minor boundary (`x.y.0`). */
 function isBoundary(version: string): boolean {
-  return parse(version)?.[2] === 0
+  return parse(version)?.patch === 0
 }
 
 /**
@@ -94,17 +123,23 @@ export function collectSpanNotes(
   toVersion: string,
   budget: number = DEFAULT_SPAN_BUDGET,
 ): ReleaseSpan {
-  const inSpan = releases.filter(release =>
-    !isPrereleaseRelease(release) && isInSpan(release.version, fromVersion, toVersion),
-  )
+  const parsedTo = parse(toVersion)
+  const targetIsPrerelease = Boolean(parsedTo?.prerelease)
+
+  const inSpan = releases.filter((release) => {
+    const parsedRel = parse(release.version)
+    const isExactTarget = Boolean(parsedRel && parsedTo && compare(parsedRel, parsedTo) === 0)
+    if (isPrereleaseRelease(release) && !(targetIsPrerelease && isExactTarget))
+      return false
+    return isInSpan(release.version, fromVersion, toVersion)
+  })
 
   const omitted: ReleaseSpan['omitted'] = []
   const kept: SpanRelease[] = []
 
   for (const release of inSpan) {
-    const isTarget = parse(release.version) !== null
-      && parse(toVersion) !== null
-      && compare(parse(release.version)!, parse(toVersion)!) === 0
+    const parsedRel = parse(release.version)
+    const isTarget = Boolean(parsedRel && parsedTo && compare(parsedRel, parsedTo) === 0)
 
     if (isBoundary(release.version) || isTarget)
       kept.push(release)
@@ -114,7 +149,8 @@ export function collectSpanNotes(
 
   // Newest first: the target release and the majors nearest it are the ones
   // worth spending budget on if the span does not fit.
-  kept.sort((a, b) => compare(parse(b.version) ?? [0, 0, 0], parse(a.version) ?? [0, 0, 0]))
+  const zero: ParsedVersion = { major: 0, minor: 0, patch: 0, prerelease: '' }
+  kept.sort((a, b) => compare(parse(b.version) ?? zero, parse(a.version) ?? zero))
 
   const separator = '\n\n---\n\n'
   const sections: string[] = []
@@ -123,8 +159,19 @@ export function collectSpanNotes(
 
   for (const release of kept) {
     const section = renderRelease(release)
-    const addition = (sections.length > 0 ? separator.length : 0) + section.length
+    const prefixLen = sections.length > 0 ? separator.length : 0
+    const addition = prefixLen + section.length
     if (spent + addition > budget) {
+      // If the very first (newest/target) release alone exceeds the budget,
+      // include a truncated slice rather than discarding the target major entirely.
+      if (sections.length === 0 && budget > 80) {
+        const suffix = '\n\n… [truncated]'
+        const clipped = `${section.slice(0, Math.max(0, budget - suffix.length))}${suffix}`
+        sections.push(clipped)
+        included.push(release.version)
+        spent += clipped.length
+        continue
+      }
       omitted.push({ version: release.version, reason: 'budget' })
       continue
     }
@@ -134,7 +181,6 @@ export function collectSpanNotes(
   }
 
   const parsedFrom = parse(fromVersion)
-  const parsedTo = parse(toVersion)
   const isDifferentVersion = parsedFrom && parsedTo
     ? compare(parsedFrom, parsedTo) !== 0
     : fromVersion.trim() !== toVersion.trim()

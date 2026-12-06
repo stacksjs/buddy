@@ -40,9 +40,10 @@ export function renderMigrationReport(
   outcome?: MigrationOutcome,
   usage: UsageSite[] = [],
 ): string {
+  const effort = Number.isFinite(plan.effort) ? Math.min(5, Math.max(1, Math.round(plan.effort))) : 3
   let body = `## 🔧 Migration report\n\n`
   body += `Upgrading \`${plan.packageName}\` from \`${plan.fromVersion}\` to \`${plan.toVersion}\`.\n\n`
-  body += `**Confidence:** ${CONFIDENCE_BADGE[plan.confidence]} · **Effort:** ${'●'.repeat(plan.effort)}${'○'.repeat(5 - plan.effort)} (${plan.effort}/5)\n\n`
+  body += `**Confidence:** ${CONFIDENCE_BADGE[plan.confidence]} · **Effort:** ${'●'.repeat(effort)}${'○'.repeat(5 - effort)} (${effort}/5)\n\n`
 
   if (plan.changes.length === 0) {
     body += 'No breaking changes in this span affect how this repository uses the package.\n\n'
@@ -50,7 +51,7 @@ export function renderMigrationReport(
   else {
     body += `### Breaking changes affecting this repository\n\n`
     for (const change of plan.changes) {
-      const version = change.version ? ` _(${change.version})_` : ''
+      const version = change.version ? ` _(${escape(change.version)})_` : ''
       const marker = change.automatable ? '🔧' : '✋'
       body += `- ${marker} **${escape(change.description)}**${version}\n`
       body += `  - ${escape(change.action)}\n`
@@ -80,9 +81,17 @@ export function renderMigrationReport(
         : '❌ Verification did **not** pass. Treat these changes as a starting point, not a finished migration.\n\n'
 
       if (outcome.verificationOutput && !outcome.verified) {
-        body += `<details><summary>Verification output</summary>\n\n\`\`\`\n${
-          outcome.verificationOutput.slice(0, 3000)
-        }\n\`\`\`\n\n</details>\n\n`
+        const snippet = outcome.verificationOutput
+          .slice(0, 3000)
+          .replace(/<\/details>/gi, '<\\/details>')
+          .replace(/#(\d)/g, '#\u200B$1')
+        let maxRun = 2
+        for (const m of snippet.matchAll(/`+/g)) {
+          if (m[0].length > maxRun)
+            maxRun = m[0].length
+        }
+        const fence = '`'.repeat(maxRun + 1)
+        body += `<details><summary>Verification output</summary>\n\n${fence}\n${snippet}\n${fence}\n\n</details>\n\n`
       }
     }
 
@@ -106,7 +115,14 @@ export function renderMigrationReport(
   return body
 }
 
-/** Keep report text from breaking markdown or notifying unrelated issues. */
+/** Keep report text from breaking markdown, HTML tags, or notifying unrelated issues/users. */
 function escape(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\n/g, ' ').replace(/#(\d)/g, '#​$1')
+  return value
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/#(\d)/g, '#\u200B$1')
+    .replace(/(^|\s)@([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)/gi, '$1@\u200B$2')
 }

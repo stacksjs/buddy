@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { resolve, sep } from 'node:path'
 
 /** Where a package is used in the repository. */
 export interface UsageSite {
@@ -14,7 +14,7 @@ export interface UsageSite {
 const SOURCE_EXTENSIONS = /\.(?:[cm]?[jt]sx?|vue|svelte)$/
 
 /** Files where a package name appears as configuration rather than code. */
-const CONFIG_FILES = /(?:^|\/)(?:[\w.-]*\.config\.[cm]?[jt]s|\.?[\w-]*rc(?:\.\w+)?|tsconfig\.json|vite\.config\.[cm]?[jt]s)$/
+const CONFIG_FILES = /(?:^|\/)(?:[\w.-]*\.config\.(?:[cm]?[jt]s|json)|\.?[\w-]*rc(?:\.\w+)?|tsconfig(?:\.[\w.-]+)?\.json|vite\.config\.[cm]?[jt]s)$/
 
 /**
  * Find where a package is used.
@@ -42,12 +42,13 @@ export async function findUsageSites(
   // A specifier is the package itself or a subpath of it — `react` matches
   // `react` and `react/jsx-runtime`, but not `react-dom`.
   const specifier = `${escaped}(?:/[^'"\`]*)?`
-  const importPattern = new RegExp(`(?:^|\\s)import\\s[^'"\`]*['"\`]${specifier}['"\`]|from\\s*['"\`]${specifier}['"\`]`)
-  const requirePattern = new RegExp(`require\\s*\\(\\s*['"\`]${specifier}['"\`]\\s*\\)`)
-  const dynamicPattern = new RegExp(`import\\s*\\(\\s*['"\`]${specifier}['"\`]\\s*\\)`)
-  const bareName = new RegExp(`(?:^|[^\\w@/.-])${escaped}(?![\\w/.-])`)
+  const importPattern = new RegExp(`(?:^|\\s)import\\s[^'"\`]*(['"\`])${specifier}\\1|\\bfrom\\s*(['"\`])${specifier}\\2`)
+  const requirePattern = new RegExp(`(?:require(?:\\.resolve)?|import\\.meta\\.resolve)\\s*\\(\\s*(['"\`])${specifier}\\1\\s*\\)`)
+  const dynamicPattern = new RegExp(`\\bimport\\s*\\(\\s*(['"\`])${specifier}\\1\\s*\\)`)
+  const bareName = new RegExp(`(?:^|[^\\w@/.-])${escaped}(?![\\w.-])`)
 
   const sites: UsageSite[] = []
+  const resolvedRoot = resolve(root)
 
   for (const path of files) {
     const isSource = SOURCE_EXTENSIONS.test(path)
@@ -55,9 +56,13 @@ export async function findUsageSites(
     if (!isSource && !isConfig)
       continue
 
+    const fullPath = resolve(resolvedRoot, path)
+    if (fullPath !== resolvedRoot && !fullPath.startsWith(`${resolvedRoot}${sep}`))
+      continue
+
     let content: string
     try {
-      const file = Bun.file(resolve(root, path))
+      const file = Bun.file(fullPath)
       if (!(await file.exists()))
         continue
       content = await file.text()
@@ -71,6 +76,10 @@ export async function findUsageSites(
       continue
 
     for (const [index, line] of content.split('\n').entries()) {
+      const trimmed = line.trim()
+      if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'))
+        continue
+
       let kind: UsageSite['kind'] | null = null
 
       if (importPattern.test(line) || dynamicPattern.test(line))
@@ -81,7 +90,7 @@ export async function findUsageSites(
         kind = 'config'
 
       if (kind)
-        sites.push({ path, line: index + 1, text: line.trim().slice(0, 200), kind })
+        sites.push({ path, line: index + 1, text: trimmed.slice(0, 200), kind })
     }
   }
 

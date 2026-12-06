@@ -26,6 +26,8 @@ export interface GroupUpgradeOptions {
   config: BuddyConfig
   workspace: string
   baseBranch: string
+  /** Optional working branch name forwarded to the migration agent */
+  branch?: string
   /** Repository-relative paths to search for usage */
   files: string[]
   ai: AiClient | null
@@ -52,11 +54,34 @@ export function matchesGlobs(name: string, globs: string[] | undefined): boolean
     return true
 
   return globs.some((glob) => {
-    const pattern = glob
-      .split('*')
-      .map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-      .join('.*')
-    return new RegExp(`^${pattern}$`).test(name)
+    // Linear-time wildcard matching (no regex backtracking / ReDoS on `**`).
+    let p = 0
+    let v = 0
+    let starIdx = -1
+    let matchIdx = 0
+    while (v < name.length) {
+      if (p < glob.length && glob[p] === '*') {
+        while (p < glob.length && glob[p] === '*')
+          p++
+        starIdx = p - 1
+        matchIdx = v
+      }
+      else if (p < glob.length && glob[p] === name[v]) {
+        p++
+        v++
+      }
+      else if (starIdx !== -1) {
+        p = starIdx + 1
+        matchIdx++
+        v = matchIdx
+      }
+      else {
+        return false
+      }
+    }
+    while (p < glob.length && glob[p] === '*')
+      p++
+    return p === glob.length
   })
 }
 
@@ -86,9 +111,20 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
   if (!settings?.enabled || !options.ai)
     return empty
 
-  const majors = options.updates.filter(update => update.updateType === 'major')
-  if (majors.length === 0)
+  const rawMajors = options.updates.filter(update => update.updateType === 'major')
+  if (rawMajors.length === 0)
     return empty
+
+  // Deduplicate by package name so monorepos declaring the same major upgrade
+  // across N workspace manifests do not run N identical analyses/migrations.
+  const majorsByName = new Map<string, PackageUpdate[]>()
+  for (const update of rawMajors) {
+    const list = majorsByName.get(update.name)
+    if (list)
+      list.push(update)
+    else
+      majorsByName.set(update.name, [update])
+  }
 
   const results: GroupUpgradeOutcome['results'] = []
   const skipped: GroupUpgradeOutcome['skipped'] = []
@@ -97,9 +133,10 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
   // nobody, so only the repository-wide setting ever reached the migration.
   const rules = [...groupsToRules(options.config.packages?.groups), ...(options.config.packages?.rules ?? [])]
 
-  for (const update of majors) {
-    if (!matchesGlobs(update.name, settings.packages)) {
-      skipped.push({ name: update.name, reason: 'not matched by ai.majorUpgrades.packages' })
+  for (const [name, pkgUpdates] of majorsByName) {
+    const update = pkgUpdates[0]
+    if (!matchesGlobs(name, settings.packages)) {
+      skipped.push({ name, reason: 'not matched by ai.majorUpgrades.packages' })
       continue
     }
 
@@ -108,12 +145,15 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
       const span = collectSpanNotes(releases, update.currentVersion, update.newVersion)
       const gaps = describeSpanGaps(span)
 
-      // Resolved per package rather than per group: this loop already runs
-      // once per major, and the documented reading — "one package opting in is
-      // enough, since migrating what can be migrated leaves everything else
-      // exactly as it would have been" — is an argument for deciding each on
-      // its own rather than letting one opt-in carry the rest.
-      const ruled = rules.length > 0 ? resolveRuleEffects(update, rules).autoMigrate : undefined
+      // Merge per-manifest rule effects: explicit `false` blocks, otherwise any `true` enables.
+      const ruleDecisions = rules.length > 0
+        ? pkgUpdates.map(item => resolveRuleEffects(item, rules).autoMigrate).filter((v): v is boolean => v !== undefined)
+        : []
+      const ruled = ruleDecisions.includes(false)
+        ? false
+        : ruleDecisions.includes(true)
+          ? true
+          : undefined
       const autoMigrate = ruled ?? settings.autoMigrate
 
       const result = await attemptMajorUpgrade({
@@ -122,6 +162,7 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
         files: options.files,
         workspace: options.workspace,
         baseBranch: options.baseBranch,
+        ...(options.branch ? { branch: options.branch } : {}),
         ai: options.ai,
         ...(autoMigrate !== undefined ? { autoMigrate } : {}),
         ...(settings.maxAttempts !== undefined ? { maxAttempts: settings.maxAttempts } : {}),
