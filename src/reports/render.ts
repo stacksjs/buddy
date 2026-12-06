@@ -67,8 +67,10 @@ export function renderReport(metrics: ReportMetrics, deltas: Record<string, Delt
   }
   else {
     lines.push('| Ecosystem | Dependencies |', '| --- | --- |')
-    for (const [ecosystem, count] of ecosystems)
-      lines.push(`| ${ecosystem} | ${count} |`)
+    for (const [ecosystem, count] of ecosystems) {
+      const safeEcosystem = ecosystem.replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ')
+      lines.push(`| ${safeEcosystem} | ${count} |`)
+    }
   }
 
   lines.push(

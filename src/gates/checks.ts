@@ -94,7 +94,10 @@ export function checkDescription(
   body: string,
   options: { mode: GateMode, requireSections?: string[] },
 ): GateResult {
-  const text = body.trim()
+  // Strip HTML comments (e.g. default PR template instructions) before checking
+  // length and required headings so an untouched template cannot pass.
+  const withoutComments = body.replace(/<!--[\s\S]*?-->/g, '').trim()
+  const text = withoutComments
 
   if (text.length < 20) {
     return {
@@ -106,9 +109,10 @@ export function checkDescription(
     }
   }
 
+  const withoutFences = withoutComments.replace(/(`{3,}|~{3,})[\s\S]*?\1/g, '')
   const missing = (options.requireSections ?? []).filter((section) => {
     const trailingBoundary = /\w$/.test(section) ? '\\b' : '(?=$|[\\s:(\\-–—])'
-    return !new RegExp(`^#{1,6}\\s+${escapeRegExp(section)}${trailingBoundary}`, 'im').test(text)
+    return !new RegExp(`^#{1,6}\\s+${escapeRegExp(section)}${trailingBoundary}`, 'im').test(withoutFences)
   })
 
   return {

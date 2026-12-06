@@ -5,7 +5,13 @@ import { getDefaultLogger } from '../utils/logger'
 
 /** Neutralize embedded `<untrusted-content>` tags so untrusted input cannot break out of the data fence. */
 function escapeUntrustedTags(content: string): string {
-  return content.replace(/<(\/?)\s*untrusted-content\b/gi, '&lt;$1untrusted-content')
+  return content.replace(/<\s*(\/?)\s*untrusted-content\b/gi, '&lt;$1untrusted-content')
+}
+
+function capText(text: string, limit: number, label: string): string {
+  if (text.length <= limit)
+    return text
+  return `${text.slice(0, limit)}\n[${label} truncated: ${limit} of ${text.length} chars shown]`
 }
 
 /** A natural-language assertion a pull request must satisfy. */
@@ -107,13 +113,13 @@ export async function checkLinkedIssue(
           '',
           '<untrusted-content>',
           escapeUntrustedTags([
-            `Pull request: ${input.title}`,
-            input.body,
+            `Pull request: ${capText(input.title, 500, 'title')}`,
+            capText(input.body, 10_000, 'body'),
             '',
-            ...issues.map(issue => `Issue #${issue.number}: ${issue.title}\n${issue.body}`),
+            ...issues.map(issue => `Issue #${issue.number}: ${capText(issue.title, 500, 'issue title')}\n${capText(issue.body, 10_000, 'issue body')}`),
             '',
             'Diff:',
-            input.diff.slice(0, 40_000),
+            capText(input.diff, 40_000, 'diff'),
           ].join('\n')),
           '</untrusted-content>',
         ].join('\n'),
@@ -187,11 +193,11 @@ export async function checkCustomAssertions(
             '',
             '<untrusted-content>',
             escapeUntrustedTags([
-              `Pull request: ${input.title}`,
-              input.body,
+              `Pull request: ${capText(input.title, 500, 'title')}`,
+              capText(input.body, 10_000, 'body'),
               '',
               'Diff:',
-              input.diff.slice(0, 40_000),
+              capText(input.diff, 40_000, 'diff'),
             ].join('\n')),
             '</untrusted-content>',
           ].join('\n'),
@@ -262,17 +268,19 @@ const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/
  * @returns Issue numbers, deduplicated, in order of appearance
  */
 export function findLinkedIssues(body: string): number[] {
+  // Strip fenced blocks (variable fence lengths) before HTML comments and
+  // multi-backtick inline code spans so comments inside fences or ``code``
+  // cannot expose or swallow issue references.
   const cleaned = body
+    .replace(/(`{3,}|~{3,})[\s\S]*?\1/g, ' ')
+    .replace(/(`+)[^`\n]*?\1/g, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/~~~[\s\S]*?~~~/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ')
 
   const numbers: number[] = []
 
   for (const match of cleaned.matchAll(CLOSING_KEYWORD)) {
     const number = Number(match[1])
-    if (!numbers.includes(number))
+    if (number > 0 && !numbers.includes(number))
       numbers.push(number)
   }
 

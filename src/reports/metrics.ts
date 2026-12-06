@@ -87,7 +87,14 @@ export interface MetricsInput {
 export function computeMetrics(input: MetricsInput): ReportMetrics {
   const since = new Date(input.now.getTime() - PERIOD_DAYS[input.period] * 24 * 60 * 60 * 1000)
   const until = input.now
-  const ours = input.pullRequests.filter(pr => input.branchPrefix ? pr.head.startsWith(input.branchPrefix) : isBuddyBranch(pr.head))
+  const normalizedPrefix = input.branchPrefix
+    ? (input.branchPrefix.endsWith('/') ? input.branchPrefix : `${input.branchPrefix}/`)
+    : undefined
+  const ours = input.pullRequests.filter(pr =>
+    normalizedPrefix
+      ? pr.head.startsWith(normalizedPrefix) && pr.head.length > normalizedPrefix.length
+      : isBuddyBranch(pr.head),
+  )
   const openedInPeriod = ours.filter(pr => pr.createdAt >= since && pr.createdAt <= until)
   const mergedInPeriod = ours.filter(pr => pr.mergedAt !== undefined && pr.mergedAt >= since && pr.mergedAt <= until)
 
@@ -110,7 +117,7 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
       byEcosystem: { ...input.dependenciesByEcosystem },
       total,
       outdated,
-      outdatedPercent: total > 0 ? Math.round((outdated / total) * 100) : 0,
+      outdatedPercent: total > 0 ? Math.min(100, Math.round((outdated / total) * 100)) : 0,
       majorBehind: input.updates.filter(update => update.updateType === 'major').length,
       vulnerable: input.updates.filter(update => (update.securityAdvisories?.length ?? 0) > 0).length,
       deprecated: input.deprecated ?? 0,
@@ -195,9 +202,9 @@ export function computeDeltas(
       current: currentValue,
       previous: previousValue,
       change,
-      ...(neutralMetrics.has(name)
+      ...(neutralMetrics.has(name) || change === 0
         ? {}
-        : { improved: higherIsBetter.has(name) ? change >= 0 : change <= 0 }),
+        : { improved: higherIsBetter.has(name) ? change > 0 : change < 0 }),
     }
   }
 

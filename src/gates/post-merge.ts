@@ -26,7 +26,8 @@ export interface PostMergeOutcome {
 const UNRELEASED_HEADING = /^##\s+\[?unreleased\]?[^\r\n]*/im
 
 export function appendChangelogEntry(content: string, entry: string): string {
-  const bullet = `- ${entry}`
+  const cleanEntry = entry.replace(/[\r\n]+/g, ' ').trim()
+  const bullet = `- ${cleanEntry}`
   const eol = content.includes('\r\n') ? '\r\n' : '\n'
   const normalized = content.replace(/\r\n/g, '\n')
 
@@ -37,9 +38,18 @@ export function appendChangelogEntry(content: string, entry: string): string {
   const match = UNRELEASED_HEADING.exec(normalized)
   let updated: string
   if (!match) {
-    if (normalized.trimStart().startsWith('#')) {
+    const firstH2 = /^[ \t]*##\s+/m.exec(normalized)
+    if (firstH2) {
+      // Insert `## Unreleased` immediately before the first release heading so
+      // both Keep-a-Changelog preambles and H2-only changelogs stay intact.
+      const before = normalized.slice(0, firstH2.index)
+      const after = normalized.slice(firstH2.index)
+      const sep = before.length === 0 ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+      updated = `${before}${sep}## Unreleased\n\n${bullet}\n\n${after}`
+    }
+    else if (/^[ \t]*#\s+/m.test(normalized)) {
       updated = normalized.replace(
-        /^([ \t]*#[^\n]*)(?:\n|$)/m,
+        /^([ \t]*#\s+[^\n]*)(?:\n|$)/m,
         (_full, heading: string) => `${heading}\n\n## Unreleased\n\n${bullet}\n`,
       )
     }
@@ -193,22 +203,26 @@ export function isMergeEvent(event: unknown): boolean {
     object_kind?: string
     object_attributes?: { state?: string, action?: string }
     pullrequest?: { state?: string }
+    comment?: unknown
+    approval?: unknown
   }
 
   // GitHub pull_request webhook
   if (payload.action === 'closed' && payload.pull_request?.merged === true)
     return true
 
-  // GitLab merge_request webhook
+  // GitLab merge_request webhook (ignore label/title `update` events on already-merged MRs)
   if (
     payload.object_kind === 'merge_request'
-    && (payload.object_attributes?.state === 'merged' || payload.object_attributes?.action === 'merge')
+    && (payload.object_attributes?.action !== undefined
+      ? payload.object_attributes.action === 'merge'
+      : payload.object_attributes?.state === 'merged')
   ) {
     return true
   }
 
-  // Bitbucket pullrequest:fulfilled webhook
-  if (payload.pullrequest?.state === 'MERGED')
+  // Bitbucket pullrequest:fulfilled webhook (ignore comment/approval events on already-merged PRs)
+  if (payload.pullrequest?.state === 'MERGED' && payload.comment === undefined && payload.approval === undefined)
     return true
 
   return false

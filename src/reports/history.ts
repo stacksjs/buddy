@@ -2,6 +2,7 @@ import type { GitProvider } from '../git/provider'
 import type { Logger } from '../utils/logger'
 import type { ReportMetrics } from './metrics'
 import { getDefaultLogger } from '../utils/logger'
+import { REPORT_PERIODS } from './metrics'
 
 /** Where report snapshots live in the repository. */
 export const HISTORY_PATH = '.buddy/reports.jsonl'
@@ -34,9 +35,11 @@ export function parseHistory(content: string | null): ReportMetrics[] {
       // A snapshot with missing or non-numeric counters cannot be compared
       // against cleanly and would produce `NaN` deltas.
       if (
-        parsed?.period
+        typeof parsed?.period === 'string'
+        && (REPORT_PERIODS as readonly string[]).includes(parsed.period)
         && typeof parsed.generatedAt === 'string'
         && parsed.health && typeof parsed.health === 'object'
+        && parsed.health.byEcosystem && typeof parsed.health.byEcosystem === 'object' && !Array.isArray(parsed.health.byEcosystem)
         && Number.isFinite(parsed.health.outdated)
         && Number.isFinite(parsed.health.majorBehind)
         && Number.isFinite(parsed.health.vulnerable)
