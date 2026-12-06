@@ -61,15 +61,15 @@ export function parseImageRef(image: string): ImageRef {
   const first = slash === -1 ? '' : remainder.slice(0, slash)
   const looksLikeHost = first === 'localhost' || first.includes('.') || first.includes(':')
 
-  const rawRegistry = looksLikeHost ? first : 'docker.io'
-  const registry = rawRegistry === 'index.docker.io' || rawRegistry === DOCKER_HUB_API
+  const rawRegistry = (looksLikeHost ? first : 'docker.io').toLowerCase()
+  const registry = rawRegistry === 'index.docker.io' || rawRegistry === 'registry.hub.docker.com' || rawRegistry === DOCKER_HUB_API
     ? 'docker.io'
     : rawRegistry
   let path = looksLikeHost ? remainder.slice(slash + 1) : remainder
 
   // The tag separator is the last colon *after* the last slash — a registry
   // host may carry a port, and that colon is not a tag.
-  let tag = 'latest'
+  let tag = digest ? '' : 'latest'
   const lastSlash = path.lastIndexOf('/')
   const colon = path.indexOf(':', lastSlash + 1)
   if (colon !== -1) {
@@ -139,9 +139,12 @@ export function resolveCredentials(
   }
 
   if (registry === 'docker.io') {
+    const username = env.DOCKERHUB_USERNAME?.trim()
     const token = env.DOCKERHUB_TOKEN?.trim() || env.DOCKER_TOKEN?.trim()
-    if (token)
-      return { username: env.DOCKERHUB_USERNAME?.trim() || 'buddy', password: token }
+    // Docker Hub's auth endpoint rejects Basic auth unless the username matches
+    // the PAT owner, so only send Basic credentials when both are provided.
+    if (username && token)
+      return { username, password: token }
   }
 
   return null
@@ -165,11 +168,23 @@ export interface AuthChallenge {
  * @returns The challenge, or null when it is not a bearer challenge
  */
 export function parseAuthChallenge(header: string | null): AuthChallenge | null {
-  if (!header?.trim().toLowerCase().startsWith('bearer '))
+  if (!header)
     return null
 
+  // Extract only the Bearer challenge segment so multi-scheme headers
+  // (`Basic realm="x", Bearer realm="y"` or `Bearer realm="y", Basic realm="x"`)
+  // do not overwrite Bearer params with another scheme's params.
+  const bearerMatch = /(?:^|,\s*)bearer\s+([\s\S]*)/i.exec(header.trim())
+  if (!bearerMatch)
+    return null
+
+  let body = bearerMatch[1]
+  // Stop before a subsequent auth scheme token (e.g. `, Basic ...` or `, Digest ...`).
+  const nextScheme = /,\s*(?:basic|digest|negotiate|ntlm)\b/i.exec(body)
+  if (nextScheme)
+    body = body.slice(0, nextScheme.index)
+
   const params: Record<string, string> = {}
-  const body = header.trim().slice(7)
   for (const match of body.matchAll(/(\w+)=(?:\u0022([^\u0022]*)\u0022|([^\s,]+))/g))
     params[match[1].toLowerCase()] = match[2] ?? match[3] ?? ''
 
@@ -182,9 +197,53 @@ export function parseAuthChallenge(header: string | null): AuthChallenge | null 
     : null
 }
 
-/** Build the token-endpoint URL for a challenge. */
-export function tokenUrlFor(challenge: AuthChallenge, repository: string): string {
+function isPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  return (
+    host === 'localhost'
+    || host.endsWith('.localhost')
+    || host === '0.0.0.0'
+    || host === '::1'
+    || host === '::'
+    || /^127\./.test(host)
+    || /^10\./.test(host)
+    || /^192\.168\./.test(host)
+    || /^169\.254\./.test(host)
+    || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host)
+    || /^(?:fc|fd)[0-9a-f]{2}:/i.test(host)
+    || /^fe[89ab][0-9a-f]:/i.test(host)
+    || /^::ffff:(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(host)
+  )
+}
+
+function isRealmTrustedForCredentials(realmHost: string, registry: string): boolean {
+  const r = realmHost.toLowerCase()
+  const regHost = apiHostFor(registry).toLowerCase().replace(/:\d+$/, '')
+  const origReg = registry.toLowerCase().replace(/:\d+$/, '')
+  if (r === regHost || r === origReg)
+    return true
+  if (origReg === 'docker.io' && (r === 'auth.docker.io' || r.endsWith('.docker.io')))
+    return true
+  const regParts = origReg.split('.')
+  if (regParts.length >= 2) {
+    const baseDomain = regParts.slice(-2).join('.')
+    if (r === baseDomain || r.endsWith(`.${baseDomain}`))
+      return true
+  }
+  return false
+}
+
+/** Build the token-endpoint URL for a challenge, rejecting SSRF targets. */
+export function tokenUrlFor(challenge: AuthChallenge, repository: string, registry?: string): string {
   const url = new URL(challenge.realm)
+  const regHost = registry ? registry.toLowerCase().replace(/:\d+$/, '') : ''
+  const registryIsLocal = regHost === 'localhost' || regHost === '127.0.0.1'
+
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && registryIsLocal && isPrivateOrLoopbackHost(url.hostname)))
+    throw new Error(`Refusing non-HTTPS auth realm: ${url.protocol}`)
+  if (!registryIsLocal && isPrivateOrLoopbackHost(url.hostname))
+    throw new Error(`Refusing private/loopback auth realm host: ${url.hostname}`)
+
   if (challenge.service)
     url.searchParams.set('service', challenge.service)
   url.searchParams.set('scope', challenge.scope ?? `repository:${repository}:pull`)
@@ -234,9 +293,14 @@ export class OciClient {
     const maxPages = this.options.maxPages ?? 20
     const tags: string[] = []
 
+    const seenUrls = new Set<string>()
     let url: string | null = `https://${host}/v2/${ref.repository}/tags/list?n=1000`
 
     for (let page = 0; page < maxPages && url; page++) {
+      if (seenUrls.has(url))
+        break
+      seenUrls.add(url)
+
       const response = await this.authorizedFetch(url, ref)
       if (!response?.ok) {
         if (page === 0)
@@ -266,21 +330,41 @@ export class OciClient {
    */
   async resolveDigest(ref: ImageRef): Promise<string | null> {
     const host = apiHostFor(ref.registry)
-    const url = `https://${host}/v2/${ref.repository}/manifests/${ref.tag}`
+    const target = ref.tag || ref.digest
+    if (!target)
+      return null
+    const url = `https://${host}/v2/${ref.repository}/manifests/${encodeURIComponent(target)}`
+    const acceptHeaders = {
+      Accept: [
+        'application/vnd.oci.image.index.v1+json',
+        'application/vnd.oci.image.manifest.v1+json',
+        'application/vnd.docker.distribution.manifest.list.v2+json',
+        'application/vnd.docker.distribution.manifest.v2+json',
+      ].join(', '),
+    }
 
     const response = await this.authorizedFetch(url, ref, {
       method: 'HEAD',
-      headers: {
-        Accept: [
-          'application/vnd.oci.image.index.v1+json',
-          'application/vnd.oci.image.manifest.v1+json',
-          'application/vnd.docker.distribution.manifest.list.v2+json',
-          'application/vnd.docker.distribution.manifest.v2+json',
-        ].join(', '),
-      },
+      headers: acceptHeaders,
     })
 
-    return response?.ok ? response.headers.get('docker-content-digest') : null
+    if (response?.ok) {
+      const digest = response.headers.get('docker-content-digest')
+      if (digest)
+        return digest
+    }
+
+    // Fall back to GET if a registry rejects HEAD (405) or omits the digest header on HEAD.
+    if (!response || response.status === 405 || response.ok) {
+      const getResponse = await this.authorizedFetch(url, ref, {
+        method: 'GET',
+        headers: acceptHeaders,
+      })
+      if (getResponse?.ok)
+        return getResponse.headers.get('docker-content-digest')
+    }
+
+    return null
   }
 
   /** Fetch with the bearer/basic dance: try, honour a challenge, refresh expired token once. */
@@ -342,22 +426,33 @@ export class OciClient {
       return credentials.token
 
     let tokenUrl: string
+    let realmHost: string
     try {
-      tokenUrl = tokenUrlFor(challenge, ref.repository)
+      tokenUrl = tokenUrlFor(challenge, ref.repository, ref.registry)
+      realmHost = new URL(tokenUrl).hostname
     }
     catch {
-      this.logger.debug(`Invalid auth realm URL for ${ref.registry}/${ref.repository}: ${challenge.realm}`)
+      this.logger.debug(`Invalid or untrusted auth realm URL for ${ref.registry}/${ref.repository}: ${challenge.realm}`)
       return null
     }
 
     const headers: Record<string, string> = { 'User-Agent': 'buddy' }
-    if (credentials) {
+    if (credentials && isRealmTrustedForCredentials(realmHost, ref.registry)) {
       const encoded = Buffer.from(`${credentials.username}:${credentials.password}`).toString('base64')
       headers.Authorization = `Basic ${encoded}`
     }
 
-    const response = await fetchWithTimeout(tokenUrl, { headers })
+    let response = await fetchWithTimeout(tokenUrl, { headers, redirect: 'error' })
       .catch(() => null)
+
+    // If authenticated token exchange returns 401 (e.g. stale creds on a public repo),
+    // fall back to an anonymous pull token request.
+    if (response?.status === 401 && headers.Authorization) {
+      response = await fetchWithTimeout(tokenUrl, {
+        headers: { 'User-Agent': 'buddy' },
+        redirect: 'error',
+      }).catch(() => null)
+    }
 
     if (!response?.ok) {
       this.logger.debug(`Token exchange failed for ${ref.registry}/${ref.repository}: ${response?.status ?? 'no response'}`)
@@ -374,21 +469,19 @@ function cacheKey(ref: ImageRef): string {
   return `${ref.registry}/${ref.repository}`
 }
 
-/** Follow a `Link: <…>; rel="next"` header, resolved against the host. */
+/** Follow a `Link: <…>; rel="next"` header, strictly enforcing same-origin HTTPS. */
 export function nextPageUrl(link: string | null, host: string): string | null {
   if (!link)
     return null
 
-  for (const part of link.split(',')) {
-    const match = /<([^>]+)>([\s\S]*)/.exec(part.trim())
-    if (!match)
-      continue
+  const normalizedHost = host.toLowerCase()
+  for (const match of link.matchAll(/<([^>]+)>([^<]*?)(?:,|$)/g)) {
     if (!/;\s*rel\s*=\s*(?:\u0022next\u0022|next)(?:\s*;|\s*$)/i.test(match[2]))
       continue
 
     try {
       const resolved = new URL(match[1].trim(), `https://${host}`)
-      if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:')
+      if (resolved.protocol !== 'https:' || resolved.host.toLowerCase() !== normalizedHost)
         return null
       return resolved.toString()
     }

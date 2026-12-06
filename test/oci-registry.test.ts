@@ -164,9 +164,11 @@ describe('tag pagination', () => {
       .toBe('https://ghcr.io/v2/a/tags/list?n=100&last=x')
   })
 
-  it('success case - honours an absolute next link', () => {
+  it('success case - honours a same-origin absolute next link and rejects cross-origin links', () => {
+    expect(nextPageUrl('<https://ghcr.io/v2/x>; rel="next"', 'ghcr.io'))
+      .toBe('https://ghcr.io/v2/x')
     expect(nextPageUrl('<https://other.test/v2/x>; rel="next"', 'ghcr.io'))
-      .toBe('https://other.test/v2/x')
+      .toBeNull()
   })
 
   it('edge case - no link means no next page', () => {

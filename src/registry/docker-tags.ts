@@ -20,26 +20,29 @@ export interface ParsedTag {
 // A trailing number (with optional dot/dash separator) is part of the marker,
 // not a boundary: `rc1`, `rc.1`, `beta2`, and `alpha3` are the forms projects
 // actually publish, and `\b` between `c` and `1` does not exist.
-const PRERELEASE = /(?:^|[-_.])(?:rc|alpha|beta|pre|dev|nightly|canary|snapshot|edge|next)(?:[._-]?\d+)?(?=$|[-_.])/i
+const PRERELEASE = /(?:^|[-_.])(?:rc|alpha|beta|pre|dev|nightly|canary|snapshot|edge|next)(?:[._-]?\d+(?:\.\d+)*)?(?=$|[-_.])/gi
 
 /**
  * Parse a Docker tag.
  *
  * Docker tags are not semver and cannot be treated as such: `1.2`, `18`,
  * `20.11.1-alpine3.19` and `bookworm` are all ordinary. What matters is the
- * leading numeric run and whatever variant follows it.
+ * leading numeric run (bounded by a delimiter or end-of-string so hex SHAs
+ * like `20a3f9c` are rejected) and whatever variant follows it.
  *
  * @param tag - The raw tag
  * @returns The parsed tag, or null when it carries no version at all
  */
 export function parseTag(tag: string): ParsedTag | null {
-  const match = /^v?(\d+(?:\.\d+)*)(.*)$/.exec(tag.trim())
+  const match = /^v?(\d+(?:\.\d+)*)(?=$|[-_.])(.*)$/.exec(tag.trim())
   if (!match)
     return null
 
   const [, numbers, rest] = match
+  PRERELEASE.lastIndex = 0
   const prerelease = PRERELEASE.test(rest)
 
+  PRERELEASE.lastIndex = 0
   const suffix = rest
     .replace(PRERELEASE, '')
     .replace(/^[-_.]+/, '')
@@ -73,6 +76,8 @@ export function compareVersions(a: number[], b: number[]): number {
  * trailing distro version numbers (so `alpine3.18` and `alpine3.19` match,
  * while `fpm-alpine` vs `fpm-bookworm` and `bookworm-slim` vs `bookworm` do not).
  */
+const ROLLING_DISTRO_PREFIXES = /^(alpine|debian|ubuntu|centos|fedora|ubi|rockylinux|almalinux|amazonlinux)\d+(?:\.\d+)*$/
+
 export function sameVariant(a: string, b: string): boolean {
   const normalize = (value: string): string =>
     value
@@ -80,7 +85,10 @@ export function sameVariant(a: string, b: string): boolean {
       .toLowerCase()
       .split(/[-_]+/)
       .filter(Boolean)
-      .map(token => token.replace(/\d+(?:\.\d+)*$/, '') || token)
+      .map((token) => {
+        const distro = ROLLING_DISTRO_PREFIXES.exec(token)
+        return distro ? distro[1] : token
+      })
       .join('-')
 
   return normalize(a) === normalize(b)
@@ -116,6 +124,11 @@ export function selectLatestTag(
   if (!current)
     return null
 
+  const extractDistroNumbers = (suffix: string): number[] => {
+    const m = /(?:^|[-_])(?:alpine|debian|ubuntu|centos|fedora|ubi)(\d+(?:\.\d+)*)(?=$|[-_])/.exec(suffix)
+    return m ? m[1].split('.').map(Number) : []
+  }
+
   const compareTags = (a: ParsedTag, b: ParsedTag): number => {
     const versionDiff = compareVersions(a.version, b.version)
     if (versionDiff !== 0)
@@ -123,12 +136,37 @@ export function selectLatestTag(
     // Stable beats prerelease at the same numeric version (`2.0.0` > `2.0.0-rc1`).
     if (a.prerelease !== b.prerelease)
       return a.prerelease ? -1 : 1
+    // Tie-break two prereleases lexicographically/numerically (`rc.1` > `alpha.1`).
+    if (a.prerelease && b.prerelease) {
+      const preDiff = a.raw.localeCompare(b.raw, undefined, { numeric: true, sensitivity: 'base' })
+      if (preDiff !== 0)
+        return preDiff
+    }
+    // Tie-break rolling distro versions (`alpine3.19` > `alpine3.18`), preferring
+    // matching pinned vs unpinned specificity when current is unpinned (`alpine`).
+    const aDistro = extractDistroNumbers(a.suffix)
+    const bDistro = extractDistroNumbers(b.suffix)
+    if (aDistro.length > 0 && bDistro.length > 0) {
+      const distroDiff = compareVersions(aDistro, bDistro)
+      if (distroDiff !== 0)
+        return distroDiff
+    }
+    const currentHasDistroNum = extractDistroNumbers(current.suffix).length > 0
+    if (!currentHasDistroNum && (aDistro.length > 0) !== (bDistro.length > 0))
+      return aDistro.length === 0 ? 1 : -1
     return 0
   }
+
+  // Reject calendar (YYYYMMDD) or >4-digit build tags when current is a small major version
+  // (e.g. `node:20` must not jump to `node:20240501`).
+  const isCalendarOrBuildScale = (v: number[]): boolean =>
+    v.length === 1 && v[0] >= 10000
+  const currentIsCalendar = isCalendarOrBuildScale(current.version)
 
   const candidates = available
     .map(parseTag)
     .filter((tag): tag is ParsedTag => tag !== null)
+    .filter(tag => currentIsCalendar || !isCalendarOrBuildScale(tag.version))
     .filter(tag => options.includePrerelease ? true : !tag.prerelease)
     .filter(tag => sameVariant(tag.suffix, current.suffix))
     // Matching the current tag's precision keeps `18` on `18`/`19` rather than
