@@ -1,5 +1,7 @@
 import type { Dependency, PackageFile } from '../types'
 import type { Logger } from '../utils/logger'
+import { mapWithConcurrency } from '../utils/concurrency'
+import { isLocationRange } from '../utils/dependency-file-parser'
 import { getComposerRegistryUrl, getNpmRegistryUrl } from '../utils/endpoints'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
@@ -34,6 +36,8 @@ const NPM_FILE_TYPES = new Set([
 
 export class DeprecatedDependenciesChecker {
   private readonly logger: Logger
+  private readonly npmPackumentCache = new Map<string, Promise<any | null>>()
+  private readonly composerCache = new Map<string, Promise<any | null>>()
 
   /**
    * @param logger - Logger to use; defaults to the process-wide default
@@ -60,26 +64,31 @@ export class DeprecatedDependenciesChecker {
    * Check a single package file for deprecated dependencies
    */
   private async checkFileForDeprecatedDependencies(file: PackageFile): Promise<DeprecatedDependency[]> {
-    const deprecated: DeprecatedDependency[] = []
+    const results = await mapWithConcurrency(
+      file.dependencies,
+      async (dependency): Promise<DeprecatedDependency | null> => {
+        if (dependency.type === 'engines' || isLocationRange(dependency.currentVersion))
+          return null
 
-    for (const dependency of file.dependencies) {
-      const isDeprecated = await this.checkDependencyDeprecation(dependency, file.type)
+        const isDeprecated = await this.checkDependencyDeprecation(dependency, file.type)
+        if (!isDeprecated.deprecated)
+          return null
 
-      if (isDeprecated.deprecated) {
-        deprecated.push({
+        return {
           name: dependency.name,
           currentVersion: dependency.currentVersion,
           datasource: this.getDatasourceFromFileType(file.type),
           file: file.path,
           type: dependency.type,
-          replacementAvailable: false, // We'll enhance this later
+          replacementAvailable: false,
           deprecationMessage: isDeprecated.message,
           suggestedReplacement: isDeprecated.suggestedReplacement,
-        })
-      }
-    }
+        }
+      },
+      8,
+    )
 
-    return deprecated
+    return results.filter((entry): entry is DeprecatedDependency => entry !== null)
   }
 
   /**
@@ -88,8 +97,8 @@ export class DeprecatedDependenciesChecker {
   private async checkDependencyDeprecation(dependency: Dependency, fileType: string): Promise<{ deprecated: boolean, message?: string, suggestedReplacement?: string }> {
     try {
       // Handle different package managers using exact lockfile matching so
-      // non-npm lockfiles (`composer.lock`, `pantry.lock`, `Cargo.lock`) are
-      // never misrouted to npmjs.
+      // non-npm lockfiles (`composer.lock`, `pantry.lock`, `Cargo.lock`) and
+      // pkgx system manifests (`deps.yaml`) are never misrouted to npmjs.
       if (NPM_FILE_TYPES.has(fileType)) {
         return await this.checkNpmDeprecation(dependency)
       }
@@ -97,7 +106,11 @@ export class DeprecatedDependenciesChecker {
         return await this.checkComposerDeprecation(dependency)
       }
       else if (fileType === 'deps.yaml' || fileType === 'deps.yml' || fileType.includes('deps')) {
-        return await this.checkBunDeprecation(dependency)
+        // Skip pkgx-style domain tools (e.g. `python.org`, `gnu.org/gcc`) that
+        // are not npm packages, while still checking Bun/npm packages in deps files.
+        if (!dependency.name.startsWith('@') && /\.(?:org|com|net|dev|sh|io)(?:\/|$)/i.test(dependency.name))
+          return { deprecated: false }
+        return await this.checkNpmDeprecation(dependency)
       }
 
       return { deprecated: false }
@@ -108,29 +121,54 @@ export class DeprecatedDependenciesChecker {
     }
   }
 
+  private fetchNpmPackument(name: string): Promise<any | null> {
+    const registry = getNpmRegistryUrl(name)
+    const cacheKey = `${registry}/${name}`
+    const cached = this.npmPackumentCache.get(cacheKey)
+    if (cached)
+      return cached
+
+    const request = (async () => {
+      try {
+        const response = await fetchWithTimeout(
+          `${registry}/${encodeURIComponent(name).replace('%40', '@')}`,
+          {
+            headers: {
+              'User-Agent': 'buddy',
+              'Accept': 'application/vnd.npm.install-v1+json, application/json',
+            },
+          },
+        )
+        if (!response.ok)
+          return null
+        return await response.json()
+      }
+      catch (error) {
+        this.logger.warn(`Failed to check npm deprecation for ${name}:`, error)
+        return null
+      }
+    })()
+
+    this.npmPackumentCache.set(cacheKey, request)
+    return request
+  }
+
   /**
    * Check npm package deprecation
    */
   private async checkNpmDeprecation(dependency: Dependency): Promise<{ deprecated: boolean, message?: string, suggestedReplacement?: string }> {
     try {
-      const registry = getNpmRegistryUrl(dependency.name)
-      const response = await fetchWithTimeout(
-        `${registry}/${encodeURIComponent(dependency.name).replace('%40', '@')}`,
-        { headers: { 'User-Agent': 'buddy' } },
-      )
-
-      if (!response.ok) {
+      const data = await this.fetchNpmPackument(dependency.name)
+      if (!data)
         return { deprecated: false }
-      }
-
-      const data = await response.json() as any
 
       // Check if the package is deprecated
       if (data.deprecated) {
+        const msg = typeof data.deprecated === 'string' ? data.deprecated : 'Package is deprecated'
         return {
           deprecated: true,
-          message: data.deprecated,
-          suggestedReplacement: this.extractSuggestedReplacement(data.deprecated),
+          message: msg,
+          suggestedReplacement: this.extractSuggestedReplacement(msg),
         }
       }
 
@@ -138,10 +176,11 @@ export class DeprecatedDependenciesChecker {
       // declared range) is deprecated.
       const versionData = this.resolveNpmVersionData(data, dependency.currentVersion)
       if (versionData?.deprecated) {
+        const msg = typeof versionData.deprecated === 'string' ? versionData.deprecated : 'Package version is deprecated'
         return {
           deprecated: true,
-          message: versionData.deprecated,
-          suggestedReplacement: this.extractSuggestedReplacement(versionData.deprecated),
+          message: msg,
+          suggestedReplacement: this.extractSuggestedReplacement(msg),
         }
       }
 
@@ -153,21 +192,44 @@ export class DeprecatedDependenciesChecker {
     }
   }
 
+  private fetchComposerPackage(name: string): Promise<any | null> {
+    const parts = name.split('/')
+    if (parts.length !== 2 || !parts[0] || !parts[1])
+      return Promise.resolve(null)
+
+    const cacheKey = name.toLowerCase()
+    const cached = this.composerCache.get(cacheKey)
+    if (cached)
+      return cached
+
+    const request = (async () => {
+      try {
+        const response = await fetchWithTimeout(
+          `${getComposerRegistryUrl()}/packages/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}.json`,
+          { headers: { 'User-Agent': 'buddy' } },
+        )
+        if (!response.ok)
+          return null
+        return await response.json()
+      }
+      catch (error) {
+        this.logger.warn(`Failed to check Composer deprecation for ${name}:`, error)
+        return null
+      }
+    })()
+
+    this.composerCache.set(cacheKey, request)
+    return request
+  }
+
   /**
    * Check Composer package deprecation
    */
   private async checkComposerDeprecation(dependency: Dependency): Promise<{ deprecated: boolean, message?: string, suggestedReplacement?: string }> {
     try {
-      const response = await fetchWithTimeout(
-        `${getComposerRegistryUrl()}/packages/${dependency.name}.json`,
-        { headers: { 'User-Agent': 'buddy' } },
-      )
-
-      if (!response.ok) {
+      const data = await this.fetchComposerPackage(dependency.name)
+      if (!data)
         return { deprecated: false }
-      }
-
-      const data = await response.json() as any
 
       // Check if the package is abandoned (Composer's equivalent of deprecated)
       if (data.package?.abandoned) {
@@ -188,16 +250,8 @@ export class DeprecatedDependenciesChecker {
   }
 
   /**
-   * Check Bun package deprecation (using npm registry for now)
-   */
-  private async checkBunDeprecation(dependency: Dependency): Promise<{ deprecated: boolean, message?: string, suggestedReplacement?: string }> {
-    // Bun uses npm registry, so we can reuse the npm check
-    return await this.checkNpmDeprecation(dependency)
-  }
-
-  /**
    * Resolve version metadata from an npm registry document for an exact
-   * version or a semver range (`^1.2.3`, `~2.0.0`, etc.).
+   * version, dist-tag (`latest`, `next`), or valid semver range (`^1.2.3`, `~2.0.0`).
    */
   private resolveNpmVersionData(data: any, currentVersion: string): any {
     const versions = data?.versions
@@ -205,29 +259,54 @@ export class DeprecatedDependenciesChecker {
       return undefined
 
     const trimmed = currentVersion.trim()
-    if (versions[trimmed])
+    if (Object.hasOwn(versions, trimmed))
       return versions[trimmed]
 
     const withoutV = trimmed.replace(/^v/i, '')
-    if (versions[withoutV])
+    if (Object.hasOwn(versions, withoutV))
       return versions[withoutV]
 
-    const validVersions = Object.keys(versions).filter(v => /^\d+\.\d+\.\d+/.test(v))
-    const matching = validVersions.filter((v) => {
-      try {
-        return Bun.semver.satisfies(v, trimmed)
-      }
-      catch {
-        return false
-      }
-    })
-    if (matching.length > 0) {
-      matching.sort((a, b) => Bun.semver.order(b, a))
-      return versions[matching[0]]
+    // Handle dist-tags like `latest` or `next` before semver range matching
+    // (Bun.semver.satisfies returns true for non-semver tags like `'latest'`).
+    const distTags = data?.['dist-tags']
+    if (distTags && typeof distTags === 'object' && Object.hasOwn(distTags, trimmed)) {
+      const tagged = distTags[trimmed]
+      if (typeof tagged === 'string' && Object.hasOwn(versions, tagged))
+        return versions[tagged]
     }
 
-    const latestTag = data?.['dist-tags']?.latest
-    return typeof latestTag === 'string' ? versions[latestTag] : undefined
+    const comparatorToken = /^(?:(?:>=|<=|>|<|=|\^|~)?v?(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?)?|\*)$/
+    const isValidRange = trimmed.length > 0 && trimmed.split('||').every((branch) => {
+      const tokens = branch.trim().split(/\s+/).filter(Boolean)
+      return tokens.length > 0 && tokens.every(token => token === '-' || comparatorToken.test(token))
+    })
+
+    if (isValidRange) {
+      const strictSemver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+      const validVersions = Object.keys(versions).filter(v => strictSemver.test(v))
+      const matching = validVersions.filter((v) => {
+        try {
+          return Bun.semver.satisfies(v, trimmed)
+        }
+        catch {
+          return false
+        }
+      })
+      if (matching.length > 0) {
+        matching.sort((a, b) => {
+          try {
+            return Bun.semver.order(b, a)
+          }
+          catch {
+            return b.localeCompare(a)
+          }
+        })
+        return versions[matching[0]]
+      }
+    }
+
+    const latestTag = distTags?.latest
+    return typeof latestTag === 'string' && Object.hasOwn(versions, latestTag) ? versions[latestTag] : undefined
   }
 
   /**

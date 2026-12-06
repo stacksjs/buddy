@@ -4,6 +4,7 @@ import type { Logger } from '../utils/logger'
 import type { DeclaredRange, DriftInput } from './resolution-drift'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { mapWithConcurrency } from '../utils/concurrency'
 import { ROOT } from './resolution-drift'
 
 /** Dependency blocks that constrain what version may be installed. */
@@ -84,34 +85,39 @@ export async function collectDriftInputs(
       recordRange(name, owner, range)
   }
 
-  const inputs: DriftInput[] = []
-
-  for (const pkg of installed) {
+  const eligibleInstalled = installed.filter((pkg) => {
     const declared = declaredByPackage.get(pkg.name)
-    if (!declared || declared.length === 0)
-      continue
+    return declared && declared.length > 0
+  })
 
-    try {
-      // Advisory drift must use the same release line and prerelease policy
-      // as actual updates, rather than treating all historical metadata as
-      // install targets.
-      const available = await registry.getReleaseVersions(pkg.name)
-      if (available.length === 0)
-        continue
+  const resolved = await mapWithConcurrency(
+    eligibleInstalled,
+    async (pkg): Promise<DriftInput | null> => {
+      const declared = declaredByPackage.get(pkg.name)!
+      try {
+        // Advisory drift must use the same release line and prerelease policy
+        // as actual updates, rather than treating all historical metadata as
+        // install targets.
+        const available = await registry.getReleaseVersions(pkg.name)
+        if (available.length === 0)
+          return null
 
-      inputs.push({
-        name: pkg.name,
-        installed: pkg.version,
-        available,
-        declared,
-      })
-    }
-    catch (error) {
-      logger.debug(`Skipping drift analysis for ${pkg.name}: ${error}`)
-    }
-  }
+        return {
+          name: pkg.name,
+          installed: pkg.version,
+          available,
+          declared,
+        }
+      }
+      catch (error) {
+        logger.debug(`Skipping drift analysis for ${pkg.name}: ${error}`)
+        return null
+      }
+    },
+    10,
+  )
 
-  return inputs
+  return resolved.filter((entry): entry is DriftInput => entry !== null)
 }
 
 /**
@@ -162,6 +168,10 @@ async function readInstalledPackages(projectPath: string, logger: Logger): Promi
       } & Partial<Record<typeof CONSTRAINING_BLOCKS[number], Record<string, string>>>
 
       if (!manifest.name || !manifest.version)
+        return
+      // Skip npm alias directories (`alias -> npm:real-pkg@1.0.0`) so an alias
+      // doesn't produce a duplicate InstalledPackage entry for `real-pkg`.
+      if (manifest.name !== directory)
         return
 
       const ranges: Array<{ name: string, range: string }> = []

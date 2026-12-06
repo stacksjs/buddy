@@ -116,7 +116,7 @@ function allows(range: string, version: string): boolean {
   if (!text || text === '*' || text === 'latest')
     return true
 
-  if (/^(?:workspace|file|link|git|github|npm):/i.test(text) || text.includes('/'))
+  if (/^(?:workspace|file|link|git|github|gitlab|bitbucket|npm|catalog|portal|patch|jsr|https?|git\+[a-z]+):/i.test(text) || text.includes('/'))
     return true
 
   try {
@@ -154,33 +154,21 @@ export function driftFor(input: DriftInput): Drift | null {
   if (!reachable)
     return null
 
-  const capping = input.declared.filter(declaration => !allows(declaration.range, latest))
+  const rootDecls = input.declared.filter(declaration => declaration.by === ROOT)
+  const rootReachable = rootDecls.length > 0
+    ? ordered.find(version => rootDecls.every(declaration => allows(declaration.range, version))) ?? latest
+    : latest
 
+  // Only blame external declarations that actually hold the package below
+  // what ROOT itself allows (when ROOT already caps at `^1.0.0`, an external
+  // `^1.0.0` is not what prevents `2.0.0`).
+  const capping = input.declared.filter(declaration => !allows(declaration.range, rootReachable))
   const external = capping.filter(declaration => declaration.by !== ROOT)
 
-  /*
-   * Behind what the ranges already allow: the lockfile has not caught up, and
-   * one `bun update` fixes it here.
-   *
-   * `capping` is still reported. A package can be both - behind its ceiling
-   * *and* under one - and dropping the cap because the lockfile is the nearer
-   * problem means somebody updates, sees it move to 1.2.0 rather than 2.0.0,
-   * and has to work out why all over again.
-   */
   if (semver.order(installed, reachable) < 0)
     return { name: input.name, kind: 'lockfile', installed: input.installed, reachable, latest, capping: external }
 
-  /*
-   * At the ceiling, and a *dependant* is the ceiling.
-   *
-   * This is the case the module exists for and the one every other check
-   * misses: nothing is out of date by any declared measure, the installer did
-   * the right thing, and the package is still stuck. Only reported when the cap
-   * comes from somebody else - a range in this repository's own manifest is a
-   * decision made here, which `packages.pin` and `packages.ignore` already
-   * cover.
-   */
-  if (external.length > 0 && semver.order(reachable, latest) < 0)
+  if (external.length > 0 && semver.order(reachable, rootReachable) < 0)
     return { name: input.name, kind: 'capped', installed: input.installed, reachable, latest, capping: external }
 
   return null

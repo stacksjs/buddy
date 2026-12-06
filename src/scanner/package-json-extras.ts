@@ -79,14 +79,24 @@ export interface ResolutionPin {
  * @returns Every pin found, with the field it came from
  */
 function normalizeOverrideTarget(selector: string): string {
-  // Handle Yarn/pnpm selector chains (`a>b`, `**/foo`, `a/b`) and versioned
-  // keys (`foo@^1.0.0`, `@scope/pkg@2.0.0`).
-  const lastSegment = selector.split('>').pop()?.trim() ?? selector.trim()
-  const withoutWildcardPrefix = lastSegment.replace(/^\*\*\/+/, '')
-  const atIndex = withoutWildcardPrefix.startsWith('@')
-    ? withoutWildcardPrefix.indexOf('@', 1)
-    : withoutWildcardPrefix.indexOf('@')
-  return atIndex > 0 ? withoutWildcardPrefix.slice(0, atIndex) : withoutWildcardPrefix
+  // Handle Yarn/pnpm selector chains (`a>b`, `**/foo`, `a/b`, `@a/b/@c/d`)
+  // and versioned keys (`foo@^1.0.0`, `@scope/pkg@2.0.0`).
+  const lastGt = selector.split('>').pop()?.trim() ?? selector.trim()
+  const withoutWildcardPrefix = lastGt.replace(/^\*\*\/+/, '')
+
+  // Walk Yarn v1 slash-separated chains while keeping `@scope/name` intact.
+  const segments = withoutWildcardPrefix.split('/').filter(Boolean)
+  let target = withoutWildcardPrefix
+  if (segments.length >= 2) {
+    const prev = segments[segments.length - 2]
+    const last = segments[segments.length - 1]
+    target = prev.startsWith('@') ? `${prev}/${last}` : last
+  }
+
+  const atIndex = target.startsWith('@')
+    ? target.indexOf('@', 1)
+    : target.indexOf('@')
+  return atIndex > 0 ? target.slice(0, atIndex) : target
 }
 
 export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
@@ -149,17 +159,25 @@ export function pinBlocksUpdate(pin: ResolutionPin, newVersion: string): boolean
   if (constraint.startsWith('$'))
     return false
 
-  // Non-semver specifiers (`npm:other@1`, `file:../pkg`, git URLs) cannot be
-  // satisfied by updating a version range; report them as blocking.
-  if (/^(?:npm|file|link|workspace|git|github|https?):/i.test(constraint))
+  // Non-semver specifiers (`npm:other@1`, `file:../pkg`, `git+https://...`)
+  // cannot be satisfied by updating a version range; report them as blocking.
+  if (/^(?:npm|file|link|workspace|catalog|git(?:\+[a-z]+)?|github|gitlab|bitbucket|https?):/i.test(constraint))
     return true
 
-  // A semver range (`^`, `~`, `>=`, `*`, `1.x`, `1.0.0 - 3.0.0`, `||`) that
-  // already covers the proposed version does not block it.
+  // A semver range (`^`, `~`, `>=`, `*`, `1.x`, `1.2`, `1.0.0 - 3.0.0`, `||`)
+  // that already covers the proposed version does not block it.
   const isRange = /^[\^~><=*]/.test(constraint)
     || /\b[xX*]\b|\.[xX*]/.test(constraint)
     || /\s-\s|\|\|/.test(constraint)
+    || /^v?\d+(?:\.\d+)?$/.test(constraint)
   if (isRange) {
+    const validTokens = /^(?:(?:>=|<=|>|<|=|\^|~)?v?(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?)?|\*)$/
+    const isValidRange = constraint.split('||').every((branch) => {
+      const tokens = branch.trim().split(/\s+/).filter(Boolean)
+      return tokens.length > 0 && tokens.every(token => token === '-' || validTokens.test(token))
+    })
+    if (!isValidRange)
+      return true
     try {
       return !Bun.semver.satisfies(target, constraint)
     }
@@ -310,12 +328,12 @@ export function applyEngineUpdates(content: string, updates: PackageUpdate[]): s
       continue
 
     const name = update.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const current = update.currentVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const current = update.currentVersion.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     next = next.replace(
-      new RegExp(`("${name}"\\s*:\\s*")${current}(")`),
-      `$1${update.newVersion}$2`,
+      new RegExp(`("${name}"\\s*:\\s*")\\s*${current}\\s*(")`),
+      (_m, openQuote: string, closeQuote: string) => `${openQuote}${update.newVersion}${closeQuote}`,
     )
   }
 
-  return next === body ? content : content.replace(whole, `${open}${next}${close}`)
+  return next === body ? content : content.replace(whole, () => `${open}${next}${close}`)
 }

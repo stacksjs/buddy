@@ -23,9 +23,9 @@ export class PackageScanner {
     private readonly logger: Logger,
     ignorePaths?: string[],
   ) {
-    // Initialize ignore patterns with Bun glob
+    // Initialize ignore patterns with Bun glob (normalizing leading ./ and \)
     if (ignorePaths && ignorePaths.length > 0) {
-      this.ignoreGlobs = ignorePaths.map(pattern => new Glob(pattern))
+      this.ignoreGlobs = ignorePaths.map(pattern => new Glob(pattern.replaceAll('\\', '/').replace(/^\.\//, '')))
       this.logger.info(`Initialized ${this.ignoreGlobs.length} ignore patterns: ${ignorePaths.join(', ')}`)
     }
   }
@@ -193,8 +193,9 @@ export class PackageScanner {
   async parseLockFile(filePath: string): Promise<PackageFile | null> {
     try {
       const fullPath = join(this.projectPath, filePath)
-      const content = await readFile(fullPath, 'utf-8')
-      const fileName = filePath.split('/').pop() || ''
+      const fileName = filePath.split(/[/\\]/).pop() || ''
+      // Avoid decoding binary `bun.lockb` as UTF-8 text.
+      const content = fileName === 'bun.lockb' ? '' : await readFile(fullPath, 'utf-8')
 
       let type: PackageFile['type']
 
@@ -499,10 +500,12 @@ export class PackageScanner {
     filePath: string,
     dependencies: Dependency[],
   ): void {
-    if (!deps)
+    if (!deps || typeof deps !== 'object' || Array.isArray(deps))
       return
 
     for (const [name, version] of Object.entries(deps)) {
+      if (typeof version !== 'string')
+        continue
       dependencies.push({
         name,
         currentVersion: version,
@@ -531,11 +534,16 @@ export class PackageScanner {
           for (const [packagePath, packageInfo] of Object.entries(lockData.packages)) {
             if (packagePath && packagePath !== '' && packageInfo && typeof packageInfo === 'object') {
               const pkg = packageInfo as any
-              if (pkg.version) {
+              if (pkg.link)
+                continue
+              if (typeof pkg.version === 'string' && pkg.version) {
                 const nmIdx = packagePath.lastIndexOf('node_modules/')
-                const name = nmIdx !== -1
-                  ? packagePath.slice(nmIdx + 'node_modules/'.length)
-                  : packagePath
+                // Skip local workspace entries that are not under node_modules.
+                if (nmIdx === -1)
+                  continue
+                const name = typeof pkg.name === 'string' && pkg.name.trim()
+                  ? pkg.name.trim()
+                  : packagePath.slice(nmIdx + 'node_modules/'.length)
 
                 dependencies.push({
                   name,

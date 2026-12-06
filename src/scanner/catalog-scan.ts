@@ -65,12 +65,15 @@ export async function scanCatalogs(
 
       const rawVersion = entry.version.trim()
       // Skip location ranges (`workspace:*`, `file:`, `npm:`, `jsr:`, etc.),
-      // dynamic indicators (`latest`, `*`), and compound ranges (`||`, spaces).
+      // dynamic indicators (`latest`, `*`), compound ranges (`||`, spaces),
+      // upper-bound caps (`<`, `<=`), and wildcard pins (`1.x`, `1.*`).
       if (
         !rawVersion
         || isLocationRange(rawVersion)
         || ['latest', '*', 'main', 'master', 'develop', 'dev', 'next', 'canary'].includes(rawVersion.toLowerCase())
         || /\s|\|\|/.test(rawVersion)
+        || /^<=?/.test(rawVersion)
+        || /[xX*]/.test(rawVersion)
       ) {
         return null
       }
@@ -82,13 +85,18 @@ export async function scanCatalogs(
 
         // The declared version carries an operator; comparing the operator
         // against a bare version would report every entry as outdated.
-        const declared = rawVersion.replace(/^[\^~>=<\s]+/, '').trim()
+        const declared = rawVersion.replace(/^[\^~>=<\s]+/, '').replace(/^v/i, '').trim()
         if (!declared || declared === latest)
           return null
 
+        // Pad short declared versions (`18` -> `18.0.0`, `18.2` -> `18.2.0`)
+        // before `Bun.semver.order` (which misorders partial versions).
+        const shortMatch = /^(\d+)(?:\.(\d+))?$/.exec(declared)
+        const comparableDeclared = shortMatch ? `${shortMatch[1]}.${shortMatch[2] ?? '0'}.0` : declared
+
         // Never propose a downgrade or update on non-semver strings.
         try {
-          if (Bun.semver.order(latest, declared) <= 0)
+          if (Bun.semver.order(latest, comparableDeclared) <= 0)
             return null
         }
         catch {
@@ -123,7 +131,7 @@ export async function scanCatalogs(
 
 /** Carry the declared operator onto a new version. */
 function preserveOperator(declared: string, version: string): string {
-  const operator = /^([\^~]|>=|<=|>|<)?/.exec(declared.trim())?.[1] ?? ''
+  const operator = /^([\^~]|>=|<=|>|<|=)?/.exec(declared.trim())?.[1] ?? ''
   return `${operator}${version}`
 }
 
