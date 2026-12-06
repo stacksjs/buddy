@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { stripVTControlCharacters } from 'node:util'
 import { desktopResource } from '@stacksjs/desktop-build'
@@ -99,8 +99,8 @@ function respond(data: unknown, status = 200) {
 }
 
 async function checkoutFor(run: Run) {
-  const feed = await workspace.feed('open')
-  const checkouts = feed.projects.filter(project => project.repository === run.repository && (run.projectId ? project.id === run.projectId : project.name === run.project))
+  const projects = await workspace.ensureCheckouts()
+  const checkouts = projects.filter(project => project.repository === run.repository && (run.projectId ? project.id === run.projectId : project.name === run.project))
   if (checkouts.length !== 1) throw new Error('Buddy could not find the local checkout used for this preview.')
   return checkouts[0]
 }
@@ -110,7 +110,11 @@ async function startRun(request: Request) {
   if (!body || typeof body.action !== 'string' || !Object.hasOwn(actions, body.action)) return respond({ message: 'Select a Buddy action.' }, 400)
   const action = body.action as ActionId
   const spec = actions[action]
-  const checkout = typeof body.project === 'string' ? workspace.checkout(body.project) : undefined
+  let checkout = typeof body.project === 'string' ? workspace.checkout(body.project) : undefined
+  if (!checkout && typeof body.project === 'string') {
+    const projects = await workspace.ensureCheckouts()
+    checkout = projects.find(project => project.id === body.project)
+  }
   if (!checkout || (body.repository && checkout.repository !== body.repository)) return respond({ message: 'Select a matching local checkout.' }, 400)
   if (spec.requires !== 'project' && (body.kind !== spec.requires || !Number.isSafeInteger(body.number) || !body.number || body.number < 1))
     return respond({ message: 'Select an issue or pull request for this action.' }, 400)
@@ -172,7 +176,7 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
   const body = await request.json().catch(() => null) as { runId?: string, fixIndex?: number, confirmed?: boolean, message?: string } | null
   if (!body || typeof body.runId !== 'string' || typeof body.fixIndex !== 'number' || !Number.isSafeInteger(body.fixIndex) || body.fixIndex < 0)
     return respond({ message: 'Select a saved fix in Runs.' }, 400)
-  if (action !== 'test' && body.confirmed !== true) return respond({ message: 'Review the diff and confirm the fix first.' }, 409)
+  if (body.confirmed !== true) return respond({ message: 'Review the diff and confirm the fix first.' }, 409)
   const { fixIndex } = body
   const run = runs.find(item => item.id === body.runId && item.action === 'preview-pr-fixes' && item.status === 'complete')
   const preview = run?.fixPreview
@@ -180,7 +184,13 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
   if (!run?.number || !preview || !fix) return respond({ message: 'This fix is no longer available. Run the preview again.' }, 404)
   if (!dataDir) return respond({ message: 'The Buddy data folder is unavailable.' }, 500)
   const root = join(dataDir, 'worktrees')
-  const worktree = run.appliedFixes?.[fixIndex]
+  let worktree = run.appliedFixes?.[fixIndex]
+  if (worktree && !existsSync(worktree)) {
+    delete run.appliedFixes?.[fixIndex]
+    delete run.fixChecks?.[fixIndex]
+    worktree = undefined
+    saveRuns()
+  }
   if (action === 'apply' && worktree) return respond({ path: worktree })
   if (action !== 'apply' && !worktree) return respond({ message: 'Apply the fix in a worktree first.' }, 409)
   if (run.fixCommits?.[fixIndex]) {
@@ -255,8 +265,13 @@ export default async function handleNativeRequest(request: Request): Promise<Res
       if (request.method === 'POST') {
         const body = await request.json().catch(() => null) as { path?: unknown } | null
         const target = typeof body?.path === 'string' ? body.path.trim() : ''
-        if (!target || !existsSync(target) || !statSync(target).isDirectory())
-          return respond({ message: 'Select an existing local repository directory.' }, 400)
+        let isDir = false
+        if (target && isAbsolute(target)) {
+          try { isDir = statSync(target).isDirectory() }
+          catch { isDir = false }
+        }
+        if (!isDir)
+          return respond({ message: 'Select an existing absolute local repository directory.' }, 400)
         const registered = registerBuddyProject(target)
         workspace.invalidate()
         return respond(registered, 201)

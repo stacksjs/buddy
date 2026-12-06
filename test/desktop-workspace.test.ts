@@ -62,6 +62,14 @@ test('rejects free-form commands and invalid item identifiers in the native agen
     method: 'POST', body: JSON.stringify({ runId: 'saved-run', fixIndex: 0, message: 'fix: test' }),
   }))
   expect(commit.status).toBe(409)
+  const testFix = await handleNativeRequest(new Request('http://localhost/api/runs/test-fix', {
+    method: 'POST', body: JSON.stringify({ runId: 'saved-run', fixIndex: 0 }),
+  }))
+  expect(testFix.status).toBe(409)
+  const relProject = await handleNativeRequest(new Request('http://localhost/api/projects', {
+    method: 'POST', body: JSON.stringify({ path: './relative-dir' }),
+  }))
+  expect(relProject.status).toBe(400)
 })
 
 test('recovers the exact proposed fix from an earlier saved preview', () => {
@@ -73,6 +81,9 @@ test('recovers the exact proposed fix from an earlier saved preview', () => {
   expect(recoverReviewFixes(output.replace('+++ b/app.ts', '+++ b/elsewhere.ts'), 42)).toBeUndefined()
   const spaced = output.replace('--- a/app.ts\n+++ b/app.ts', '--- a/with spaces.ts\t\n+++ b/with spaces.ts\t')
   expect(recoverReviewFixes(spaced, 42)?.fixes[0]?.path).toBe('with spaces.ts')
+  // Trailing blank lines before the summary footer should not invalidate recovery.
+  const trailingBlank = output.replace('\n✓ ✅ Would post', '\n\n\n✓ ✅ Would post')
+  expect(recoverReviewFixes(trailingBlank, 42)?.fixes).toHaveLength(1)
   expect(addedDiffLines('  first()\n  second()')).toBe('+   first()\n+   second()')
 })
 
@@ -149,6 +160,17 @@ test('applies, tests and commits only the reviewed patch in a detached worktree'
     expect(await git(['diff-tree', '--no-commit-id', '--name-only', '-r', commit.sha], worktree)).toBe(filename)
     expect(await git(['status', '--porcelain'], worktree)).toBe('')
     expect(await git(['rev-parse', 'HEAD'])).toBe(headSha)
+
+    // Last-line fix on a file without a trailing newline must also apply and verify byte-for-byte.
+    writeFileSync(join(source, 'no-eol.ts'), 'first\nlast')
+    await git(['add', '--', 'no-eol.ts'])
+    await git(['commit', '-qm', 'No trailing newline'])
+    const noEolSha = await git(['rev-parse', 'HEAD'])
+    const noEolFix = { path: 'no-eol.ts', line: 2, original: 'last', replacement: 'fixed' }
+    const noEolWorktree = await applyReviewFix(checkout, 43, noEolSha, noEolFix, worktrees)
+    expect(readFileSync(join(noEolWorktree, 'no-eol.ts'), 'utf8')).toBe('first\nfixed')
+    const noEolCommit = await commitAppliedFix(noEolWorktree, worktrees, noEolSha, noEolFix, 'fix: no-eol')
+    expect(await git(['rev-parse', 'HEAD'], noEolWorktree)).toBe(noEolCommit.sha)
   }
   finally { rmSync(directory, { recursive: true, force: true }) }
 }, 30_000)

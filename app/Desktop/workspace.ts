@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -9,6 +9,30 @@ import type { ItemKind, ItemState, WorkItem } from '../../resources/native/model
 
 /** Upper bound on paginated GitHub issue fetches per repo so Closed/All never exhaust API rate limits. */
 const MAX_PAGES_PER_REPO = 5
+
+const activeChildren = new Set<ReturnType<typeof Bun.spawn>>()
+let exitHookRegistered = false
+
+function trackChild(child: ReturnType<typeof Bun.spawn>): void {
+  activeChildren.add(child)
+  if (!exitHookRegistered) {
+    exitHookRegistered = true
+    process.once('exit', () => {
+      for (const proc of activeChildren) {
+        try { proc.kill() }
+        catch {}
+      }
+      activeChildren.clear()
+    })
+  }
+}
+
+function writeProjectsAtomically(file: string, entries: BuddyProjectEntry[]): void {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  const staged = `${file}.tmp.${process.pid}`
+  writeFileSync(staged, JSON.stringify(entries, null, 2), { mode: 0o600 })
+  renameSync(staged, file)
+}
 
 export interface BuddyProjectEntry {
   id: string
@@ -57,9 +81,7 @@ export function registerBuddyProject(directory: string): BuddyProjectEntry {
     name,
     path: absolute,
   }
-  const file = buddyProjectsFile()
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  writeFileSync(file, JSON.stringify([...existing, entry], null, 2), { mode: 0o600 })
+  writeProjectsAtomically(buddyProjectsFile(), [...existing, entry])
   return entry
 }
 
@@ -69,15 +91,22 @@ export function unregisterBuddyProject(id: string): boolean {
   const next = existing.filter(entry => entry.id !== id)
   if (next.length === existing.length)
     return false
-  const file = buddyProjectsFile()
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  writeFileSync(file, JSON.stringify(next, null, 2), { mode: 0o600 })
+  writeProjectsAtomically(buddyProjectsFile(), next)
   return true
 }
 
 export const desktopEnvironment: Record<string, string | undefined> = {
   ...process.env,
-  PATH: [process.env.PATH, join(homedir(), '.local/share/pantry/global/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(delimiter),
+  PATH: [
+    process.env.PATH,
+    join(homedir(), '.bun', 'bin'),
+    join(homedir(), '.local', 'bin'),
+    join(homedir(), '.local/share/pantry/global/bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+  ].filter(Boolean).join(delimiter),
   GH_PROMPT_DISABLED: '1',
   GIT_TERMINAL_PROMPT: '0',
   NO_COLOR: '1',
@@ -99,8 +128,14 @@ export async function command(args: string[], options: { cwd?: string, env?: Rec
     stderr: 'pipe',
     timeout: options.timeout ?? 20_000,
   })
-  const [code, output, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
-  return { code, output, error }
+  trackChild(child)
+  try {
+    const [code, output, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
+    return { code, output, error }
+  }
+  finally {
+    activeChildren.delete(child)
+  }
 }
 
 export function githubRepository(remote: string): string | null {
@@ -228,6 +263,7 @@ export interface Feed {
 
 interface Workspace {
   feed: (status: ItemState, refresh?: boolean) => Promise<Feed>
+  ensureCheckouts: () => Promise<Checkout[]>
   checkout: (id: string) => Checkout | undefined
   detail: (repository: string, number: number, kind: ItemKind) => Promise<(WorkItem & { body: string, related: WorkItem[] }) | null>
   token: () => string | undefined
@@ -236,37 +272,61 @@ interface Workspace {
 
 export function createWorkspace(): Workspace {
   let checkouts: Awaited<ReturnType<typeof discoverCheckouts>> | undefined
+  let discovering: Promise<Awaited<ReturnType<typeof discoverCheckouts>>> | undefined
   let token: string | undefined
+  let generation = 0
   const feeds = new Map<ItemState, Feed>()
   const starting = new Map<ItemState, Promise<Feed>>()
 
-  async function start(status: ItemState) {
-    checkouts = await discoverCheckouts()
-    token = await githubToken()
+  async function resolveCheckouts(gen: number): Promise<Awaited<ReturnType<typeof discoverCheckouts>>> {
+    if (checkouts && gen === generation)
+      return checkouts
+    if (!discovering) {
+      discovering = discoverCheckouts().finally(() => { discovering = undefined })
+    }
+    const discovered = await discovering
+    if (gen === generation)
+      checkouts = discovered
+    return discovered
+  }
+
+  async function start(status: ItemState, gen: number) {
+    const discovered = await resolveCheckouts(gen)
+    const credential = await githubToken()
+    if (gen === generation)
+      token = credential
     let viewer: string | undefined
-    if (token) {
+    if (credential) {
       try {
-        const user = await github<{ login?: string }>('/user', token)
+        const user = await github<{ login?: string }>('/user', credential)
         if (typeof user?.login === 'string' && user.login)
           viewer = user.login
       }
       catch {}
     }
-    const repositories = [...new Set(checkouts.projects.map(project => project.repository))]
+    const repositories = [...new Set(discovered.projects.map(project => project.repository))]
     const feed: Feed = {
-      ...checkouts, authenticated: !!token, ...(viewer ? { viewer } : {}), items: [], failures: [],
+      ...discovered, authenticated: !!credential, ...(viewer ? { viewer } : {}), items: [], failures: [],
       completed: 0, total: repositories.length, loading: repositories.length > 0,
     }
     let index = 0
-    const credential = token
+    const seenItems = new Set<string>()
     async function load() {
       for (;;) {
+        if (gen !== generation) return
         const repository = repositories[index++]
         if (!repository) return
         try {
           for (let page = 1; page <= MAX_PAGES_PER_REPO; page++) {
+            if (gen !== generation) return
             const data = await github<GitHubRecord[]>(`/repos/${repository}/issues?state=${status}&sort=updated&direction=desc&per_page=100&page=${page}`, credential)
-            feed.items.push(...data.map(item => record(repository, item)))
+            for (const item of data) {
+              const key = `${repository}#${item.number}`
+              if (!seenItems.has(key)) {
+                seenItems.add(key)
+                feed.items.push(record(repository, item))
+              }
+            }
             if (data.length < 100) break
           }
         }
@@ -280,36 +340,58 @@ export function createWorkspace(): Workspace {
 
   return {
     async feed(status: ItemState, refresh = false) {
+      const gen = generation
       let active = feeds.get(status)
       if (!active || (refresh && !active.loading)) {
         let pending = starting.get(status)
         if (!pending) {
-          pending = start(status).finally(() => starting.delete(status))
+          pending = start(status, gen).finally(() => {
+            if (starting.get(status) === pending)
+              starting.delete(status)
+          })
           starting.set(status, pending)
         }
         active = await pending
-        feeds.set(status, active)
+        if (gen === generation)
+          feeds.set(status, active)
       }
       return { ...active, items: [...active.items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.number - a.number) }
     },
+    async ensureCheckouts() {
+      const discovered = await resolveCheckouts(generation)
+      return discovered.projects
+    },
     checkout(id: string) { return checkouts?.projects.find(project => project.id === id) },
     async detail(repository: string, number: number, kind: ItemKind) {
-      if (!checkouts?.projects.some(project => project.repository === repository)) return null
+      const projects = checkouts?.projects ?? (await resolveCheckouts(generation)).projects
+      if (!projects.some(project => project.repository === repository)) return null
+      const credential = token ?? await githubToken()
       const path = `/repos/${repository}/issues/${number}`
       const [detail, related] = await Promise.all([
-        github<GitHubRecord>(`/repos/${repository}${kind === 'pull' ? '/pulls/' : '/issues/'}${number}`, token),
-        github<Array<{ event: string, source?: { issue?: GitHubRecord & { html_url?: string } } }>>(`${path}/timeline?per_page=40`, token).catch(() => []),
+        github<GitHubRecord>(`/repos/${repository}${kind === 'pull' ? '/pulls/' : '/issues/'}${number}`, credential),
+        github<Array<{ event: string, source?: { issue?: GitHubRecord & { html_url?: string } } }>>(`${path}/timeline?per_page=40`, credential).catch(() => []),
       ])
-      const references = related.flatMap((event) => {
+      const seenRefs = new Set<string>()
+      const references: WorkItem[] = []
+      for (const event of related) {
         const item = event.source?.issue
         const match = item?.html_url?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(issues|pull)\/(\d+)$/)
-        return event.event === 'cross-referenced' && item && match ? [record(match[1].toLowerCase(), item)] : []
-      })
+        if (event.event === 'cross-referenced' && item && match) {
+          const refRepo = match[1].toLowerCase()
+          const refKey = `${refRepo}#${item.number}`
+          if (!seenRefs.has(refKey)) {
+            seenRefs.add(refKey)
+            references.push(record(refRepo, item))
+          }
+        }
+      }
       return { ...record(repository, kind === 'pull' ? { ...detail, pull_request: {} } : detail), body: detail.body ?? '', related: references }
     },
     token() { return token },
     invalidate() {
+      generation++
       checkouts = undefined
+      discovering = undefined
       feeds.clear()
       starting.clear()
     },

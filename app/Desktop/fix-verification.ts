@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, posix } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { redact } from '../../src/ai/redact'
 import type { ProposedFix } from '../../src/review/preview'
@@ -26,7 +26,7 @@ function cleanOutput(output: string): string {
 export async function requireAppliedFix(worktree: string, root: string, head: string, fix: ProposedFix): Promise<string> {
   if (!existsSync(worktree) || !existsSync(root)) throw new Error('Buddy could not find the saved fix worktree.')
   const path = realpathSync(worktree)
-  if (dirname(path) !== realpathSync(root) || !lstatSync(join(path, '.git')).isFile())
+  if (dirname(path) !== realpathSync(root) || !lstatSync(join(path, '.git'), { throwIfNoEntry: false })?.isFile())
     throw new Error('The saved fix folder is not a Buddy worktree.')
 
   const [location, branch, status, before, summary] = await Promise.all([
@@ -45,7 +45,7 @@ export async function requireAppliedFix(worktree: string, root: string, head: st
   if (original[fix.line - 1] !== fix.original) throw new Error('The saved patch no longer matches the reviewed commit.')
   original[fix.line - 1] = fix.replacement
   const file = join(path, fix.path)
-  if (!lstatSync(file).isFile() || realpathSync(file) !== file || readFileSync(file, 'utf8') !== original.join('\n'))
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== file || readFileSync(file, 'utf8') !== original.join('\n'))
     throw new Error('The file has changed since the fix was applied.')
   return path
 }
@@ -67,7 +67,7 @@ export async function testAppliedFix(worktree: string, root: string, checkout: s
   const path = await requireAppliedFix(worktree, root, head, fix)
   const listing = await reviewGit(path, ['ls-files', '-z'])
   if (listing.code !== 0) throw new Error('Git could not list the tests in the worktree.')
-  const files = relatedTests(listing.output.split('\0'), fix.path)
+  const files = relatedTests(listing.output.split('\0').filter(Boolean), fix.path)
   if (!files.length) throw new Error('Buddy could not find a related Bun test file in this checkout.')
   onTests(files)
 

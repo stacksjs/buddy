@@ -85,6 +85,8 @@ const matchingCount = derived(() => filtered().length <= pageSize
 
 let feedSequence = 0
 let detailSequence = 0
+let runsSequence = 0
+let runsPending = false
 const recentDetails = new Map()
 let saveTimer
 let lastList = initial.tab === 'pulls' ? 'pulls' : 'issues'
@@ -177,8 +179,10 @@ function movePage(value) {
 function rememberScroll(event) {
   const scrollEvent = event?.nativeEvent
   const y = scrollEvent?.contentOffset?.y
-  if (!Number.isFinite(y) || scrollEvent?.scrollPositionKey !== scroll().key || waiting()) return
-  const next = Math.max(0, Math.min(y, scrollEvent.contentSize.height - scrollEvent.layoutMeasurement.height))
+  const contentHeight = scrollEvent?.contentSize?.height
+  const layoutHeight = scrollEvent?.layoutMeasurement?.height
+  if (!Number.isFinite(y) || !Number.isFinite(contentHeight) || !Number.isFinite(layoutHeight) || scrollEvent?.scrollPositionKey !== scroll().key || waiting()) return
+  const next = Math.max(0, Math.min(y, Math.max(0, contentHeight - layoutHeight)))
   if (next === offset) return
   offset = next
   scheduleSave()
@@ -210,6 +214,7 @@ async function loadFeed(refresh = false) {
   catch (failure) {
     if (sequence !== feedSequence) return
     refreshing.set(false)
+    if (feed()?.loading) feed.set({ ...feed(), loading: false })
     error.set(failure?.message || 'Could not sync with GitHub.')
   }
   finally { if (sequence === feedSequence) pending.set(false) }
@@ -271,8 +276,16 @@ function pickRun(id) {
   save()
 }
 async function loadRuns() {
-  try { runs.set(await request('/api/runs')) }
+  const sequence = ++runsSequence
+  runsPending = true
+  try {
+    const next = await request('/api/runs')
+    if (sequence === runsSequence) runs.set(next)
+  }
   catch {}
+  finally {
+    if (sequence === runsSequence) runsPending = false
+  }
 }
 async function manageFix(fix, action) {
   if (applyingFix() || (action === 'apply' && shownFix() !== fix.key)) return
@@ -340,7 +353,7 @@ onMount(() => {
   })
   const timer = setInterval(() => {
     if ((refreshing() || feed()?.loading) && !pending()) loadFeed()
-    if (tab() === 'runs' || busyRuns()) loadRuns()
+    if ((tab() === 'runs' || busyRuns()) && !runsPending) loadRuns()
   }, 1800)
   onDestroy(() => { stop?.(); clearInterval(timer); if (saveTimer !== undefined) save() })
   craft().desktop?.setMenus([{ label: 'View', items: [

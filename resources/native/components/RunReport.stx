@@ -17,7 +17,7 @@ const report = derived(() => reviewReport(output()))
     </View>
     <Text class="text-[14px]" :style="{color: colors().text, lineHeight: 21}" :text="report().summary" selectable="true" testID="review-summary" />
     <View :if="report().findings.length" class="gap-[8px]">
-      <View :for="finding in report().findings" :key="finding.location + '/' + finding.category" class="p-[12px] gap-[8px] rounded-[8px] border" :style="{backgroundColor: colors().warningFill, borderColor: colors().line}">
+      <View :for="finding in report().findings" :key="finding.location + '/' + finding.category + '/' + finding.description" class="p-[12px] gap-[8px] rounded-[8px] border" :style="{backgroundColor: colors().warningFill, borderColor: colors().line}">
         <View class="flex-row items-center gap-[8px]">
           <Icon symbol="exclamationmark.circle" class="w-[14px] h-[14px] shrink-0" :style="{color: colors().warning}" />
           <Text class="flex-1 text-[12px] font-semibold" :style="{color: colors().warning}" :text="statusLabel(finding.severity) + ' · ' + finding.category" />
@@ -32,11 +32,11 @@ const report = derived(() => reviewReport(output()))
         <Button :title="filesOpen() ? 'Hide files' : 'Review files'" appearance="mac" testID="review-files" @click="filesOpen.set(!filesOpen())" />
       </View>
       <View :if="filesOpen()" class="gap-[4px]">
-        <View :for="entry in report().walkthrough" :key="entry.path" class="py-[6px] border-t gap-[3px]" :style="{borderColor: colors().line}">
+        <View :for="entry in report().walkthrough" :key="'walkthrough:' + entry.path" class="py-[6px] border-t gap-[3px]" :style="{borderColor: colors().line}">
           <Text class="text-[12px] font-semibold" :style="{color: colors().text}" :text="entry.path" selectable="true" />
           <Text class="text-[12px]" :style="{color: colors().muted}" :text="entry.description" />
         </View>
-        <Text :for="path in report().omitted" :key="path" class="text-[11px]" :style="{color: colors().warning}" :text="'Skipped · ' + path" />
+        <Text :for="path in report().omitted" :key="'omitted:' + path" class="text-[11px]" :style="{color: colors().warning}" :text="'Skipped · ' + path" />
       </View>
     </View>
   </View>

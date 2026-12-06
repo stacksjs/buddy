@@ -36,7 +36,8 @@ export function recoverReviewFixes(output: string, number?: number): ReviewFixPr
   const heading = `\nFix preview for PR #${number} at ${headSha.slice(0, 12)}\n\n`
   const start = output.lastIndexOf(heading)
   if (start < 0) return undefined
-  const content = output.slice(start + heading.length).split(/\n[^\n]*(?:Would post|Posted) \d+(?: static-analysis)? finding\(s\)\./, 1)[0]
+  const content = output.slice(start + heading.length).split(/\n[^\n]*(?:Would post|Posted) \d+(?: static-analysis)? finding\(s\)\./, 1)[0].trim()
+  if (!content) return undefined
   const fixes = content.split('\n\n').map((patch): ProposedFix | null => {
     const match = patch.match(/^--- a\/([^\n\t]+)\t?\n\+\+\+ b\/\1\t?\n@@ -(\d+),1 \+\2,(\d+) @@\n-([^\n]*)\n((?:\+[^\n]*(?:\n|$))+)$/)
     if (!match) return null
@@ -55,7 +56,7 @@ const gitEnvironment = {
 }
 
 export function reviewGit(cwd: string, args: string[], options: { overrides?: string[], input?: string } = {}): ReturnType<typeof command> {
-  return command(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', ...(options.overrides ?? []), ...args], { cwd, env: gitEnvironment, timeout: 120_000, input: options.input })
+  return command(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.autocrlf=false', ...(options.overrides ?? []), ...args], { cwd, env: gitEnvironment, timeout: 120_000, input: options.input })
 }
 
 /** Apply exactly one reviewed replacement in a new detached worktree. */
@@ -86,7 +87,8 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
     git(['cat-file', 'blob', `${headSha}:${fix.path}`]),
     git(['config', '--name-only', '--get-regexp', '^filter\\.']),
   ])
-  if (entry.code !== 0 || !/^100(?:644|755) blob /.test(entry.output) || blob.code !== 0 || blob.output.split('\n')[fix.line - 1] !== fix.original)
+  const blobLines = blob.output.split('\n')
+  if (entry.code !== 0 || !/^100(?:644|755) blob /.test(entry.output) || blob.code !== 0 || blobLines[fix.line - 1] !== fix.original)
     throw new Error('The saved diff does not match the reviewed commit. Run the preview again.')
 
   // A checkout from a PR can select filters in .gitattributes. Keep the local
@@ -102,7 +104,15 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
     try { rmdirSync(path) } catch {}
     throw new Error(`Git could not create the fix worktree. ${created.error.trim()}`)
   }
-  const patch = `${renderProposedFix(fix)}\n`
+  const missingTrailingNewline = !blob.output.endsWith('\n') && fix.line === blobLines.length
+  let patch = `${renderProposedFix(fix)}\n`
+  if (missingTrailingNewline) {
+    const patchLines = renderProposedFix(fix).split('\n')
+    const header = patchLines.slice(0, 3)
+    const removed = patchLines[3]
+    const added = patchLines.slice(4)
+    patch = `${[...header, removed, '\\ No newline at end of file', ...added, '\\ No newline at end of file'].join('\n')}\n`
+  }
   try {
     const result = await git(['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], path, patch)
     if (result.code !== 0) throw new Error(`Git could not apply the saved fix. ${result.error.trim()}`)

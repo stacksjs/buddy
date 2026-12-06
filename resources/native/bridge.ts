@@ -8,8 +8,9 @@ export async function request<T>(path: string, data?: unknown): Promise<T> {
     redirect: 'error',
     ...(data === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }),
   })
-  const value = await response.json().catch(() => null) as { message?: string } | null
-  if (!response.ok) throw new Error(value?.message || `Buddy could not finish this request (${response.status}).`)
+  const value = await response.json().catch(() => null) as { message?: string, error?: string } | null
+  if (!response.ok) throw new Error(value?.message || value?.error || `Buddy could not finish this request (${response.status}).`)
+  if (value === null) throw new Error('Buddy received an unexpected empty response from the local helper.')
   return value as T
 }
 
