@@ -11,8 +11,8 @@ export interface HandlerDeps {
   review: (prNumber: number, options: { full?: boolean, summaryOnly?: boolean }) => Promise<string>
   /** Rebase a dependency update pull request */
   rebase: (prNumber: number) => Promise<string>
-  /** Re-evaluate auto-merge conditions now */
-  merge: () => Promise<number[]>
+  /** Re-evaluate auto-merge conditions (scoped to `prNumber` when provided) */
+  merge: (prNumber?: number) => Promise<number[]>
   /** Diagnose the failing checks on a pull request */
   fixCi: (prNumber: number) => Promise<string>
   /** Turn an issue or pull request into an implementation plan */
@@ -103,7 +103,7 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
       if (!context.isPullRequest)
         return { handled: false, reply: 'There is nothing to merge — this is an issue, not a pull request.' }
 
-      const merged = await deps.merge()
+      const merged = await deps.merge(context.number)
 
       return {
         handled: true,

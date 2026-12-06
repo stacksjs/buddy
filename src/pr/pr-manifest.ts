@@ -25,9 +25,11 @@ export const MANIFEST_MAX_LENGTH = 30000
 /**
  * Matches a manifest block and captures its JSON payload.
  *
- * Non-greedy so a body containing several comments only yields the manifest.
+ * Forbids nested HTML comment delimiters (`<!--` / `-->`) so an unclosed
+ * forged comment inside untrusted release notes cannot swallow Buddy's real
+ * trailing manifest.
  */
-const MANIFEST_REGEX_GLOBAL = /<!--\s*buddy:manifest\s+v(\d+)\s*([\s\S]*?)-->/g
+const MANIFEST_REGEX_GLOBAL = /<!--\s*buddy:manifest\s+v(\d+)\s*((?:(?!<!--|-->)[\s\S])*?)-->/g
 
 function toManifestUpdate(update: PackageUpdate): PRManifestUpdate {
   return {
@@ -133,38 +135,39 @@ export function parseManifest(body: string | null | undefined): PRManifest | nul
     return null
 
   // Buddy always appends the authoritative manifest at the end of the PR body.
-  // Iterating all matches and keeping the last valid one prevents forged
-  // `<!-- buddy:manifest ... -->` blocks embedded inside upstream release notes
-  // from hijacking auto-merge or rebase decisions.
+  // Only inspect the last `<!-- buddy:manifest` occurrence so a malformed or
+  // corrupted trailing block fails closed instead of falling back to a forged
+  // manifest embedded inside upstream release notes.
   const matches = [...body.matchAll(MANIFEST_REGEX_GLOBAL)]
   if (matches.length === 0)
     return null
 
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const match = matches[i]
-    try {
-      const parsed = JSON.parse(match[2].trim()) as unknown
-      if (!isManifestShape(parsed))
-        continue
+  const lastOpenIndex = body.lastIndexOf(MANIFEST_OPEN)
+  const match = matches[matches.length - 1]
+  if (lastOpenIndex !== -1 && (match.index ?? -1) < lastOpenIndex)
+    return null
 
-      const validUpdates = parsed.updates.filter(isManifestUpdate)
-      const droppedInvalid = validUpdates.length < parsed.updates.length
+  try {
+    const parsed = JSON.parse(match[2].trim()) as unknown
+    if (!isManifestShape(parsed))
+      return null
 
-      // Unknown future fields are preserved by the spread — only `updates` is
-      // normalized, so a v2 manifest stays readable by a v1 consumer.
-      return {
-        ...parsed,
-        schemaVersion: Number(parsed.schemaVersion) || Number(match[1]) || MANIFEST_SCHEMA_VERSION,
-        updates: validUpdates,
-        ...(droppedInvalid ? { truncated: true } : {}),
-      }
-    }
-    catch {
-      // Malformed JSON, usually a manifest clipped by an external body edit.
+    const validUpdates = parsed.updates.filter(isManifestUpdate)
+    const droppedInvalid = validUpdates.length < parsed.updates.length
+
+    // Unknown future fields are preserved by the spread — only `updates` is
+    // normalized, so a v2 manifest stays readable by a v1 consumer.
+    return {
+      ...parsed,
+      schemaVersion: Number(parsed.schemaVersion) || Number(match[1]) || MANIFEST_SCHEMA_VERSION,
+      updates: validUpdates,
+      ...(droppedInvalid ? { truncated: true } : {}),
     }
   }
-
-  return null
+  catch {
+    // Malformed JSON, usually a manifest clipped by an external body edit.
+    return null
+  }
 }
 
 /**

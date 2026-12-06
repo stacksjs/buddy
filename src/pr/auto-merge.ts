@@ -33,6 +33,7 @@ export interface AutoMergeCandidate {
   author?: string
   labels?: string[]
   draft?: boolean
+  isFromFork?: boolean
 }
 
 /**
@@ -96,6 +97,9 @@ export function evaluateAutoMerge(
   if (!isBuddyBranch(pr.head))
     return { eligible: false, reason: `PR #${pr.number} is not a buddy PR (branch: ${pr.head})` }
 
+  if (pr.isFromFork === true)
+    return { eligible: false, reason: `PR #${pr.number} originates from a fork repository and cannot be auto-merged` }
+
   if (pr.draft)
     return { eligible: false, reason: `PR #${pr.number} is a draft` }
 
@@ -147,7 +151,11 @@ function evaluateRuleAutoMerge(manifest: PRManifest, config: BuddyConfig): AutoM
   // does not mark itself truncated when it does. If any configured rule
   // explicitly blocks auto-merge, fail closed rather than falling through to
   // global conditions and bypassing that deny rule.
-  const complete = manifest.updates.every(update => update.type && update.dependencyType && typeof update.file === 'string')
+  const complete = manifest.updates.every(update =>
+    (update.type === 'major' || update.type === 'minor' || update.type === 'patch')
+    && typeof update.dependencyType === 'string' && update.dependencyType.length > 0
+    && typeof update.file === 'string' && update.file.length > 0,
+  )
   if (!complete) {
     if (rules.some(rule => rule.autoMerge === false))
       return { eligible: false, reason: 'manifest shed fields required to verify auto-merge deny rules' }
@@ -275,11 +283,15 @@ export function evaluateAutoMergeForUpdates(
   updates: PackageUpdate[],
   labels: string[],
   config: BuddyConfig,
+  draft = false,
 ): AutoMergeDecision {
   const settings = resolveAutoMergeConfig(config)
 
   if (!settings.enabled)
     return { eligible: false, reason: 'auto-merge is disabled by config' }
+
+  if (draft)
+    return { eligible: false, reason: 'PR is a draft' }
 
   if (labels.includes(settings.optOutLabel))
     return { eligible: false, reason: `PR carries the ${settings.optOutLabel} label` }

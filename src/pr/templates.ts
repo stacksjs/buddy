@@ -102,7 +102,7 @@ export function templateTokensForGroup(
     count: group.updates.length,
     packageCount: group.updates.length,
     updateType: group.updateType,
-    packages: group.updates.map(update => update.name).join(', '),
+    packages: [...new Set(group.updates.map(update => update.name))].join(', '),
     ...(strategy ? { strategy } : {}),
   }
 }

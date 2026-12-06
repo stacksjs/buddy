@@ -41,9 +41,9 @@ export const READ_ONLY_COMMANDS: string[] = ['help']
  */
 export function stripNonCommandContext(body: string): string {
   return body
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/~~~[\s\S]*?~~~/g, ' ')
-    .replace(/`[^`\n]*`/g, ' ')
+    .replace(/(`{3,}|~{3,})[\s\S]*?\1/g, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/(`+)[^`\n]*?\1/g, ' ')
     .split('\n')
     .filter(line => !line.trimStart().startsWith('>'))
     .join('\n')
@@ -69,7 +69,8 @@ export function parseCommand(body: string | null | undefined, mention = '@buddy'
   const escaped = mention.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   // Require end-of-input, whitespace, or punctuation after the mention so
   // handles like `@buddy-bot` or `@buddy.sh` are not mistaken for `@buddy`.
-  const pattern = new RegExp(`(?:^|\\s)${escaped}(?=$|[\\s,:;!?])[ \\t]*(.*)`, 'i')
+  // Consume immediate trailing punctuation (`@buddy, review`, `@buddy: rebase`).
+  const pattern = new RegExp(`(?:^|\\s)${escaped}(?=$|[\\s,:;!?])[,:;!?]*[ \\t]*(.*)`, 'i')
 
   const match = cleaned.match(pattern)
   if (!match)

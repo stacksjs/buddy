@@ -2855,7 +2855,7 @@ export class Buddy {
     updates: PackageUpdate[],
     labels: string[],
   ): Promise<void> {
-    const decision = evaluateAutoMergeForUpdates(updates, labels, this.config)
+    const decision = evaluateAutoMergeForUpdates(updates, labels, this.config, pr.draft)
     if (!decision.eligible) {
       this.logger.debug(`🔀 PR #${pr.number} not auto-merged: ${decision.reason}`)
       return
@@ -2889,7 +2889,7 @@ export class Buddy {
    * @param dryRun - Report what would merge without merging
    * @returns The PR numbers that were merged
    */
-  async mergeEligiblePullRequests(dryRun = false): Promise<number[]> {
+  async mergeEligiblePullRequests(dryRun = false, prNumber?: number): Promise<number[]> {
     const settings = resolveAutoMergeConfig(this.config)
     if (!settings.enabled)
       return []
@@ -2901,16 +2901,35 @@ export class Buddy {
     const merged: number[] = []
     const prs = await gitProvider.getPullRequests('open')
 
-    for (const pr of prs.filter(candidate => isBuddyBranch(candidate.head))) {
-      const checks = settings.requireGreenCI && gitProvider.getPullRequestChecksState
-        ? await gitProvider.getPullRequestChecksState(pr.number)
-        : 'none'
+    for (const pr of prs.filter(candidate =>
+      isBuddyBranch(candidate.head)
+      && (prNumber === undefined || candidate.number === prNumber),
+    )) {
+      let checks: 'success' | 'pending' | 'failure' | 'none' = 'none'
+      if (settings.requireGreenCI && gitProvider.getPullRequestChecksState) {
+        try {
+          checks = await gitProvider.getPullRequestChecksState(pr.number)
+        }
+        catch (error) {
+          this.logger.warn(`⚠️ Failed to inspect checks for PR #${pr.number}; treating as pending:`, error)
+          checks = 'pending'
+        }
+      }
 
       // A repository with no checks at all has nothing to wait for; only an
       // explicit failure or an unfinished run blocks the merge.
       const ciGreen = checks === 'success' || checks === 'none'
       const decision = evaluateAutoMerge(
-        { number: pr.number, title: pr.title, body: pr.body, head: pr.head, labels: pr.labels, draft: pr.draft },
+        {
+          number: pr.number,
+          title: pr.title,
+          body: pr.body,
+          head: pr.head,
+          author: pr.author,
+          labels: pr.labels,
+          draft: pr.draft,
+          isFromFork: pr.isFromFork,
+        },
         this.config,
         ciGreen,
       )

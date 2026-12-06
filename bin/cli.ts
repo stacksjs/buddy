@@ -1552,7 +1552,7 @@ cli
             })
             return 'Rebased.'
           },
-          merge: async () => await new Buddy(config).mergeEligiblePullRequests(false),
+          merge: async (prNumber) => await new Buddy(config).mergeEligiblePullRequests(false, prNumber),
           // `analysisOnly` because this job checks out the default branch, not
           // the pull request's. A lock-file rewrite or an agent edit here would
           // change the wrong tree; re-running a flake is an API call and still
@@ -1613,8 +1613,12 @@ cli
         }),
       )
 
-      if (outcome.reply)
-        await provider.createComment(target.number, outcome.reply)
+      if (outcome.reply) {
+        if (!target.isPullRequest && provider.createIssueComment)
+          await provider.createIssueComment(target.number, outcome.reply)
+        else
+          await provider.createComment(target.number, outcome.reply)
+      }
 
       if (supports(provider, 'commentReactions', 'reactToComment'))
         await provider.reactToComment(comment.id, outcome.handled ? 'rocket' : 'confused')

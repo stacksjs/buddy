@@ -734,6 +734,10 @@ export interface PullRequest {
   labels: string[]
   /** Is draft */
   draft: boolean
+  /** Whether the pull request originates from a fork repository */
+  isFromFork?: boolean
+  /** Head commit SHA when reported by the provider */
+  headSha?: string
 }
 
 export interface IssueOptions {
