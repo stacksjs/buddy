@@ -1,10 +1,10 @@
 # Getting Started
 
-Buddy is the fastest, most intelligent dependency management bot for modern JavaScript and TypeScript projects. This guide will help you set up automated dependency updates.
+Buddy is a Bun-native dependency manager, AI code reviewer, security auditor, and CI repair assistant for modern polyglot repositories — built to complement both [Stacks](https://stacksjs.com) and non-Stacks projects across GitHub, GitLab, and Bitbucket. This guide will help you get started in minutes.
 
 ## Installation
 
-Install Buddy globally:
+Install Buddy globally, or download a standalone binary from [GitHub Releases](https://github.com/stacksjs/buddy/releases):
 
 ::: code-group
 
@@ -14,6 +14,10 @@ bun add -g @buddysh/buddy
 
 ```bash [npm]
 npm install -g @buddysh/buddy
+```
+
+```bash [pantry]
+pantry install buddy
 ```
 
 :::
@@ -112,25 +116,24 @@ buddy update-check --verbose
 
 Buddy automatically detects and updates:
 
-### Package Managers
+### Package Managers & Lockfiles
 
-- **Bun** (`bun.lockb`)
+- **Bun** (`bun.lock`, `bun.lockb`)
 - **npm** (`package-lock.json`)
 - **yarn** (`yarn.lock`)
 - **pnpm** (`pnpm-lock.yaml`)
 - **Composer** (`composer.json`, `composer.lock`)
+- **Pantry / pkgx** (`deps.yaml`, `dependencies.yaml`, `pkgx.yaml`, `.deps.yaml`, `pantry.lock`)
+- **Go** (`go.mod`, `go.sum`)
+- **Rust** (`Cargo.toml`, `Cargo.lock`)
+- **Python** (`pyproject.toml`, `requirements.txt`, `Pipfile`, `uv.lock`, `poetry.lock`, `Pipfile.lock`)
+- **Ruby** (`Gemfile`, `Gemfile.lock`)
 - **Zig** (`build.zig.zon`)
+- **Docker** (`Dockerfile`)
 
-### Dependency Files
+### CI & Workflows
 
-- `package.json`
-- `deps.yaml` / `dependencies.yaml`
-- `pkgx.yaml`
-- `.deps.yaml`
-
-### GitHub Actions
-
-- `.github/workflows/*.yml`
+- **GitHub Actions** (`.github/workflows/*.yml`)
 
 ## Generated Workflows
 
@@ -182,8 +185,14 @@ buddy --version
 
 | Variable | Description |
 |----------|-------------|
-| `GITHUB_TOKEN` | GitHub API token (required for PRs) |
-| `BUDDY_TOKEN` | PAT for workflow file updates |
+| `GITHUB_TOKEN` | GitHub API token (required for GitHub PRs, reviews, and dashboards) |
+| `BUDDY_TOKEN` | GitHub PAT with `workflow` scope for workflow file updates |
+| `GITLAB_TOKEN` | GitLab API token (`api` scope) for GitLab merge requests |
+| `BITBUCKET_TOKEN` | Bitbucket repository/workspace token for Bitbucket pull requests |
+| `ANTHROPIC_API_KEY` | Anthropic API key for AI code reviews and major-upgrade migrations |
+| `OPENAI_API_KEY` | OpenAI API key (when using `ai.provider: 'openai'`) |
+| `GOOGLE_API_KEY` | Google AI API key (also supports `GEMINI_API_KEY`) |
+| `OPENROUTER_API_KEY` | OpenRouter API key (when using `ai.provider: 'openrouter'`) |
 
 ## Next Steps
 

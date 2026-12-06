@@ -233,7 +233,7 @@ Anthropic, OpenAI, Google, OpenRouter and any OpenAI-compatible endpoint are sup
 Buddy is built to complement **both** sides of your workspace:
 
 - **Any Git repository (no Stacks required):** Runs in GitHub Actions, GitLab CI, or Bitbucket Pipelines across monorepos and polyglot codebases. Buddy for Mac tracks arbitrary local Git checkouts alongside your review queue, outdated dependencies, and vulnerability audits.
-- **Stacks projects:** The exact same `buddy` binary routes `buddy stacks` commands to each project's pinned Stacks runtime, runs background file generation (`buddy stacks daemon:start`), audits `pantry.lock`, and stores Buddy bot config in `config/buddy-bot.ts` so your Stacks `config/buddy.json` stays clean.
+- **Stacks projects:** The exact same `buddy` binary routes `buddy stacks` commands to each project's pinned Stacks runtime, runs background file generation (`buddy stacks daemon:start`), audits `pantry.lock`, and stores Buddy config in `config/buddy-bot.ts` so your Stacks `config/buddy.json` stays clean.
 
 See the [Stacks CLI guide](/cli/stacks) for multi-project switching and background generation.
 

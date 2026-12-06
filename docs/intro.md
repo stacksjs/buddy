@@ -8,7 +8,7 @@ Buddy does two jobs that are usually split across two bots and two subscriptions
 
 **It reviews code.** Pull requests and your local working tree alike: inline findings anchored to the lines you actually changed, a summary that is worth reading, `@buddy` commands answered in the thread, merge gates published as real check runs, and CI repair when a failure has an unambiguous fix. Where a hosted reviewer installs an app on your repository and sends your diff to its own infrastructure, Buddy runs as a step in your own workflow against a provider you choose — or against no provider at all, in which case you keep the static analyzers.
 
-**It manages dependencies.** Scanning, grouping, real changelogs, security advisories from [OSV.dev](https://osv.dev), auto-merge, lock file regeneration and a pinned dashboard issue — across npm, Bun, yarn, pnpm, Composer, Docker, GitHub Actions, pkgx, Launchpad, Go, Rust, Python, Ruby and Zig. It will migrate your existing Renovate or Dependabot configuration for you.
+**It manages dependencies.** Scanning, grouping, real changelogs, security advisories from [OSV.dev](https://osv.dev), auto-merge, lock file regeneration and a pinned dashboard issue — across npm, Bun, yarn, pnpm, Composer, Docker, GitHub Actions, pkgx, Pantry, Go, Rust, Python, Ruby and Zig. It will migrate your existing Renovate or Dependabot configuration for you.
 
 Neither half depends on the other. Run the reviewer alone, run the updater alone, or run both.
 
@@ -28,7 +28,7 @@ Neither half depends on the other. Run the reviewer alone, run the updater alone
 
 - **🔍 Smart Scanning** - Lightning-fast dependency detection using Bun, ts-pantry, and GitHub API
 - **🤖 Automated PRs** - Professional pull requests with three separate dependency tables
-- **📁 Multi-Format Support** - Handles package.json, pkgx, Launchpad dependency files, and GitHub Actions
+- **📁 Multi-Format Support** - Handles package.json, Composer, Docker, GitHub Actions, pkgx, Pantry, Go, Rust, Python, Ruby, and Zig dependency files
 - **🏷️ Dynamic Labeling** - Contextual labels based on update type and package ecosystem
 - **👥 Team Integration** - Automatic reviewers, assignees, and team notifications
 - **📅 Flexible Scheduling** - Cron-based automation with GitHub Actions integration
@@ -220,7 +220,7 @@ jobs:
     steps:
 
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v1
+      - uses: oven-sh/setup-bun@v2
       - run: bunx @buddysh/buddy update
 
         env:
@@ -240,7 +240,7 @@ buddy update --strategy minor
 buddy update --strategy major --ignore legacy-package
 ```
 
-Reviewers, assignees, labels and auto-merge are not command line flags — set them once under `pullRequest` in `buddy.config.ts` and every run picks them up.
+You can override `--reviewers`, `--assignees`, and `--labels` per run on `buddy update`, or configure defaults and `autoMerge` once under `pullRequest` in `buddy.config.ts`.
 
 ## 🏗️ Architecture
 
@@ -257,7 +257,7 @@ Buddy is built with modern tools and best practices:
 | Feature | Buddy | Dependabot | Renovate |
 |---------|-------|------------|----------|
 | **Speed** | ⚡ Bun-native | 🐌 Slower | 🐌 Slower |
-| **Package Managers** | Bun, npm, yarn, pnpm, pkgx, Launchpad | Limited | Limited |
+| **Package Managers** | Bun, npm, yarn, pnpm, Composer, Docker, pkgx, Pantry, Go, Rust, Python, Ruby, Zig | Limited | Broad |
 | **Configuration** | TypeScript, JS, JSON | YAML | JSON/JS |
 | **Grouping** | ✅ Flexible | ✅ Basic | ✅ Advanced |
 | **Zero Config** | ✅ Yes | ✅ Yes | ❌ Complex |
@@ -265,7 +265,7 @@ Buddy is built with modern tools and best practices:
 
 ## Contributing
 
-We welcome contributions! Please see our [Contributing Guide](https://github.com/stacksjs/buddy/blob/main/CONTRIBUTING.md) for details.
+We welcome contributions! Open an [issue](https://github.com/stacksjs/buddy/issues) or [pull request](https://github.com/stacksjs/buddy/pulls) on GitHub to get started.
 
 ### Development Setup
 
@@ -277,11 +277,12 @@ cd buddy
 # Install dependencies
 bun install
 
-# Run tests
+# Type-check and run tests
+bun run typecheck
 bun test
 
-# Start development
-bun dev
+# Build the CLI and SDK
+bun run build
 ```
 
 ## Changelog

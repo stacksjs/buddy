@@ -9,18 +9,21 @@ const name = `buddy-${platform}-${process.arch}`, executable = `${name}${process
 const archive = resolve(process.argv[2] ?? join('bin', `${name}.zip`))
 const temporary = await mkdtemp(join(tmpdir(), 'buddy-standalone-'))
 async function run(command: string[], cwd: string): Promise<string> {
-  const child = Bun.spawn(command, { cwd, stdout: 'pipe', stderr: 'pipe', timeout: 10000 })
+  const child = Bun.spawn(command, { cwd, stdout: 'pipe', stderr: 'pipe', timeout: 60000 })
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
   if (code !== 0) throw new Error(`Standalone verification failed (${command[0]}, exit ${code}): ${stdout}${stderr}`)
   return stdout
 }
 try {
-  const members = (await run(['unzip', '-Z1', archive], temporary)).trim().split('\n')
+  const listCmd = process.platform === 'win32' ? ['tar', '-tf', archive] : ['unzip', '-Z1', archive]
+  const extractCmd = process.platform === 'win32' ? ['tar', '-xf', archive, '-C', temporary] : ['unzip', '-q', archive, '-d', temporary]
+  const members = (await run(listCmd, temporary)).trim().split(/\r?\n/).filter(Boolean)
   if (members.length !== 1 || members[0] !== executable) throw new Error('Standalone archive does not contain exactly its advertised executable')
-  await run(['unzip', '-q', archive, '-d', temporary], temporary)
+  await run(extractCmd, temporary)
   const binary = join(temporary, executable), entry = await lstat(binary)
   if (!entry.isFile() || entry.size > 256 * 1024 * 1024) throw new Error('Standalone executable has an unsupported type or capacity')
-  await chmod(binary, 0o755)
+  if (process.platform !== 'win32')
+    await chmod(binary, 0o755)
   const consumer = join(temporary, 'consumer')
   await mkdir(consumer)
   await writeFile(join(consumer, 'bunfig.toml'), 'preload = ["./consumer-preload.ts"]\n')
@@ -35,7 +38,7 @@ try {
   // Native archives now exist before publication. Exercise the real package
   // file policy so those platform assets cannot bloat the npm SDK tarball.
   await run([process.execPath, 'pm', 'pack', '--ignore-scripts', '--filename', join(temporary, 'sdk.tgz'), '--quiet'], process.cwd())
-  const archiveEntries = (await run(['tar', '-tzf', join(temporary, 'sdk.tgz')], temporary)).trim().split('\n')
+  const archiveEntries = (await run(['tar', '-tzf', join(temporary, 'sdk.tgz')], temporary)).trim().split(/\r?\n/).filter(Boolean)
   for (const required of ['package/dist/src/index.js', 'package/dist/src/index.d.ts', 'package/dist/bin/entry.js', 'package/dist/bin/stacks.js']) {
     if (!archiveEntries.includes(required)) throw new Error(`SDK package is missing ${required}`)
   }

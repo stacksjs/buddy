@@ -30,9 +30,11 @@
  * bun run check:docs
  * ```
  */
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Glob } from 'bun'
 
-const ROOT = new URL('..', import.meta.url).pathname
+const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 /** A documentation claim that source does not support. */
 interface Problem {
@@ -63,7 +65,7 @@ const PROSE_AFTER_BUDDY = new Set([
  * @returns Command name to the set of flags it accepts
  */
 async function readCliSurface(): Promise<Map<string, Set<string>>> {
-  const lines = (await Bun.file(`${ROOT}bin/cli.ts`).text()).split('\n')
+  const lines = (await Bun.file(join(ROOT, 'bin/cli.ts')).text()).split(/\r?\n/)
   const commands = new Map<string, Set<string>>()
   const aliases = new Map<string, string>()
   const marks: Array<{ line: number, name: string }> = []
@@ -148,7 +150,7 @@ async function readConfigKeys(): Promise<{ keys: Set<string>, openMaps: Set<stri
   const openMaps = new Set<string>()
 
   for (const file of CONFIG_TYPE_FILES) {
-    const text = await Bun.file(`${ROOT}${file}`).text()
+    const text = await Bun.file(join(ROOT, file)).text()
 
     for (const [, , key] of text.matchAll(/^\s*(?:readonly\s+)?(['"]?)([A-Za-z_$][\w$]*)\1\??\s*:/gm))
       keys.add(key)
@@ -173,47 +175,47 @@ function checkCliClaims(files: Array<{ path: string, text: string }>, commands: 
   const problems: Problem[] = []
 
   for (const { path, text } of files) {
-    text.split('\n').forEach((line, i) => {
+    text.split(/\r?\n/).forEach((line, i) => {
       // An invocation, not a prose mention: line start, a shell prompt, or a
-      // backtick immediately before the word.
-      const match = line.match(/(?:^|\$\s*|`)buddy\s+([a-z][a-z-]*)((?:\s+[^`\n]*)?)/)
-      if (!match)
-        return
+      // backtick immediately before the word. Scan every match on the line.
+      for (const match of line.matchAll(/(?:^|\$\s*|`)buddy\s+([a-z][a-z-]*)((?:\s+[^`\n]*)?)/g)) {
+        const [, name, rest = ''] = match
+        const flags = commands.get(name)
 
-      const [, name, rest = ''] = match
-      const flags = commands.get(name)
-
-      if (!flags) {
-        if (!PROSE_AFTER_BUDDY.has(name))
-          problems.push({ file: path, line: i + 1, message: `unknown command: buddy ${name}` })
-        return
-      }
-
-      // `buddy stacks` forwards flags after the Stacks subcommand to Stacks itself,
-      // so only validate Buddy's own wrapper flags before the first subcommand token.
-      let flagSegment = rest
-      if (name === 'stacks') {
-        const tokens = rest.trim().split(/\s+/).filter(Boolean)
-        const preSubcommand: string[] = []
-        for (let t = 0; t < tokens.length; t++) {
-          const tok = tokens[t]
-          if (tok === '--runtime' || tok === '--project') {
-            preSubcommand.push(tok)
-            t++
-            continue
-          }
-          if (tok.startsWith('--runtime=') || tok.startsWith('--project=')) {
-            preSubcommand.push(tok)
-            continue
-          }
-          break
+        if (!flags) {
+          if (!PROSE_AFTER_BUDDY.has(name))
+            problems.push({ file: path, line: i + 1, message: `unknown command: buddy ${name}` })
+          continue
         }
-        flagSegment = preSubcommand.join(' ')
-      }
 
-      for (const [, flag] of flagSegment.matchAll(/(?:^|\s)(--?[a-z][a-z-]*)/g)) {
-        if (!flags.has(flag) && !flags.has(`--no-${flag.replace(/^--/, '')}`))
-          problems.push({ file: path, line: i + 1, message: `buddy ${name}: unknown flag ${flag}` })
+        // `buddy stacks` forwards flags after the Stacks subcommand to Stacks itself,
+        // so only validate Buddy's own wrapper flags before the first non-flag token.
+        let flagSegment = rest
+        if (name === 'stacks') {
+          const tokens = rest.trim().split(/\s+/).filter(Boolean)
+          const preSubcommand: string[] = []
+          for (let t = 0; t < tokens.length; t++) {
+            const tok = tokens[t]
+            if (tok === '--')
+              break
+            if (tok === '--runtime' || tok === '--project') {
+              preSubcommand.push(tok)
+              t++
+              continue
+            }
+            if (tok.startsWith('-')) {
+              preSubcommand.push(tok)
+              continue
+            }
+            break
+          }
+          flagSegment = preSubcommand.join(' ')
+        }
+
+        for (const [, flag] of flagSegment.matchAll(/(?:^|\s)(--?[a-z][a-z-]*)/g)) {
+          if (!flags.has(flag) && !flags.has(`--no-${flag.replace(/^--/, '')}`))
+            problems.push({ file: path, line: i + 1, message: `buddy ${name}: unknown flag ${flag}` })
+        }
       }
     })
   }
@@ -238,7 +240,7 @@ function checkConfigClaims(
   openMaps: Set<string>,
 ): Problem[] {
   const problems: Problem[] = []
-  const configPages = /docs\/(config|api\/configuration)\.md$/
+  const configPages = /docs\/(config|guide\/configuration|api\/configuration)\.md$/
   const codeLang = /^(ts|typescript|js|javascript|json)$/
 
   for (const { path, text } of files) {
@@ -301,7 +303,7 @@ const [commands, { keys: configKeys, openMaps }] = await Promise.all([readCliSur
 const files: Array<{ path: string, text: string }> = []
 for (const pattern of ['README.md', 'CLAUDE.md', 'docs/**/*.md']) {
   for await (const path of new Glob(pattern).scan(ROOT))
-    files.push({ path, text: await Bun.file(`${ROOT}${path}`).text() })
+    files.push({ path, text: await Bun.file(join(ROOT, path)).text() })
 }
 
 const problems = [
