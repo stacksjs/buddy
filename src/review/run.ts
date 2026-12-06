@@ -6,8 +6,9 @@ import type { Logger } from '../utils/logger'
 import { createAiClient, loadLearnings, renderLearnings, selectLearnings } from '../ai'
 import { runAnalyzers } from '../analysis/engine'
 import { getDefaultLogger } from '../utils/logger'
+import { createPathMatcher } from '../utils/globs'
 import { parseUnifiedDiff } from './diff'
-import { reviewDiff } from './engine'
+import { defaultIncludePath, reviewDiff } from './engine'
 import { composeInstructions, loadGuidelines } from './guidelines'
 import type { ReviewProfile } from './engine'
 import type { ReviewResult } from './findings'
@@ -107,7 +108,16 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   if (state?.paused && !options.full)
     return { status: 'Reviews are paused on this pull request. Say `@buddy resume` to restart them.' }
 
+  const summaryOnly = options.summaryOnly ?? config.ai?.review?.summaryOnly ?? false
+
   const previewHead = options.previewFixes ? await provider.getPullRequestHeadSha(prNumber) : undefined
+  // Check `skipIfReviewed` before fetching the full diff when we already know headSha.
+  const initialHeadSha = previewHead ?? await provider.getPullRequestHeadSha(prNumber)
+  if (options.skipIfReviewed && initialHeadSha && !needsReview(state, initialHeadSha)) {
+    logger.info(`🔍 PR #${prNumber} already reviewed at ${initialHeadSha}`)
+    return { status: 'Already reviewed at this commit.' }
+  }
+
   const diff = await provider.getPullRequestDiff(prNumber)
   if (!diff.trim())
     return { status: 'There are no changes to review.' }
@@ -117,7 +127,9 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const analyzableFiles = parsed.files
     .filter(file => file.status !== 'deleted')
     .map(file => file.path)
-  const headSha = await provider.getPullRequestHeadSha(prNumber)
+  const headSha = options.previewFixes
+    ? await provider.getPullRequestHeadSha(prNumber)
+    : (initialHeadSha || await provider.getPullRequestHeadSha(prNumber))
   if (options.previewFixes && (!previewHead || previewHead !== headSha))
     throw new Error('The pull request head changed while loading the diff. Run the preview again.')
 
@@ -142,10 +154,15 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     logger.info(`⏭️  Skipped ${analysis.skipped.length} analyzer(s): ${analysis.skipped.map(entry => entry.name).join(', ')}`)
 
   if (!ai) {
-    const anchors = new Map(parsed.files.map(file => [file.path, file.commentableLines]))
+    const configuredMatcher = createPathMatcher(config.ai?.review?.pathFilters)
+    const anchors = new Map(
+      parsed.files
+        .filter(file => defaultIncludePath(file.path) && configuredMatcher.matches(file.path))
+        .map(file => [file.path, file.commentableLines]),
+    )
     const seen = options.full ? new Set<string>() : new Set(state?.fingerprints ?? [])
     const { valid: anchored } = validateFindings(analysis.findings, anchors)
-    const findings = dedupeFindings(anchored, seen)
+    const findings = summaryOnly ? [] : dedupeFindings(anchored, seen)
 
     if (findings.length === 0)
       return { status: 'Static analysis found nothing to report.' }
@@ -178,12 +195,14 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     if (!submission.posted)
       return { status: 'The review could not be posted.', result: staticResult }
 
-    // A summary-only pass does not run inline review, so do not stamp the head
-  // SHA as reviewed (which would cause a subsequent automatic review to skip).
-  if (!options.summaryOnly)
-    await persistReviewState(provider, prNumber, pr.body, prepared.state, state?.paused, logger)
+    const persistedState = submission.inlineComments === 0 && prepared.comments.length > 0
+      ? { ...prepared.state, fingerprints: options.full ? [] : (state?.fingerprints ?? []) }
+      : prepared.state
+
+    if (!summaryOnly)
+      await persistReviewState(provider, prNumber, pr.body, persistedState, state?.paused, logger)
     return {
-      status: `Posted ${findings.length} static-analysis finding(s).${placementNote(submission, prepared, logger)}`,
+      status: `Posted ${submission.inlineComments} static-analysis finding(s).${placementNote(submission, prepared, logger)}`,
       result: staticResult,
     }
   }
@@ -202,7 +221,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const result = await reviewDiff(ai, {
     diff,
     profile: options.profile ?? config.ai?.review?.profile,
-    summaryOnly: options.summaryOnly ?? config.ai?.review?.summaryOnly,
+    summaryOnly,
     instructions: composeInstructions({
       global: config.ai?.review?.instructions,
       guidelines,
@@ -246,15 +265,20 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   if (!submission.posted)
     return { status: 'The review could not be posted.', result }
 
+  // Do not mark dropped inline comments as seen when none were placed.
+  const persistedState = submission.inlineComments === 0 && prepared.comments.length > 0
+    ? { ...prepared.state, fingerprints: options.full || options.previewFixes ? [] : (state?.fingerprints ?? []) }
+    : prepared.state
+
   // A summary-only pass does not run inline review, so do not stamp the head
   // SHA as reviewed (which would cause a subsequent automatic review to skip).
-  if (!options.summaryOnly)
-    await persistReviewState(provider, prNumber, pr.body, prepared.state, state?.paused, logger)
+  if (!summaryOnly)
+    await persistReviewState(provider, prNumber, pr.body, persistedState, state?.paused, logger)
 
   return {
     status: result.findings.length === 0
       ? 'Reviewed — nothing to report.'
-      : `Reviewed — ${result.findings.length} finding(s) posted.${placementNote(submission, prepared, logger)}`,
+      : `Reviewed — ${submission.inlineComments} finding(s) posted.${placementNote(submission, prepared, logger)}`,
     result,
   }
 }
@@ -340,8 +364,26 @@ async function persistReviewState(
   logger: Logger,
 ): Promise<void> {
   try {
+    // Re-read the latest PR body so edits or `@buddy pause` made while the AI
+    // review was running are preserved rather than overwritten.
+    let latestBody = body
+    let latestPaused = paused
+    try {
+      const open = await provider.getPullRequests('open')
+      const freshPr = open.find(candidate => candidate.number === prNumber)
+      if (freshPr) {
+        latestBody = freshPr.body
+        const freshState = parseReviewState(freshPr.body)
+        if (freshState?.paused !== undefined)
+          latestPaused = freshState.paused
+      }
+    }
+    catch {
+      // Fall back to the body snapshot captured at start of review.
+    }
+
     await provider.updatePullRequest(prNumber, {
-      body: upsertReviewState(body, { ...state, ...(paused ? { paused: true } : {}) }),
+      body: upsertReviewState(latestBody, { ...state, ...(latestPaused ? { paused: true } : {}) }),
     })
   }
   catch (error) {

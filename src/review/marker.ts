@@ -12,8 +12,7 @@ export interface ReviewState {
 }
 
 const MARKER_OPEN = '<!-- buddy:review'
-const MARKER_REGEX = /<!--\s*buddy:review\s+v(\d+)\s*([\s\S]*?)-->/
-const MARKER_REGEX_GLOBAL = /<!--\s*buddy:review\s+v(\d+)\s*([\s\S]*?)-->/g
+const MARKER_REGEX_GLOBAL = /<!--\s*buddy:review\s+v(\d+)\s*((?:(?!<!--|-->)[\s\S])*?)-->/g
 
 /** Schema version emitted by this build. */
 export const REVIEW_STATE_VERSION = 1
@@ -31,7 +30,9 @@ export function serializeReviewState(state: Omit<ReviewState, 'schemaVersion'>):
   const payload: ReviewState = { schemaVersion: REVIEW_STATE_VERSION, ...state }
   // Escape `-->` inside the JSON string so a finding fingerprint containing
   // HTML comment delimiters cannot prematurely close the marker comment.
-  const json = JSON.stringify(payload).replaceAll('-->', '--\\u003e')
+  const json = JSON.stringify(payload)
+    .replaceAll('-->', '--\\u003e')
+    .replaceAll('<!--', '\\u003c!--')
   return `${MARKER_OPEN} v${REVIEW_STATE_VERSION}\n${json}\n-->`
 }
 
@@ -45,10 +46,13 @@ export function parseReviewState(body: string | null | undefined): ReviewState |
   if (!body)
     return null
 
-  const match = body.match(MARKER_REGEX)
-  if (!match)
+  // Read the trailing marker (where `upsertReviewState` always writes it) so
+  // quoted examples earlier in the PR body cannot shadow real state.
+  const matches = [...body.matchAll(MARKER_REGEX_GLOBAL)]
+  if (matches.length === 0)
     return null
 
+  const match = matches[matches.length - 1]
   try {
     const parsed = JSON.parse(match[2].trim()) as Partial<ReviewState>
     if (typeof parsed.reviewedSha !== 'string')

@@ -96,15 +96,35 @@ function parseFileHeader(line: string): { oldPath: string, newPath: string } | n
 /** Read the exact head-side text at an anchor without consulting a local checkout. */
 export function headLineText(file: DiffFile, line: number): string | undefined {
   let head: number | undefined
-  for (const entry of file.patch.split('\n')) {
+  let oldRemaining = 0
+  let newRemaining = 0
+  for (const rawEntry of file.patch.split('\n')) {
+    const entry = rawEntry.endsWith('\r') ? rawEntry.slice(0, -1) : rawEntry
     const hunk = entry.match(HUNK_HEADER)
     if (hunk) {
+      oldRemaining = hunk[2] === undefined ? 1 : Number(hunk[2])
       head = Number(hunk[3])
+      newRemaining = hunk[4] === undefined ? 1 : Number(hunk[4])
       continue
     }
-    if (head === undefined || (!entry.startsWith('+') && !entry.startsWith(' '))) continue
-    if (head === line) return entry.slice(1)
-    head++
+    if (head === undefined || entry.startsWith('\\ No newline at end of file'))
+      continue
+    if (oldRemaining <= 0 && newRemaining <= 0)
+      continue
+    if (entry.startsWith('+')) {
+      if (head === line) return entry.slice(1)
+      head++
+      newRemaining--
+    }
+    else if (entry.startsWith('-')) {
+      oldRemaining--
+    }
+    else if (entry.startsWith(' ') || (entry === '' && oldRemaining > 0 && newRemaining > 0)) {
+      if (head === line) return entry === '' ? '' : entry.slice(1)
+      head++
+      oldRemaining--
+      newRemaining--
+    }
   }
 }
 
@@ -144,7 +164,8 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
     newRemaining = 0
   }
 
-  for (const line of diff.split('\n')) {
+  for (const rawLine of diff.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
     const header = parseFileHeader(line)
     if (header) {
       flush()

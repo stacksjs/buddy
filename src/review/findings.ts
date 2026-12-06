@@ -92,8 +92,9 @@ export const REVIEW_SCHEMA: Record<string, unknown> = {
  * @param finding - Finding to identify
  */
 export function fingerprint(finding: ReviewFinding): string {
+  const category = finding.category.trim().toLowerCase()
   const normalized = finding.message.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 120)
-  return `${finding.path}:${finding.category}:${normalized}`
+  return `${finding.path}:${category}:${normalized}`
 }
 
 /**
@@ -123,6 +124,7 @@ export function validateFindings(
       && finding.message.trim().length > 0
       && typeof finding.category === 'string'
       && finding.category.trim().length > 0
+      && (finding.suggestion === undefined || typeof finding.suggestion === 'string')
       && SEVERITY_ORDER.includes(finding.severity),
     )
     if (!wellFormed) {

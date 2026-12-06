@@ -1,5 +1,6 @@
 import type { ReviewFinding, ReviewResult } from './findings'
 import type { ReviewState } from './marker'
+import { redact } from '../ai/redact'
 import { fingerprint } from './findings'
 import { serializeReviewState } from './marker'
 
@@ -52,21 +53,22 @@ export interface PreparedReview {
  */
 export function renderFinding(finding: ReviewFinding, options?: { suggestions?: boolean }): string {
   const source = finding.tool ? ` \`[${finding.tool}]\`` : ''
-  let body = `**${SEVERITY_BADGE[finding.severity]}** · \`${finding.category}\`${source}\n\n${finding.message}`
+  let body = `**${SEVERITY_BADGE[finding.severity]}** · \`${finding.category}\`${source}\n\n${redact(finding.message)}`
 
-  if (finding.suggestion) {
+  if (typeof finding.suggestion === 'string' && finding.suggestion.length > 0) {
+    const cleanSuggestion = finding.suggestion.replace(/\r?\n$/, '')
     // Use a fence strictly longer than any backtick run inside the suggestion
     // so suggestions containing triple backticks (e.g. Markdown or JSDoc)
     // cannot prematurely close the suggestion block.
     let longestRun = 0
-    for (const match of finding.suggestion.matchAll(/`+/g)) {
+    for (const match of cleanSuggestion.matchAll(/`+/g)) {
       if (match[0].length > longestRun)
         longestRun = match[0].length
     }
     const fence = '`'.repeat(Math.max(3, longestRun + 1))
     body += options?.suggestions === false
-      ? `\n\nSuggested replacement:\n\n${fence}\n${finding.suggestion}\n${fence}`
-      : `\n\n${fence}suggestion\n${finding.suggestion}\n${fence}`
+      ? `\n\nSuggested replacement:\n\n${fence}\n${cleanSuggestion}\n${fence}`
+      : `\n\n${fence}suggestion\n${cleanSuggestion}\n${fence}`
   }
 
   return body
@@ -101,9 +103,12 @@ export function prepareReview(
   const counts = countBySeverity(result.findings)
   const hasCritical = counts.critical > 0
 
+  // Cap retained fingerprints so long-lived PRs cannot push `pr.body` past
+  // GitHub's 65,536-character limit.
+  const MAX_STORED_FINGERPRINTS = 200
   const fingerprints = [
     ...new Set([...(options.seenFingerprints ?? []), ...result.findings.map(fingerprint)]),
-  ]
+  ].slice(-MAX_STORED_FINGERPRINTS)
 
   return {
     body: renderSummary(result, counts, options.headSha, fingerprints),
@@ -123,11 +128,12 @@ function renderSummary(
   headSha: string,
   fingerprints: string[],
 ): string {
-  let body = `## 🔍 Review\n\n${result.summary || '_No summary produced._'}\n\n`
+  let body = `## 🔍 Review\n\n${result.summary ? redact(result.summary) : '_No summary produced._'}\n\n`
 
   const total = result.findings.length
-  const effortBar = '●'.repeat(result.effort) + '○'.repeat(5 - result.effort)
-  body += `**Review effort:** ${effortBar} (${result.effort}/5)\n\n`
+  const effort = Number.isFinite(result.effort) ? Math.min(5, Math.max(0, Math.round(result.effort))) : 3
+  const effortBar = '●'.repeat(effort) + '○'.repeat(5 - effort)
+  body += `**Review effort:** ${effortBar} (${effort}/5)\n\n`
 
   if (total === 0) {
     body += '**Findings:** none.\n\n'
@@ -171,7 +177,13 @@ function countBySeverity(findings: ReviewFinding[]): Record<ReviewFinding['sever
   return counts
 }
 
-/** Keep a table cell from breaking the table or opening a reference link. */
+/** Keep a table cell from breaking the table, HTML details tags, code spans, or reference links. */
 function escapeCell(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').replace(/#(\d)/g, '#​$1')
+  return redact(value)
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/#(\d)/g, '#​$1')
 }

@@ -93,10 +93,18 @@ function matchedKeyword(title: string, keywords: string[] | undefined): string |
  * @param author - Pull request author's login
  * @param usernames - Configured logins to ignore, if any
  */
+function normalizeUsername(name: string): string {
+  return name.trim().replace(/^@/, '').toLowerCase()
+}
+
 function matchesUsername(author: string, usernames: string[] | undefined): boolean {
   if (!usernames?.length)
     return false
 
-  const login = author.toLowerCase()
-  return usernames.some(name => name.toLowerCase().trim() === login)
+  const login = normalizeUsername(author)
+  const loginBase = login.replace(/\[bot\]$/, '')
+  return usernames.some((name) => {
+    const normalized = normalizeUsername(name)
+    return normalized.length > 0 && (normalized === login || normalized === loginBase)
+  })
 }

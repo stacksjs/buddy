@@ -56,6 +56,12 @@ export async function loadGuidelines(
   let total = 0
 
   for (const path of files) {
+    const remaining = MAX_GUIDELINE_CHARS - total
+    if (remaining <= 0) {
+      logger.debug(`Guideline budget exhausted before reading ${path}`)
+      break
+    }
+
     let content: string | null = null
     try {
       content = await read(path, baseRef)
@@ -67,12 +73,6 @@ export async function loadGuidelines(
 
     if (!content?.trim())
       continue
-
-    const remaining = MAX_GUIDELINE_CHARS - total
-    if (remaining <= 0) {
-      logger.debug(`Guideline budget exhausted before reading ${path}`)
-      break
-    }
 
     const body = content.length > remaining
       ? `${content.slice(0, remaining)}\n… [truncated]`

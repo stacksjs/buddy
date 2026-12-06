@@ -17,13 +17,15 @@ export interface ReviewFixPreview {
 
 /** Render the line replacement as a unified diff against the reviewed commit. */
 export function renderProposedFix({ path, line, original, replacement }: ProposedFix): string {
-  const lines = replacement.split('\n')
+  const normalizedOriginal = original.replace(/\r$/, '')
+  const normalizedReplacement = replacement.replace(/\r\n/g, '\n').replace(/\n$/, '')
+  const lines = normalizedReplacement.split('\n')
   const separator = path.includes(' ') ? '\t' : ''
   return [
     `--- a/${path}${separator}`,
     `+++ b/${path}${separator}`,
     `@@ -${line},1 +${line},${lines.length} @@`,
-    `-${original}`,
+    `-${normalizedOriginal}`,
     ...lines.map(text => `+${text}`),
   ].join('\n')
 }
@@ -101,8 +103,15 @@ export async function previewReviewFixes(ai: AiClient, diff: ParsedDiff, finding
     }
   }
 
+  const seenAnchors = new Set<string>()
   return candidates.flatMap(({ finding, index, original }) => {
     const replacement = replacements.get(index)
-    return replacement ? [{ path: finding.path, line: finding.line, original, replacement }] : []
+    if (!replacement)
+      return []
+    const anchor = `${finding.path}:${finding.line}`
+    if (seenAnchors.has(anchor))
+      return []
+    seenAnchors.add(anchor)
+    return [{ path: finding.path, line: finding.line, original, replacement }]
   })
 }
