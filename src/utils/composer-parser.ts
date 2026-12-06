@@ -1,5 +1,6 @@
 import type { Dependency, PackageFile } from '../types'
 import { readFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { getDefaultLogger } from './logger'
 
 /**
@@ -188,37 +189,52 @@ function buildComposerVersion(currentConstraint: string, targetVersion: string):
   if (!trimmed || trimmed === '*' || /^dev-|-dev$/i.test(trimmed))
     return null
 
+  // Refuse to mangle multi-major OR ranges (`^10.0|^11.0`, `^10.0 || ^11.0`),
+  // inline aliases (`1.0 as 2.0`), or standalone upper-bound caps (`<2.0`, `<=2.0`).
+  if (trimmed.includes('|') || /\s+as\s+/i.test(trimmed) || /^<=?/.test(trimmed))
+    return null
+
+  // Separate optional stability suffix (`@beta`, `@RC`, `@alpha`, `@stable`).
+  const stabilityMatch = /^(.+?)(@(?:dev|alpha|beta|rc|stable))$/i.exec(trimmed)
+  const core = stabilityMatch ? stabilityMatch[1].trim() : trimmed
+  const stabilitySuffix = stabilityMatch ? stabilityMatch[2] : ''
+
   const trimmedTarget = targetVersion.trim()
   const cleanTarget = trimmedTarget.replace(/^v/i, '')
 
-  if (trimmed.includes(',')) {
-    const parts = trimmed.split(',')
-    const firstVersionMatch = parts[0].match(/\d+\.\d+(?:\.\d+)?/)
+  if (core.includes(',')) {
+    const parts = core.split(',')
+    const firstVersionMatch = parts[0].match(/\d+(?:\.\d+){0,2}/)
     if (!firstVersionMatch)
       return null
 
     const updatedLower = parts[0].replace(firstVersionMatch[0], cleanTarget)
     const rest = parts.slice(1)
 
-    // Guard against creating an unsatisfiable range like `>=7.1.0,<7.0` when
-    // the new major version reaches or exceeds a `<N.0` upper bound.
+    // Guard against creating an unsatisfiable range like `>=7.1.0,<7` or `>=3.0.0,<=2.0`
+    // when the new major version reaches or exceeds an upper bound.
     const targetMajor = Number(cleanTarget.split('.')[0])
     const updatedRest = rest.map((clause) => {
-      const upperMatch = /^(\s*<\s*v?)(\d+)(\.\d+(?:\.\d+)?\s*)$/.exec(clause)
+      const upperMatch = /^(\s*<=?\s*v?)(\d+)((?:\.\d+(?:\.\d+)?)?\s*)$/.exec(clause)
       if (upperMatch && Number.isFinite(targetMajor) && targetMajor >= Number(upperMatch[2])) {
         return `${upperMatch[1]}${targetMajor + 1}${upperMatch[3]}`
       }
       return clause
     })
 
-    return [updatedLower, ...updatedRest].join(',')
+    return `${[updatedLower, ...updatedRest].join(',')}${stabilitySuffix}`
   }
 
-  const prefixMatch = /^([^\d]*)/.exec(trimmed)
+  // Space-separated AND ranges (`>=1.0 <2.0`) or wildcard pins (`1.2.*`): skip rewriting
+  // rather than silently dropping the upper bound or converting wildcards to exact pins.
+  if (/\s/.test(core) || /[*xX]/.test(core))
+    return null
+
+  const prefixMatch = /^([^\d]*)/.exec(core)
   const originalPrefix = prefixMatch ? prefixMatch[1] : ''
   // Avoid duplicating `v` when the existing prefix already ends with `v` (e.g. `^v` + `v7.3.1`).
   const suffix = /v$/i.test(originalPrefix) ? cleanTarget : trimmedTarget
-  return `${originalPrefix}${suffix}`
+  return `${originalPrefix}${suffix}${stabilitySuffix}`
 }
 
 /**
@@ -237,7 +253,10 @@ function replaceInComposerSection(
   if (!match)
     return content
 
-  const escapedName = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // PHP's `json_encode` escapes `/` as `\/` by default, so match either `/` or `\/`.
+  const escapedName = packageName
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\//g, '\\\\?/')
   const packageRegex = new RegExp(`("${escapedName}"\\s*:\\s*")([^"]+)(")`)
   const updatedBody = match[2].replace(packageRegex, (_m, p1, _old, p3) => `${p1}${newVersion}${p3}`)
   if (updatedBody === match[2])
@@ -249,7 +268,10 @@ function replaceInComposerSection(
 /**
  * Generate updated composer.json content with new dependency versions
  */
-export async function generateComposerUpdates(updates: Array<{ name: string, newVersion: string, file: string }>): Promise<Array<{ path: string, content: string, type: 'update' }>> {
+export async function generateComposerUpdates(
+  updates: Array<{ name: string, newVersion: string, file: string }>,
+  projectPath?: string,
+): Promise<Array<{ path: string, content: string, type: 'update' }>> {
   const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
   const composerUpdates = updates.filter(update => update.file.endsWith('composer.json'))
 
@@ -273,8 +295,10 @@ export async function generateComposerUpdates(updates: Array<{ name: string, new
   // Process each composer.json file
   for (const [filePath, fileUpdates_] of updatesByFile) {
     try {
+      const resolvedPath = projectPath && !isAbsolute(filePath) ? join(projectPath, filePath) : filePath
       // Read current composer.json content
-      let composerContent = readFileSync(filePath, 'utf-8')
+      const originalContent = readFileSync(resolvedPath, 'utf-8')
+      let composerContent = originalContent
 
       // Parse to understand structure
       const composerData: ComposerPackage = JSON.parse(composerContent)

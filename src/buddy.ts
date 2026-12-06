@@ -1971,7 +1971,9 @@ export class Buddy {
       try {
         const { generateComposerUpdates } = await import('./utils/composer-parser')
         // Pass only the composer updates for this specific group to prevent cross-contamination
-        const compUpdates = await generateComposerUpdates(composerUpdates)
+        const compUpdates = hasCustomProjectPath
+          ? await generateComposerUpdates(composerUpdates, this.projectPath)
+          : await generateComposerUpdates(composerUpdates)
         fileUpdates.push(...compUpdates)
       }
       catch (error) {
@@ -2036,7 +2038,9 @@ export class Buddy {
     if (zigManifestUpdates.length > 0) {
       try {
         const { generateZigManifestUpdates } = await import('./utils/zig-parser')
-        const zigUpdates = await generateZigManifestUpdates(zigManifestUpdates)
+        const zigUpdates = hasCustomProjectPath
+          ? await generateZigManifestUpdates(zigManifestUpdates, this.projectPath)
+          : await generateZigManifestUpdates(zigManifestUpdates)
         fileUpdates.push(...zigUpdates)
       }
       catch (error) {

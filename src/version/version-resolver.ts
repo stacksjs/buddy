@@ -2,10 +2,21 @@ import type { VersionRange } from '../types'
 import { semver } from 'bun'
 import { getUpdateType } from '../utils/helpers'
 
-const EXACT_SEMVER = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+const EXACT_SEMVER = /^=?v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i
+const SEMVER_COMPARATOR_TOKEN = /^(?:(?:>=|<=|>|<|=|\^|~)?v?(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?)?|\*)$/
+
+function isValidSemverRange(range: string): boolean {
+  const trimmed = range.trim()
+  if (!trimmed)
+    return false
+  return trimmed.split('||').every((branch) => {
+    const tokens = branch.trim().split(/\s+/).filter(Boolean)
+    return tokens.length > 0 && tokens.every(token => token === '-' || SEMVER_COMPARATOR_TOKEN.test(token))
+  })
+}
 
 function coerceSemver(version: string): string | null {
-  const cleaned = version.trim().replace(/^v/, '')
+  const cleaned = version.trim().replace(/^v/i, '')
   if (/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(cleaned))
     return cleaned
   const short = /^(\d+)(?:\.(\d+))?$/.exec(cleaned)
@@ -21,8 +32,14 @@ export class VersionResolver {
   static compareVersions(version1: string, version2: string): -1 | 0 | 1 {
     const a = coerceSemver(version1)
     const b = coerceSemver(version2)
-    if (a && b)
-      return semver.order(a, b)
+    if (a && b) {
+      try {
+        return semver.order(a, b)
+      }
+      catch {
+        // Fall through to lexical compare on u64 overflow or malformed identifiers.
+      }
+    }
     if (version1 === version2)
       return 0
     return version1 < version2 ? -1 : 1
@@ -33,7 +50,7 @@ export class VersionResolver {
    */
   static satisfiesRange(version: string, range: string): boolean {
     const v = coerceSemver(version)
-    if (!v)
+    if (!v || !isValidSemverRange(range))
       return false
     try {
       return semver.satisfies(v, range.trim())

@@ -1,4 +1,5 @@
 import type { Dependency, PackageFile, PackageUpdate } from '../types'
+import { isAbsolute, join } from 'node:path'
 import { getDefaultLogger } from './logger'
 import { zigUrlForVersion } from './zig-registry'
 
@@ -63,6 +64,42 @@ function findMatchingBraceEnd(source: string, startIndex: number): number {
   return i
 }
 
+/** Replace `//` comments (outside double-quoted strings) with spaces, preserving byte indices. */
+function maskZigComments(source: string): string {
+  const chars = [...source]
+  let i = 0
+  let inString = false
+
+  while (i < chars.length) {
+    const ch = chars[i]
+    if (inString) {
+      if (ch === '\\') {
+        i += 2
+        continue
+      }
+      if (ch === '\u0022')
+        inString = false
+      i++
+      continue
+    }
+    if (ch === '\u0022') {
+      inString = true
+      i++
+      continue
+    }
+    if (ch === '/' && chars[i + 1] === '/') {
+      while (i < chars.length && chars[i] !== '\n') {
+        chars[i] = ' '
+        i++
+      }
+      continue
+    }
+    i++
+  }
+
+  return chars.join('')
+}
+
 /**
  * Parse a build.zig.zon file
  * The format uses Zig Object Notation (ZON), which is similar to Zig struct literals
@@ -74,31 +111,34 @@ export async function parseZigManifest(filePath: string, content: string): Promi
     }
 
     const dependencies: Dependency[] = []
+    const unmasked = content
+    const masked = maskZigComments(content)
 
     // Parse dependencies from the .dependencies block
     // Format: .dependencies = .{ .package_name = .{ .url = "...", .hash = "..." }, }
-    const dependenciesStartMatch = content.match(/\.dependencies\s*=\s*\.?\{/)
+    const dependenciesStartMatch = masked.match(/\.dependencies\s*=\s*\.?\{/)
 
     if (dependenciesStartMatch) {
       const startIndex = dependenciesStartMatch.index! + dependenciesStartMatch[0].length
-      const endIndex = findMatchingBraceEnd(content, startIndex)
-      const dependenciesBlock = content.slice(startIndex, endIndex - 1)
+      const endIndex = findMatchingBraceEnd(unmasked, startIndex)
+      const dependenciesBlockMasked = masked.slice(startIndex, endIndex - 1)
+      const dependenciesBlockRaw = unmasked.slice(startIndex, endIndex - 1)
 
       // Match each dependency entry: `.package_name = .{ ... }` or `.@"pkg-name" = .{ ... }`
       const depPattern = /\.(?:@(?:\u0022([^\u0022]+)\u0022)|([A-Za-z_]\w*))\s*=\s*\.?\{/g
-      let match = depPattern.exec(dependenciesBlock)
+      let match = depPattern.exec(dependenciesBlockMasked)
 
       while (match !== null) {
         const packageName = match[1] ?? match[2]
         const depStartIndex = match.index + match[0].length
-        const depEndIndex = findMatchingBraceEnd(dependenciesBlock, depStartIndex)
-        const depContent = dependenciesBlock.slice(depStartIndex, depEndIndex - 1)
+        const depEndIndex = findMatchingBraceEnd(dependenciesBlockRaw, depStartIndex)
+        const depContentMasked = dependenciesBlockMasked.slice(depStartIndex, depEndIndex - 1)
         // Advance past this nested block so inner fields are not re-matched.
         depPattern.lastIndex = depEndIndex
 
         // Extract URL to get version information
-        const urlMatch = depContent.match(/\.url\s*=\s*"([^"]+)"/)
-        const hashMatch = depContent.match(/\.hash\s*=\s*"([^"]+)"/)
+        const urlMatch = depContentMasked.match(/\.url\s*=\s*"([^"]+)"/)
+        const hashMatch = depContentMasked.match(/\.hash\s*=\s*"([^"]+)"/)
 
         if (urlMatch) {
           const url = urlMatch[1]
@@ -118,7 +158,7 @@ export async function parseZigManifest(filePath: string, content: string): Promi
           })
         }
 
-        match = depPattern.exec(dependenciesBlock)
+        match = depPattern.exec(dependenciesBlockMasked)
       }
     }
 
@@ -147,23 +187,36 @@ export async function updateZigManifest(filePath: string, content: string, updat
 
     let updatedContent = content
 
-    // Apply updates to each package
+    // Apply updates strictly inside `.dependencies = .{ ... }` using brace-aware
+    // scanning so `}` inside `//` comments can never truncate a block or bypass
+    // the `.hash` safety check.
     for (const update of updates) {
       const cleanPackageName = update.name.trim()
       const escapedName = cleanPackageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-      // Match the entire dependency block regardless of whether `.hash` appears
-      // before or after `.url`, supporting both `.pkg` and `.@"pkg-name"`.
-      const depBlockRegex = new RegExp(
-        `(\\.(?:@\u0022${escapedName}\u0022|${escapedName})\\s*=\\s*\\.?\\{)([^}]*)(\\})`,
-        's',
-      )
+      const masked = maskZigComments(updatedContent)
+      const depsStartMatch = masked.match(/\.dependencies\s*=\s*\.?\{/)
+      if (!depsStartMatch) {
+        getDefaultLogger().warn(`⚠️ Could not find .dependencies block in ${filePath}`)
+        break
+      }
 
-      const match = updatedContent.match(depBlockRegex)
-      if (match) {
-        const [fullMatch, open, body, close] = match
-        const urlMatch = body.match(/(\.url\s*=\s*")([^"]+)(")/)
-        if (!urlMatch) {
+      const depsStart = depsStartMatch.index! + depsStartMatch[0].length
+      const depsEnd = findMatchingBraceEnd(updatedContent, depsStart)
+      const depsBlockMasked = masked.slice(depsStart, depsEnd - 1)
+
+      const depOpenRegex = new RegExp(
+        `\\.(?:@\u0022${escapedName}\u0022|${escapedName})\\s*=\\s*\\.?\\{`,
+      )
+      const openMatch = depOpenRegex.exec(depsBlockMasked)
+      if (openMatch) {
+        const blockBodyStart = depsStart + openMatch.index + openMatch[0].length
+        const blockEnd = findMatchingBraceEnd(updatedContent, blockBodyStart)
+        const body = updatedContent.slice(blockBodyStart, blockEnd - 1)
+        const maskedBody = masked.slice(blockBodyStart, blockEnd - 1)
+
+        const urlMatch = maskedBody.match(/(\.url\s*=\s*")([^"]+)(")/)
+        if (!urlMatch || urlMatch.index === undefined) {
           getDefaultLogger().warn(`⚠️ No .url field in dependency block for ${cleanPackageName} in ${filePath}`)
           continue
         }
@@ -175,7 +228,8 @@ export async function updateZigManifest(filePath: string, content: string, updat
         // hash fails the build. The hash is computed during update detection
         // (via `zig fetch`) and carried here in metadata.
         const newHash = update.resolved?.hash
-        const hasHashField = /\.hash\s*=/.test(body)
+        const hashMatch = maskedBody.match(/(\.hash\s*=\s*")([^"]+)(")/)
+        const hasHashField = Boolean(hashMatch) || /\.hash\s*=/.test(maskedBody)
         if (!newHash && hasHashField) {
           getDefaultLogger().warn(
             `⚠️ No hash available for ${cleanPackageName}; leaving ${filePath} unchanged to avoid a hash mismatch`,
@@ -183,13 +237,16 @@ export async function updateZigManifest(filePath: string, content: string, updat
           continue
         }
 
-        let newBody = body.replace(/(\.url\s*=\s*")([^"]+)(")/, () => `${urlMatch[1]}${newUrl}${urlMatch[3]}`)
-        if (newHash && hasHashField) {
-          newBody = newBody.replace(/(\.hash\s*=\s*")([^"]+)(")/, (_, p1, _old, p3) => `${p1}${newHash}${p3}`)
+        let newBody = `${body.slice(0, urlMatch.index)}${urlMatch[1]}${newUrl}${urlMatch[3]}${body.slice(urlMatch.index + urlMatch[0].length)}`
+        if (newHash && hashMatch && hashMatch.index !== undefined) {
+          const maskedNewBody = maskZigComments(newBody)
+          const freshHashMatch = maskedNewBody.match(/(\.hash\s*=\s*")([^"]+)(")/)
+          if (freshHashMatch && freshHashMatch.index !== undefined) {
+            newBody = `${newBody.slice(0, freshHashMatch.index)}${freshHashMatch[1]}${newHash}${freshHashMatch[3]}${newBody.slice(freshHashMatch.index + freshHashMatch[0].length)}`
+          }
         }
 
-        const replacement = `${open}${newBody}${close}`
-        updatedContent = updatedContent.replace(fullMatch, () => replacement)
+        updatedContent = `${updatedContent.slice(0, blockBodyStart)}${newBody}${updatedContent.slice(blockEnd - 1)}`
 
         getDefaultLogger().info(`✅ Updated ${cleanPackageName} from ${oldUrl} to ${newUrl}`)
       }
@@ -209,7 +266,10 @@ export async function updateZigManifest(filePath: string, content: string, updat
 /**
  * Generate file changes for Zig manifest files
  */
-export async function generateZigManifestUpdates(updates: PackageUpdate[]): Promise<Array<{ path: string, content: string, type: 'update' }>> {
+export async function generateZigManifestUpdates(
+  updates: PackageUpdate[],
+  projectPath?: string,
+): Promise<Array<{ path: string, content: string, type: 'update' }>> {
   const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
 
   // Group updates by file
@@ -229,8 +289,9 @@ export async function generateZigManifestUpdates(updates: PackageUpdate[]): Prom
     try {
       // Read current file content
       const fs = await import('node:fs')
-      if (fs.existsSync(filePath)) {
-        const currentContent = fs.readFileSync(filePath, 'utf-8')
+      const resolvedPath = projectPath && !isAbsolute(filePath) ? join(projectPath, filePath) : filePath
+      if (fs.existsSync(resolvedPath)) {
+        const currentContent = fs.readFileSync(resolvedPath, 'utf-8')
         const updatedContent = await updateZigManifest(filePath, currentContent, packageUpdates)
 
         // Only add file update if content actually changed

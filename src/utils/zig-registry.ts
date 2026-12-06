@@ -29,15 +29,35 @@ export interface ZigSource {
  */
 const ZIG_ARCHIVE_SUFFIX = /\.(?:tar\.(?:gz|xz|zst|bz2)|tgz|zip)$/i
 
+const GITHUB_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/
+
 export function parseZigSource(url: string): ZigSource | null {
-  const withoutArchive = url.replace(ZIG_ARCHIVE_SUFFIX, '')
-  const match = withoutArchive.match(/github\.com\/([^/]+)\/([^/]+)\/(?:archive|releases\/download)\/(?:refs\/tags\/)?(v?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\/|$)/i)
+  let parsed: URL
+  try {
+    parsed = new URL(url.trim())
+  }
+  catch {
+    return null
+  }
+
+  // Strictly require an HTTPS GitHub URL so malicious `.url` values in a PR's
+  // build.zig.zon cannot inject CLI flags (`--global-cache-dir=...`) or `file://` URIs.
+  if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== 'github.com')
+    return null
+
+  const cleanPathname = parsed.pathname.replace(ZIG_ARCHIVE_SUFFIX, '')
+  const match = cleanPathname.match(/^\/([^/]+)\/([^/]+)\/(?:archive|releases\/download)\/(?:refs\/tags\/)?(v?)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\/|$)/i)
   if (!match)
     return null
 
+  const owner = match[1]
+  const repo = match[2].replace(/\.git$/, '')
+  if (!GITHUB_SEGMENT_RE.test(owner) || !GITHUB_SEGMENT_RE.test(repo) || owner === '.' || owner === '..' || repo === '.' || repo === '..')
+    return null
+
   return {
-    owner: match[1],
-    repo: match[2].replace(/\.git$/, ''),
+    owner,
+    repo,
     version: match[4],
     hasVPrefix: match[3].toLowerCase() === 'v',
   }
@@ -61,8 +81,11 @@ export async function fetchLatestZigVersion(source: ZigSource, token?: string): 
     if (token)
       headers.Authorization = `Bearer ${token}`
 
+    if (!GITHUB_SEGMENT_RE.test(source.owner) || !GITHUB_SEGMENT_RE.test(source.repo))
+      return null
+
     const response = await fetchWithTimeout(
-      `${getGitHubApiUrl()}/repos/${source.owner}/${source.repo}/releases/latest`,
+      `${getGitHubApiUrl()}/repos/${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}/releases/latest`,
       { headers },
     )
 
@@ -75,8 +98,8 @@ export async function fetchLatestZigVersion(source: ZigSource, token?: string): 
     if (!release.tag_name)
       return null
 
-    const version = release.tag_name.replace(/^v/, '')
-    return /^\d+\.\d+\.\d+/.test(version) ? version : null
+    const version = release.tag_name.trim().replace(/^v/i, '')
+    return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version) ? version : null
   }
   catch (error) {
     logger.debug(`Failed to fetch latest Zig version for ${source.owner}/${source.repo}: ${error}`)
@@ -103,11 +126,49 @@ export function zigUrlForVersion(url: string, newVersion: string): string {
   const cleanNew = newVersion.replace(/^v/i, '')
   const escapedOld = oldVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-  // Replace every occurrence of the old version (e.g. both the tag segment and
-  // the asset filename in `releases/download/v1.0.0/pkg-v1.0.0.tar.gz`).
-  const updated = base.replace(new RegExp(`([/\\-_])(v?)${escapedOld}(?=[/\\-_]|$)`, 'gi'), (_m, sep, v) =>
+  // Scope replacement to the archive / releases/download portion so an owner or
+  // repository name containing digits is never rewritten.
+  const scopeMatch = /\/(?:archive|releases\/download)\//i.exec(base)
+  const prefix = scopeMatch ? base.slice(0, scopeMatch.index) : ''
+  const target = scopeMatch ? base.slice(scopeMatch.index) : base
+  const updatedTarget = target.replace(new RegExp(`([/\\-_])(v?)${escapedOld}(?=[/\\-_.]|$)`, 'gi'), (_m, sep, v) =>
     `${sep}${v}${cleanNew}`)
-  return `${updated}${suffix}`
+  return `${prefix}${updatedTarget}${suffix}`
+}
+
+async function runZigWithTimeout(
+  args: string[],
+  timeoutMs: number,
+): Promise<{ exitCode: number, stdout: string, stderr: string } | null> {
+  const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
+  try {
+    const result = await Promise.race([
+      Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]).then(([stdout, stderr, exitCode]) => ({ stdout, stderr, exitCode })),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true
+          try {
+            proc.kill()
+          }
+          catch {
+            // Process may already have exited.
+          }
+          resolve(null)
+        }, timeoutMs)
+      }),
+    ])
+    return timedOut ? null : result
+  }
+  finally {
+    if (timer)
+      clearTimeout(timer)
+  }
 }
 
 /**
@@ -120,8 +181,8 @@ export function zigUrlForVersion(url: string, newVersion: string): string {
  */
 export async function isZigAvailable(): Promise<boolean> {
   try {
-    const proc = Bun.spawn(['zig', 'version'], { stdout: 'pipe', stderr: 'pipe' })
-    return await proc.exited === 0
+    const result = await runZigWithTimeout(['zig', 'version'], 10_000)
+    return result?.exitCode === 0
   }
   catch {
     return false
@@ -138,20 +199,32 @@ export async function isZigAvailable(): Promise<boolean> {
 export async function fetchZigHash(url: string): Promise<string | null> {
   const logger = getDefaultLogger()
 
+  let parsed: URL
   try {
-    const proc = Bun.spawn(['zig', 'fetch', url], { stdout: 'pipe', stderr: 'pipe' })
-    const [stdout, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      proc.exited,
-    ])
+    parsed = new URL(url.trim())
+  }
+  catch {
+    logger.warn(`⚠️ Refusing invalid URL for zig fetch: ${url}`)
+    return null
+  }
+  if (parsed.protocol !== 'https:' || url.trim().startsWith('-')) {
+    logger.warn(`⚠️ Refusing non-HTTPS URL for zig fetch: ${url}`)
+    return null
+  }
 
-    if (exitCode !== 0) {
-      const stderr = await new Response(proc.stderr).text()
-      logger.warn(`⚠️ zig fetch failed for ${url}: ${stderr.trim()}`)
+  try {
+    const result = await runZigWithTimeout(['zig', 'fetch', '--', parsed.href], 60_000)
+    if (!result) {
+      logger.warn(`⚠️ zig fetch timed out for ${url}`)
       return null
     }
 
-    const hash = stdout.trim()
+    if (result.exitCode !== 0) {
+      logger.warn(`⚠️ zig fetch failed for ${url}: ${result.stderr.trim()}`)
+      return null
+    }
+
+    const hash = result.stdout.trim()
     return hash.length > 0 ? hash : null
   }
   catch (error) {
