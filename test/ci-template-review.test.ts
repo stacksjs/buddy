@@ -37,7 +37,7 @@ describe('generated GitLab and Bitbucket pipelines', () => {
     const pipeline = await fs.readFile(join(dir, '.gitlab-ci.yml'), 'utf-8')
 
     expect(pipeline).toContain('buddy:review:')
-    expect(pipeline).toContain('buddy review $CI_MERGE_REQUEST_IID')
+    expect(pipeline).toContain('buddy review "$CI_MERGE_REQUEST_IID"')
   })
 
   it('success case - the Bitbucket pipeline carries the review step', async () => {
@@ -50,6 +50,6 @@ describe('generated GitLab and Bitbucket pipelines', () => {
 
     const pipeline = await fs.readFile(join(dir, 'bitbucket-pipelines.yml'), 'utf-8')
 
-    expect(pipeline).toContain('buddy review $BITBUCKET_PR_ID')
+    expect(pipeline).toContain('buddy review "$BITBUCKET_PR_ID"')
   })
 })
