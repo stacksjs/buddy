@@ -72,7 +72,9 @@ function patternToGlob(pattern: string): { glob: string, exact: boolean } {
 }
 
 function parseRenovateNameOrRegex(entry: string): { glob: string, exact: boolean, rawPattern?: string } {
-  const regexLiteral = /^\/(.+)\/([a-z]*)$/.exec(entry)
+  const negated = entry.startsWith('!')
+  const body = negated ? entry.slice(1) : entry
+  const regexLiteral = /^\/(.+)\/([a-z]*)$/.exec(body)
   if (!regexLiteral)
     return { glob: entry, exact: true }
 
@@ -81,8 +83,32 @@ function parseRenovateNameOrRegex(entry: string): { glob: string, exact: boolean
     return { glob: entry, exact: false, rawPattern: entry }
 
   const converted = patternToGlob(inner)
-  return { ...converted, rawPattern: entry }
+  return {
+    ...converted,
+    glob: negated ? `!${converted.glob}` : converted.glob,
+    rawPattern: entry,
+  }
 }
+
+const KNOWN_RENOVATE_MATCHER_KEYS = new Set([
+  'matchPackageNames',
+  'matchPackagePrefixes',
+  'matchPackagePatterns',
+  'excludePackageNames',
+  'excludePackagePrefixes',
+  'excludePackagePatterns',
+  'matchDepTypes',
+  'matchFileNames',
+  'matchPaths',
+  'matchUpdateTypes',
+  'updateTypes',
+  'matchManagers',
+  'matchCurrentVersion',
+  'excludeDepTypes',
+  'excludeManagers',
+  'excludePaths',
+  'excludeFileNames',
+])
 
 /**
  * Parse a Renovate duration into minutes.
@@ -92,7 +118,7 @@ function parseRenovateNameOrRegex(entry: string): { glob: string, exact: boolean
  */
 function durationToMinutes(value: unknown): number | null {
   if (typeof value === 'number')
-    return value
+    return Number.isFinite(value) && value >= 0 ? value : null
   if (typeof value !== 'string')
     return null
 
@@ -228,8 +254,37 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
       incompatible.push(`${label}: ${unsupportedExclusions.join(', ')} cannot be represented, so the rule was dropped rather than widened`)
     }
 
-    if (typeof source.matchCurrentVersion === 'string')
-      rule.matchCurrentVersion = source.matchCurrentVersion
+    // Drop rules carrying any other unsupported restricting matchers (`excludeUpdateTypes`,
+    // `matchDatasources`, `isVulnerabilityAlert`, etc.) rather than widening the rule.
+    const unknownRestrictors = Object.keys(source).filter((key) => {
+      if (KNOWN_RENOVATE_MATCHER_KEYS.has(key))
+        return false
+      const val = source[key]
+      if (val === undefined || val === null || val === false || (Array.isArray(val) && val.length === 0))
+        return false
+      return /^(?:match|exclude|is)[A-Z]/.test(key)
+    })
+    if (unknownRestrictors.length > 0) {
+      mustDropToAvoidWidening = true
+      incompatible.push(`${label}: unsupported matcher(s) ${unknownRestrictors.join(', ')} cannot be represented, so the rule was dropped rather than widened`)
+    }
+
+    if (typeof source.matchCurrentVersion === 'string') {
+      const mcv = source.matchCurrentVersion.trim()
+      if (mcv === '!/^0\\./' || mcv === '!/^0\\./i') {
+        rule.matchCurrentVersion = '>=1.0.0'
+      }
+      else if (mcv === '/^0\\./' || mcv === '/^0\\./i') {
+        rule.matchCurrentVersion = '<1.0.0'
+      }
+      else if (/^!?\/.+\/[a-z]*$/.test(mcv)) {
+        mustDropToAvoidWidening = true
+        incompatible.push(`${label}: regex matchCurrentVersion ${JSON.stringify(mcv)} cannot be represented, so the rule was dropped rather than widened`)
+      }
+      else if (mcv) {
+        rule.matchCurrentVersion = mcv
+      }
+    }
 
     // -- Effects -----------------------------------------------------------
 
@@ -242,7 +297,7 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
     if (typeof source.automerge === 'boolean')
       rule.autoMerge = source.automerge
 
-    if (typeof source.prPriority === 'number')
+    if (typeof source.prPriority === 'number' && Number.isFinite(source.prPriority))
       rule.prPriority = source.prPriority
 
     const labels = [...asStringArray(source.labels), ...asStringArray(source.addLabels)]

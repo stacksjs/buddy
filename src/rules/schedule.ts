@@ -21,14 +21,25 @@ const FIELD_RANGES: Array<[number, number]> = [
  * uses. Returns null for anything unparseable so the caller can decide, rather
  * than silently treating a typo as "always".
  */
+function parseStrictInt(token: string): number | null {
+  return /^\d+$/.test(token) ? Number(token) : null
+}
+
 function expandField(field: string, index: number): Set<number> | null {
   const [min, max] = FIELD_RANGES[index]
   const values = new Set<number>()
 
   for (const part of field.split(',')) {
-    const [rangePart, stepPart] = part.split('/')
-    const step = stepPart === undefined ? 1 : Number(stepPart)
-    if (!Number.isInteger(step) || step < 1)
+    if (!part)
+      return null
+
+    const slashParts = part.split('/')
+    if (slashParts.length > 2)
+      return null
+
+    const [rangePart, stepPart] = slashParts
+    const step = stepPart === undefined ? 1 : parseStrictInt(stepPart)
+    if (step === null || step < 1)
       return null
 
     let from: number
@@ -39,18 +50,22 @@ function expandField(field: string, index: number): Set<number> | null {
       to = max
     }
     else if (rangePart.includes('-')) {
-      const [low, high] = rangePart.split('-').map(Number)
-      if (!Number.isInteger(low) || !Number.isInteger(high))
+      const bounds = rangePart.split('-')
+      if (bounds.length !== 2)
+        return null
+      const low = parseStrictInt(bounds[0])
+      const high = parseStrictInt(bounds[1])
+      if (low === null || high === null)
         return null
       from = low
       to = high
     }
     else {
-      const single = Number(rangePart)
-      if (!Number.isInteger(single))
+      const single = parseStrictInt(rangePart)
+      if (single === null)
         return null
       from = single
-      to = single
+      to = stepPart !== undefined ? max : single
     }
 
     if (from < min || to > max || from > to)

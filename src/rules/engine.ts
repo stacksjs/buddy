@@ -71,15 +71,46 @@ export interface ResolvedEffects {
  * paths, so `matchPackages: ['*']` must match scoped and slashed names too.
  * Leading `!` negates a pattern.
  */
-function packageGlobToRegExp(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')
-  const regex = escaped.replace(/\*+/g, '.*').replace(/\?/g, '.')
-  return new RegExp(`^${regex}$`)
+/**
+ * Linear-time glob matcher where `*` matches any sequence (including `/`)
+ * and `?` matches any single character. Avoids regex backtracking (ReDoS).
+ */
+function matchPackageGlob(pattern: string, value: string): boolean {
+  let p = 0
+  let v = 0
+  let starIdx = -1
+  let matchIdx = 0
+
+  while (v < value.length) {
+    if (p < pattern.length && (pattern[p] === '?' || pattern[p] === value[v])) {
+      p++
+      v++
+    }
+    else if (p < pattern.length && pattern[p] === '*') {
+      while (p < pattern.length && pattern[p] === '*')
+        p++
+      starIdx = p - 1
+      matchIdx = v
+    }
+    else if (starIdx !== -1) {
+      p = starIdx + 1
+      matchIdx++
+      v = matchIdx
+    }
+    else {
+      return false
+    }
+  }
+
+  while (p < pattern.length && pattern[p] === '*')
+    p++
+
+  return p === pattern.length
 }
 
 function matchesPackagePatterns(patterns: string[], name: string): boolean {
-  const positives: RegExp[] = []
-  const negatives: RegExp[] = []
+  const positives: string[] = []
+  const negatives: string[] = []
 
   for (const raw of patterns) {
     const pattern = raw.trim()
@@ -88,16 +119,16 @@ function matchesPackagePatterns(patterns: string[], name: string): boolean {
     if (pattern.startsWith('!')) {
       const negated = pattern.slice(1).trim()
       if (negated)
-        negatives.push(packageGlobToRegExp(negated))
+        negatives.push(negated)
     }
     else {
-      positives.push(packageGlobToRegExp(pattern))
+      positives.push(pattern)
     }
   }
 
-  if (positives.length > 0 && !positives.some(re => re.test(name)))
+  if (positives.length > 0 && !positives.some(pattern => matchPackageGlob(pattern, name)))
     return false
-  if (negatives.some(re => re.test(name)))
+  if (negatives.some(pattern => matchPackageGlob(pattern, name)))
     return false
   return positives.length > 0 || negatives.length > 0
 }
@@ -116,11 +147,13 @@ export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
     || update.dependencyType === 'go' || update.dependencyType === 'ruby') {
     return update.dependencyType
   }
-  if (update.file.endsWith('composer.json') || update.file.endsWith('composer.lock'))
+  const normalizedFile = update.file.replaceAll('\\', '/')
+  const baseName = normalizedFile.split('/').pop() ?? ''
+  if (baseName === 'composer.json' || baseName === 'composer.lock')
     return 'composer'
-  if (update.file.endsWith('package.json')
-    || update.file.endsWith('pnpm-workspace.yaml')
-    || update.file.endsWith('pnpm-workspace.yml')) {
+  if (baseName === 'package.json'
+    || baseName === 'pnpm-workspace.yaml'
+    || baseName === 'pnpm-workspace.yml') {
     return 'npm'
   }
 
@@ -178,8 +211,41 @@ export function ruleMatches(rule: PackageRule, update: PackageUpdate, now: Date 
  * versions and cannot be tested against a range. Stripping to the concrete
  * floor is what the user means by "packages still on 1.x".
  */
+const SEMVER_COMPARATOR_TOKEN = /^(?:(?:>=|<=|>|<|=|\^|~)?v?(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)?)?|\*)$/
+
+/** Validate semver range syntax before calling Bun.semver.satisfies (which returns true for garbage strings). */
+function isValidSemverRange(range: string): boolean {
+  const trimmed = range.trim()
+  if (!trimmed)
+    return false
+  const orBranches = trimmed.split('||')
+  return orBranches.every((branch) => {
+    const tokens = branch.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0)
+      return false
+    return tokens.every(token => token === '-' || SEMVER_COMPARATOR_TOKEN.test(token))
+  })
+}
+
+function extractFloorSemver(currentVersion: string): string | null {
+  const trimmed = currentVersion.trim()
+  if (!trimmed)
+    return null
+  const firstBranch = trimmed.split('||')[0]?.trim() ?? ''
+  const match = firstBranch.match(/(?:^|[\s^~>=<])v?(\d+)(?:\.(\d+|x|X|\*))?(?:\.(\d+|x|X|\*))?(-[0-9A-Za-z.-]+)?/)
+  if (!match)
+    return null
+  const major = match[1]
+  const minor = match[2] && /^\d+$/.test(match[2]) ? match[2] : '0'
+  const patch = match[3] && /^\d+$/.test(match[3]) ? match[3] : '0'
+  const prerelease = match[4] ?? ''
+  return `${major}.${minor}.${patch}${prerelease}`
+}
+
 function currentVersionMatches(currentVersion: string, range: string): boolean {
-  const concrete = currentVersion.replace(/^[\^~>=<\s]+/, '').trim()
+  if (!isValidSemverRange(range))
+    return false
+  const concrete = extractFloorSemver(currentVersion)
   return concrete ? satisfiesRange(concrete, range) : false
 }
 

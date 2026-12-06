@@ -38,6 +38,7 @@ interface ParsedCron {
 
 export class Scheduler {
   private jobs = new Map<string, SchedulerJob>()
+  private inFlightJobs = new Set<string>()
   private timers = new Map<string, NodeJS.Timeout>()
   private logger: Logger
   private isRunning = false
@@ -198,12 +199,13 @@ export class Scheduler {
    * Execute a job
    */
   private async runJob(job: SchedulerJob): Promise<void> {
-    if (job.status === 'running') {
+    if (job.status === 'running' || this.inFlightJobs.has(job.id)) {
       this.logger.warn(`Job '${job.name}' is already running, skipping`)
       return
     }
 
     job.status = 'running'
+    this.inFlightJobs.add(job.id)
     job.lastRun = new Date()
 
     this.logger.info(`🚀 Running scheduled job: ${job.name}`)
@@ -217,7 +219,9 @@ export class Scheduler {
         timeoutId = setTimeout(() => reject(new Error('Job timeout')), timeout)
       })
 
-      const jobPromise = this.executeJob(job)
+      const jobPromise = this.executeJob(job).finally(() => {
+        this.inFlightJobs.delete(job.id)
+      })
       // Prevent unhandled rejection if the timeout wins first and executeJob rejects later.
       jobPromise.catch(() => {})
 
@@ -254,8 +258,8 @@ export class Scheduler {
 
     this.logger.info(`Found ${scanResult.updates.length} dependency updates`)
 
-    // Create pull requests if configured
-    if (job.config.repository && job.config.pullRequest) {
+    // Create pull requests if repository is configured
+    if (job.config.repository) {
       await buddy.createPullRequests(scanResult)
       this.logger.success(`Created pull requests for ${scanResult.groups.length} update groups`)
     }
@@ -325,12 +329,25 @@ export class Scheduler {
     })
 
     // Start searching at the next whole minute strictly after `from`.
+    const fromParts = this.extractZoneParts(formatter, from)
     const candidateMs = Math.floor(from.getTime() / 60_000) * 60_000 + 60_000
     const maxEndMs = candidateMs + 4 * 366 * 24 * 60 * 60_000 // up to 4 years (handles Feb 29)
     let cursor = candidateMs
 
     while (cursor <= maxEndMs) {
       const z = this.extractZoneParts(formatter, new Date(cursor))
+
+      // On DST fall-back days, skip a repeated local wall-clock minute matching
+      // `from` so a daily job never fires twice for the same local time.
+      if (
+        z.month === fromParts.month
+        && z.day === fromParts.day
+        && z.hour === fromParts.hour
+        && z.minute === fromParts.minute
+      ) {
+        cursor += 60_000
+        continue
+      }
 
       if (!parsed.months.has(z.month)) {
         const remainingMinutes = Math.max(1, (24 - z.hour) * 60 - z.minute)
@@ -445,7 +462,7 @@ export class Scheduler {
         return []
 
       const [base, stepStr] = slashParts
-      const step = stepStr !== undefined ? Number(stepStr) : 1
+      const step = stepStr !== undefined ? (/^\d+$/.test(stepStr) ? Number(stepStr) : Number.NaN) : 1
       if (!Number.isInteger(step) || step <= 0)
         return []
 
@@ -458,7 +475,7 @@ export class Scheduler {
       }
       else if (base.includes('-')) {
         const bounds = base.split('-')
-        if (bounds.length !== 2)
+        if (bounds.length !== 2 || !/^\d+$/.test(bounds[0]) || !/^\d+$/.test(bounds[1]))
           return []
         rangeStart = Number(bounds[0])
         rangeEnd = Number(bounds[1])
@@ -468,6 +485,8 @@ export class Scheduler {
           return []
       }
       else {
+        if (!/^\d+$/.test(base))
+          return []
         const single = Number(base)
         if (!Number.isInteger(single) || single < min || single > max)
           return []
