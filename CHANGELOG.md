@@ -1,5 +1,96 @@
 # Changelog
 
+[Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.22...v0.11.23)
+
+## ✨ Features
+
+- **security**: prefer CVSS v3, handle compound ranges, support yarn/pnpm overrides, and add SARIF fingerprints & GitHub annotations ([d0019c9](https://github.com/stacksjs/buddy/commit/d0019c9)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **security**: add uv/poetry/Pipfile/Gemfile/pantry.lock v2 parsers, Cargo/Composer BFS paths, and go.mod filtering ([3f5733d](https://github.com/stacksjs/buddy/commit/3f5733d)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **desktop**: add vulnerability audit action, project registration API, and isolate bunfig ([8b5ded6](https://github.com/stacksjs/buddy/commit/8b5ded6)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **desktop**: support non-Stacks checkouts, cap issue pagination, and support dynamic excluded authors ([2ceaf30](https://github.com/stacksjs/buddy/commit/2ceaf30)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **cli**: infer CI provider from env, add Stacks/Pantry doctor checks, and update usage banner ([35dc275](https://github.com/stacksjs/buddy/commit/35dc275)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **stacks**: prefer local project Stacks CLI runtime and support BUDDY_STACKS_RUNTIME ([89237fb](https://github.com/stacksjs/buddy/commit/89237fb)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **security**: add transitive lockfile vulnerability audit with Dependabot-parity+ reporting ([56afa4f](https://github.com/stacksjs/buddy/commit/56afa4f)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## 🐛 Bug Fixes
+
+- reuse dependency branches after a rejected PR reopen ([af4c6c8](https://github.com/stacksjs/buddy/commit/af4c6c8)) _(by Chris <chris@stacksjs.com>)_
+- **buddy**: preserve default cwd call signatures and ignorePaths guard ([ce2229b](https://github.com/stacksjs/buddy/commit/ce2229b)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **cli**: eliminate open-settings shell injection, wire --packages on update, surface doctor load errors, fix handle-issue quick-links & touch write-access ([eb2ec25](https://github.com/stacksjs/buddy/commit/eb2ec25)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **desktop**: hash project paths to prevent ID collisions, invalidate cache on register/remove, fix 200 rate-limit handling, and remove hardcoded authors ([adcf72b](https://github.com/stacksjs/buddy/commit/adcf72b)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **agent**: fix stacked branch ref collision, verifyChanges fallback & symlinks, per-call limits, untrusted plan input, and diff/local review ([b6c52c8](https://github.com/stacksjs/buddy/commit/b6c52c8)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **ai**: fix Gemini thinking parts & empty tool schemas, guard OpenAI reasoning_effort, respect env in resolveModel, and harden doctor/config ([69cc9c6](https://github.com/stacksjs/buddy/commit/69cc9c6)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **buddy**: honor baseBranch/projectPath in git resets, support non-GitHub tokens, fix monorepo loops, ignorePaths, and engine overwrites ([da74b71](https://github.com/stacksjs/buddy/commit/da74b71)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **registry**: block leading-dash pkg args, skip bun outdated on non-JS/non-Bun repos, guard semver crashes, and preserve dependencyType ([9455856](https://github.com/stacksjs/buddy/commit/9455856)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **parsers**: fix multi-stage/CRLF Dockerfiles, Actions comment/@ parsing, workflow dedup, Docker major semver, and scoped YAML updates ([a7b739c](https://github.com/stacksjs/buddy/commit/a7b739c)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **utils**: block .npmrc secret exfiltration, prioritize scoped registries, fix SIGKILL escalation, and harden repository/path resolution ([278b8dc](https://github.com/stacksjs/buddy/commit/278b8dc)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **pr**: preserve @scope/pkg mentions and action SHAs, prevent release-note checkbox injection, fix templates, and fence dashboard actions ([1a298d0](https://github.com/stacksjs/buddy/commit/1a298d0)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **ci**: push only regenerated lockfiles with branch ref, wrap untrusted logs, harden attempt tracking, and fix flake/base checks ([c8c644e](https://github.com/stacksjs/buddy/commit/c8c644e)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **release-notes**: fix changelog H3 parsing and prototype keys, multi-hyphen prereleases, LTS pagination, and GitHub URL validation ([2005c1b](https://github.com/stacksjs/buddy/commit/2005c1b)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **ecosystems**: fix Python nested quotes & yanked versions, PEP440 post0, Ruby dotted prereleases, Go pseudo-versions, and Cargo operators ([20bd63b](https://github.com/stacksjs/buddy/commit/20bd63b)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **lockfiles**: fix dotted pantry packages, npm/yarn aliases, Cargo/uv local crates, pnpm v6/v9, and package-lock workspaces ([9fcb39e](https://github.com/stacksjs/buddy/commit/9fcb39e)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **security**: fix spaced advisory versions, 2/4-part version ordering, PyPI/GIT OSV ranges, and SARIF formatting ([6df5217](https://github.com/stacksjs/buddy/commit/6df5217)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **analysis**: tighten secret placeholder matching with size/binary caps, support JSONC/tsconfig, and harden github-actions/shellcheck ([35471c8](https://github.com/stacksjs/buddy/commit/35471c8)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **analysis**: prevent CLI flag injection in external analyzers, fix biome/markdownlint-cli2, and harden JSON parsing & timeouts ([34e87f5](https://github.com/stacksjs/buddy/commit/34e87f5)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **templates**: remove duplicate permissions key, quote matrix workspace, fix autoMerge object and testing dry-run schedule ([9c64778](https://github.com/stacksjs/buddy/commit/9c64778)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **setup**: eliminate Actions command injection and eval, pass AI secrets, gate closed PRs, and fix security workflow validation ([86d58c1](https://github.com/stacksjs/buddy/commit/86d58c1)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **security**: fix bash-injection format() bypass, PR target fork checkouts, reusable workflows, self-hosted labels, and annotation escaping ([d37c268](https://github.com/stacksjs/buddy/commit/d37c268)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **github**: validate leading-dash branch names in deleteBranch and stabilize lease test timeout ([68da469](https://github.com/stacksjs/buddy/commit/68da469)) _(by [Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot]))_
+- **types**: align reports/issues config validation types, narrow touch filter, and remove unused regex ([ea0e639](https://github.com/stacksjs/buddy/commit/ea0e639)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **desktop**: fix worktree verification order, spaced fix paths, native report parsing, and portable entry shebang ([22bf31d](https://github.com/stacksjs/buddy/commit/22bf31d)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **scheduler**: honor all 5 cron fields, prevent 32-bit timeout overflow, and clean up timers/listeners ([3b128f4](https://github.com/stacksjs/buddy/commit/3b128f4)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **parsers**: fix Zig prerelease .tar.gz and .hash ordering, scope Composer updates, and fix npm/Composer deprecation checks ([3ec3093](https://github.com/stacksjs/buddy/commit/3ec3093)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **registry**: prevent Docker cross-distro swaps, refresh expired OCI tokens with Basic auth, and guard custom EOL names ([4315e0f](https://github.com/stacksjs/buddy/commit/4315e0f)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **scanner**: guard resolution drift semver crashes, workspace self-capping, catalog dedent, and engine NaN bumps ([f7cc7d8](https://github.com/stacksjs/buddy/commit/f7cc7d8)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **upgrades**: parse ranged semver spans, track real changed files, and preserve manifest on report append ([ed12571](https://github.com/stacksjs/buddy/commit/ed12571)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **rules**: match scoped packages with * globs, classify pnpm catalogs as npm, and prevent Renovate rule widening ([7a625b5](https://github.com/stacksjs/buddy/commit/7a625b5)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **config**: validate gates/reports/issues, reject empty rule matchers, and bound Discord/HQ alert edge cases ([09bd660](https://github.com/stacksjs/buddy/commit/09bd660)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **reports**: guard $ narrative replacements, validate history snapshots, and harden headless JSON & GITHUB_OUTPUT ([d8ac015](https://github.com/stacksjs/buddy/commit/d8ac015)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **dashboard**: fix |z regex truncation, escape markdown tables/links, and harden issue enrichment & quick-links ([2dbf257](https://github.com/stacksjs/buddy/commit/2dbf257)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **gates**: harden punctuation headings, unknown license checks, changelog/issue comments, and webhook merge events ([3b0d7a5](https://github.com/stacksjs/buddy/commit/3b0d7a5)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **ai**: preserve Anthropic refusals/status with 180s timeout, harden Codex CLI, and guard prototype lookups ([5705f22](https://github.com/stacksjs/buddy/commit/5705f22)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **review**: resolve github-actions bot threads, filter excluded anchors, validate findings, and fence backticks ([24dd5ee](https://github.com/stacksjs/buddy/commit/24dd5ee)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **utils**: normalize ./ and Windows globs, stop sibling workers on error, and guard formatError(undefined) ([5e085da](https://github.com/stacksjs/buddy/commit/5e085da)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **http**: drain retry response bodies, honor abort during sleep, and guard invalid Retry-After/timeouts ([3a75937](https://github.com/stacksjs/buddy/commit/3a75937)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **bitbucket**: handle existing branch commits, fetch title on PR update, encode file paths, and match buddy-bot branches ([b7541e6](https://github.com/stacksjs/buddy/commit/b7541e6)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **gitlab**: prioritize GITLAB_TOKEN, commit atomically without deleting branch, paginate lists, and guard CI bun install ([05b2429](https://github.com/stacksjs/buddy/commit/05b2429)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **github**: fix Actions-only check state, ZIP log inflation, nested file reads, and GHES/git safety ([7f7f05c](https://github.com/stacksjs/buddy/commit/7f7f05c)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **security**: require write access for summary, escape AI gate tags, and scrub webhook URLs ([19ef8c2](https://github.com/stacksjs/buddy/commit/19ef8c2)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **security**: prevent PR manifest spoofing, comment breakout, and auto-merge policy bypasses ([b2177e8](https://github.com/stacksjs/buddy/commit/b2177e8)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **security**: block dangling symlinks, .git/ writes, and harden agent fs/shell tools ([80cbf15](https://github.com/stacksjs/buddy/commit/80cbf15)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **deps**: preserve polyglot monorepo manifests, sync pnpm-workspace/pantry lockfiles, and skip Stacks build caches ([ad17dca](https://github.com/stacksjs/buddy/commit/ad17dca)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **git**: preserve repeated file deletions in Bitbucket commitChanges ([c4c61bc](https://github.com/stacksjs/buddy/commit/c4c61bc)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **registry**: fix Packagist slash encoding, UTF-8 changelogs, >= range strip, and catalog downgrades ([ed89cad](https://github.com/stacksjs/buddy/commit/ed89cad)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **ecosystems**: fix prerelease ordering, Python extras parsing, Actions tag boundary, and Dockerfile --platform ([3dff812](https://github.com/stacksjs/buddy/commit/3dff812)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **pr**: render Python, Rust, Go, Ruby, Docker, and pnpm catalog updates and cap label length ([a355b1a](https://github.com/stacksjs/buddy/commit/a355b1a)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **templates**: fix escaped Composer step interpolation, bash-injection env vars, and permissions ([01f3428](https://github.com/stacksjs/buddy/commit/01f3428)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## ♻️ Code Refactoring
+
+- **security**: centralize GHSA and Buddy repository URLs in endpoints ([8df13da](https://github.com/stacksjs/buddy/commit/8df13da)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## 📝 Documentation
+
+- **guides**: add Pantry install, transitive audit docs, and Stacks coexistence ([0f23ed7](https://github.com/stacksjs/buddy/commit/0f23ed7)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **theme**: polish marketing workflow cards, announcement pill, and mobile tables ([08b1f4a](https://github.com/stacksjs/buddy/commit/08b1f4a)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **home**: upgrade buddy.sh marketing page with audit, Pantry, and Stacks parity ([fcdbffa](https://github.com/stacksjs/buddy/commit/fcdbffa)) _(by Chris Breuer <chris@stacksjs.com>)_
+- fix Buddy for Mac stacks projects:scan command and spacing ([be7b604](https://github.com/stacksjs/buddy/commit/be7b604)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## ✅ Tests
+
+- **cli**: include audit command in CLI surface wiring test and docs ([81846d2](https://github.com/stacksjs/buddy/commit/81846d2)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **security**: add cyclic/malformed lockfile and CVSS edge-case tests and narrow audit CLI types ([8581b71](https://github.com/stacksjs/buddy/commit/8581b71)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## 🔧 Chores
+
+- **pkg**: point package homepage to https://buddy.sh ([d4c3e00](https://github.com/stacksjs/buddy/commit/d4c3e00)) _(by Chris Breuer <chris@stacksjs.com>)_
+- **lint**: ignore desktop build storage and fix prefer-template warnings ([a5ddad0](https://github.com/stacksjs/buddy/commit/a5ddad0)) _(by Chris Breuer <chris@stacksjs.com>)_
+
+## Contributors
+
+- _Chris <chris@stacksjs.com>_
+- _[Chris Breuer <41898282+github-actions[bot]@users.noreply.github.com>](https://github.com/github-actions[bot])_
+
 [Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.21...v0.11.22)
 
 ## 🐛 Bug Fixes
