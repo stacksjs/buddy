@@ -12,6 +12,7 @@ export type {
 } from './dispatcher'
 export { createHandlers } from './handlers'
 export type { HandlerDeps } from './handlers'
+export { proposeLearning } from './learning'
 export {
   COMMAND_ALIASES,
   isReadOnlyCommand,

@@ -26,6 +26,8 @@ describe('command parsing', () => {
     ['fix the failing test', 'fix-ci', 'the failing test'],
     ['merge when checks pass', 'merge', 'when checks pass'],
     ['please remember that we pin react', 'remember', 'that we pin react'],
+    ['dismiss the caller checks this', 'dismiss', 'the caller checks this'],
+    ['dismiss', 'dismiss', ''],
     ['plan the move to v5', 'plan', 'the move to v5'],
     ['plan', 'plan', ''],
   ])('success case - "%s" is the command %s', (text, name, args) => {
@@ -36,6 +38,7 @@ describe('command parsing', () => {
     'plan looks good',
     'plan is missing the migration',
     'remember when we pinned react?',
+    'dismiss it, or is it a real bug?',
     'the review missed a bug',
     'can you explain the review?',
     'please',

@@ -66,6 +66,7 @@ export const HELP_TEXT = `**Buddy commands**
 | \`@buddy fix-ci\` | Diagnose the failing checks, and retry a flake |
 | \`@buddy plan\` | Research the repository and write an implementation plan |
 | \`@buddy resolve\` | Close the review threads Buddy opened |
+| \`@buddy dismiss <reason>\` | In reply to a finding: close it, and stop raising it for that reason |
 | \`@buddy remember <text>\` | Record a durable note for future runs |
 | \`@buddy help\` | Show this table |
 

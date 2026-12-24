@@ -1,7 +1,7 @@
 import type { AiClient } from '../ai/types'
 import type { GitProvider } from '../git/provider'
 import type { BuddyConfig } from '../types'
-import type { CommandContext, CommandHandler, CommandOutcome } from './dispatcher'
+import type { CommandContext, CommandHandler, CommandOutcome, ReviewThreadContext } from './dispatcher'
 import { createAiClient } from '../ai'
 import { findPullRequest } from '../git/lookup'
 import { inertText } from '../utils/markdown'
@@ -24,6 +24,8 @@ export interface HandlerDeps {
   resolve: (prNumber: number) => Promise<string>
   /** Client that answers questions; omitted means build one from config */
   ai?: AiClient | null
+  /** Close the finding a thread is about, and learn from the reason */
+  dismiss: (prNumber: number, thread: ReviewThreadContext, reason: string) => Promise<CommandOutcome>
   /** Record a durable note */
   remember: (text: string, context: CommandContext) => Promise<string>
 }
@@ -137,13 +139,19 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
     },
 
     async remember(context): Promise<CommandOutcome> {
-      // A note is one paragraph, however the comment was wrapped.
-      const text = context.command.args.split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').trim()
+      const text = firstParagraph(context.command.args)
       if (!text)
         return { handled: false, reply: 'Tell me what to remember, e.g. `@buddy remember we pin react to 17`.' }
 
       const reply = await deps.remember(text, context)
       return { handled: true, reply }
+    },
+
+    async dismiss(context): Promise<CommandOutcome> {
+      if (!context.isPullRequest || !context.thread)
+        return { handled: false, reply: 'Reply to the finding you want to dismiss, e.g. `@buddy dismiss the caller already checks this`.' }
+
+      return await deps.dismiss(context.number, context.thread, firstParagraph(context.command.args))
     },
 
     async resolve(context): Promise<CommandOutcome> {
@@ -188,6 +196,11 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
       return { handled: true, reply: inertText(reply) }
     },
   }
+}
+
+/** A note is one paragraph, however the comment was wrapped. */
+function firstParagraph(text: string): string {
+  return text.split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').trim()
 }
 
 /**

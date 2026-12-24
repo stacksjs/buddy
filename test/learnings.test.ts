@@ -108,6 +108,12 @@ describe('rendering learnings', () => {
     expect(rendered).toContain('src/security/**')
   })
 
+  it('success case - tells findings to leave out from things to know', () => {
+    const rendered = renderLearnings([createLearning('It is checked', { kind: 'dismissal' }), createLearning('Flag network calls')])
+
+    expect(rendered).toMatch(/told you before:\n- Flag network calls\n\nFindings maintainers dismissed.*:\n- It is checked$/)
+  })
+
   it('edge case - renders nothing when there is nothing to say', () => {
     expect(renderLearnings([])).toBe('')
   })

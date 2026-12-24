@@ -39,6 +39,10 @@ function deps(overrides: Partial<HandlerDeps> = {}): HandlerDeps & { calls: stri
       return '## Plan\n\n1. Do the thing'
     },
     remember: async () => 'noted',
+    dismiss: async (pr, { rootId }, reason) => {
+      calls.push(`dismiss:${pr}:${rootId}:${reason}`)
+      return { handled: true, reply: 'Dismissed.' }
+    },
     ...overrides,
   }
 }
@@ -59,6 +63,27 @@ function context(overrides: Partial<CommandContext> = {}): CommandContext {
  * `handled: false` with a message explaining why it could not work.
  */
 describe('command handlers', () => {
+  describe('dismiss', () => {
+    const command = { name: 'dismiss', args: 'the caller\nchecks it\n\nThanks!', raw: '@buddy dismiss' }
+
+    it('success case - dismisses the finding it replies to, for the first paragraph', async () => {
+      const dependencies = deps()
+      const outcome = await createHandlers(dependencies).dismiss!(context({ command, thread: { rootId: 9, path: 'a.ts' } }))
+
+      expect(outcome).toEqual({ handled: true, reply: 'Dismissed.' })
+      expect(dependencies.calls).toEqual(['dismiss:42:9:the caller checks it'])
+    })
+
+    it('failure case - says where to put it outside of a thread', async () => {
+      const dependencies = deps()
+      const outcome = await createHandlers(dependencies).dismiss!(context({ command }))
+
+      expect(outcome.handled).toBe(false)
+      expect(outcome.reply).toContain('Reply to the finding')
+      expect(dependencies.calls).toEqual([])
+    })
+  })
+
   describe('fix-ci', () => {
     it('success case - diagnoses the pull request it was asked on', async () => {
       const dependencies = deps()

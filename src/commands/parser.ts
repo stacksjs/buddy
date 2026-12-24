@@ -18,6 +18,7 @@ export const COMMAND_ALIASES: Record<string, string> = {
   'pause': 'pause',
   'resume': 'resume',
   'ignore': 'ignore',
+  'dismiss': 'dismiss',
   'rebase': 'rebase',
   'retry': 'rebase',
   'merge': 'merge',
@@ -29,7 +30,7 @@ export const COMMAND_ALIASES: Record<string, string> = {
 }
 
 /** Commands whose text matters. The others are only commands when nothing else is asked. */
-const COMMANDS_WITH_TEXT = new Set(['plan', 'remember'])
+const COMMANDS_WITH_TEXT = new Set(['dismiss', 'plan', 'remember'])
 
 /** What follows these is still the command, as in "please review" or "can you run a review". */
 const LEAD_IN = new Set([
@@ -164,7 +165,7 @@ function isBareCommand(name: string, words: string[], isRequest: boolean): boole
   return words.map(plainWord).every(word => !word || allowed.has(word))
 }
 
-/** Whether the text after "plan" or "remember" is for the command, rather than a remark or a question. */
+/** Whether the text after "plan", "remember" or "dismiss" is for the command, rather than a remark or a question. */
 function isInstruction(name: string, text: string): boolean {
   if (name === 'plan')
     return !ABOUT_THE_PLAN.test(text)

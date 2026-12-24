@@ -138,7 +138,7 @@ export function registerCommentsCommands(cli: CLI): void {
 
         await react('eyes')
 
-        const { createHandlers, dispatchCommand } = await import('../../src/commands')
+        const { createHandlers, dispatchCommand, proposeLearning } = await import('../../src/commands')
         const { runReviewForPR } = await import('../../src/review/run')
 
         const outcome = await dispatchCommand(
@@ -177,46 +177,27 @@ export function registerCommentsCommands(cli: CLI): void {
               const { resolveBuddyThreads } = await import('../../src/review')
               return await resolveBuddyThreads({ provider, prNumber, logger })
             },
+            dismiss: async (prNumber, thread, reason) => {
+              const { dismissFinding } = await import('../../src/review')
+              const { isFinding, isClosed, learning } = await dismissFinding({ provider, prNumber, threadId: thread.rootId, path: thread.path, reason, logger })
+              if (!isFinding)
+                return { handled: false, reply: 'This thread is not about one of my findings, so there is nothing for me to dismiss.' }
+
+              const closed = isClosed ? 'Dismissed.' : 'I could not close this thread, so please resolve it yourself.'
+              if (!learning)
+                return { handled: true, reply: `${closed} Tell me why, as in \`@buddy dismiss the caller already checks this\`, and later reviews will know too.` }
+              const { pullRequest } = await proposeLearning({ provider, baseBranch: await baseBranchOf(config), learning, source: prNumber })
+              return { handled: true, reply: `${closed} Once #${pullRequest.number} is merged, later reviews will know why.` }
+            },
             remember: async (text, context) => {
-              const { addLearning, createLearning, loadLearnings, serializeLearnings, DEFAULT_LEARNINGS_FILE }
-                = await import('../../src/ai')
-
-              const baseBranch = await baseBranchOf(config)
-              const existingRaw = await provider.getFileContent(DEFAULT_LEARNINGS_FILE, baseBranch)
-              const existing = await loadLearnings(
-                async () => existingRaw,
-                baseBranch,
-                DEFAULT_LEARNINGS_FILE,
-                logger,
-              )
-
-              const learning = createLearning(text, {
-                source: context.isPullRequest ? { pr: context.number } : { issue: context.number },
+              const { createLearning, DEFAULT_LEARNINGS_FILE } = await import('../../src/ai')
+              const { pullRequest } = await proposeLearning({
+                provider,
+                baseBranch: await baseBranchOf(config),
+                learning: createLearning(text, { source: context.isPullRequest ? { pr: context.number } : { issue: context.number } }),
+                source: context.number,
               })
-
-              // Committed on a branch and opened as a PR rather than pushed to
-              // the base: a learning changes how future reviews behave, so it
-              // gets the same review a code change would.
-              const branch = `buddy/learning-${learning.id}`
-              await provider.commitChanges(
-                branch,
-                `chore(buddy): record a learning`,
-                [{
-                  path: DEFAULT_LEARNINGS_FILE,
-                  content: serializeLearnings(addLearning(existing, learning)),
-                  type: existingRaw === null ? 'create' : 'update',
-                }],
-                baseBranch,
-              )
-              await provider.createPullRequest({
-                title: 'chore(buddy): record a learning',
-                body: `Recorded from #${context.number}:\n\n> ${inertText(text)}`,
-                head: branch,
-                base: baseBranch,
-                draft: false,
-              })
-
-              return `Noted. I opened a pull request adding it to \`${DEFAULT_LEARNINGS_FILE}\` so it gets reviewed like any other change.`
+              return `Noted. #${pullRequest.number} adds it to \`${DEFAULT_LEARNINGS_FILE}\`, so it gets reviewed like any other change.`
             },
           }),
         ).catch(async (error) => {

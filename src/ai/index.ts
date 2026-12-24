@@ -8,6 +8,7 @@ export {
   DEFAULT_PROMPT_LIMIT,
   loadLearnings,
   parseLearnings,
+  recordLearning,
   renderLearnings,
   selectLearnings,
   serializeLearnings,

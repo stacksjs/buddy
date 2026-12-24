@@ -26,7 +26,7 @@ Neither half requires the other. Run the reviewer with no dependency workflows, 
 
 - **Inline Findings**: _Anchored to changed lines, describing the failure rather than a style preference_
 - **Incremental by Default**: _A second push gets new findings, not the ones you already read_
-- **Conversational**: _`@buddy review`, `full-review`, `summary`, `pause`, `resume`, `rebase`, `remember` — or just ask a question_
+- **Conversational**: _`@buddy review`, `full-review`, `summary`, `pause`, `resume`, `rebase`, `dismiss`, `remember` — or just ask a question_
 - **Local Review**: _`buddy review` reads your working tree, so problems are found before the PR exists_
 - **Works Without a Key**: _`--light` runs secret scanning, actionlint, shellcheck, hadolint, markdownlint and syntax checks with no model and no network_
 - **Merge Gates**: _Title format, description quality, linked issue and dependency policy published as a check run_

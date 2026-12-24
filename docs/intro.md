@@ -16,7 +16,7 @@ Neither half depends on the other. Run the reviewer alone, run the updater alone
 
 - **🔍 Inline Findings** - Anchored to changed lines, stating the failure rather than a preference
 - **♻️ Incremental** - A second push gets new findings, not the ones you already read
-- **💬 Conversational** - `@buddy review`, `full-review`, `summary`, `pause`, `resume`, `ignore`, `rebase`, `merge`, `fix-ci`, `remember`, or a plain question
+- **💬 Conversational** - `@buddy review`, `full-review`, `summary`, `pause`, `resume`, `ignore`, `rebase`, `merge`, `fix-ci`, `dismiss`, `remember`, or a plain question
 - **💻 Local Review** - `buddy review` reads the working tree, so problems surface before the PR exists
 - **🦴 No Key Required** - `--light` runs secret scanning, actionlint, shellcheck, hadolint, markdownlint and syntax checks offline
 - **🚦 Merge Gates** - Title format, description quality, linked issue and dependency policy, published as a check run

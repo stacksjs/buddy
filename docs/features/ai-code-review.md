@@ -130,7 +130,7 @@ Anthropic, OpenAI, Google, OpenRouter and any OpenAI-compatible endpoint are sup
 
 ## Teach it your house rules
 
-Review guidelines are read from your repository, so the standards a reviewer enforces are the ones your team wrote down rather than a vendor's defaults. `@buddy remember ...` appends a note that later runs read back, which is how a one-off correction in a thread becomes a standing rule.
+Review guidelines are read from your repository, so the standards a reviewer enforces are the ones your team wrote down rather than a vendor's defaults. `@buddy remember ...` appends a note that later runs read back, which is how a one-off correction in a thread becomes a standing rule. `@buddy dismiss ...` in reply to a finding does the same for something it should [stop reporting](/features/pr-conversations#dismiss).
 
 ## What it deliberately does not do
 

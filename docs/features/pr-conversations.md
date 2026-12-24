@@ -26,6 +26,7 @@ hero:
         @buddy full-review   re-read the whole diff
         @buddy summary       a summary, no inline notes
         @buddy resolve       resolve the threads it opened
+        @buddy dismiss ...   reject a finding, and why
         @buddy pause         stop reviewing this PR
         @buddy resume        start again
         @buddy fix-ci        diagnose the failing checks
@@ -114,9 +115,23 @@ jobs:
 
 A command is the mention, the command word and at most a few polite words: `@buddy review this again please`. Anything longer is a question, so `@buddy merge conflicts keep coming back, why?` is answered and merges nothing.
 
-`plan`, `remember` and questions take text, which can continue on the lines below and quote code. `remember` records the first paragraph.
+`plan`, `dismiss`, `remember` and questions take text, which can continue on the lines below and quote code. `dismiss` and `remember` record the first paragraph.
 
 A comment on a line of the diff is answered in its thread. If a command fails, Buddy replies with the reason.
+
+## Dismissing a finding {#dismiss}
+
+Reply to a finding with the reason it is wrong:
+
+```text
+@buddy dismiss the caller already validates this
+```
+
+Buddy closes the thread and does not raise the finding on this pull request again. It also opens a pull request that adds the finding and your reason to `.buddy/learnings.jsonl`. Once that is merged, later reviews of the same file know not to report it, unless the reason no longer holds. Edit `paths` in that pull request to make it apply to more than the one file.
+
+`@buddy dismiss` without a reason only closes the thread, as resolving it yourself does. Neither teaches Buddy anything, because a closed thread can just as well mean that the problem was fixed.
+
+Everything learned on one pull request, with `remember` too, goes into one pull request.
 
 ## Issues answer too
 

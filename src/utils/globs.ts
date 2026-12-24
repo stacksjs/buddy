@@ -40,6 +40,11 @@ function normalizePattern(raw: string): string {
   return withSlashes.endsWith('/') ? `${withSlashes}**` : withSlashes
 }
 
+/** A pattern that matches one path and no other, whatever characters it has. */
+export function escapeGlob(path: string): string {
+  return path.replace(/[*?[\]{}!\\]/g, '\\$&')
+}
+
 function compileGlob(pattern: string): Glob | null {
   try {
     return new Glob(pattern)

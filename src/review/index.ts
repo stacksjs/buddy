@@ -34,6 +34,8 @@ export {
 export type { RefFileReader } from './guidelines'
 export { prepareReview, renderFinding } from './poster'
 export { loadReviewState, trackFinding, unreportedFindings } from './tracking'
+export { dismissFinding } from './dismiss'
+export type { Dismissal, DismissFindingOptions } from './dismiss'
 export { resolveBuddyThreads } from './resolve'
 export type { ResolveThreadsOptions } from './resolve'
 export { reviewPullRequest, runReviewForPR } from './run'

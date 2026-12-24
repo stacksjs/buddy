@@ -16,7 +16,7 @@ export interface Learning {
   text: string
   /** Where it applies; empty means everywhere */
   paths?: string[]
-  /** Category, e.g. `convention`, `suppression`, `setup` */
+  /** Category, e.g. `convention` or `setup`; `dismissal` for a finding not to raise again */
   kind?: string
   /** Where it came from, for provenance */
   source?: { pr?: number, issue?: number, comment?: number }
@@ -108,6 +108,20 @@ export function addLearning(existing: Learning[], learning: Learning): Learning[
 }
 
 /**
+ * Add a learning to the content of a learnings file.
+ *
+ * Every other line stays as it is, comments and all.
+ *
+ * @param content - The file, or null when there is none yet
+ * @param learning - Learning to add, in place of one that says the same thing
+ */
+export function recordLearning(content: string | null, learning: Learning): string {
+  const lines = (content ?? '').split('\n')
+    .filter(line => line.trim() && parseLearnings(line)[0]?.id !== learning.id)
+  return `${[...lines, JSON.stringify(learning)].join('\n')}\n`
+}
+
+/**
  * Pick the learnings worth sending for a given set of files.
  *
  * Path-scoped learnings that match rank above unscoped ones, and newer above
@@ -153,12 +167,16 @@ export function renderLearnings(learnings: Learning[]): string {
   if (learnings.length === 0)
     return ''
 
-  const lines = learnings.map((learning) => {
-    const scope = learning.paths?.length ? ` (${learning.paths.join(', ')})` : ''
-    return `- ${learning.text}${scope}`
-  })
+  const render = (title: string, entries: Learning[]): string => {
+    const lines = entries.map(({ text, paths }) => `- ${text}${paths?.length ? ` (${paths.join(', ')})` : ''}`)
+    return entries.length > 0 ? `${title}\n${lines.join('\n')}` : ''
+  }
+  const isDismissal = ({ kind }: Learning): boolean => kind === 'dismissal'
 
-  return `Things this repository has told you before:\n${lines.join('\n')}`
+  return [
+    render('Things this repository has told you before:', learnings.filter(learning => !isDismissal(learning))),
+    render('Findings maintainers dismissed, and why. Do not report the same thing again, in any wording, unless the reason no longer holds:', learnings.filter(isDismissal)),
+  ].filter(Boolean).join('\n\n')
 }
 
 /**

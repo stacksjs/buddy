@@ -66,6 +66,7 @@ hero:
         @buddy fix-ci        diagnose the failing checks
         @buddy rebase        rebase a dependency update
         @buddy merge         re-check auto-merge now
+        @buddy dismiss ...   reject a finding, and why
         @buddy remember ...  keep a note for future runs
         @buddy help          show the table
 
