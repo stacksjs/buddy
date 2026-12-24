@@ -49,6 +49,8 @@ import { getGitHubReadToken } from './utils/github-auth'
 import { GitHubApiError } from './utils/errors'
 import { findUnmanagedVersions } from './scanner/unmanaged'
 import { createPathMatcher } from './utils/globs'
+import { applyPins } from './rules/pins'
+import { dropOverridden } from './scanner/overrides'
 import { tagUpdateType } from './registry/docker-tags'
 import { latestLongTermSupport } from './registry/eol'
 import { imageHomepage } from './registry/oci-client'
@@ -611,7 +613,7 @@ export class Buddy {
     // Drop updates an `overrides`/`resolutions` entry would defeat at install
     // time. Package rules run last among the filters, so a rule can override
     // what the global strategy allowed rather than being overridden by it.
-    const ruled = this.applyPackageRules(await this.dropOverriddenUpdates(allowed, packageFiles))
+    const ruled = this.applyPackageRules(await dropOverridden(allowed, packageFiles, this.projectPath, this.logger))
 
     // Annotate updates that resolve known vulnerabilities before sorting, so
     // the priority sort can float them to the top.
@@ -803,126 +805,6 @@ export class Buddy {
       .map((group, index) => ({ group, index, priority: this.groupEffectsFor(group.updates).prPriority }))
       .sort((a, b) => b.priority - a.priority || a.index - b.index)
       .map(entry => entry.group)
-  }
-
-  /**
-   * Drop updates that an `overrides` or `resolutions` entry would defeat.
-   *
-   * A package pinned by an override cannot be updated by editing the
-   * dependency that declares it — the override wins at install time
-   * regardless. Proposing one anyway produces a pull request that changes
-   * `package.json`, passes CI, merges, and installs exactly the same tree as
-   * before. That is worse than no pull request, because it looks like
-   * progress.
-   *
-   * @param updates - Candidate updates
-   * @param packageFiles - Manifests already scanned
-   * @returns Updates no override holds back
-   */
-  private async dropOverriddenUpdates(
-    updates: PackageUpdate[],
-    packageFiles: PackageFile[],
-  ): Promise<PackageUpdate[]> {
-    const manifests = packageFiles.filter(file => file.type === 'package.json')
-    if (manifests.length === 0)
-      return updates
-
-    const { collectResolutionPins, pinBlocksUpdate } = await import('./scanner/package-json-extras')
-
-    const pins = new Map<string, { version: string, field: string }>()
-
-    for (const manifest of manifests) {
-      try {
-        for (const pin of collectResolutionPins(JSON.parse(manifest.content)))
-          pins.set(pin.name, { version: pin.version, field: pin.field })
-      }
-      catch {
-        // A manifest that does not parse was already reported by the scanner.
-        continue
-      }
-    }
-
-    if (pins.size === 0)
-      return updates
-
-    const NPM_DEPENDENCY_TYPES = new Set([
-      'dependencies',
-      'devDependencies',
-      'peerDependencies',
-      'optionalDependencies',
-      'catalog',
-    ])
-
-    return updates.filter((update) => {
-      // `package.json` overrides/resolutions only govern npm/catalog packages,
-      // never Docker images, Python/Rust/Go/Ruby packages, or system deps.
-      if (!NPM_DEPENDENCY_TYPES.has(update.dependencyType))
-        return true
-
-      const pin = pins.get(update.name)
-      if (!pin)
-        return true
-
-      // Only an override that actually excludes the new version holds it
-      // back; one whose range already admits it is not in the way.
-      if (!pinBlocksUpdate({ name: update.name, version: pin.version, field: pin.field }, update.newVersion))
-        return true
-
-      this.logger.info(
-        `🔒 Skipping ${update.name} → ${update.newVersion}: `
-        + `${pin.field} pins it to ${pin.version}, which would win at install time`,
-      )
-      return false
-    })
-  }
-
-  /**
-   * Hold pinned packages at the version named in `packages.pin`.
-   *
-   * A pin is a ceiling *and* a floor: an update that would move a package past
-   * its pin is dropped, and a package sitting somewhere other than its pin
-   * gets an update proposed that brings it back — which is what makes a pin
-   * enforceable rather than merely advisory. A pin covering a package that is
-   * also ignored has no effect, since ignored packages never reach here.
-   *
-   * @param updates - Candidate updates from all sources
-   * @returns Updates with pinned packages dropped or retargeted
-   */
-  private applyPins(updates: UpdateCandidate[]): UpdateCandidate[] {
-    const pins = this.config.packages?.pin
-    if (!pins || Object.keys(pins).length === 0)
-      return updates
-
-    const result: UpdateCandidate[] = []
-
-    for (const update of updates) {
-      const pinned = pins[update.name]
-      if (!pinned) {
-        result.push(update)
-        continue
-      }
-
-      const normalizedCurrent = update.currentVersion.trim().replace(/^[\^~>=<v\s]+/i, '')
-      const normalizedPin = pinned.trim().replace(/^[\^~>=<v\s]+/i, '')
-      if (update.currentVersion === pinned || (normalizedCurrent && normalizedCurrent === normalizedPin)) {
-        this.logger.info(`📌 ${update.name} is pinned to ${pinned}, skipping update to ${update.newVersion}`)
-        continue
-      }
-
-      // The package drifted off its pin — propose moving it back instead of
-      // to the latest version.
-      this.logger.info(`📌 ${update.name} is pinned to ${pinned}, retargeting update from ${update.newVersion}`)
-      // The scan's other versions, and its publish date, belong to a release
-      // the pin rules out.
-      const { alternatives: _alternatives, publishedAt: _publishedAt, ...rest } = update
-      result.push({
-        ...rest,
-        newVersion: pinned,
-        updateType: getUpdateType(update.currentVersion, pinned),
-      })
-    }
-
-    return result
   }
 
   /**

@@ -287,9 +287,9 @@ describe('overrides and resolutions', () => {
       overrides: { 'foo': { '.': '1.0.0', 'bar': '2.0.0' }, 'baz@^1.0.0': '1.2.3', 'a>b': '3.0.0' },
     })).toEqual([
       { name: 'foo', version: '1.0.0', field: 'overrides' },
-      { name: 'bar', version: '2.0.0', field: 'overrides' },
-      { name: 'baz', version: '1.2.3', field: 'overrides' },
-      { name: 'b', version: '3.0.0', field: 'overrides' },
+      { name: 'bar', version: '2.0.0', field: 'overrides', isScoped: true },
+      { name: 'baz', version: '1.2.3', field: 'overrides', isScoped: true },
+      { name: 'b', version: '3.0.0', field: 'overrides', isScoped: true },
     ])
   })
 

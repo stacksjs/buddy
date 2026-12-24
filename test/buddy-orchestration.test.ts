@@ -1026,38 +1026,6 @@ describe('buddy orchestration', () => {
     })
   })
 
-  describe('dropOverriddenUpdates', () => {
-    function packageJsonFile(content: string): PackageFile {
-      return { path: 'package.json', type: 'package.json', content, dependencies: [] }
-    }
-
-    it('success case - drops a pinned package but keeps one whose override admits the new version', async () => {
-      const buddy = new Buddy(baseConfig()) as any
-      const updates = [
-        makeUpdate({ name: 'lodash', currentVersion: '4.17.20', newVersion: '4.17.21' }),
-        makeUpdate({ name: 'axios', currentVersion: '1.6.0', newVersion: '1.7.0' }),
-      ]
-      const files = [packageJsonFile(JSON.stringify({
-        overrides: { lodash: '4.17.20' },
-        resolutions: { axios: '^1.0.0' },
-      }))]
-
-      const result = await buddy.dropOverriddenUpdates(updates, files)
-
-      // lodash's exact override excludes the target; axios's range admits it.
-      expect(result.map((update: PackageUpdate) => update.name)).toEqual(['axios'])
-    })
-
-    it('edge case - a manifest with unparseable JSON contributes nothing and does not throw', async () => {
-      const buddy = new Buddy(baseConfig()) as any
-      const updates = [makeUpdate({ name: 'lodash' })]
-
-      const result = await buddy.dropOverriddenUpdates(updates, [packageJsonFile('{ not json')])
-
-      expect(result).toEqual(updates)
-    })
-  })
-
   describe('checkDockerfilesForUpdates', () => {
     function dockerFile(version: string): PackageFile {
       return {

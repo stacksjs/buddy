@@ -62,6 +62,8 @@ export interface ResolutionPin {
   version: string
   /** `overrides`, `resolutions`, or `pnpm.overrides` */
   field: string
+  /** Set when it only applies under a parent, or to some versions */
+  isScoped?: true
 }
 
 /**
@@ -107,7 +109,7 @@ export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
   const data = packageData as Record<string, unknown>
   const pins: ResolutionPin[] = []
 
-  const walk = (table: unknown, field: string): void => {
+  const walk = (table: unknown, field: string, isNested = false): void => {
     if (typeof table !== 'object' || table === null || Array.isArray(table))
       return
 
@@ -119,8 +121,11 @@ export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
       if (!name)
         continue
 
+      // `a>b`, `a/b` and `b@^1` each name something narrower than `b`.
+      const scope = isNested || rawName.replace(/^\*\*\/+/, '').trim() !== name ? { isScoped: true as const } : {}
+
       if (typeof value === 'string' && value.trim()) {
-        pins.push({ name, version: value.trim(), field })
+        pins.push({ name, version: value.trim(), field, ...scope })
         continue
       }
 
@@ -128,8 +133,8 @@ export function collectResolutionPins(packageData: unknown): ResolutionPin[] {
       if (typeof value === 'object' && value !== null) {
         const nested = value as Record<string, unknown>
         if (typeof nested['.'] === 'string' && nested['.'].trim())
-          pins.push({ name, version: nested['.'].trim(), field })
-        walk(value, field)
+          pins.push({ name, version: nested['.'].trim(), field, ...scope })
+        walk(value, field, true)
       }
     }
   }
