@@ -63,6 +63,24 @@ export function isStacksProject(cwd: string = process.cwd()): boolean {
   }
 }
 
+/** Where a config is looked for, the pre-0.11 name `buddy-bot` last. */
+const CONFIG_FILES = ['buddy', 'buddy-bot'].flatMap(name => [
+  ...['ts', 'js', 'mjs', 'json'].map(extension => `${name}.config.${extension}`),
+  ...['.config', 'config'].flatMap(directory => ['ts', 'js', 'json'].map(extension => `${directory}/${name}.${extension}`)),
+])
+
+/**
+ * Find the config file a repository already has.
+ *
+ * @param cwd - Repository root
+ * @returns Its path relative to `cwd`, or `null` when there is none
+ */
+export function findConfigFile(cwd: string = process.cwd()): string | null {
+  const isBuddyConfig = (file: string): boolean =>
+    existsSync(join(cwd, file)) && !(file === 'config/buddy.json' && hasOnlyStacksDaemonBuddyJson(cwd))
+  return CONFIG_FILES.find(isBuddyConfig) ?? null
+}
+
 /**
  * True when `config/buddy.json` is a Stacks background-generation config
  * (e.g. `{ "generation": { "enabled": true } }`) rather than a Buddy config.
@@ -71,18 +89,8 @@ export function isStacksProject(cwd: string = process.cwd()): boolean {
  * and silently shadows a Stacks project's entire Buddy configuration.
  */
 function hasOnlyStacksDaemonBuddyJson(cwd: string): boolean {
-  const higherPriorityBuddyFiles = [
-    join(cwd, 'buddy.config.ts'),
-    join(cwd, 'buddy.config.js'),
-    join(cwd, 'buddy.config.mjs'),
-    join(cwd, 'buddy.config.json'),
-    join(cwd, '.config', 'buddy.ts'),
-    join(cwd, '.config', 'buddy.js'),
-    join(cwd, '.config', 'buddy.json'),
-    join(cwd, 'config', 'buddy.ts'),
-    join(cwd, 'config', 'buddy.js'),
-  ]
-  if (higherPriorityBuddyFiles.some(file => existsSync(file)))
+  const higherPriorityBuddyFiles = CONFIG_FILES.slice(0, CONFIG_FILES.indexOf('config/buddy.json'))
+  if (higherPriorityBuddyFiles.some(file => existsSync(join(cwd, file))))
     return false
 
   const stacksBuddyJson = join(cwd, 'config', 'buddy.json')
@@ -114,18 +122,13 @@ export const defaultConfig: BuddyConfig = {
     label: 'security',
     minimumSeverity: 'low',
   },
+  // Neither has `enabled` or `templates` here: only an explicit `false` turns
+  // them off, which a default would be indistinguishable from.
   dashboard: {
-    enabled: false,
     title: 'Dependency Dashboard',
   },
   workflows: {
-    enabled: false,
     outputDir: '.github/workflows',
-    templates: {
-      daily: false,
-      weekly: false,
-      monthly: false,
-    },
     custom: [],
   },
   packages: {

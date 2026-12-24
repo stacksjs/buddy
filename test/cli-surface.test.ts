@@ -93,6 +93,28 @@ describe('CLI surface', () => {
     }
   }, 30000)
 
+  it('success case - commands asked for by name run without being enabled in a config', async () => {
+    // The defaults said `enabled: false`, which read as somebody turning both
+    // off. The config here only stops this repository's own from being found.
+    const dir = mkdtempSync(join(tmpdir(), 'buddy-defaults-'))
+    writeFileSync(join(dir, 'buddy.config.ts'), 'export default { verbose: true }\n')
+
+    try {
+      const [workflows, dashboard] = await Promise.all([
+        run(['generate-workflows'], dir),
+        run(['dashboard', '--verbose'], dir),
+      ])
+
+      expect(workflows.code).toBe(0)
+      expect(Array.from(new Bun.Glob('.github/workflows/*.yml').scanSync({ cwd: dir, dot: true })).length).toBeGreaterThan(3)
+      expect(dashboard.output).not.toContain('disabled by config')
+      expect(dashboard.output).toContain('Creating or updating dependency dashboard')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
+
   it('success case - the strategy flag no longer shadows the config', async () => {
     // `--strategy` carried `{ default: 'all' }`, so the option was always
     // "set" and the handler's `options.strategy ?? config.packages?.strategy`
