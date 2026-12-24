@@ -1,8 +1,9 @@
 import type { AgentContext, AgentTool, AgentToolOutput } from '../types'
 import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { normalizeRepositoryPath } from '../../utils/file-changes'
+import { isWithin, ownInstallIn } from '../sandbox'
 
 /** Cap on returned file content, so one read cannot fill the context window. */
 const MAX_READ_BYTES = 100_000
@@ -141,6 +142,14 @@ export const writeFileTool: AgentTool = {
     const existing = lstatSync(absolute, { throwIfNoEntry: false })
     if (existing?.isSymbolicLink())
       throw new Error(`Refusing to write through symbolic link: ${path}`)
+
+    // This runs in Buddy's own process, unlike the agent's commands. Installed
+    // code is not part of the change, and some of it may be Buddy itself, which
+    // still loads modules after the agent is done.
+    const real = resolveRealTarget(absolute)
+    const workspace = realpathSync(resolve(context.workspace))
+    if (relative(workspace, real).split(sep).includes('node_modules') || ownInstallIn(workspace).some(own => isWithin(own, real)))
+      return { content: `Refusing to write to installed code: ${path}`, isError: true }
 
     await Bun.write(absolute, input.content)
     context.log(`wrote ${path}`)

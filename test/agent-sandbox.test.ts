@@ -69,6 +69,25 @@ describe('running a command without isolation', () => {
     expect(Date.now() - started).toBeLessThan(5_000)
   })
 
+  it('edge case - does not wait for what left the process group either', async () => {
+    const script = `const p = Bun.spawn(['sleep', '8'], { detached: true, stdout: 'inherit' }); p.unref(); console.log(p.pid); await Bun.sleep(Number(process.argv[1] ?? 0)); process.exit(0)`
+    await Bun.write(join(workspace, 'leave.ts'), script.replace('process.argv[1]', 'process.argv[2]'))
+    const started = Date.now()
+    const left = await run('bun leave.ts', { allowUnisolated })
+    const late = await run('bun leave.ts 8000', { allowUnisolated, timeoutMs: 1_000 })
+
+    try {
+      expect(Date.now() - started).toBeLessThan(6_000)
+      expect(left).toMatchObject({ exitCode: 0, timedOut: false })
+      expect(late.timedOut).toBe(true)
+      expect(isRunning(Number(late.stdout))).toBe(true)
+    }
+    finally {
+      for (const { stdout } of [left, late])
+        process.kill(Number(stdout), 'SIGKILL')
+    }
+  })
+
   it('edge case - keeps only the start of endless output', async () => {
     const result = await run('head -c 500000 /dev/zero', { allowUnisolated })
 
@@ -145,6 +164,26 @@ describe.if(process.platform === 'linux')('an isolated command', () => {
     expect(existsSync(join(workspace, '.git/hooks/pre-commit'))).toBe(false)
     expect(git('config', '--list', '--local').stdout.toString()).toContain('c2VjcmV0')
     expect(git('config', 'core.fsmonitor').exitCode).not.toBe(0)
+  })
+
+  it('failure case - cannot read credentials kept anywhere else', async () => {
+    const elsewhere = await mkdtemp(join(homedir(), '.buddy-probe-'))
+    const saved = process.env.CODEX_HOME
+    try {
+      process.env.CODEX_HOME = elsewhere
+      await Bun.write(join(elsewhere, 'auth.json'), 'elsewhere-secret')
+      await Bun.write(join(workspace, 'gha-creds-1a2b.json'), 'cloud-secret')
+
+      const result = await run(`cat gha-creds-1a2b.json "${elsewhere}/auth.json" 2>/dev/null; echo done`)
+      expect(result.stdout).toBe('done\n')
+    }
+    finally {
+      if (saved === undefined)
+        delete process.env.CODEX_HOME
+      else
+        process.env.CODEX_HOME = saved
+      await rm(elsewhere, { recursive: true, force: true })
+    }
   })
 
   it('failure case - is killed with everything it started', async () => {

@@ -19,8 +19,13 @@ const CONTROL_SOCKETS = [
 const CREDENTIAL_PATHS = [
   '.aws',
   '.azure',
+  '.bundle/config',
+  '.bunfig.toml',
   '.cargo/credentials',
   '.cargo/credentials.toml',
+  '.claude',
+  '.claude.json',
+  '.codex',
   '.composer/auth.json',
   '.config/composer/auth.json',
   '.config/gcloud',
@@ -28,16 +33,46 @@ const CREDENTIAL_PATHS = [
   '.config/git/credentials',
   '.config/glab-cli',
   '.config/op',
+  '.config/pip',
+  '.config/pnpm',
+  '.config/pypoetry',
   '.docker/config.json',
   '.gem/credentials',
   '.git-credentials',
   '.gnupg',
+  '.gradle/gradle.properties',
+  '.huggingface',
   '.kube',
+  '.local/share/uv/credentials',
+  '.m2/settings-security.xml',
+  '.m2/settings.xml',
   '.netrc',
   '.npmrc',
+  '.nuget/NuGet',
+  '.pip',
   '.pypirc',
   '.ssh',
+  '.terraform.d/credentials.tfrc.json',
+  '.vault-token',
   '.yarnrc.yml',
+]
+
+/** Variables that say where a credential is kept instead of the usual place. */
+const CREDENTIAL_LOCATIONS = [
+  'AWS_SHARED_CREDENTIALS_FILE',
+  'AZURE_CONFIG_DIR',
+  'CLAUDE_CONFIG_DIR',
+  'CLOUDSDK_CONFIG',
+  'CODEX_HOME',
+  'COMPOSER_AUTH_FILE',
+  'DOCKER_CONFIG',
+  'GH_CONFIG_DIR',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+  'KUBECONFIG',
+  'NETRC',
+  'NPM_CONFIG_USERCONFIG',
+  'npm_config_userconfig',
+  'PIP_CONFIG_FILE',
 ]
 
 /** Inputs to a command run on the agent's behalf. */
@@ -132,7 +167,7 @@ function dropWorkspaceFromPath(workspace: string): void {
     .join(':')
 }
 
-function isWithin(parent: string, path: string): boolean {
+export function isWithin(parent: string, path: string): boolean {
   const from = relative(parent, path)
   return from === '' || (!from.startsWith('..') && !isAbsolute(from))
 }
@@ -215,6 +250,9 @@ async function setupScript(
   const outside = gitDirs.filter(path => !isWithin(workspace, path))
   const hidden = await existing([
     ...(home ? CREDENTIAL_PATHS.map(path => join(home, path)) : []),
+    ...CREDENTIAL_LOCATIONS.flatMap(name => (process.env[name] ?? '').split(':')).filter(isAbsolute),
+    // Where google-github-actions/auth leaves them: in the checkout.
+    ...new Bun.Glob('gha-creds-*.json').scanSync({ cwd: workspace, dot: true, absolute: true }),
     ...CONTROL_SOCKETS,
     ...(process.env.DOCKER_HOST?.startsWith('unix://') ? [process.env.DOCKER_HOST.slice('unix://'.length)] : []),
   ])
@@ -335,7 +373,7 @@ async function gitDirectories(workspace: string): Promise<string[]> {
 }
 
 /** The directory Buddy runs from, when it is installed in the workspace. */
-function ownInstallIn(workspace: string): string[] {
+export function ownInstallIn(workspace: string): string[] {
   let directory = import.meta.dir
   while (!existsSync(join(directory, 'package.json')) && dirname(directory) !== directory)
     directory = dirname(directory)
@@ -417,12 +455,18 @@ async function execute(
     killGroup(proc.pid)
   }, limits.timeoutMs)
 
+  // Something left in the background holds the output open. Its group is killed
+  // with the command, and one that left the group is not waited for.
+  const ended = proc.exited.then(() => {
+    killGroup(proc.pid)
+    return Bun.sleep(OUTPUT_GRACE_MS)
+  })
+
   try {
     const [stdout, stderr, exitCode] = await Promise.all([
-      readBounded(proc.stdout, limits.maxOutputBytes),
-      readBounded(proc.stderr, limits.maxOutputBytes),
-      // Something left in the background would hold the output open for ever.
-      proc.exited.finally(() => killGroup(proc.pid)),
+      readBounded(proc.stdout, limits.maxOutputBytes, ended),
+      readBounded(proc.stderr, limits.maxOutputBytes, ended),
+      proc.exited,
     ])
     return { exitCode, stdout: stdout.text, stderr: stderr.text, truncated: stdout.truncated || stderr.truncated, timedOut }
   }
@@ -436,14 +480,30 @@ async function execute(
   }
 }
 
-/** Read a stream to its end, keeping the first `maxBytes`. */
-async function readBounded(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<{ text: string, truncated: boolean }> {
+/** How long output may keep coming once the command itself has ended. */
+const OUTPUT_GRACE_MS = 500
+
+/** Read a stream to its end or until `ended`, keeping the first `maxBytes`. */
+async function readBounded(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  ended: Promise<void>,
+): Promise<{ text: string, truncated: boolean }> {
   const chunks: Uint8Array[] = []
   let kept = 0
   let truncated = false
-  for await (const chunk of stream) {
-    const part = chunk.subarray(0, maxBytes - kept)
-    truncated ||= part.length < chunk.length
+  const reader = stream.getReader()
+  const stop = ended.then(() => null)
+
+  while (true) {
+    const next = await Promise.race([reader.read(), stop])
+    if (!next?.value) {
+      if (!next)
+        await reader.cancel().catch(() => {})
+      break
+    }
+    const part = next.value.subarray(0, maxBytes - kept)
+    truncated ||= part.length < next.value.length
     chunks.push(part)
     kept += part.length
   }

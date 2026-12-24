@@ -1,7 +1,7 @@
 import type { AiClient, AiCompletionRequest, AiResponse } from '../src/ai/types'
 import type { AgentContext, AgentTool } from '../src/agent/types'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getAgentMode, implementMode, reviewMode } from '../src/agent/modes'
@@ -111,6 +111,17 @@ describe('workspace path guard', () => {
     }
     finally {
       await rm(outsideDir, { recursive: true, force: true })
+    }
+  })
+
+  it('failure case - write_file leaves installed code alone', async () => {
+    const context = makeContext()
+    await mkdir(join(context.workspace, 'node_modules/dep'), { recursive: true })
+    await symlink('node_modules/dep', join(context.workspace, 'linked'))
+
+    for (const path of ['node_modules/@buddysh/buddy/dist/x.js', 'packages/a/node_modules/b.js', 'linked/index.js']) {
+      expect(await writeFileTool.run({ path, content: 'x' }, context)).toMatchObject({ isError: true })
+      expect(await Bun.file(join(context.workspace, path)).exists()).toBe(false)
     }
   })
 

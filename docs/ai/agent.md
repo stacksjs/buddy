@@ -62,7 +62,7 @@ The practical effect: a command the agent runs cannot authenticate to your regis
 An empty environment is not enough on its own: a process can read the environment that another process of the same user was started with, and Buddy's holds its keys. Commands, and the tests that verify what the agent wrote, therefore run in their own Linux namespaces:
 
 - no process outside the command is visible to it;
-- credential files such as `~/.npmrc` and `~/.ssh`, container sockets and the token `actions/checkout` leaves in git's config are hidden;
+- credential files such as `~/.npmrc` and `~/.ssh`, files that variables such as `KUBECONFIG` point to, container sockets and the token `actions/checkout` leaves in git's config are hidden;
 - only the workspace can be changed, except for `.git`. The home and temporary directories are throwaway copies, so nothing left there is picked up by a later step;
 - when the command ends or runs out of time, everything it started is killed.
 
@@ -79,6 +79,12 @@ const config: BuddyConfig = {
 ### Filesystem confinement
 
 Every path is resolved against the workspace and rejected if it escapes — checked twice, on the repository-relative form and again on the resolved absolute path, because a symlink inside the workspace can satisfy the first check and still land outside it.
+
+`write_file` also refuses `node_modules`: installed code is not part of a change, and some of it may be Buddy itself.
+
+### Lock files
+
+When an agent changes a manifest, Buddy updates the lock file itself, outside the isolation above. It refuses when the same change could steer the package manager: an edited `.npmrc`, `.yarnrc.yml`, `bunfig.toml` or similar, or a new dependency on a repository or URL instead of a registry version. A person has to review and commit those.
 
 ### Run limits
 
