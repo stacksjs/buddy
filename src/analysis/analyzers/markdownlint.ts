@@ -28,6 +28,7 @@ const SUBSTANTIVE_RULES = new Set([
  */
 export const markdownlintAnalyzer: Analyzer = {
   name: 'markdownlint',
+  runsRepositoryCode: true,
   filePatterns: ['**/*.md', '**/*.markdown'],
 
   async available(): Promise<boolean> {

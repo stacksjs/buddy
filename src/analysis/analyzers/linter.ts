@@ -323,6 +323,7 @@ async function readScripts(path: string): Promise<Record<string, string>> {
  */
 export const linterAnalyzer: Analyzer = {
   name: 'linter',
+  runsRepositoryCode: true,
   filePatterns: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx', '**/*.mjs', '**/*.cjs'],
 
   async available(root: string): Promise<boolean> {

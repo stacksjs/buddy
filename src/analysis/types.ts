@@ -10,6 +10,11 @@ export interface Analyzer {
    */
   filePatterns: string[]
   /**
+   * Whether running it executes code from the repository, such as a linter's
+   * config or plugins. It then only runs where the change was checked out.
+   */
+  runsRepositoryCode?: boolean
+  /**
    * Whether the analyzer can run here.
    *
    * External tools report unavailability instead of failing, so a missing
