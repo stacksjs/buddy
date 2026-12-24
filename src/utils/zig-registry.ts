@@ -1,3 +1,4 @@
+import process from 'node:process'
 import { getGitHubApiUrl } from './endpoints'
 import { fetchWithTimeout } from './http'
 import { getDefaultLogger } from './logger'
@@ -140,7 +141,7 @@ async function runZigWithTimeout(
   args: string[],
   timeoutMs: number,
 ): Promise<{ exitCode: number, stdout: string, stderr: string } | null> {
-  const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' })
+  const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', detached: true, env: process.env })
   let timer: ReturnType<typeof setTimeout> | undefined
   let timedOut = false
   try {
@@ -154,7 +155,8 @@ async function runZigWithTimeout(
         timer = setTimeout(() => {
           timedOut = true
           try {
-            proc.kill()
+            // The whole group: zig fetches through processes of its own.
+            process.kill(-proc.pid, 'SIGKILL')
           }
           catch {
             // Process may already have exited.
@@ -213,7 +215,9 @@ export async function fetchZigHash(url: string): Promise<string | null> {
   }
 
   try {
-    const result = await runZigWithTimeout(['zig', 'fetch', '--', parsed.href], 60_000)
+    // Zig has no `--`; it takes one for an unknown option. The href cannot be
+    // read as an option either, since it starts with `https:`.
+    const result = await runZigWithTimeout(['zig', 'fetch', parsed.href], 60_000)
     if (!result) {
       logger.warn(`⚠️ zig fetch timed out for ${url}`)
       return null
