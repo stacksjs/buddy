@@ -315,8 +315,9 @@ export async function updateDockerfile(
       }
 
       // Find and update matching FROM instructions
-      const matches = Array.from(updatedContent.matchAll(fromRegex))
-      for (const match of matches) {
+      let rebuilt = ''
+      let position = 0
+      for (const match of Array.from(updatedContent.matchAll(fromRegex))) {
         const fullMatch = match[0]
         const beforeColon = match[1] // "FROM [--platform=...] image"
         const colon = match[2] // ":"
@@ -353,12 +354,16 @@ export async function updateDockerfile(
 
         // Replace with new version
         const replacement = `${beforeColon}${colon}${update.newVersion}${digest}${afterVersion}${trailingCr}`
-        updatedContent = updatedContent.replace(fullMatch, () => replacement)
+        // By position: the same text can be part of another line, such as
+        // `node:20` in `node:20-alpine`, or sit in a comment.
+        rebuilt += updatedContent.slice(position, match.index) + replacement
+        position = match.index + fullMatch.length
 
         getDefaultLogger().info(
           `📝 Updated ${cleanImageName}: ${currentVersion} → ${update.newVersion}${digest ? ' (digest re-resolved)' : ''}`,
         )
       }
+      updatedContent = rebuilt + updatedContent.slice(position)
     }
 
     return updatedContent

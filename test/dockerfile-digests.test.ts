@@ -172,4 +172,23 @@ describe('a FROM line stays on its line', () => {
 
     expect(result).toBe('FROM node:22\nCOPY . .\nFROM alpine:3.19\n')
   })
+
+  it('failure case - a longer tag starting with the same text is left alone', async () => {
+    const content = 'FROM node:20-alpine as deps\nFROM node:20 as run\n'
+
+    expect(await updateDockerfile('Dockerfile', content, [update()])).toBe('FROM node:20-alpine as deps\nFROM node:22 as run\n')
+  })
+
+  it('failure case - a comment quoting the line is not changed in its place', async () => {
+    const content = '# FROM node:20\nFROM node:20\n'
+
+    expect(await updateDockerfile('Dockerfile', content, [update()])).toBe('# FROM node:20\nFROM node:22\n')
+  })
+
+  it('edge case - several images in one file are all updated', async () => {
+    const content = 'FROM node:20-alpine\nFROM alpine:3.19\nFROM node:20\n'
+    const updates = [update(), update({ name: 'alpine', currentVersion: '3.19', newVersion: '3.21' })]
+
+    expect(await updateDockerfile('Dockerfile', content, updates)).toBe('FROM node:20-alpine\nFROM alpine:3.21\nFROM node:22\n')
+  })
 })
