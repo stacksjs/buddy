@@ -90,6 +90,8 @@ export interface AiClient {
   readonly provider: AiProviderName
   /** Concrete model this client resolves to by default */
   readonly model: string
+  /** Set to `false` by a client that takes no tools */
+  readonly acceptsTools?: boolean
   /** Output tokens spent so far, for budget reporting */
   readonly tokensUsed: number
   complete: (request: AiCompletionRequest) => Promise<AiResponse>

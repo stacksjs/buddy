@@ -38,6 +38,7 @@ export function createCodexCliClient(): AiClient | null {
   return {
     provider: 'openai',
     model: model || 'Codex default',
+    acceptsTools: false,
     get tokensUsed() { return tokensUsed },
     async complete(request) {
       if (request.tools?.length) throw new Error('Codex in Buddy only supports text and structured review previews.')

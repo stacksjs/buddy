@@ -436,6 +436,28 @@ describe('google provider', () => {
     expect(response.stopReason).toBe('refusal')
   })
 
+  it('success case - asks for the schema in words next to tools, which Gemini cannot combine', async () => {
+    let body: any
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body))
+      return Response.json({ candidates: [{ content: { parts: [{ text: '```json\n{"summary":"fine"}\n```' }] }, finishReason: 'STOP' }] })
+    }) as unknown as typeof fetch
+
+    const response = await createGoogleProvider({ apiKey: 'AIzaTestKeyValue00000' }).complete({
+      system: 'Review this.',
+      messages: [{ role: 'user', content: 'x' }],
+      jsonSchema: { type: 'object', properties: { summary: { type: 'string' } } },
+      tools: [{ name: 'read_file', description: 'Read', parameters: { type: 'object', properties: { path: { type: 'string' } } } }],
+    }, 'm')
+
+    expect(body.generationConfig.responseSchema).toBeUndefined()
+    expect(body.generationConfig.responseMimeType).toBeUndefined()
+    expect(body.systemInstruction.parts[0].text).toStartWith('Review this.')
+    expect(body.systemInstruction.parts[0].text).toContain('"summary"')
+    expect(body.tools[0].functionDeclarations).toHaveLength(1)
+    expect(response.json).toEqual({ summary: 'fine' })
+  })
+
   it('success case - strips additionalProperties from Gemini responseSchema', async () => {
     const calls = stubFetch({
       candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"ok":true}' }] } }],

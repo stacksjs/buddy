@@ -64,6 +64,13 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
     name: 'google',
 
     async complete(request: AiCompletionRequest, model: string): Promise<AiResponse> {
+      // Gemini refuses a response schema next to function declarations, so
+      // there the schema is asked for in words.
+      const isSchemaInWords = Boolean(request.jsonSchema && request.tools?.length)
+      const system = [
+        request.system,
+        isSchemaInWords ? `Give your final answer as one JSON object matching this JSON Schema, and nothing else:\n${JSON.stringify(request.jsonSchema)}` : '',
+      ].filter(Boolean).join('\n\n')
       const body: Record<string, unknown> = {
         contents: request.messages.map(message => ({
           // Gemini names the assistant role `model`.
@@ -72,14 +79,14 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
         })),
         generationConfig: {
           maxOutputTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-          ...(request.jsonSchema
+          ...(request.jsonSchema && !isSchemaInWords
             ? { responseMimeType: 'application/json', responseSchema: normalizeGeminiSchema(request.jsonSchema) }
             : {}),
         },
       }
 
-      if (request.system)
-        body.systemInstruction = { parts: [{ text: request.system }] }
+      if (system)
+        body.systemInstruction = { parts: [{ text: system }] }
 
       if (request.tools?.length) {
         body.tools = [{
