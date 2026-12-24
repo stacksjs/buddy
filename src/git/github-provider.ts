@@ -108,6 +108,7 @@ interface GitHubPullResponse {
   created_at: string
   updated_at: string
   merged_at: string | null
+  closed_at?: string | null
   draft: boolean
   user: GitHubUser
   requested_reviewers?: GitHubUser[]
@@ -1062,6 +1063,7 @@ export class GitHubProvider implements GitProvider {
         createdAt: new Date(pr.created_at),
         updatedAt: new Date(pr.updated_at),
         mergedAt: pr.merged_at ? new Date(pr.merged_at) : undefined,
+        ...(pr.closed_at ? { closedAt: new Date(pr.closed_at) } : {}),
         author: pr.user.login,
         reviewers: pr.requested_reviewers?.map(r => r.login) ?? [],
         assignees: pr.assignees?.map(a => a.login) ?? [],

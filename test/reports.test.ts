@@ -1,8 +1,8 @@
-import type { PullRequest } from '../src/types'
+import type { PackageFile, PullRequest } from '../src/types'
 import type { ReportMetrics } from '../src/reports/metrics'
 import { describe, expect, it } from 'bun:test'
 import { appendHistory, findPrevious, HISTORY_LIMIT, parseHistory } from '../src/reports/history'
-import { computeDeltas, computeMetrics } from '../src/reports/metrics'
+import { computeDeltas, computeMetrics, countDependencies } from '../src/reports/metrics'
 import { REPORT_MARKER, renderReport, withNarrative } from '../src/reports/render'
 import { Logger } from '../src/utils/logger'
 
@@ -71,6 +71,28 @@ describe('health metrics', () => {
     expect(metrics.health.vulnerable).toBe(1)
   })
 
+  it('success case - counts a package once, and nothing only a lock file knows', () => {
+    const file = (path: string, names: string[], type: PackageFile['dependencies'][number]['type'] = 'dependencies'): PackageFile => ({
+      path,
+      type: 'package.json',
+      content: '',
+      dependencies: names.map(name => ({ name, currentVersion: '1.0.0', type, file: path })),
+    })
+    const dependenciesByEcosystem = countDependencies([
+      file('package.json', ['a', 'b']),
+      file('packages/x/package.json', ['a', 'c']),
+      file('package-lock.json', ['a', 'b', 'c', 'deep']),
+      file('composer.json', ['v/p']),
+      file('composer.lock', ['v/p', 'v/deep']),
+      file('.github/workflows/ci.yml', ['actions/checkout'], 'github-actions'),
+    ])
+    expect(dependenciesByEcosystem).toEqual({ 'npm': 3, 'composer': 1, 'github-actions': 1 })
+
+    const update = (path: string) => ({ name: 'a', updateType: 'major' as const, dependencyType: 'dependencies' as const, file: path })
+    const { health } = computeMetrics(baseInput({ dependenciesByEcosystem, updates: [update('package.json'), update('packages/x/package.json')] }))
+    expect([health.outdated, health.majorBehind, health.outdatedPercent]).toEqual([1, 1, 20])
+  })
+
   it('edge case - no dependencies yields zero rather than a division by zero', () => {
     const metrics = computeMetrics(baseInput({ dependenciesByEcosystem: {} }))
 
@@ -135,6 +157,22 @@ describe('activity metrics', () => {
     }))
 
     expect(metrics.activity.mergeRate).toBe(50)
+  })
+
+  it('edge case - older pull requests merging now do not push the rate past 100%', () => {
+    const { activity } = computeMetrics(baseInput({
+      pullRequests: [
+        pr({ state: 'merged', mergedAt: daysAgo(1) }),
+        pr({ number: 2, createdAt: daysAgo(60), state: 'merged', mergedAt: daysAgo(1) }),
+      ],
+    }))
+
+    expect([activity.merged, activity.mergeRate]).toEqual([2, 100])
+  })
+
+  it('edge case - a comment on an old pull request does not close it again', () => {
+    const closed = pr({ state: 'closed', createdAt: daysAgo(90), updatedAt: daysAgo(1), closedAt: daysAgo(80) })
+    expect(computeMetrics(baseInput({ pullRequests: [closed] })).activity.closed).toBe(0)
   })
 })
 

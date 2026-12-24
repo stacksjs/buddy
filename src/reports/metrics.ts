@@ -1,4 +1,6 @@
-import type { PullRequest } from '../types'
+import type { PackageFile, PackageUpdate, PullRequest } from '../types'
+import { ecosystemOf } from '../rules/engine'
+import { lockfileEcosystem } from '../services/lockfile-graph'
 import { isBuddyBranch } from '../utils/branches'
 
 /** How far back a report looks. */
@@ -12,7 +14,7 @@ export const PERIOD_DAYS: Record<ReportPeriod, number> = { '7d': 7, '30d': 30, '
 
 /** Dependency counts, by state. */
 export interface HealthMetrics {
-  /** Dependencies seen, per ecosystem */
+  /** Packages the manifests declare, per ecosystem */
   byEcosystem: Record<string, number>
   total: number
   outdated: number
@@ -34,7 +36,7 @@ export interface ActivityMetrics {
   open: number
   /** Median hours from open to merge, null when nothing merged */
   medianHoursToMerge: number | null
-  /** Merged as a whole-number percentage of opened */
+  /** How many of those opened in the period have merged, as a whole-number percentage */
   mergeRate: number
 }
 
@@ -47,6 +49,9 @@ export interface ReportMetrics {
   activity: ActivityMetrics
 }
 
+/** What a snapshot needs to know about an update. */
+export type ReportedUpdate = Pick<PackageUpdate, 'name' | 'updateType' | 'dependencyType' | 'file'> & { securityAdvisories?: unknown[] }
+
 /** The inputs a snapshot is computed from. */
 export interface MetricsInput {
   period: ReportPeriod
@@ -56,17 +61,38 @@ export interface MetricsInput {
   pullRequests: PullRequest[]
   /** Branch prefix identifying buddy's own pull requests */
   branchPrefix?: string
-  updates: Array<{
-    name: string
-    updateType: 'major' | 'minor' | 'patch'
-    dependencyType: string
-    file: string
-    securityAdvisories?: unknown[]
-  }>
-  /** Total dependencies scanned, per ecosystem */
+  updates: ReportedUpdate[]
+  /** Packages declared, per ecosystem, as {@link countDependencies} counts them */
   dependenciesByEcosystem: Record<string, number>
   deprecated?: number
   drifted?: number
+}
+
+/**
+ * Count the packages a project declares, once each however many files do.
+ *
+ * What a lock file adds was never declared, and no update is proposed for it,
+ * so counting it would make every project look up to date.
+ *
+ * @param packageFiles - Everything the scan read
+ * @returns Packages per ecosystem
+ */
+export function countDependencies(packageFiles: readonly PackageFile[]): Record<string, number> {
+  const names = new Map<string, Set<string>>()
+  for (const { path, dependencies } of packageFiles) {
+    if (lockfileEcosystem(path))
+      continue
+    for (const { name, type } of dependencies) {
+      const ecosystem = ecosystemOf({ dependencyType: type, file: path })
+      names.set(ecosystem, (names.get(ecosystem) ?? new Set()).add(name))
+    }
+  }
+  return Object.fromEntries([...names].map(([ecosystem, { size }]) => [ecosystem, size]))
+}
+
+/** How many packages updates are for; each file that declares one has its own. */
+function countPackages(updates: readonly ReportedUpdate[]): number {
+  return new Set(updates.map(update => `${ecosystemOf(update)}:${update.name}`)).size
 }
 
 /**
@@ -98,8 +124,10 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
   const openedInPeriod = ours.filter(pr => pr.createdAt >= since && pr.createdAt <= until)
   const mergedInPeriod = ours.filter(pr => pr.mergedAt !== undefined && pr.mergedAt >= since && pr.mergedAt <= until)
 
+  // A comment moves the last update, so it only stands in where nothing better is known.
+  const closedAt = (pr: PullRequest): Date => pr.closedAt ?? pr.updatedAt
   const closedInPeriod = ours.filter(pr =>
-    pr.state === 'closed' && pr.mergedAt === undefined && pr.updatedAt >= since && pr.updatedAt <= until,
+    pr.state === 'closed' && pr.mergedAt === undefined && closedAt(pr) >= since && closedAt(pr) <= until,
   )
 
   const hoursToMerge = mergedInPeriod
@@ -108,7 +136,7 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
     .sort((a, b) => a - b)
 
   const total = Object.values(input.dependenciesByEcosystem).reduce((sum, count) => sum + count, 0)
-  const outdated = input.updates.length
+  const outdated = countPackages(input.updates)
 
   return {
     period: input.period,
@@ -118,8 +146,8 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
       total,
       outdated,
       outdatedPercent: total > 0 ? Math.min(100, Math.round((outdated / total) * 100)) : 0,
-      majorBehind: input.updates.filter(update => update.updateType === 'major').length,
-      vulnerable: input.updates.filter(update => (update.securityAdvisories?.length ?? 0) > 0).length,
+      majorBehind: countPackages(input.updates.filter(update => update.updateType === 'major')),
+      vulnerable: countPackages(input.updates.filter(update => (update.securityAdvisories?.length ?? 0) > 0)),
       deprecated: input.deprecated ?? 0,
       drifted: input.drifted ?? 0,
     },
@@ -129,11 +157,11 @@ export function computeMetrics(input: MetricsInput): ReportMetrics {
       closed: closedInPeriod.length,
       open: ours.filter(pr => pr.state === 'open').length,
       medianHoursToMerge: median(hoursToMerge),
-      // Against what was opened in the same window. Not a completion rate —
-      // a PR opened on the last day has had no chance to merge — which is why
-      // the report labels it rather than presenting it as a score.
+      // Of the same pull requests, or older ones merging now would push it past
+      // 100%. One opened on the last day has had no chance to merge, which is
+      // why the report explains it rather than presenting it as a score.
       mergeRate: openedInPeriod.length > 0
-        ? Math.round((mergedInPeriod.length / openedInPeriod.length) * 100)
+        ? Math.round((openedInPeriod.filter(pr => pr.mergedAt !== undefined && pr.mergedAt <= until).length / openedInPeriod.length) * 100)
         : 0,
     },
   }

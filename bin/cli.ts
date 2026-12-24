@@ -3484,6 +3484,7 @@ cli
       const {
         computeDeltas,
         computeMetrics,
+        countDependencies,
         findPrevious,
         loadHistory,
         recordHistory,
@@ -3513,24 +3514,6 @@ cli
         scanner.scanProject(),
       ])
 
-      // Every declared dependency, not only the outdated ones — a health
-      // percentage against the outdated set alone would always be 100%.
-      const { ecosystemOf } = await import('../src/rules/engine')
-      const byEcosystem: Record<string, number> = {}
-      for (const file of packageFiles) {
-        for (const dependency of file.dependencies) {
-          const ecosystem = ecosystemOf({
-            name: dependency.name,
-            currentVersion: dependency.currentVersion,
-            newVersion: dependency.currentVersion,
-            updateType: 'patch',
-            dependencyType: dependency.type,
-            file: file.path,
-          })
-          byEcosystem[ecosystem] = (byEcosystem[ecosystem] ?? 0) + 1
-        }
-      }
-
       const { DeprecatedDependenciesChecker } = await import('../src/services/deprecated-dependencies-checker')
       const deprecated = await new DeprecatedDependenciesChecker(logger, config)
         .checkDeprecatedDependencies(packageFiles)
@@ -3541,7 +3524,9 @@ cli
         now: new Date(),
         pullRequests,
         updates: scan.updates,
-        dependenciesByEcosystem: byEcosystem,
+        // Every declared dependency, not only the outdated ones — a health
+        // percentage against the outdated set alone would always be 100%.
+        dependenciesByEcosystem: countDependencies(packageFiles),
         deprecated: deprecated.length,
       })
 

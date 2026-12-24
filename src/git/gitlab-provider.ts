@@ -93,6 +93,7 @@ interface GitLabMergeRequest {
   created_at: string
   updated_at: string
   merged_at: string | null
+  closed_at?: string | null
   draft?: boolean
   work_in_progress?: boolean
   sha?: string
@@ -1044,6 +1045,7 @@ export class GitLabProvider implements GitProvider {
       createdAt: new Date(mr.created_at),
       updatedAt: new Date(mr.updated_at),
       ...(mr.merged_at ? { mergedAt: new Date(mr.merged_at) } : {}),
+      ...(mr.closed_at ? { closedAt: new Date(mr.closed_at) } : {}),
       author: mr.author?.username ?? '',
       reviewers: (mr.reviewers ?? []).map(user => user.username),
       assignees: (mr.assignees ?? []).map(user => user.username),

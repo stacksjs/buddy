@@ -11,6 +11,7 @@ export {
 export {
   computeDeltas,
   computeMetrics,
+  countDependencies,
   PERIOD_DAYS,
   REPORT_PERIODS,
 } from './metrics'

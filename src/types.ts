@@ -754,6 +754,8 @@ export interface PullRequest {
   updatedAt: Date
   /** Merge date (if merged) */
   mergedAt?: Date
+  /** When it was closed, merged or not, where the provider says so */
+  closedAt?: Date
   /** Author */
   author: string
   /** Reviewers */

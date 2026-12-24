@@ -88,15 +88,15 @@ export function renderReport(metrics: ReportMetrics, deltas: Record<string, Delt
   if (metrics.activity.medianHoursToMerge !== null)
     lines.push(`| Median time to merge | ${formatHours(metrics.activity.medianHoursToMerge)} | |`)
 
-  lines.push(`| Merged vs opened | ${metrics.activity.mergeRate}% | ${renderDelta(deltas.mergeRate)} |`)
+  lines.push(`| Merged, of those opened | ${metrics.activity.mergeRate}% | ${renderDelta(deltas.mergeRate)} |`)
 
   lines.push(
     '',
     // Said plainly, because the number invites being read as a completion
     // rate: a pull request opened on the last day of the window has had no
     // chance to merge inside it.
-    `_"Merged vs opened" compares both counts within the same ${days}-day window, so`,
-    'recently opened pull requests depress it by definition._',
+    `_"Merged, of those opened" follows the pull requests opened in these ${days} days, so`,
+    'recently opened ones depress it by definition._',
   )
 
   if (Object.keys(deltas).length === 0)

@@ -149,7 +149,7 @@ export function isExactName(pattern: string): boolean {
 }
 
 /** Which ecosystem an update belongs to, inferred from its file and type. */
-export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
+export function ecosystemOf(update: Pick<PackageUpdate, 'dependencyType' | 'file'>): RuleEcosystem {
   if (update.dependencyType === 'github-actions')
     return 'github-actions'
   if (update.dependencyType === 'docker-image')
