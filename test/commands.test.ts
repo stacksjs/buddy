@@ -16,6 +16,36 @@ function makeContext(overrides: Partial<CommandContext> = {}): CommandContext {
 }
 
 describe('command parsing', () => {
+  it.each([
+    ['please review', 'review', ''],
+    ['can you review this?', 'review', 'this?'],
+    ['could you please run a review', 'review', ''],
+    ['review my latest commit', 'review', 'my latest commit'],
+    ['please do a full review', 'full-review', 'review'],
+    ['rebase onto main', 'rebase', 'onto main'],
+    ['fix the failing test', 'fix-ci', 'the failing test'],
+    ['merge when checks pass', 'merge', 'when checks pass'],
+    ['please remember that we pin react', 'remember', 'that we pin react'],
+    ['plan the move to v5', 'plan', 'the move to v5'],
+    ['plan', 'plan', ''],
+  ])('success case - "%s" is the command %s', (text, name, args) => {
+    expect(parseCommand(`@buddy ${text}`)).toMatchObject({ name, args })
+  })
+
+  it.each([
+    'plan looks good',
+    'plan is missing the migration',
+    'remember when we pinned react?',
+    'the review missed a bug',
+    'can you explain the review?',
+    'please',
+    'review?',
+    'can you merge conflicts for me?',
+    'please `flush` review it',
+  ])('failure case - "%s" is not a command', (text) => {
+    expect(parseCommand(`@buddy ${text}`)).toMatchObject({ name: 'chat', args: text })
+  })
+
   it('success case - parses a bare command', () => {
     expect(parseCommand('@buddy review')).toMatchObject({ name: 'review', args: '' })
   })

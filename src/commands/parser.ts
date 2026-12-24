@@ -31,23 +31,40 @@ export const COMMAND_ALIASES: Record<string, string> = {
 /** Commands whose text matters. The others are only commands when nothing else is asked. */
 const COMMANDS_WITH_TEXT = new Set(['plan', 'remember'])
 
+/** What follows these is still the command, as in "please review" or "can you run a review". */
+const LEAD_IN = new Set([
+  'a', 'also', 'and', 'another', 'can', 'could', 'do', 'fresh', 'give', 'go', 'ahead', 'hey', 'hi', 'just', 'kindly', 'me', 'new',
+  'now', 'ok', 'okay', 'please', 'pls', 'post', 'run', 'start', 'then', 'trigger', 'us', 'will', 'would', 'you',
+])
+
+/** Words that ask for something, so that the question mark after it is only polite. */
+const REQUESTS = new Set(['can', 'could', 'will', 'would'])
+
 /** Words that add nothing to a command, as in "review this again please". */
 const FILLER = new Set([
-  'a', 'again', 'all', 'and', 'branch', 'can', 'changes', 'could', 'for', 'fully', 'get', 'have', 'if', 'it', 'just', 'latest',
-  'me', 'moment', 'now', 'ok', 'once', 'please', 'pls', 'pr', 'pull', 'quickly', 'request', 'thank', 'thanks', 'the', 'then',
-  'these', 'this', 'time', 'to', 'us', 'when', 'you', 'your',
+  'a', 'again', 'all', 'and', 'branch', 'can', 'changes', 'could', 'current', 'everything', 'for', 'fully', 'get', 'have', 'if', 'it',
+  'just', 'last', 'latest', 'me', 'moment', 'my', 'new', 'now', 'ok', 'once', 'our', 'please', 'pls', 'pr', 'pull', 'quickly', 'request',
+  'thank', 'thanks', 'the', 'then', 'these', 'this', 'time', 'to', 'us', 'when', 'whole', 'you', 'your',
 ])
 
 /** What else a command may name without becoming a sentence, as in "fix the build". */
 const OBJECTS: Record<string, string[]> = {
-  'review': ['code', 'diff'],
+  'review': ['code', 'commit', 'commits', 'diff', 'file', 'files', 'push'],
   'full-review': ['code', 'diff', 'review'],
   'summary': ['review'],
   'resolve': ['comments', 'conversations', 'open', 'threads'],
   'pause': ['review', 'reviewing', 'reviews'],
   'resume': ['review', 'reviewing', 'reviews'],
-  'fix-ci': ['build', 'checks', 'ci', 'failing', 'tests'],
+  'rebase': ['against', 'base', 'develop', 'main', 'master', 'on', 'onto'],
+  'merge': ['checks', 'ci', 'green', 'pass', 'passes', 'tests'],
+  'fix-ci': [
+    'broken', 'build', 'check', 'checks', 'ci', 'error', 'errors', 'failed', 'failing', 'failure', 'failures', 'job', 'jobs', 'lint',
+    'pipeline', 'test', 'tests', 'typecheck', 'workflow',
+  ],
 }
+
+/** After "plan", these make it the plan somebody is talking about. */
+const ABOUT_THE_PLAN = /^(?:b|can|could|did|does|had|has|is|lacks|looks|makes|might|misses|missed|needs|reads|seems|should|sounds|was|will|won|works|worked|would)\b/i
 
 /** Commands anyone may run; the rest require write access. */
 export const READ_ONLY_COMMANDS: string[] = ['help']
@@ -104,20 +121,25 @@ export function parseCommand(body: string | null | undefined, mention = '@buddy'
   const start = match.index + match[0].length - match[1]!.length
   // A question can continue on the lines below, and be about quoted code.
   const text = body.slice(start).trim()
-  const [first = '', ...remainder] = match[1]!.trim().split(/\s+/).filter(Boolean)
-  const key = first.toLowerCase().replace(/[.,:;!]+$/, '')
-  const canonical = Object.hasOwn(COMMAND_ALIASES, key) ? COMMAND_ALIASES[key] : undefined
-
   if (!text)
     return { name: 'help', args: '', raw }
 
-  // Quoted code before the word makes it part of a sentence.
-  const isCommand = canonical !== undefined && text.startsWith(first)
-  if (isCommand && COMMANDS_WITH_TEXT.has(canonical))
-    return { name: canonical, args: text.slice(first.length).trim(), raw }
+  const words = [...match[1]!.matchAll(/\S+/g)]
+  const lead = words.findIndex(([word]) => !LEAD_IN.has(plainWord(word)))
+  const command = words[lead]
+  if (command) {
+    const isRequest = words.slice(0, lead).some(([word]) => REQUESTS.has(plainWord(word)))
+    const key = command[0].toLowerCase().replace(isRequest ? /[.,:;!?]+$/ : /[.,:;!]+$/, '')
+    const canonical = Object.hasOwn(COMMAND_ALIASES, key) ? COMMAND_ALIASES[key] : undefined
+    // Quoted code before the word makes it part of a sentence.
+    const isQuoting = body.slice(start, start + command.index) !== match[1]!.slice(0, command.index)
+    const after = body.slice(start + command.index + command[0].length).trim()
 
-  if (isCommand && isBareCommand(canonical, remainder))
-    return { name: canonical, args: remainder.join(' '), raw }
+    if (canonical !== undefined && !isQuoting) {
+      if (COMMANDS_WITH_TEXT.has(canonical) ? isInstruction(canonical, after) : isBareCommand(canonical, words.slice(lead + 1).map(([word]) => word), isRequest))
+        return { name: canonical, args: COMMANDS_WITH_TEXT.has(canonical) ? after : words.slice(lead + 1).map(([word]) => word).join(' '), raw }
+    }
+  }
 
   // Anything that is not a known command is a question for the bot, not a typo
   // to reject — refusing free-form text would make the mention useless for the
@@ -125,18 +147,28 @@ export function parseCommand(body: string | null | undefined, mention = '@buddy'
   return { name: 'chat', args: text, raw }
 }
 
+/** A word without its punctuation. */
+function plainWord(word: string): string {
+  return word.toLowerCase().replace(/^\W+|\W+$/g, '')
+}
+
 /**
  * Whether the words after a command leave it a command.
  *
  * "merge conflicts keep coming back, why?" starts with one and must not merge.
  */
-function isBareCommand(name: string, words: string[]): boolean {
-  if (words.some(word => word.includes('?')))
+function isBareCommand(name: string, words: string[], isRequest: boolean): boolean {
+  if (!isRequest && words.some(word => word.includes('?')))
     return false
   const allowed = new Set([...FILLER, ...OBJECTS[name] ?? []])
-  return words
-    .map(word => word.toLowerCase().replace(/^\W+|\W+$/g, ''))
-    .every(word => !word || allowed.has(word))
+  return words.map(plainWord).every(word => !word || allowed.has(word))
+}
+
+/** Whether the text after "plan" or "remember" is for the command, rather than a remark or a question. */
+function isInstruction(name: string, text: string): boolean {
+  if (name === 'plan')
+    return !ABOUT_THE_PLAN.test(text)
+  return !text.endsWith('?')
 }
 
 /**
