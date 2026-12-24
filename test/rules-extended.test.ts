@@ -324,6 +324,17 @@ describe('renovate rule conversion', () => {
     expect(incompatible[0]).toContain('cron')
   })
 
+  it('success case - a cron schedule keeps its days', () => {
+    const { rules, warnings } = convertRenovateRules([
+      { matchPackageNames: ['x'], schedule: ['* 0-4 * * 1'] },
+      { matchPackageNames: ['y'], schedule: ['at any time'], enabled: true },
+    ])
+
+    expect(rules[0]!.schedule).toBe('* * * * 1')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('without its hours')
+  })
+
   it('failure case - drops a rule whose matchers could not be converted', () => {
     // Keeping it would silently apply its effects to every package.
     const { rules, incompatible } = convertRenovateRules([{ matchDatasources: ['npm'], automerge: true }])

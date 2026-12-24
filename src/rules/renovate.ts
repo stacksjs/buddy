@@ -1,4 +1,6 @@
 import type { PackageRule, RuleEcosystem } from './engine'
+import { isExactName } from './engine'
+import { parseCronWindow } from './schedule'
 
 /** What converting a Renovate `packageRules` array produced. */
 export interface RenovateConversion {
@@ -110,6 +112,46 @@ const KNOWN_RENOVATE_MATCHER_KEYS = new Set([
   'excludeFileNames',
 ])
 
+/** Rule settings that are converted, or only mean something to people. */
+const HANDLED_RULE_KEYS = new Set([
+  'addLabels',
+  'assignees',
+  'automerge',
+  'description',
+  'enabled',
+  'groupName',
+  'labels',
+  'minimumReleaseAge',
+  'prPriority',
+  'reviewers',
+  'schedule',
+])
+
+/** Whether a schedule restricts nothing. */
+function isAlways(schedule: unknown): boolean {
+  return asStringArray(schedule).every(entry => /^(?:at any time|\* \* \* \* \*)$/i.test(entry))
+}
+
+/** A schedule that is one cron expression, which is also how Buddy writes one. */
+function cronSchedule(schedule: unknown): string | null {
+  const [entry, ...others] = asStringArray(schedule)
+  return entry && others.length === 0 && !isAlways(entry) && parseCronWindow(entry) ? entry : null
+}
+
+/** The workflow preset that runs about as often as a schedule allows. */
+function closestPreset(schedule: unknown): string {
+  const cron = cronSchedule(schedule)
+  if (cron)
+    return cron.split(/\s+/).slice(2).some(field => field !== '*') ? 'minimal' : 'standard'
+
+  const text = asStringArray(schedule).join(' ').toLowerCase()
+  if (text === 'before 6am')
+    return 'high-frequency'
+  if (/every weekday/.test(text))
+    return 'standard'
+  return /week|month|quarter|year|(?:mon|tues|wednes|thurs|fri|satur|sun)day/.test(text) ? 'minimal' : 'standard'
+}
+
 /**
  * Parse a Renovate duration into minutes.
  *
@@ -122,7 +164,7 @@ function durationToMinutes(value: unknown): number | null {
   if (typeof value !== 'string')
     return null
 
-  const match = /^(\d+)\s*(minute|hour|day|week)s?$/i.exec(value.trim())
+  const match = /^(\d+)\s*(minute|hour|day|week|month|year)s?$/i.exec(value.trim())
   if (!match)
     return null
 
@@ -132,6 +174,8 @@ function durationToMinutes(value: unknown): number | null {
     case 'hour': return amount * 60
     case 'day': return amount * 60 * 24
     case 'week': return amount * 60 * 24 * 7
+    case 'month': return amount * 60 * 24 * 30
+    case 'year': return amount * 60 * 24 * 365
     default: return null
   }
 }
@@ -270,19 +314,18 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
     }
 
     if (typeof source.matchCurrentVersion === 'string') {
-      const mcv = source.matchCurrentVersion.trim()
-      if (mcv === '!/^0\\./' || mcv === '!/^0\\./i') {
-        rule.matchCurrentVersion = '>=1.0.0'
+      const range = source.matchCurrentVersion.trim()
+      // The usual ways to write "anything on 0.x", and its opposite.
+      const zero = /^(!?)\/\^0(?:\\?\.)?\/i?$/.exec(range)
+      if (zero) {
+        rule.matchCurrentVersion = zero[1] ? '>=1.0.0' : '<1.0.0'
       }
-      else if (mcv === '/^0\\./' || mcv === '/^0\\./i') {
-        rule.matchCurrentVersion = '<1.0.0'
-      }
-      else if (/^!?\/.+\/[a-z]*$/.test(mcv)) {
+      else if (/^!?\/.+\/[a-z]*$/.test(range)) {
         mustDropToAvoidWidening = true
-        incompatible.push(`${label}: regex matchCurrentVersion ${JSON.stringify(mcv)} cannot be represented, so the rule was dropped rather than widened`)
+        incompatible.push(`${label}: regex matchCurrentVersion ${JSON.stringify(range)} cannot be represented, so the rule was dropped rather than widened`)
       }
-      else if (mcv) {
-        rule.matchCurrentVersion = mcv
+      else if (range) {
+        rule.matchCurrentVersion = range
       }
     }
 
@@ -318,10 +361,25 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
     else if (source.minimumReleaseAge !== undefined)
       warnings.push(`${label}: could not parse minimumReleaseAge ${JSON.stringify(source.minimumReleaseAge)}`)
 
-    // Renovate schedules are natural language ("after 10pm every weekday");
-    // buddy rules take cron. Translating prose would be guessing.
-    if (source.schedule !== undefined)
+    // Renovate schedules are cron, which means the same here, or natural
+    // language ("after 10pm every weekday"). Translating prose would be
+    // guessing.
+    const cron = cronSchedule(source.schedule)
+    if (cron) {
+      const [, hour, ...days] = cron.split(/\s+/)
+      // Buddy's workflow has its own hours; a window that never contains a run
+      // would hold these updates back for good.
+      if (days.some(field => field !== '*'))
+        rule.schedule = `* * ${days.join(' ')}`
+      warnings.push(`${label}: schedule ${JSON.stringify(source.schedule)} ${rule.schedule ? `became ${JSON.stringify(rule.schedule)}` : 'was dropped'}${hour === '*' ? '' : ', without its hours'} — check that your workflow runs then`)
+    }
+    else if (source.schedule !== undefined && !isAlways(source.schedule)) {
       incompatible.push(`${label}: schedule ${JSON.stringify(source.schedule)} must be rewritten as a cron expression`)
+    }
+
+    const unknownEffects = Object.keys(source).filter(key => !HANDLED_RULE_KEYS.has(key) && !KNOWN_RENOVATE_MATCHER_KEYS.has(key) && !/^(?:match|exclude|is)[A-Z]/.test(key))
+    if (unknownEffects.length > 0)
+      incompatible.push(`${label}: ${unknownEffects.join(', ')} ${unknownEffects.length === 1 ? 'has' : 'have'} no equivalent`)
 
     // A rule with no matchers applies to everything, which is almost never
     // what a Renovate rule meant — it usually used a matcher we could not map.
@@ -343,6 +401,169 @@ export function convertRenovateRules(packageRules: unknown): RenovateConversion 
   })
 
   return { rules, incompatible, warnings }
+}
+
+/** What a whole Renovate config amounts to in Buddy's terms. */
+export interface RenovateConfigConversion {
+  /** Workflow preset closest to the schedule */
+  preset?: string
+  /** Rules from `packageRules` and from blocks such as `major` or `npm`, and what they turn off for good */
+  packages?: { rules: PackageRule[], ignore: string[] }
+  /** Packages in `ignoreDeps` */
+  ignore?: string[]
+  ignorePaths?: string[]
+  minimumReleaseAge?: number
+  maxPRsPerRun?: number
+  baseBranch?: string
+  autoMerge?: { enabled: boolean, strategy: string }
+  labels?: string[]
+  assignees?: string[]
+  reviewers?: string[]
+  incompatible: string[]
+  warnings: string[]
+}
+
+/** Settings that are converted, describe the file, or ask for what Buddy does anyway. */
+const HANDLED_KEYS = new Set([
+  '$schema',
+  'addLabels',
+  'assignees',
+  'automerge',
+  'automergeStrategy',
+  'baseBranchPatterns',
+  'baseBranches',
+  'dependencyDashboard',
+  'description',
+  'enabled',
+  'extends',
+  'ignoreDeps',
+  'ignorePaths',
+  'labels',
+  'minimumReleaseAge',
+  'packageRules',
+  'platformAutomerge',
+  'prHourlyLimit',
+  'regexManagers',
+  'reviewers',
+  'schedule',
+])
+
+/**
+ * Convert a Renovate config.
+ *
+ * Whatever has no equivalent is listed in `incompatible`, unknown settings
+ * included, so that nothing goes missing without a word.
+ *
+ * @param config - The parsed file
+ * @returns The equivalent settings, and what has none
+ * @example
+ * ```ts
+ * const { rules, incompatible } = convertRenovateConfig(Bun.JSON5.parse(source))
+ * ```
+ */
+export function convertRenovateConfig(config: Record<string, unknown>): RenovateConfigConversion {
+  const { rules: converted, incompatible, warnings } = convertRenovateRules(config.packageRules)
+
+  // `"major": { "enabled": false }` is a rule about majors, spelled as a block,
+  // and `"npm": { … }` one about a manager. `packageRules` outrank both.
+  const blocks: PackageRule[] = []
+  const handled = new Set(HANDLED_KEYS)
+  for (const [key, value] of Object.entries(config)) {
+    const matcher = key === 'major' || key === 'minor' || key === 'patch'
+      ? { matchUpdateTypes: [key] }
+      : Object.hasOwn(MANAGER_ECOSYSTEMS, key) ? { matchManagers: [key] } : null
+    if (!matcher || typeof value !== 'object' || value === null)
+      continue
+    handled.add(key)
+    const block = convertRenovateRules([{ ...value, ...matcher }])
+    const rename = (note: string): string => note.replace('packageRules[0]', key)
+    incompatible.push(...block.incompatible.map(rename))
+    warnings.push(...block.warnings.map(rename))
+    blocks.push(...block.rules)
+  }
+  const rules = [...blocks, ...converted]
+
+  if (config.enabled === false)
+    incompatible.push('enabled: Renovate is turned off here, while Buddy runs once its workflows are committed')
+  if (config.extends)
+    incompatible.push('extends: Renovate preset extensions not directly supported')
+  if (config.regexManagers)
+    incompatible.push('regexManagers: Custom regex managers not supported')
+
+  const result: RenovateConfigConversion = { incompatible, warnings }
+
+  if (config.ignoreDeps)
+    result.ignore = asStringArray(config.ignoreDeps)
+
+  if (config.schedule !== undefined) {
+    result.preset = closestPreset(config.schedule)
+    if (!isAlways(config.schedule))
+      warnings.push(`schedule: ${JSON.stringify(config.schedule)} became the closest preset, ${result.preset}. Edit the cron lines in the generated workflow for exact times`)
+  }
+
+  const age = durationToMinutes(config.minimumReleaseAge)
+  if (age !== null)
+    result.minimumReleaseAge = age
+  else if (config.minimumReleaseAge)
+    warnings.push(`could not parse minimumReleaseAge ${JSON.stringify(config.minimumReleaseAge)}`)
+
+  const ignorePaths = asStringArray(config.ignorePaths)
+  if (ignorePaths.length > 0)
+    result.ignorePaths = ignorePaths
+
+  if (typeof config.prHourlyLimit === 'number' && config.prHourlyLimit > 0) {
+    result.maxPRsPerRun = config.prHourlyLimit
+    warnings.push(`prHourlyLimit: became maxPRsPerRun, which counts per run`)
+  }
+
+  const branches = asStringArray(config.baseBranchPatterns ?? config.baseBranches)
+  if (branches.length === 1 && /^[\w./-]+$/.test(branches[0]!) && !branches[0]!.startsWith('/'))
+    result.baseBranch = branches[0]!
+  else if (branches.length > 0)
+    incompatible.push(`baseBranches: ${branches.join(', ')} — Buddy updates one branch, set in repository.baseBranch`)
+
+  if (typeof config.automerge === 'boolean')
+    result.autoMerge = { enabled: config.automerge, strategy: typeof config.automergeStrategy === 'string' ? config.automergeStrategy : 'squash' }
+
+  const labels = [...asStringArray(config.labels), ...asStringArray(config.addLabels)]
+  if (labels.length > 0)
+    result.labels = labels
+  for (const key of ['assignees', 'reviewers'] as const) {
+    if (asStringArray(config[key]).length > 0)
+      result[key] = asStringArray(config[key])
+  }
+
+  const limits: Record<string, string> = {
+    prConcurrentLimit: 'maxPRsPerRun limits how many are opened per run instead',
+    branchConcurrentLimit: 'maxPRsPerRun limits how many are opened per run instead',
+    timezone: 'set scheduleTimezone on a package rule; workflow cron lines are in UTC',
+  }
+  for (const [key, value] of Object.entries(config)) {
+    if (!handled.has(key) && value !== null && value !== false && value !== 0)
+      incompatible.push(limits[key] ? `${key}: ${limits[key]}` : `${key}: has no equivalent`)
+  }
+
+  // `enabled: false` on a name-only rule is how Renovate spells "ignore", and
+  // `packages.ignore` is the more legible home for it. That list holds exact
+  // names, and it wins over every rule. So a pattern stays a rule, as does a
+  // name that a later rule might enable again.
+  const packages: NonNullable<RenovateConfigConversion['packages']> = { rules: [], ignore: [] }
+  for (const [index, rule] of rules.entries()) {
+    const isPlainIgnore = rule.enabled === false
+      && rule.matchPackages?.length
+      && rule.matchPackages.every(isExactName)
+      && !rules.slice(index + 1).some(later => later.enabled === true)
+      && Object.keys(rule).every(key => key === 'enabled' || key === 'matchPackages')
+
+    if (isPlainIgnore)
+      packages.ignore.push(...rule.matchPackages!)
+    else
+      packages.rules.push(rule)
+  }
+  if (rules.length > 0)
+    result.packages = packages
+
+  return result
 }
 
 function asStringArray(value: unknown): string[] {

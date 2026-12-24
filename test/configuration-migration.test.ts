@@ -224,6 +224,70 @@ updates:
       })
     })
 
+    it('success case - carries over what is set outside of packageRules', async () => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), JSON.stringify({
+        minimumReleaseAge: '3 days',
+        ignorePaths: ['**/fixtures/**'],
+        prHourlyLimit: 2,
+        baseBranches: ['develop'],
+        major: { enabled: false },
+        npm: { addLabels: ['js'] },
+        packageRules: [{ matchPackageNames: ['react'], matchCurrentVersion: '!/^0/', automerge: true }],
+      }))
+      const migrated = toMigratedConfig([await migrator.migrateFromRenovate('renovate.json')])
+      await generateConfigFile({ owner: 'o', name: 'r' }, false, getWorkflowPreset('standard'), { migrated })
+      const config = (await import(join(testDir, 'buddy.config.ts'))).default as BuddyConfig
+
+      expect(validateConfig(config)).toEqual([])
+      expect(config).toMatchObject({
+        repository: { baseBranch: 'develop' },
+        maxPRsPerRun: 2,
+        packages: {
+          minimumReleaseAge: 4320,
+          ignorePaths: ['**/fixtures/**'],
+          rules: [
+            { matchUpdateTypes: ['major'], enabled: false },
+            { matchEcosystems: ['npm'], labels: ['js'] },
+            { matchPackages: ['react'], matchCurrentVersion: '>=1.0.0', autoMerge: true },
+          ],
+        },
+      })
+    })
+
+    it('failure case - names every setting it could not carry over', async () => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), JSON.stringify({
+        $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+        prConcurrentLimit: 5,
+        rangeStrategy: 'pin',
+        lockFileMaintenance: { enabled: true },
+        baseBranches: ['main', 'next'],
+        packageRules: [{ matchPackageNames: ['react'], rangeStrategy: 'bump', enabled: true }],
+      }))
+      const { incompatibleFeatures } = await migrator.migrateFromRenovate('renovate.json')
+
+      expect(incompatibleFeatures.map(note => note.split(':')[0])).toEqual([
+        'packageRules[0]',
+        'baseBranches',
+        'prConcurrentLimit',
+        'rangeStrategy',
+        'lockFileMaintenance',
+      ])
+    })
+
+    it.each([
+      ['on the first day of the month', 'minimal'],
+      ['every 12 months on the first day of the month', 'minimal'],
+      ['* * * * 1', 'minimal'],
+      ['* 0-5 * * *', 'standard'],
+      ['after 10pm every weekday', 'standard'],
+    ])('success case - %s becomes the %s preset', async (schedule, preset) => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), JSON.stringify({ schedule: [schedule] }))
+      const { migratedSettings, warnings } = await migrator.migrateFromRenovate('renovate.json')
+
+      expect(migratedSettings.schedule).toEqual({ preset })
+      expect(warnings[0]).toContain(schedule)
+    })
+
     it('should detect incompatible features', async () => {
       const renovateConfig = {
         extends: ['config:base'],
@@ -433,6 +497,44 @@ updates:
       expect(result.incompatibleFeatures).toEqual([
         'ignore: the versions of lodash to skip',
         'allow: Buddy updates every dependency that is not ignored',
+      ])
+    })
+
+    it('success case - keeps directories apart, and waits as long after a release', async () => {
+      fs.mkdirSync(join(testDir, '.github'), { recursive: true })
+      fs.writeFileSync(join(testDir, '.github/dependabot.yml'), `
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: yearly }
+    ignore:
+      - dependency-name: react
+  - package-ecosystem: npm
+    directory: /apps/web
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
+      exclude: [next]
+    open-pull-requests-limit: 5
+`)
+      const { migratedSettings, incompatibleFeatures } = await migrator.migrateFromDependabot('.github/dependabot.yml')
+      const web = { matchEcosystems: ['npm' as const], matchFiles: ['apps/web/**'], matchPackages: ['*', '!next'] }
+
+      expect(migratedSettings).toEqual({
+        schedule: { preset: 'minimal' },
+        packages: {
+          ignore: [],
+          rules: [
+            { matchEcosystems: ['npm'], matchFiles: ['**', '!apps/web/**'], matchPackages: ['react'], enabled: false },
+            { ...web, minimumReleaseAge: 4320 },
+            { ...web, matchUpdateTypes: ['major'], minimumReleaseAge: 43200 },
+          ],
+        },
+      })
+      expect(incompatibleFeatures).toEqual([
+        'schedule: yearly is less often than any preset; edit the cron lines in the generated workflow',
+        'open-pull-requests-limit: maxPRsPerRun limits how many are opened per run instead',
       ])
     })
 

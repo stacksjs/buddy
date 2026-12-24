@@ -23,14 +23,18 @@ The migration process will:
 
 | Renovate Setting | Buddy Equivalent | Notes |
 |-----------------|---------------------|-------|
-| `extends` | N/A | Use explicit configuration instead |
-| `schedule` | `schedule.cron` | Converted to cron expressions |
-| `timezone` | `schedule.timezone` | Direct mapping |
-| `automerge` | `pullRequest.autoMerge.enabled` | Boolean mapping |
-| `automergeStrategy` | `pullRequest.autoMerge.strategy` | Strategy mapping |
-| `ignoreDeps` | `packages.ignore` | Array of package names |
-| `assignees` | `pullRequest.assignees` | Direct array mapping |
-| `reviewers` | `pullRequest.reviewers` | Direct array mapping |
+| `extends` | None | Reported; write out the settings you rely on |
+| `schedule` | Workflow preset | The closest one; edit the workflow's cron lines for exact times |
+| `automerge`, `automergeStrategy` | `pullRequest.autoMerge` | |
+| `ignoreDeps` | `packages.ignore` | |
+| `ignorePaths` | `packages.ignorePaths` | |
+| `minimumReleaseAge` | `packages.minimumReleaseAge` | `"3 days"` becomes minutes |
+| `prHourlyLimit` | `maxPRsPerRun` | Counts per run |
+| `baseBranches` | `repository.baseBranch` | One branch only |
+| `labels`, `assignees`, `reviewers` | The same under `pullRequest` | |
+| `packageRules` | `packages.rules` | See [package rules](/config#package-rules) |
+| `major`, `minor`, `patch`, `npm`, `docker`, … | Rules matching that update type or ecosystem | |
+| Anything else | None | Listed in the migration report by name |
 
 ### Schedule Conversion
 
@@ -53,13 +57,11 @@ The migration process will:
 
 **Common Schedule Mappings:**
 
-| Renovate | Buddy Cron | Description |
-|----------|---------------|-------------|
-| `"before 6am"` | `0 4 * * *` | Daily at 4 AM |
-| `"every weekend"` | `0 2 * * 6` | Saturday 2 AM |
-| `"after 10pm every weekday"` | `0 22 * * 1-5` | Weekdays 10 PM |
-| `"before 5am on Monday"` | `0 4 * * 1` | Monday 4 AM |
-| `"on the first day of the month"` | `0 2 1 * *` | Monthly, 1st at 2 AM |
+| Renovate | Buddy preset | Runs |
+|----------|--------------|------|
+| `"before 6am"` | `high-frequency` | Several times a day |
+| `"every weekday"` and other daily schedules | `standard` | Daily |
+| One day a week, weekends, monthly and less often | `minimal` | Weekly |
 
 ### Package Rules Migration
 

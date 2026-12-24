@@ -618,7 +618,8 @@ cli
       })
       if (!isWritten && migrated) {
         console.log(`\n⚠️  The migrated settings are not in ${existingConfig}. Add what you want to keep, or run setup again with --force:`)
-        console.log(JSON.stringify({ packages: migrated.packages, pullRequest: migrated.pullRequest }, null, 2))
+        const { preset: _preset, baseBranch, ...settings } = migrated
+        console.log(JSON.stringify({ ...(baseBranch ? { repository: { baseBranch } } : {}), ...settings }, null, 2))
       }
 
       // Step 6: Generate Workflows

@@ -9,8 +9,7 @@ import { promisify } from 'node:util'
 import { confirm, multiselect, select, text as askText } from '@stacksjs/clapp'
 import { findConfigFile, isStacksProject } from './config'
 import { convertDependabotConfig } from './rules/dependabot'
-import { isExactName } from './rules/engine'
-import { convertRenovateRules } from './rules/renovate'
+import { convertRenovateConfig } from './rules/renovate'
 import { composerSetupSteps, pantrySetupStep } from './templates/steps'
 import { ciTemplateFor } from './templates/gitlab-ci'
 import { GitHubActionsTemplate } from './templates/github-actions'
@@ -88,6 +87,10 @@ export interface MigratedSettings {
   schedule?: { preset: string }
   packages?: { rules: PackageRule[], ignore: string[] }
   ignore?: string[]
+  ignorePaths?: string[]
+  minimumReleaseAge?: number
+  maxPRsPerRun?: number
+  baseBranch?: string
   autoMerge?: { enabled: boolean, strategy: string }
   labels?: string[]
   assignees?: string[]
@@ -257,49 +260,13 @@ export class ConfigurationMigrator {
 
       result.configFound = true
 
-      // Migrate schedule settings
-      if (renovateConfig.schedule) {
-        result.migratedSettings.schedule = this.convertRenovateSchedule(renovateConfig.schedule)
+      const { preset, incompatible, warnings, ...settings } = convertRenovateConfig(renovateConfig)
+      result.migratedSettings = {
+        ...(preset ? { schedule: { preset } } : {}),
+        ...settings,
       }
-
-      // Migrate package rules
-      if (renovateConfig.packageRules) {
-        result.migratedSettings.packages = this.convertRenovatePackageRules(renovateConfig.packageRules)
-        result.incompatibleFeatures.push(...this.lastRuleConversion.incompatible)
-        result.warnings.push(...this.lastRuleConversion.warnings)
-      }
-
-      // Migrate ignore patterns
-      if (renovateConfig.ignoreDeps) {
-        result.migratedSettings.ignore = renovateConfig.ignoreDeps
-      }
-
-      // Migrate automerge settings
-      if (renovateConfig.automerge !== undefined) {
-        result.migratedSettings.autoMerge = {
-          enabled: renovateConfig.automerge,
-          strategy: renovateConfig.automergeStrategy || 'squash',
-        }
-      }
-
-      // Migrate labels/assignees/reviewers
-      if (renovateConfig.labels) {
-        result.migratedSettings.labels = renovateConfig.labels
-      }
-      if (renovateConfig.assignees) {
-        result.migratedSettings.assignees = renovateConfig.assignees
-      }
-      if (renovateConfig.reviewers) {
-        result.migratedSettings.reviewers = renovateConfig.reviewers
-      }
-
-      // Check for incompatible features
-      if (renovateConfig.extends) {
-        result.incompatibleFeatures.push('extends: Renovate preset extensions not directly supported')
-      }
-      if (renovateConfig.regexManagers) {
-        result.incompatibleFeatures.push('regexManagers: Custom regex managers not supported')
-      }
+      result.incompatibleFeatures.push(...incompatible)
+      result.warnings.push(...warnings)
 
       result.confidence = result.incompatibleFeatures.length > 1 ? 'low' : 'high'
     }
@@ -345,59 +312,6 @@ export class ConfigurationMigrator {
     }
 
     return result
-  }
-
-  private convertRenovateSchedule(schedule: string | string[]): { preset: string } {
-    if (schedule.includes('every weekend')) {
-      return { preset: 'minimal' }
-    }
-    if (schedule.includes('before 6am')) {
-      return { preset: 'high-frequency' }
-    }
-    return { preset: 'standard' }
-  }
-
-  /** What the last `packageRules` conversion could not carry over. */
-  private lastRuleConversion: { incompatible: string[], warnings: string[] } = { incompatible: [], warnings: [] }
-
-  /**
-   * Convert Renovate `packageRules` into buddy's equivalent.
-   *
-   * `packages.rules` is now a full target shape, so rules map across as rules
-   * rather than being flattened into groups and ignores — which previously
-   * dropped labels, reviewers, auto-merge, priorities and every matcher except
-   * two. What still cannot be carried over is reported on the migration result
-   * instead of vanishing.
-   */
-  private convertRenovatePackageRules(packageRules: unknown): { rules: PackageRule[], ignore: string[] } {
-    const { rules, incompatible, warnings } = convertRenovateRules(packageRules)
-    this.lastRuleConversion = { incompatible, warnings }
-
-    // `enabled: false` on a name-only rule is how Renovate spells "ignore",
-    // and buddy's `packages.ignore` is the more legible home for it. That list
-    // holds exact names, and it wins over every rule. So a pattern stays a rule,
-    // as does a name that a later rule might enable again.
-    const ignore: string[] = []
-    const remaining: PackageRule[] = []
-
-    for (const [index, rule] of rules.entries()) {
-      const isPlainIgnore = rule.enabled === false
-        && rule.matchPackages?.length
-        && rule.matchPackages.every(isExactName)
-        && !rules.slice(index + 1).some(later => later.enabled === true)
-        && Object.keys(rule).every(key => key === 'enabled' || key === 'matchPackages')
-
-      if (isPlainIgnore)
-        ignore.push(...rule.matchPackages!)
-      else
-        remaining.push(rule)
-    }
-
-    // Only `rules` and `ignore` are emitted. Writing the same rule out as a
-    // legacy `groups` entry as well would express it twice in two mechanisms,
-    // and the group form cannot carry the matchers a rule has — the update
-    // types, files and version ranges would be silently dropped on the way.
-    return { rules: remaining, ignore }
   }
 
   async generateMigrationReport(results: MigrationResult[]): Promise<string> {
@@ -1313,7 +1227,9 @@ function presetCustomWorkflows(preset: WorkflowPreset): Array<Record<string, unk
 export interface MigratedConfig {
   /** Preset to use unless one was asked for */
   preset?: string
-  packages: Pick<NonNullable<BuddyConfig['packages']>, 'ignore' | 'rules'>
+  packages: Pick<NonNullable<BuddyConfig['packages']>, 'ignore' | 'ignorePaths' | 'minimumReleaseAge' | 'rules'>
+  baseBranch?: string
+  maxPRsPerRun?: number
   pullRequest: NonNullable<BuddyConfig['pullRequest']>
 }
 
@@ -1342,11 +1258,19 @@ export function toMigratedConfig(results: MigrationResult[]): MigratedConfig | u
   const reviewers = combine(from => from.reviewers)
   const autoMerge = settings.find(from => from.autoMerge)?.autoMerge
   const preset = settings.find(from => from.schedule)?.schedule?.preset
+  const first = <K extends 'baseBranch' | 'maxPRsPerRun' | 'minimumReleaseAge'>(key: K): Partial<Pick<MigratedSettings, K>> => {
+    const value = settings.find(from => from[key] !== undefined)?.[key]
+    return value === undefined ? {} : { [key]: value } as Pick<MigratedSettings, K>
+  }
 
   return {
     ...(preset ? { preset } : {}),
+    ...first('baseBranch'),
+    ...first('maxPRsPerRun'),
     packages: {
       ignore: combine(from => [...(from.ignore ?? []), ...(from.packages?.ignore ?? [])]),
+      ...list('ignorePaths', combine(from => from.ignorePaths)),
+      ...first('minimumReleaseAge'),
       ...(rules.length > 0 ? { rules } : {}),
     },
     pullRequest: {
@@ -1419,14 +1343,14 @@ export async function generateConfigFile(
 
   const { migrated } = options
   const pullRequest = pullRequestSettings(preset, migrated)
-  const ignore = migrated?.packages.ignore ?? []
+  const { ignore = [], ignorePaths = [], minimumReleaseAge, rules } = migrated?.packages ?? {}
   const configContent = `import type { BuddyConfig } from '@buddysh/buddy'
 
 const config: BuddyConfig = {
   repository: {
     owner: '${escapeTsString(repoInfo.owner)}',
     name: '${escapeTsString(repoInfo.name)}',
-    provider: '${escapeTsString(repoInfo.provider ?? 'github')}',
+    provider: '${escapeTsString(repoInfo.provider ?? 'github')}',${migrated?.baseBranch ? `\n    baseBranch: '${escapeTsString(migrated.baseBranch)}',` : ''}
     ${hasCustomToken ? '// token: process.env.BUDDY_TOKEN,' : '// Uses GITHUB_TOKEN by default'}
   },
   dashboard: {
@@ -1448,11 +1372,13 @@ const config: BuddyConfig = {
       // Add packages to ignore here
       // Example: '@types/node', 'eslint'
     ]`},
-    ignorePaths: [
+    ignorePaths: ${ignorePaths.length > 0
+      ? renderPresetValue(ignorePaths, 4)
+      : `[
       // Add file/directory paths to ignore using glob patterns
       // Example: 'packages/test-*/**', '**/*test-envs/**', 'apps/legacy/**'
-    ],${migrated?.packages.rules ? `\n    rules: ${renderPresetValue(migrated.packages.rules, 4)},` : ''}
-  },
+    ]`},${minimumReleaseAge ? `\n    minimumReleaseAge: ${minimumReleaseAge},` : ''}${rules ? `\n    rules: ${renderPresetValue(rules, 4)},` : ''}
+  },${migrated?.maxPRsPerRun ? `\n  maxPRsPerRun: ${migrated.maxPRsPerRun},` : ''}
   verbose: false,
 }
 

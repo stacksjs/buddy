@@ -23,25 +23,26 @@ The migration process will:
 
 | Dependabot Setting | Buddy Equivalent | Notes |
 |-------------------|---------------------|-------|
-| `package-ecosystem` | Detected automatically | npm, composer, github-actions |
-| `directory` | `packages.paths` | File path configuration |
-| `schedule.interval` | `schedule.cron` | Converted to cron expressions |
-| `schedule.time` | `schedule.cron` | Time included in cron |
-| `schedule.timezone` | `schedule.timezone` | Direct mapping |
-| `ignore` | `packages.ignore` | Dependency ignore list |
-| `assignees` | `pullRequest.assignees` | PR assignee list |
-| `reviewers` | `pullRequest.reviewers` | PR reviewer list |
-| `labels` | `pullRequest.labels` | PR label list |
+| `package-ecosystem` | `matchEcosystems` on the rules it converts to | An ecosystem Buddy does not support is reported |
+| `directory`, `directories` | `matchFiles`, when an ecosystem has several blocks | Buddy otherwise looks in the whole repository; use `packages.ignorePaths` to leave parts out |
+| `schedule.interval` | Workflow preset | The closest one; edit the workflow's cron lines for exact times |
+| `ignore` | `packages.ignore`, or a rule with `enabled: false` | Ignoring only some `versions` is reported |
+| `groups` | Rules with a `groupName` | |
+| `cooldown` | Rules with a `minimumReleaseAge` | Days become minutes |
+| `assignees` | `pullRequest.assignees` | |
+| `reviewers` | `pullRequest.reviewers` and `teamReviewers` | |
+| `labels` | `pullRequest.labels` | |
+| Anything else | None | Listed in the migration report, with what to use instead |
 
 ### Schedule Conversion
 
 **Dependabot Intervals → Cron:**
 
-| Dependabot | Buddy Cron | Description |
-|------------|---------------|-------------|
-| `daily` | `0 2 * * *` | Daily at 2 AM |
-| `weekly` | `0 2 * * 1` | Monday at 2 AM |
-| `monthly` | `0 2 1 * *` | 1st of month at 2 AM |
+| Dependabot | Buddy preset | Runs |
+|------------|--------------|------|
+| `daily` | `high-frequency` | Several times a day |
+| `weekly`, `cron` | `standard` | Daily |
+| `monthly` and less often | `minimal` | Weekly |
 
 **With Time and Timezone:**
 

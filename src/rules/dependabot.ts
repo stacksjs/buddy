@@ -20,7 +20,38 @@ const PRESET_BY_INTERVAL = [
   ['daily', 'high-frequency'],
   ['weekly', 'standard'],
   ['monthly', 'minimal'],
+  ['quarterly', 'minimal'],
+  ['semiannually', 'minimal'],
+  ['yearly', 'minimal'],
 ] as const
+
+/** Intervals longer than Buddy's least frequent preset. */
+const RARE_INTERVALS = new Set(['quarterly', 'semiannually', 'yearly'])
+
+const MINUTES_PER_DAY = 24 * 60
+
+/** Settings that are converted, or ask for what Buddy does anyway. */
+const HANDLED_KEYS = new Set([
+  'assignees',
+  'cooldown',
+  'directories',
+  'directory',
+  'groups',
+  'ignore',
+  'labels',
+  'package-ecosystem',
+  'reviewers',
+  'schedule',
+])
+
+/** What to do about settings that have no equivalent. */
+const ADVICE: Record<string, string> = {
+  'allow': 'Buddy updates every dependency that is not ignored',
+  'commit-message': 'set pullRequest.titleFormat and pullRequest.commitMessageFormat instead',
+  'open-pull-requests-limit': 'maxPRsPerRun limits how many are opened per run instead',
+  'registries': 'put credentials in .npmrc or the registries setting instead',
+  'target-branch': 'set repository.baseBranch instead',
+}
 
 /** What a `dependabot.yml` amounts to in Buddy's terms. */
 export interface DependabotConversion {
@@ -74,6 +105,14 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
   const ignore = new Set<string>()
   const rules: PackageRule[] = []
   const incompatible = new Set<string>()
+  const report = (key: string): void => {
+    incompatible.add(ADVICE[key] ? `${key}: ${ADVICE[key]}` : `${key}: has no equivalent`)
+  }
+
+  for (const key of Object.keys(isEntry(config) ? config : {})) {
+    if (key !== 'version' && key !== 'updates')
+      report(key)
+  }
 
   for (const update of updates) {
     const name = String(update['package-ecosystem'] ?? '')
@@ -83,7 +122,10 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
       incompatible.add(`package-ecosystem: ${name} is not supported`)
       continue
     }
-    const scope = ecosystem ? { matchEcosystems: [ecosystem] } : {}
+    const files = directoryScope(update, updates)
+    const scope: PackageRule = { ...(ecosystem ? { matchEcosystems: [ecosystem] } : {}), ...(files ? { matchFiles: files } : {}) }
+    if (!files && directoriesOf(update).some(directory => directory !== '/'))
+      incompatible.add(`directory: Buddy looks for ${name} in the whole repository; leave parts out with packages.ignorePaths`)
 
     for (const entry of entries(update.ignore)) {
       const dependency = entry['dependency-name']
@@ -92,7 +134,7 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
         incompatible.add(`ignore: the versions of ${String(dependency ?? 'every package')} to skip`)
       else if (types.length > 0)
         rules.push({ ...scope, ...(typeof dependency === 'string' ? { matchPackages: [dependency] } : {}), matchUpdateTypes: types, enabled: false })
-      else if (typeof dependency === 'string' && isExactName(dependency))
+      else if (typeof dependency === 'string' && isExactName(dependency) && !files)
         ignore.add(dependency)
       else if (typeof dependency === 'string')
         rules.push({ ...scope, matchPackages: [dependency], enabled: false })
@@ -115,10 +157,17 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
       })
     }
 
-    if (update.allow !== undefined)
-      incompatible.add('allow: Buddy updates every dependency that is not ignored')
-    if (update['target-branch'] !== undefined)
-      incompatible.add('target-branch: set repository.baseBranch instead')
+    rules.push(...cooldownRules(update.cooldown, scope))
+
+    for (const key of Object.keys(update)) {
+      if (!HANDLED_KEYS.has(key))
+        report(key)
+    }
+    const interval = isEntry(update.schedule) ? String(update.schedule.interval) : ''
+    if (RARE_INTERVALS.has(interval))
+      incompatible.add(`schedule: ${interval} is less often than any preset; edit the cron lines in the generated workflow`)
+    else if (interval === 'cron')
+      incompatible.add('schedule: put your cronjob in the generated workflow')
   }
 
   const combined = (key: string): string[] => [...new Set(updates.flatMap(update => strings(update[key])))]
@@ -135,4 +184,53 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
     ...(preset ? { preset } : {}),
     incompatible: [...incompatible],
   }
+}
+
+/** The directories an update block covers. */
+function directoriesOf(update: Entry): string[] {
+  return [update.directory, ...strings(update.directories)]
+    .filter(directory => typeof directory === 'string')
+    .map(directory => `/${directory.replace(/^\/+|\/+$/g, '')}`)
+}
+
+/**
+ * Files a block's rules are limited to, when another block for the same
+ * ecosystem says something else about other directories.
+ */
+function directoryScope(update: Entry, updates: Entry[]): string[] | undefined {
+  const siblings = updates.filter(other => other !== update && other['package-ecosystem'] === update['package-ecosystem'])
+  // GitHub keeps workflows in one place, whatever the directory says.
+  if (siblings.length === 0 || update['package-ecosystem'] === 'github-actions')
+    return undefined
+
+  const own = directoriesOf(update)
+  if (own.length === 0)
+    return undefined
+  // The root block covers workspaces too, but not what has a block of its own.
+  const elsewhere = siblings.flatMap(directoriesOf).filter(directory => directory !== '/' && !own.includes(directory))
+  return own.flatMap(directory => directory === '/'
+    ? ['**', ...elsewhere.map(other => `!${other.slice(1)}/**`)]
+    : [`${directory.slice(1)}/**`])
+}
+
+/** `cooldown`, which waits a number of days after a release, as rules. */
+function cooldownRules(cooldown: unknown, scope: PackageRule): PackageRule[] {
+  if (!isEntry(cooldown))
+    return []
+
+  const included = strings(cooldown.include)
+  const excluded = strings(cooldown.exclude).map(pattern => `!${pattern}`)
+  const base: PackageRule = {
+    ...scope,
+    ...(included.length > 0 || excluded.length > 0 ? { matchPackages: [...(included.length > 0 ? included : ['*']), ...excluded] } : {}),
+  }
+  const waits = (key: string, extra: PackageRule = {}): PackageRule[] => {
+    const days = Number(cooldown[key])
+    return days > 0 ? [{ ...base, ...extra, minimumReleaseAge: days * MINUTES_PER_DAY }] : []
+  }
+  // The more specific waits come last, where they win.
+  return [
+    ...waits('default-days'),
+    ...(['major', 'minor', 'patch'] as const).flatMap(type => waits(`semver-${type}-days`, { matchUpdateTypes: [type] })),
+  ]
 }

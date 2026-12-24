@@ -243,9 +243,10 @@ rules: [
 Three things do not, and the migration report names each one rather than
 approximating it:
 
-- **Renovate schedules** are natural language (`"after 10pm every weekday"`);
+- **Schedules in natural language** (`"after 10pm every weekday"`); buddy rules
 
-  buddy rules take cron. Translating prose would be guessing.
+  take cron, and translating prose would be guessing. A cron schedule keeps its
+  days and loses its hours, which your workflow decides.
 
 - **Update types** Renovate has and buddy does not — `digest`, `pin`,
 
