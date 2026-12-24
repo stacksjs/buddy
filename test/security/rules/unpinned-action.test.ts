@@ -50,4 +50,14 @@ describe('unpinned-action rule', () => {
     const job = (id: string): string => `  ${id}:\n    steps:\n      - uses: a/b@v1\n      - uses: a/b@v1\n`
     expect(check(`on: push\njobs:\n${job('one')}${job('two')}`).map(x => x.line)).toEqual([5, 6, 9, 10])
   })
+
+  it('asks for a digest of the image a job runs in, and for a version of its services', () => {
+    const images = (container: string, service: string): string[] =>
+      check(`on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    container: ${container}\n    services:\n      db:\n        image: ${service}\n    steps:\n      - run: echo\n`).map(f => f.message)
+
+    expect(images('evil/image:1', 'some/db')).toEqual(['Image `evil/image:1` is pinned to a mutable tag (`1`).', 'Image `some/db` has no version.'])
+    expect(images('node:latest', 'postgres:latest')).toHaveLength(2)
+    expect(images('node:24', 'some/db:3')).toEqual([])
+    expect(images(`evil/image@sha256:${'a'.repeat(64)}`, '${{ matrix.db }}')).toEqual([])
+  })
 })

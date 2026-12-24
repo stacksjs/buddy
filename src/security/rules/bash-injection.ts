@@ -1,5 +1,7 @@
-import type { Finding, Rule } from '../types'
+import type { Finding, ParsedWorkflow, Rule } from '../types'
+import type { Place } from './sources'
 import { createLocator } from '../parser'
+import { createSourceFinder, EXPRESSION, referencesIn } from './sources'
 import { walkSteps } from './walk'
 
 /**
@@ -8,15 +10,19 @@ import { walkSteps } from './walk'
  * of the command line. When the source is attacker-controlled (PR title,
  * branch name, issue body, …), this is shell injection by design.
  *
- * Allowlist of known-safe contexts: anything from `secrets.*`, `vars.*`,
- * `runner.*`, `env.*` (the env was set by the workflow, not the
- * attacker), `github.repository`, `github.workflow`, `github.run_id`,
+ * A value that arrives through `env.*`, a step or job output or the matrix is
+ * judged by where it was taken from. Known-safe contexts are `secrets.*`,
+ * `vars.*`, `runner.*`, `github.repository`, `github.workflow`, `github.run_id`,
  * `github.run_number`, `github.event_name`, `github.actor` (still risky
  * but commonly accepted), `github.sha` (commit SHA, hex only).
  *
  * Anything else triggers a finding. We're deliberately noisy here — the
  * cost of a false positive is low (move the value into `env:` and
- * reference it as `"$VAR"`), the cost of a miss is RCE.
+ * reference it as `"$VAR"`), the cost of a miss is RCE. Inputs of an action
+ * or a reusable workflow are a warning, because it depends on the caller.
+ *
+ * Text that may hold line breaks is just as dangerous in `$GITHUB_ENV`: its
+ * second line sets a variable of its own, such as `BASH_ENV`.
  */
 export const bashInjection: Rule = {
   id: 'bash-injection',
@@ -25,12 +31,10 @@ export const bashInjection: Rule = {
   check(wf): Finding[] {
     const locate = createLocator(wf.raw)
     const findings: Finding[] = []
-    const workflowEnv = (wf.data.env && typeof wf.data.env === 'object') ? wf.data.env as Record<string, unknown> : {}
+    const { sourcesOf, sourcesInScript } = createSourceFinder(wf)
 
-    for (const { jobId, job, step, stepIndex } of walkSteps(wf)) {
-      const jobEnv = (job.env && typeof job.env === 'object') ? job.env as Record<string, unknown> : {}
-      const stepEnv = (step.env && typeof step.env === 'object') ? step.env as Record<string, unknown> : {}
-      const taintedEnvKeys = collectTaintedEnvKeys(workflowEnv, jobEnv, stepEnv)
+    for (const { jobId, job, step, stepIndex, owner } of walkSteps(wf)) {
+      const place: Place = { job, step, stepIndex }
 
       const targets: Array<{ script: string, kind: 'shell' | 'github-script' }> = []
       if (typeof step.run === 'string')
@@ -42,14 +46,15 @@ export const bashInjection: Rule = {
         targets.push({ script: withBlock.script, kind: 'github-script' })
 
       for (const { script, kind } of targets) {
-        // Match `${{ ... }}` expressions even when they contain single-quoted
-        // strings or single `}` characters like `format('{0}', ...)`.
-        const matches = [...script.matchAll(/\$\{\{\s*((?:\u0027(?:\u0027\u0027|[^\u0027])*\u0027|[^}]|\}(?!\}))+?)\s*\}\}/g)]
+        const matches = [...script.matchAll(EXPRESSION)]
         const lineOf = new Map<number, number | undefined>()
         for (const m of matches) {
-          const expr = m[1].trim()
-          if (isSafeExpression(expr, taintedEnvKeys))
+          const expr = m[1]!.trim()
+          // Every reference counts: `env.A || github.head_ref` is as unsafe as its last part.
+          const unsafe = referencesIn(expr).flatMap(reference => sourcesOf(reference, place)).filter(source => !isSafeSource(source, wf))
+          if (unsafe.length === 0)
             continue
+          const isUpToCaller = unsafe.every(source => source.toLowerCase().startsWith('inputs.'))
 
           // The line of script, because `env:` may name the same expression safely.
           const start = script.lastIndexOf('\n', m.index) + 1
@@ -60,9 +65,9 @@ export const bashInjection: Rule = {
           const surface = kind === 'github-script' ? 'an `actions/github-script` script' : 'a shell'
           findings.push({
             ruleId: this.id,
-            severity: this.defaultSeverity,
-            message: `Job \`${jobId}\`, step ${stepIndex + 1}: \`${expr}\` is interpolated into ${surface}.`,
-            detail: 'GitHub evaluates `${{ ... }}` before the script runs, so attacker-controlled values become executable code. Move the value into `env:` and reference it from the environment.',
+            severity: isUpToCaller ? 'warning' : this.defaultSeverity,
+            message: `${owner}, step ${stepIndex + 1}: \`${expr}\` is interpolated into ${surface}.`,
+            detail: isUpToCaller ? 'Whoever calls this may pass on a pull request title or a branch name, which then becomes executable code. Move the value into `env:` and reference it from the environment.' : 'GitHub evaluates `${{ ... }}` before the script runs, so attacker-controlled values become executable code. Move the value into `env:` and reference it from the environment.',
             file: wf.file,
             line: lineOf.get(start),
             fix: kind === 'github-script'
@@ -71,23 +76,28 @@ export const bashInjection: Rule = {
           })
         }
       }
+
+      const line = typeof step.run === 'string'
+        ? unsafeEnvironmentLine(step.run, text => sourcesInScript(text, place))
+        : null
+      if (line) {
+        findings.push({
+          ruleId: this.id,
+          severity: this.defaultSeverity,
+          message: `${owner}, step ${stepIndex + 1}: text that may hold line breaks is written to \`$GITHUB_ENV\`.`,
+          detail: 'Its second line can set any variable for the steps that follow, such as `BASH_ENV` or `NODE_OPTIONS`, and with it run code.',
+          file: wf.file,
+          line: locate(line, jobId),
+          fix: 'Pass the value through a step output and `env:`, or use a multi-line value with a random delimiter.',
+        })
+      }
     }
     return findings
   },
 }
 
-const SAFE_PREFIXES = [
-  'secrets.',
-  'vars.',
-  'runner.',
-  'env.',
-  'inputs.', // Workflow-call/dispatch inputs are configured by the caller
-  'matrix.',
-  'strategy.',
-  'job.',
-  'steps.',
-  'needs.',
-]
+/** Set by the project's own people, or by the runner. */
+const SAFE_PREFIXES = ['secrets.', 'vars.', 'runner.', 'strategy.', 'job.']
 
 const SAFE_GITHUB_FIELDS = new Set([
   'github.repository',
@@ -121,68 +131,33 @@ const SAFE_GITHUB_FIELDS = new Set([
  */
 const SAFE_EVENT_FIELD = /^github\.event\.(?!client_payload\.|inputs\.)(?:[\w-]+(?:\[\d+\])?\.)*(?:number|id|run_number|sha|head_sha|merge_commit_sha|before|after|draft|merged|fork)$/
 
-const EXPRESSION_KEYWORDS = new Set([
-  'true',
-  'false',
-  'null',
-  'contains',
-  'startswith',
-  'endswith',
-  'format',
-  'join',
-  'tojson',
-  'fromjson',
-  'hashfiles',
-  'success',
-  'always',
-  'cancelled',
-  'failure',
-])
+/** Fields an author can put line breaks in. Titles and branch names cannot have any. */
+const MULTI_LINE_FIELD = /\.(?:body|message|description)$|client_payload/
 
-const EXPR_RE = /\$\{\{\s*((?:\u0027(?:\u0027\u0027|[^\u0027])*\u0027|[^}]|\}(?!\}))+?)\s*\}\}/g
-
-function collectTaintedEnvKeys(...scopes: Array<Record<string, unknown>>): Set<string> {
-  const tainted = new Set<string>()
-  for (const scope of scopes) {
-    for (const [key, value] of Object.entries(scope)) {
-      const lowerKey = key.toLowerCase()
-      if (typeof value !== 'string') {
-        tainted.delete(lowerKey)
-        continue
-      }
-      const exprs = [...value.matchAll(EXPR_RE)]
-      const isTainted = exprs.some(m => !isSafeExpression(m[1].trim(), tainted))
-      if (isTainted)
-        tainted.add(lowerKey)
-      else
-        tainted.delete(lowerKey)
-    }
-  }
-  return tainted
+/** A line that adds such text to `$GITHUB_ENV` without a delimiter nobody can guess. */
+function unsafeEnvironmentLine(script: string, sourcesInScript: (text: string) => string[]): string | null {
+  if (!script.includes('GITHUB_ENV') || /<<["']?\$/.test(script))
+    return null
+  const lines = script.split('\n')
+  return lines.find(line => /GITHUB_ENV\b/.test(line) && sourcesInScript(line).some(source => MULTI_LINE_FIELD.test(source.toLowerCase())))?.trim() ?? null
 }
 
-function isSafeReference(ref: string, taintedEnvKeys: Set<string>): boolean {
-  const lower = ref.toLowerCase()
+/** Whether nobody outside the project decides what a context holds. */
+function isSafeSource(source: string, workflow: ParsedWorkflow): boolean {
+  const lower = source.toLowerCase()
   if (SAFE_GITHUB_FIELDS.has(lower) || SAFE_EVENT_FIELD.test(lower))
     return true
-  if (lower.startsWith('env.')) {
-    const key = lower.slice(4).split(/[.[]/)[0]
-    return !taintedEnvKeys.has(key)
-  }
-  return SAFE_PREFIXES.some(p => lower.startsWith(p))
+  if (lower.startsWith('inputs.'))
+    return !isTextFromCaller(lower.slice('inputs.'.length), workflow)
+  return SAFE_PREFIXES.some(prefix => lower.startsWith(prefix))
 }
 
-function isSafeExpression(expr: string, taintedEnvKeys: Set<string> = new Set()): boolean {
-  // Strip single-quoted string literals (`'foo''bar'`) so words inside quotes
-  // are not misclassified as context references.
-  const withoutStrings = expr.replace(/\u0027(?:\u0027\u0027|[^\u0027])*\u0027/g, ' ')
-  const refs = withoutStrings.match(/\b[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*/g) ?? []
-  const contextRefs = refs.filter(ref => !EXPRESSION_KEYWORDS.has(ref.toLowerCase()))
-
-  if (contextRefs.length === 0)
+/** Whether an input is free text that another workflow passes in, rather than what a maintainer types. */
+function isTextFromCaller(name: string, workflow: ParsedWorkflow): boolean {
+  if (workflow.kind === 'action')
     return true
-
-  // Every context reference in a compound expression (e.g. `env.A || github.head_ref`)
-  // must be safe — matching only the leading prefix lets untrusted fallbacks slip past.
-  return contextRefs.every(ref => isSafeReference(ref, taintedEnvKeys))
+  const { on } = workflow.data
+  const call = on && typeof on === 'object' && !Array.isArray(on) ? on.workflow_call as { inputs?: Record<string, { type?: string }> } | null | undefined : undefined
+  const input = Object.entries(call?.inputs ?? {}).find(([key]) => key.toLowerCase() === name)?.[1]
+  return input !== undefined && input?.type !== 'boolean' && input?.type !== 'number'
 }

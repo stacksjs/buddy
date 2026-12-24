@@ -12,6 +12,9 @@ const SHA_RE = /^[0-9a-f]{40}$/i
  * the binary you're running. We exempt actions owned by `actions/` and
  * `github/` because GitHub itself controls those orgs — the rest of the
  * world should be SHA-pinned.
+ *
+ * The same goes for the image a job or a step runs in. Images Docker itself
+ * publishes may be named by version. Services are only asked for a version.
  */
 export const unpinnedAction: Rule = {
   id: 'unpinned-action',
@@ -23,10 +26,12 @@ export const unpinnedAction: Rule = {
     const checkUses = (uses: unknown, jobId: string): void => {
       if (typeof uses !== 'string' || !uses)
         return
-      // Local actions/workflows (`./.github/...`) and docker images
-      // (`docker://...`) aren't subject to the SHA-pin advice.
-      if (uses.startsWith('./') || uses.startsWith('docker://'))
+      if (uses.startsWith('./'))
         return
+      if (uses.startsWith('docker://')) {
+        checkImage(uses.slice('docker://'.length), jobId)
+        return
+      }
 
       const at = uses.lastIndexOf('@')
       if (at < 0) {
@@ -60,11 +65,45 @@ export const unpinnedAction: Rule = {
       })
     }
 
-    for (const { job, jobId } of walkJobs(wf))
+    const checkImage = (value: unknown, jobId: string, isService = false): void => {
+      const image = typeof value === 'object' && value !== null ? (value as { image?: unknown }).image : value
+      if (typeof image !== 'string' || !image || image.includes('${{') || image.includes('@sha256:'))
+        return
+
+      const tag = /:([^/:]+)$/.exec(image)?.[1]
+      const isVersioned = tag !== undefined && tag !== 'latest'
+      if (isVersioned && (isService || isOfficialImage(image)))
+        return
+
+      findings.push({
+        ruleId: this.id,
+        severity: this.defaultSeverity,
+        message: `Image \`${image}\` ${tag === undefined ? 'has no version' : `is pinned to a mutable tag (\`${tag}\`)`}.`,
+        file: wf.file,
+        line: locate(image, jobId),
+        fix: isService || isOfficialImage(image)
+          ? 'Name the version to use, such as `postgres:18`.'
+          : `Replace with a digest: \`${tag === undefined ? image : image.slice(0, -tag.length - 1)}@sha256:<digest>  # ${tag ?? 'version'}\``,
+      })
+    }
+
+    if (wf.kind === 'action' && /^docker$/i.test(String(wf.data.runs?.using)) && wf.data.runs?.image?.startsWith('docker://'))
+      checkImage(wf.data.runs.image.slice('docker://'.length), 'runs')
+
+    for (const { job, jobId } of walkJobs(wf)) {
       checkUses(job.uses, jobId)
+      checkImage(job.container, jobId)
+      for (const service of Object.values(job.services ?? {}))
+        checkImage(service, jobId, true)
+    }
     for (const { step, jobId } of walkSteps(wf))
       checkUses(step.uses, jobId)
 
     return findings
   },
+}
+
+/** Images Docker publishes itself have no owner in their name. */
+function isOfficialImage(image: string): boolean {
+  return !image.replace(/^(?:docker\.io\/)?(?:library\/)?/, '').includes('/')
 }

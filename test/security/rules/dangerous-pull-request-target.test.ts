@@ -68,4 +68,105 @@ describe('dangerous-pull-request-target rule', () => {
   it('flags a condition only one side of which is strict', () => {
     expect(check(job('issue_comment', 'run: gh pr checkout 1', 'github.event.comment.author_association == \'OWNER\' || true'))).toHaveLength(1)
   })
+
+  const OUTSIDER = checkout('${{ github.event.pull_request.head.sha }}')
+
+  it.each([
+    ['a fallback to the base', 'pull_request_target', checkout('${{ github.event.pull_request.head.sha || github.event.pull_request.base.sha }}')],
+    ['env', 'pull_request_target', 'run: git checkout "$PR_SHA"\n        env:\n          PR_SHA: ${{ github.event.pull_request.head.sha }}'],
+    ['a step output', 'pull_request_target', 'id: pr\n        run: echo "commit=${{ github.event.pull_request.head.sha }}" >> $GITHUB_OUTPUT\n      - ' + checkout('${{ steps.pr.outputs.commit }}')],
+    ['the API', 'issue_comment', 'id: pr\n        run: |\n          commit=$(gh pr view 1 --json headRefOid -q .headRefOid)\n          echo "commit=$commit" >> "$GITHUB_OUTPUT"\n      - ' + checkout('${{ steps.pr.outputs.commit }}')],
+    ['a script', 'issue_comment', 'id: pr\n        uses: actions/github-script@v7\n        with:\n          script: |\n            core.setOutput(\'commit\', pr.data.head.sha)\n      - ' + checkout('${{ steps.pr.outputs.commit }}')],
+  ])('follows a ref through %s', (_name, on, step) => {
+    expect(check(job(on, step))).toHaveLength(1)
+  })
+
+  it('follows a ref through the output of another job', () => {
+    const f = check(`on: pull_request_target
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    outputs:
+      branch: \${{ steps.pr.outputs.branch }}
+    steps:
+      - id: pr
+        run: echo "branch=$HEAD" >> "$GITHUB_OUTPUT"
+        env:
+          HEAD: \${{ github.head_ref }}
+  build:
+    needs: find
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ needs.find.outputs.branch }}
+`)
+    expect(f.map(({ line }) => line)).toEqual([18])
+  })
+
+  it.each([
+    ['a check for strangers', 'github.event.pull_request.author_association == \'NONE\''],
+    ['a check for contributors', 'contains(fromJSON(\'["OWNER", "CONTRIBUTOR"]\'), github.event.pull_request.author_association)'],
+    ['a check turned around', '!(github.event.pull_request.author_association == \'OWNER\')'],
+    ['another event or anything', 'github.event_name == \'push\' || github.event.action == \'opened\''],
+    ['only forks', 'github.event.pull_request.head.repo.full_name != github.repository'],
+    ['a bot anybody can summon', 'github.actor == \'dependabot[bot]\''],
+    ['a label that outlives the push it was given for', 'contains(github.event.pull_request.labels.*.name, \'safe\')'],
+  ])('flags a job behind %s', (_name, condition) => {
+    expect(check(job('pull_request_target', OUTSIDER, `"${condition.replaceAll('"', '\\"')}"`))).toHaveLength(1)
+  })
+
+  it.each([
+    ['one of several roles', '(github.event.pull_request.author_association == \'OWNER\' || github.event.pull_request.author_association == \'MEMBER\') && github.event.action == \'opened\''],
+    ['a named person', 'github.event.pull_request.user.login == \'chris\''],
+    ['a merge', '${{ github.event.pull_request.merged == true }}'],
+    ['not a fork', '${{ !github.event.pull_request.head.repo.fork }}'],
+    ['its own head repository', 'github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name'],
+  ])('accepts a job behind %s', (_name, condition) => {
+    expect(check(job('pull_request_target', OUTSIDER, `"${condition}"`))).toEqual([])
+  })
+
+  it('accepts a label as a review when only adding one starts the workflow', () => {
+    const condition = 'contains(github.event.pull_request.labels.*.name, \'safe\')'
+    expect(check(job('\n  pull_request_target:\n    types: [labeled]', OUTSIDER, condition))).toEqual([])
+    expect(check(job('\n  pull_request_target:\n    types: [labeled, synchronize]', OUTSIDER, condition))).toHaveLength(1)
+  })
+
+  it('accepts a job that needs one only trusted people start, unless it always runs', () => {
+    const workflow = (condition: string): string => `on: issue_comment
+jobs:
+  authorize:
+    if: github.event.comment.author_association == 'OWNER'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+  build:
+    needs: [authorize]${condition}
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh pr checkout 1
+`
+    expect(check(workflow(''))).toEqual([])
+    expect(check(workflow('\n    if: always()'))).toHaveLength(1)
+  })
+
+  const artifact = (path: string, run: string): string =>
+    `uses: actions/download-artifact@v4\n        with:\n          run-id: \${{ github.event.workflow_run.id }}${path && `\n          path: ${path}`}\n      - run: ${run}`
+
+  it.each([
+    ['a script in it', '', 'bash ./out/run.sh'],
+    ['the project it was unpacked over', '', 'bun install'],
+    ['a script in its directory', '${{ runner.temp }}/pr', '"$RUNNER_TEMP/pr/run.sh"'],
+    ['its directory', 'pr', 'cd pr && npm test'],
+  ])('flags running %s', (_name, path, run) => {
+    const f = check(job('workflow_run', artifact(path, run)))
+    expect(f.map(x => x.message)).toEqual(['Job `b` runs files from an artifact of another run under `workflow_run`.'])
+  })
+
+  it.each([
+    ['reading it', 'pr', 'node scripts/comment.js pr/coverage.json', ''],
+    ['a job for pushes', '', 'bash run.sh', 'github.event.workflow_run.event == \'push\''],
+  ])('accepts an artifact and %s', (_name, path, run, condition) => {
+    expect(check(job('workflow_run', artifact(path, run), condition))).toEqual([])
+  })
 })

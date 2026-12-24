@@ -1,9 +1,11 @@
-import type { Finding, Rule } from '../types'
+import type { Finding, Rule, WorkflowStep } from '../types'
+import type { PrivilegedEvent } from './conditions'
+import type { Place, SourceFinder } from './sources'
+import { escapeRegex } from '../../ecosystems/shared'
 import { createLocator } from '../parser'
+import { reaches, reachesJob } from './conditions'
+import { createSourceFinder, EXPRESSION, referencesIn } from './sources'
 import { walkSteps } from './walk'
-
-/** Events that hand a job the base repository's secrets and write token. */
-type PrivilegedEvent = 'pull_request_target' | 'workflow_run' | 'issue_comment'
 
 const PRIVILEGED_EVENTS: PrivilegedEvent[] = ['pull_request_target', 'workflow_run', 'issue_comment']
 
@@ -23,15 +25,6 @@ const UNTRUSTED_REFS: Array<[RegExp, PrivilegedEvent[]]> = [
 
 const UNTRUSTED_REPOSITORY = /pull_request\.head|head\.repo|workflow_run\.head_repository/
 
-/** `if:` conditions that only let the project's own people through. */
-const TRUST_CHECKS = [
-  /head\.repo\.full_name\s*==\s*github\.repository|github\.repository\s*==\s*[\w.]*head\.repo\.full_name/,
-  /head_repository\.full_name\s*==\s*github\.repository|github\.repository\s*==\s*[\w.]*head_repository\.full_name/,
-  /head\.repo\.fork\s*==\s*false|!\s*[\w.]*head\.repo\.fork/,
-  /workflow_run\.event\s*==\s*'(?:push|schedule|workflow_dispatch|release)'/,
-  /author_association/,
-]
-
 /**
  * `pull_request_target`, `workflow_run` and `issue_comment` run in the context
  * of the *base* repository, with its secrets and a token that can write. A job
@@ -40,22 +33,45 @@ const TRUST_CHECKS = [
  * misconfiguration in GitHub Actions.
  *
  * We flag a checkout of a ref the author controls, through `actions/checkout`,
- * `gh pr checkout` or git itself, unless an `if:` limits it to trusted people.
+ * `gh pr checkout` or git itself, and running files from an artifact such code
+ * uploaded, unless an `if:` limits it to trusted people.
  */
 export const dangerousPullRequestTarget: Rule = {
   id: 'dangerous-pull-request-target',
   defaultSeverity: 'error',
-  description: 'Avoid checking out PR-author code in a workflow that has access to secrets.',
+  description: 'Avoid running PR-author code in a workflow that has access to secrets.',
   check(wf): Finding[] {
     const events = PRIVILEGED_EVENTS.filter(event => triggersOn(wf.data.on, event))
     if (events.length === 0)
       return []
 
     const locate = createLocator(wf.raw)
+    const sources = createSourceFinder(wf)
     const findings: Finding[] = []
-    for (const { jobId, job, step } of walkSteps(wf)) {
-      const reachable = events.filter(event => reaches(event, [job.if, step.if]))
-      const found = checkoutOf(step, reachable)
+    /** Where the files of an untrusted run are, by job; an empty path is the workspace. */
+    const artifacts = new Map<string, string>()
+
+    for (const { jobId, job, step, stepIndex } of walkSteps(wf)) {
+      const reachable = events.filter(event => reachesJob(event, job, wf) && reaches(event, [step.if], wf))
+      const place = { job, step, stepIndex }
+
+      const executed = executesArtifact(step, artifacts.get(jobId))
+      if (executed && reachable.includes('workflow_run')) {
+        findings.push({
+          ruleId: this.id,
+          severity: this.defaultSeverity,
+          message: `Job \`${jobId}\` runs files from an artifact of another run under \`workflow_run\`.`,
+          detail: 'A pull request decides what its own run uploads, so this runs its author\'s code with repository secrets and a write token.',
+          file: wf.file,
+          line: locate(executed, jobId),
+          fix: 'Read the artifact as data only: unpack it outside the workspace, check what is in it, and run nothing from there. Or limit the job to runs of trusted events in its `if:`.',
+        })
+      }
+      const downloaded = downloadedTo(step)
+      if (downloaded !== null && !artifacts.has(jobId))
+        artifacts.set(jobId, downloaded)
+
+      const found = checkoutOf(step, reachable, ref => expand(ref, place, sources))
       if (!found)
         continue
 
@@ -80,8 +96,9 @@ const GIT_CHECKOUT = /\bgit(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+(?:checkout|switch|m
 
 /** What a step checks out that an outside contributor controls, if anything. */
 function checkoutOf(
-  step: { uses?: unknown, run?: unknown, with?: Record<string, unknown> },
+  step: WorkflowStep,
   events: PrivilegedEvent[],
+  expandRef: (ref: string) => string,
 ): { event: PrivilegedEvent, needle: string } | null {
   if (events.length === 0)
     return null
@@ -89,10 +106,10 @@ function checkoutOf(
   if (typeof step.uses === 'string' && step.uses.toLowerCase().startsWith('actions/checkout@')) {
     const ref = typeof step.with?.ref === 'string' ? step.with.ref : ''
     const repository = typeof step.with?.repository === 'string' ? step.with.repository : ''
-    const event = eventOf(ref, events)
+    const event = eventOf(expandRef(ref), events)
     if (event)
       return { event, needle: ref }
-    return UNTRUSTED_REPOSITORY.test(repository.toLowerCase()) ? { event: events[0]!, needle: repository } : null
+    return UNTRUSTED_REPOSITORY.test(expandRef(repository).toLowerCase()) ? { event: events[0]!, needle: repository } : null
   }
 
   if (typeof step.run !== 'string')
@@ -104,7 +121,7 @@ function checkoutOf(
     // Fetching a pull request to compare it is fine until something checks it out.
     const isFetch = /\bgit\s.*\bpull\/\S+\/(?:head|merge)\b/.test(line) && switchesTo !== undefined
     const isDirect = GIT_CHECKOUT.test(line)
-    const event = isDirect ? eventOf(line, events) : null
+    const event = isDirect ? eventOf(expandRef(line), events) : null
     if (/\bgh\s+pr\s+checkout\b/.test(line) || isFetch)
       return { event: events[0]!, needle: line.trim() }
     if (event)
@@ -114,9 +131,7 @@ function checkoutOf(
 }
 
 function eventOf(ref: string, events: PrivilegedEvent[]): PrivilegedEvent | null {
-  const lower = ref.toLowerCase()
-  if (lower.includes('pull_request.base'))
-    return null
+  const lower = ref.toLowerCase().replace(/pull_request\.base\.[\w.]+/g, '')
   for (const [pattern, carriers] of UNTRUSTED_REFS) {
     const event = events.find(candidate => carriers.includes(candidate))
     if (event && pattern.test(lower))
@@ -125,17 +140,48 @@ function eventOf(ref: string, events: PrivilegedEvent[]): PrivilegedEvent | null
   return null
 }
 
-/** Whether an outside contributor can get past these conditions with an event. */
-function reaches(event: PrivilegedEvent, conditions: unknown[]): boolean {
-  return conditions.every((condition) => {
-    if (typeof condition !== 'string')
-      return true
-    const names = [...condition.matchAll(/github\.event_name\s*==\s*'([^']+)'/g)].map(match => match[1])
-    if (names.length > 0 && !names.includes(event))
-      return false
-    // One branch of an `||` being strict says nothing about the other.
-    return condition.includes('||') || !TRUST_CHECKS.some(check => check.test(condition))
-  })
+/** A ref with everything its variables and outputs stand for added to it. */
+function expand(ref: string, place: Place, { sourcesOf, sourcesInScript }: SourceFinder): string {
+  const inExpressions = [...ref.matchAll(EXPRESSION)].flatMap(match => referencesIn(match[1]!)).flatMap(name => sourcesOf(name, place))
+  return [ref, ...inExpressions, ...sourcesInScript(ref, place)].join(' ')
+}
+
+/** Where a step puts the artifact of the run that triggered this one, or `null` when it does not. */
+function downloadedTo(step: WorkflowStep): string | null {
+  const input = (name: string): string => typeof step.with?.[name] === 'string' ? step.with[name] : ''
+  const uses = typeof step.uses === 'string' ? step.uses.toLowerCase() : ''
+  const isOfOtherRun = uses.startsWith('actions/download-artifact@')
+    ? /workflow_run/i.test(input('run-id'))
+    : uses.includes('/action-download-artifact@')
+  if (isOfOtherRun)
+    return input('path').replace(/^\.?\/+|\/+$/g, '')
+
+  const command = typeof step.run === 'string' ? /\bgh\s+run\s+download\b[^\n]*/.exec(step.run)?.[0] : undefined
+  return command === undefined ? null : (/(?:--dir|-D)[\s=]+["']?([^\s"']+)/.exec(command)?.[1] ?? '').replace(/^\.\/|\/$/g, '')
+}
+
+/** Commands that run what they find in the workspace. */
+const RUNS_WORKSPACE = /^\s*(?:sudo\s+)?(?:(?:npm|pnpm|yarn|bun)\s+(?:i|ci|install|run|test|exec|build)\b|yarn\s*$|make\b|cargo\s+(?:build|run|test)\b|go\s+(?:run|test|generate)\b|pip3?\s+install\s+(?:-r|\.|-e)|(?:bash|sh|zsh|source|\.|node|python3?|ruby|perl)\s+(?:-\w+\s+)*[\w./$]|\.\/)/
+
+/** The line of a step that runs something out of an artifact, if any does. */
+function executesArtifact(step: WorkflowStep, path: string | undefined): string | null {
+  if (path === undefined || typeof step.run !== 'string')
+    return null
+
+  // Next to the code an artifact can replace any file, elsewhere only its own.
+  const directory = path.split('/').at(-1)!
+  const runsOwn = new RegExp(`^\\s*(?:(?:sudo\\s+)?(?:bash|sh|zsh|source|\\.|node|bun|python3?|ruby|perl)\\s+(?:-\\w+\\s+)*)?["']?[^\\s"'=]*${escapeRegex(directory)}["']?/`)
+  const entersIt = typeof step['working-directory'] === 'string' && step['working-directory'].includes(directory)
+  let isInside = path === '' || entersIt
+  for (const line of step.run.replace(/\\\r?\n/g, ' ').split('\n')) {
+    for (const command of line.split(/&&|\|\||[;|]/)) {
+      if (path !== '' && new RegExp(`^\\s*cd\\s+\\S*${escapeRegex(directory)}`).test(command))
+        isInside = true
+      if (isInside ? RUNS_WORKSPACE.test(command) : runsOwn.test(command))
+        return line.trim()
+    }
+  }
+  return null
 }
 
 function triggersOn(triggers: unknown, event: string): boolean {

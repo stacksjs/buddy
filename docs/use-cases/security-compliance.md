@@ -90,7 +90,7 @@ features:
     details: "A base image past end of life stops receiving security fixes entirely, which outranks any single advisory. blockEol treats it that way rather than waiting for a CVE."
   - title: "Six workflow footguns"
     icon: "💉"
-    details: "bash-injection, dangerous-pull-request-target, excessive-permissions, unpinned-action, self-hosted-exposure and missing-timeout — the patterns that turn a CI pipeline into an attack surface."
+    details: "bash-injection, dangerous-pull-request-target, excessive-permissions, unpinned-action, inherited-secrets, self-hosted-exposure and missing-timeout — the patterns that turn a CI pipeline into an attack surface."
   - title: "Secrets caught before the push"
     icon: "🔑"
     details: "A narrow, low-false-positive scanner for AWS, GitHub, Anthropic, OpenAI, Google, Slack and npm credentials plus private key blocks, running offline in a pre-commit hook."

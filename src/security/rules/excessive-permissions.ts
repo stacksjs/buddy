@@ -20,6 +20,10 @@ export const excessivePermissions: Rule = {
   defaultSeverity: 'warning',
   description: 'Workflows and jobs should declare a least-privilege `permissions:` block.',
   check(wf): Finding[] {
+    // An action runs with the permissions of the job that uses it.
+    if (wf.kind === 'action')
+      return []
+
     const findings: Finding[] = []
     const top = wf.data.permissions
 

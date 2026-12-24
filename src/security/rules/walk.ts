@@ -5,13 +5,24 @@ export interface WalkedStep {
   job: WorkflowJob
   stepIndex: number
   step: WorkflowStep
+  /** What to call the place in a message */
+  owner: string
 }
 
 /**
- * Iterate over every step in every job. Rules use this so they don't each
- * re-implement the nested-object walk.
+ * Iterate over every step in every job, and those of a composite action. Rules
+ * use this so they don't each re-implement the nested-object walk.
  */
 export function* walkSteps(wf: ParsedWorkflow): Generator<WalkedStep> {
+  if (wf.kind === 'action') {
+    const job: WorkflowJob = { steps: wf.data.runs?.steps }
+    for (const [stepIndex, step] of (Array.isArray(job.steps) ? job.steps : []).entries()) {
+      if (step && typeof step === 'object')
+        yield { jobId: 'runs', job, stepIndex, step, owner: 'Action' }
+    }
+    return
+  }
+
   const jobs = wf.data.jobs
   if (!jobs || typeof jobs !== 'object')
     return
@@ -27,7 +38,7 @@ export function* walkSteps(wf: ParsedWorkflow): Generator<WalkedStep> {
       const step = steps[i]
       if (!step || typeof step !== 'object')
         continue
-      yield { jobId, job, stepIndex: i, step }
+      yield { jobId, job, stepIndex: i, step, owner: `Job \`${jobId}\`` }
     }
   }
 }

@@ -25,11 +25,14 @@ export function formatPretty(result: AuditResult, opts: { color?: boolean } = {}
   const color = opts.color ?? true
   const c = (code: string, text: string): string => (color ? `${code}${text}${RESET}` : text)
 
-  if (result.workflows.length === 0)
-    return c(GRAY, 'buddy security: no workflows found under .github/workflows.')
-
-  if (result.findings.length === 0)
-    return c(GREEN, `buddy security: ${result.workflows.length} workflow${result.workflows.length === 1 ? '' : 's'} clean.`)
+  if (result.findings.length === 0) {
+    const actions = result.workflows.filter(workflow => workflow.kind === 'action').length
+    const counts = [[result.workflows.length - actions, 'workflow'], [actions, 'action']] as const
+    const scanned = counts.filter(([count]) => count > 0).map(([count, noun]) => `${count} ${noun}${count === 1 ? '' : 's'}`)
+    return scanned.length === 0
+      ? c(GRAY, 'buddy security: no workflows found under .github/workflows.')
+      : c(GREEN, `buddy security: ${scanned.join(' and ')} clean.`)
+  }
 
   const grouped = new Map<string, Finding[]>()
   for (const f of result.findings) {
@@ -58,7 +61,7 @@ export function formatPretty(result: AuditResult, opts: { color?: boolean } = {}
   const warnings = result.findings.filter(f => f.severity === 'warning').length
   const infos = result.findings.filter(f => f.severity === 'info').length
   const infoSuffix = infos > 0 ? `, ${infos} info` : ''
-  const summary = `${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'}${infoSuffix} across ${grouped.size} workflow${grouped.size === 1 ? '' : 's'}`
+  const summary = `${errors} error${errors === 1 ? '' : 's'}, ${warnings} warning${warnings === 1 ? '' : 's'}${infoSuffix} across ${grouped.size} file${grouped.size === 1 ? '' : 's'}`
   const summaryColor = result.failed ? RED : warnings > 0 ? YELLOW : BLUE
   lines.push(c(summaryColor, summary))
 

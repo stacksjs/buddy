@@ -18,6 +18,8 @@ export interface Finding {
 }
 
 export interface ParsedWorkflow {
+  /** An action's own `action.yml`, which has steps but neither triggers nor jobs */
+  kind?: 'action'
   /** Path relative to scan root (e.g. `.github/workflows/ci.yml`). */
   file: string
   /** Raw file text — rules use this for line-number lookups. */
@@ -36,6 +38,8 @@ export interface WorkflowData {
   on?: WorkflowTriggers
   permissions?: WorkflowPermissions
   jobs?: Record<string, WorkflowJob>
+  /** What an action runs; only in an `action.yml` */
+  runs?: { using?: string, image?: string, steps?: WorkflowStep[] }
   [key: string]: unknown
 }
 

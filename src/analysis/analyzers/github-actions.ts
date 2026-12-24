@@ -18,13 +18,13 @@ function toReviewSeverity(severity: Severity): ReviewFinding['severity'] {
 /**
  * The existing GitHub Actions workflow auditor, as an analyzer.
  *
- * Wrapping rather than reimplementing: the six workflow rules already exist
+ * Wrapping rather than reimplementing: the workflow rules already exist
  * and are tested, and this exposes them through the same path as every other
  * analyzer so their findings land as review comments alongside the rest.
  */
 export const githubActionsAnalyzer: Analyzer = {
   name: 'workflow-audit',
-  filePatterns: ['.github/workflows/*.yml', '.github/workflows/*.yaml'],
+  filePatterns: ['.github/workflows/*.yml', '.github/workflows/*.yaml', '**/action.yml', '**/action.yaml'],
 
   async available(): Promise<boolean> {
     // Native rules, no external binary to find.

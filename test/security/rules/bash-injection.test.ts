@@ -68,4 +68,37 @@ describe('bash-injection rule', () => {
     const f = check(`on: pull_request\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          T: \${{ github.head_ref }}\n        run: echo "$T"\n      - run: echo \${{ github.head_ref }}\n`)
     expect(f.map(x => x.line)).toEqual([9])
   })
+
+  const steps = (yaml: string, on = 'issues'): string => `on: ${on}\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n${yaml}`
+
+  it.each([
+    ['a step output', '      - id: t\n        run: echo "title=$T" >> $GITHUB_OUTPUT\n        env:\n          T: ${{ github.event.issue.title }}\n      - run: echo "${{ steps.t.outputs.title }}"\n'],
+    ['a multi-line output', '      - id: t\n        run: |\n          {\n            echo "body<<EOF"\n            echo "$B"\n            echo EOF\n          } >> "$GITHUB_OUTPUT"\n        env:\n          B: ${{ github.event.issue.body }}\n      - run: echo "${{ steps.t.outputs.body }}"\n'],
+    ['the environment of a later step', '      - run: echo "TITLE=${T}" >> $GITHUB_ENV\n        env:\n          T: ${{ github.event.issue.title }}\n      - run: echo "${{ env.TITLE }}"\n'],
+    ['the API', '      - id: t\n        run: echo "title=$(gh pr view 1 --json title -q .title)" >> $GITHUB_OUTPUT\n      - run: echo "${{ steps.t.outputs.title }}"\n'],
+  ])('follows a value through %s', (_name, yaml) => {
+    expect(check(steps(yaml)).map(f => f.severity)).toEqual(['error'])
+  })
+
+  it.each([
+    ['an output the project decides', '      - id: t\n        run: echo "version=$(cat VERSION)" >> $GITHUB_OUTPUT\n      - run: echo "${{ steps.t.outputs.version }}"\n'],
+    ['a value that was cleaned', '      - id: t\n        run: echo "slug=$(echo "$T" | tr -cd a-z)" >> $GITHUB_OUTPUT\n        env:\n          T: ${{ github.event.issue.title }}\n      - run: echo "${{ steps.t.outputs.slug }}"\n'],
+    ['a value that refers to itself', '      - run: echo "${{ env.A }}"\n        env:\n          A: ${{ env.A }}\n'],
+  ])('accepts %s', (_name, yaml) => {
+    expect(check(steps(yaml))).toEqual([])
+  })
+
+  it('flags text with line breaks in $GITHUB_ENV', () => {
+    const write = (line: string): string => steps(`      - run: |\n          ${line}\n        env:\n          T: \${{ github.event.issue.title }}\n          B: \${{ github.event.issue.body }}\n`)
+    expect(check(write('echo "BODY=$B" >> "$GITHUB_ENV"')).map(({ line }) => line)).toEqual([7])
+    expect(check(write('echo "TITLE=$T" >> "$GITHUB_ENV"'))).toEqual([])
+    expect(check(write('printf "BODY<<$EOF\\n$B\\n$EOF\\n" >> "$GITHUB_ENV"'))).toEqual([])
+  })
+
+  it('warns about inputs another workflow passes in', () => {
+    const run = '      - run: echo "${{ inputs.name }}"\n'
+    expect(check(steps(run, '\n  workflow_dispatch:\n    inputs:\n      name:\n        type: string'))).toEqual([])
+    expect(check(steps(run, '\n  workflow_call:\n    inputs:\n      name:\n        type: number'))).toEqual([])
+    expect(check(steps(run, '\n  workflow_call:\n    inputs:\n      name:\n        type: string')).map(f => f.severity)).toEqual(['warning'])
+  })
 })

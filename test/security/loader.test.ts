@@ -81,4 +81,22 @@ describe('workflow loader', () => {
     expect(result.findings.map(finding => `${finding.ruleId} ${finding.file}`)).toEqual(['unreadable-workflow .github/workflows/broken.yml'])
     expect((await audit(dir, { ignore: ['unreadable-workflow'] })).failed).toBe(false)
   })
+
+  it('success case - checks the actions of the repository as well', async () => {
+    const dir = root()
+    const action = 'runs:\n  using: composite\n  steps:\n    - run: echo "${{ inputs.name }} ${{ github.head_ref }}"\n      shell: bash\n    - uses: other/action@v1\n'
+    for (const path of ['.github/actions/setup', 'tools/publish', 'node_modules/x']) {
+      mkdirSync(join(dir, path), { recursive: true })
+      writeFileSync(join(dir, path, 'action.yml'), action)
+    }
+
+    const { findings, workflows } = await audit(dir)
+    expect(workflows.map(({ file, kind }) => [file, kind])).toEqual([['tools/publish/action.yml', 'action'], ['.github/actions/setup/action.yml', 'action']])
+    expect(findings.filter(f => f.file.startsWith('tools')).map(f => [f.ruleId, f.severity, f.line])).toEqual([
+      ['unpinned-action', 'warning', 6],
+      ['bash-injection', 'warning', 4],
+      ['bash-injection', 'error', 4],
+    ])
+    expect(findings[1]!.message).toStartWith('Action, step 1')
+  })
 })
