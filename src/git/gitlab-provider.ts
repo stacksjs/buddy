@@ -13,6 +13,7 @@ import type {
 } from './provider'
 import process from 'node:process'
 import { BranchMovedError } from './provider'
+import { getGitLabApiUrl } from '../utils/endpoints'
 import { formatError } from '../utils/errors'
 import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
@@ -153,7 +154,7 @@ export class GitLabProvider implements GitProvider {
     logger?: Logger,
     private readonly projectPath: string = process.cwd(),
   ) {
-    this.apiUrl = (apiUrl ?? 'https://gitlab.com/api/v4').replace(/\/+$/, '')
+    this.apiUrl = getGitLabApiUrl(apiUrl)
     this.logger = logger ?? getDefaultLogger()
     // A group path may contain slashes (`group/subgroup/repo`), so the whole
     // path is encoded as one segment rather than joined into the URL.

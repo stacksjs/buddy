@@ -1,5 +1,5 @@
-import process from 'node:process'
 import { getGitHubApiUrl } from './endpoints'
+import { getGitHubReadToken } from './github-auth'
 import { fetchWithTimeout } from './http'
 import { getDefaultLogger } from './logger'
 
@@ -20,7 +20,7 @@ export interface GitHubRelease {
 export async function fetchGitHubReleases(
   owner: string,
   repo: string,
-  token: string | undefined = process.env.BUDDY_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN,
+  token: string | undefined = getGitHubReadToken(),
 ): Promise<GitHubRelease[]> {
   try {
     const response = await fetchWithTimeout(

@@ -65,6 +65,16 @@ function detectRepository(env: Record<string, string | undefined>): { owner: str
 }
 
 /**
+ * Which git host this CI job runs for.
+ *
+ * @param env - Environment of the job
+ * @returns The host, or null outside CI
+ */
+export function detectProvider(env: Record<string, string | undefined> = process.env): 'github' | 'gitlab' | 'bitbucket' | null {
+  return detectRepository(env)?.provider ?? null
+}
+
+/**
  * Resolve the repository buddy should operate on, mutating the config in place.
  *
  * The CI-provided repository wins over a configured owner/name whenever the two

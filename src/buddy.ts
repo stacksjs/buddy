@@ -42,6 +42,7 @@ import { DeprecatedDependenciesChecker } from './services/deprecated-dependencie
 import { SecurityAdvisoryService } from './services/security-advisories'
 import { auditRepositoryVulnerabilities } from './services/vulnerability-audit'
 import { getGitHubServerUrl } from './utils/endpoints'
+import { getGitHubReadToken } from './utils/github-auth'
 import { GitHubApiError } from './utils/errors'
 import { getUpdateType, groupUpdates, sortUpdatesByPriority } from './utils/helpers'
 import { Logger, setDefaultLogger } from './utils/logger'
@@ -1346,7 +1347,7 @@ export class Buddy {
       return []
     }
 
-    const token = process.env.GITHUB_TOKEN || process.env.BUDDY_TOKEN || process.env.BUDDY_BOT_TOKEN
+    const token = getGitHubReadToken(this.config)
     const candidates = zigFiles.flatMap(file =>
       file.dependencies
         .filter(dep => dep.type === 'zig-dependencies')
@@ -1436,6 +1437,7 @@ export class Buddy {
   private async checkGitHubActionsForUpdates(packageFiles: PackageFile[]): Promise<UpdateCandidate[]> {
     const { fetchActionTagCommit, fetchLatestActionVersion, isGitHubActionsFile, isVersionRef, sameActionVersion } = await import('./utils/github-actions-parser')
     const { fetchGitHubReleases } = await import('./utils/github-releases')
+    const githubToken = getGitHubReadToken(this.config)
 
     const updates: UpdateCandidate[] = []
 
@@ -1469,7 +1471,7 @@ export class Buddy {
         }
 
         // Fetch latest version for this action
-        const latestVersion = await fetchLatestActionVersion(dep.name)
+        const latestVersion = await fetchLatestActionVersion(dep.name, githubToken)
         if (latestVersion && !isVersionRef(latestVersion)) {
           this.logger.debug(`Skipping ${dep.name}: its latest release, ${latestVersion}, is not a version`)
           return null
@@ -1479,7 +1481,7 @@ export class Buddy {
         // policy rules the newest one out.
         const olderReleases = async (current: string): Promise<VersionCandidate[]> => {
           const [owner, repo] = dep.name.split('/')
-          const releases = await fetchGitHubReleases(owner!, repo!)
+          const releases = await fetchGitHubReleases(owner!, repo!, githubToken)
           return releases
             .filter(({ tag }) => isVersionRef(tag)
               && tag !== latestVersion
@@ -1493,7 +1495,7 @@ export class Buddy {
               ...(dep.metadata?.pinnedSha
                 ? {
                     resolve: async () => {
-                      const sha = await fetchActionTagCommit(dep.name, tag)
+                      const sha = await fetchActionTagCommit(dep.name, tag, githubToken)
                       return sha ? { sha } : null
                     },
                   }
@@ -1514,7 +1516,7 @@ export class Buddy {
             this.logger.info(`No update needed for ${dep.name}: already pinned to ${pinnedVersion} (latest: ${latestVersion})`)
             return null
           }
-          const sha = await fetchActionTagCommit(dep.name, latestVersion)
+          const sha = await fetchActionTagCommit(dep.name, latestVersion, githubToken)
           if (!sha) {
             this.logger.warn(`Could not resolve ${dep.name}@${latestVersion} to a commit; leaving the SHA pin alone`)
             return null
@@ -1634,7 +1636,7 @@ export class Buddy {
       npm: (name: string) => this.registryClient.getLatestVersion(name),
       // The action fetcher takes `owner/repo` and returns the latest release
       // tag, which is exactly the shape a runtime's GitHub releases have.
-      github: (repo: string) => fetchLatestActionVersion(repo),
+      github: (repo: string) => fetchLatestActionVersion(repo, getGitHubReadToken(this.config)),
     }
 
     const checks = engines.map(async ({ file, dep }): Promise<PackageUpdate | null> => {

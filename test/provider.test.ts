@@ -214,6 +214,7 @@ describe('platform-neutrality', () => {
     'src/git/gitlab-provider.ts',
     'src/git/bitbucket-provider.ts',
     'src/utils/endpoints.ts',
+    'src/utils/github-auth.ts',
     // Release notes and registries fetch from *dependency* repositories, which
     // are on github.com regardless of where this repository is hosted.
     'src/services/release-notes-fetcher.ts',

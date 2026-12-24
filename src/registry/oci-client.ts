@@ -1,5 +1,6 @@
 import type { Logger } from '../utils/logger'
 import process from 'node:process'
+import { getGitHubPackagesToken } from '../utils/github-auth'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
 
@@ -146,7 +147,7 @@ export function resolveCredentials(
   }
 
   if (registry === 'ghcr.io') {
-    const token = env.GITHUB_TOKEN?.trim() || env.BUDDY_TOKEN?.trim()
+    const token = getGitHubPackagesToken(env)
     // GHCR accepts the token as the password with any username.
     if (token)
       return { username: 'buddy', password: token }

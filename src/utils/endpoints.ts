@@ -17,6 +17,9 @@ export const BUDDY_REPOSITORY_URL: string = `${DEFAULT_GITHUB_SERVER_URL}/stacks
 /** Public npm registry host. */
 export const DEFAULT_NPM_REGISTRY = 'https://registry.npmjs.org'
 
+/** Public GitLab API, used outside GitLab CI when nothing else is configured. */
+export const DEFAULT_GITLAB_API_URL = 'https://gitlab.com/api/v4'
+
 /** Public Packagist host. */
 export const DEFAULT_COMPOSER_REGISTRY = 'https://packagist.org'
 
@@ -33,6 +36,11 @@ function firstNonEmpty(...candidates: Array<string | undefined>): string | undef
   return undefined
 }
 
+/** The repository settings, when the addresses in them are GitHub's. */
+function onGitHub(config?: BuddyConfig): BuddyConfig['repository'] {
+  return (config?.repository?.provider ?? 'github') === 'github' ? config?.repository : undefined
+}
+
 /**
  * Resolve the GitHub REST API base URL.
  *
@@ -45,7 +53,7 @@ function firstNonEmpty(...candidates: Array<string | undefined>): string | undef
  */
 export function getGitHubApiUrl(config?: BuddyConfig): string {
   return normalizeBase(firstNonEmpty(
-    config?.repository?.apiUrl,
+    onGitHub(config)?.apiUrl,
     process.env.GITHUB_API_URL,
     DEFAULT_GITHUB_API_URL,
   )!)
@@ -59,10 +67,27 @@ export function getGitHubApiUrl(config?: BuddyConfig): string {
  */
 export function getGitHubServerUrl(config?: BuddyConfig): string {
   return normalizeBase(firstNonEmpty(
-    config?.repository?.serverUrl,
+    onGitHub(config)?.serverUrl,
     process.env.GITHUB_SERVER_URL,
     DEFAULT_GITHUB_SERVER_URL,
   )!)
+}
+
+/**
+ * Resolve the GitLab REST API base URL.
+ *
+ * GitLab CI names the instance a job runs for, so a self-managed one is found
+ * without configuration instead of its token going to gitlab.com.
+ *
+ * @param configured - `repository.apiUrl`, when set
+ * @param env - Environment to read `CI_API_V4_URL` from
+ * @returns Base URL with no trailing slash, e.g. `https://gitlab.acme.com/api/v4`
+ */
+export function getGitLabApiUrl(
+  configured?: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  return normalizeBase(firstNonEmpty(configured, env.CI_API_V4_URL, DEFAULT_GITLAB_API_URL)!)
 }
 
 /**

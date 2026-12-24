@@ -1,6 +1,7 @@
 import type { FileChange, Issue, IssueOptions, PullRequest, PullRequestOptions } from '../types'
 import type { Logger } from '../utils/logger'
 import process from 'node:process'
+import { getGitLabApiUrl } from '../utils/endpoints'
 import { formatError } from '../utils/errors'
 
 /**
@@ -543,7 +544,7 @@ export async function createProvider(
   switch (name) {
     case 'gitlab': {
       const { GitLabProvider } = await import('./gitlab-provider')
-      return new GitLabProvider(token, config.owner, config.name, config.apiUrl, options.logger, options.projectPath)
+      return new GitLabProvider(token, config.owner, config.name, getGitLabApiUrl(config.apiUrl, env), options.logger, options.projectPath)
     }
 
     case 'bitbucket': {

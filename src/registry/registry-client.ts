@@ -6,13 +6,13 @@ import { Glob } from 'bun'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import process from 'node:process'
 import { PackageRegistryError } from '../types'
 import { rewriteComposerConstraint } from '../utils/composer-parser'
 import { AsyncMemo, DEFAULT_CONCURRENCY, mapWithConcurrency } from '../utils/concurrency'
 import { isLocationRange } from '../utils/dependency-file-parser'
 import { formatError } from '../utils/errors'
 import { getComposerRegistryUrl, getGitHubApiUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
+import { getGitHubReadToken } from '../utils/github-auth'
 import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
 import { npmUpgrades } from '../utils/npm-range'
@@ -145,11 +145,7 @@ function githubHeaders(config?: BuddyConfig): Record<string, string> {
     'User-Agent': 'buddy',
   }
 
-  const token = config?.repository?.token
-    || process.env.BUDDY_TOKEN
-    || process.env.GITHUB_TOKEN
-    || process.env.GH_TOKEN
-
+  const token = getGitHubReadToken(config)
   if (token)
     headers.Authorization = `Bearer ${token}`
 

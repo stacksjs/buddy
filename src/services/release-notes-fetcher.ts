@@ -3,6 +3,7 @@ import type { Logger } from '../utils/logger'
 import { semver } from 'bun'
 import process from 'node:process'
 import { getComposerRegistryUrl, getGitHubApiUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
+import { getGitHubReadToken } from '../utils/github-auth'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
 
@@ -141,7 +142,7 @@ export class ReleaseNotesFetcher {
       'Accept': 'application/vnd.github.v3+json',
     }
 
-    const token = process.env.BUDDY_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN
+    const token = getGitHubReadToken(this.config)
     if (token)
       headers.Authorization = `Bearer ${token}`
 

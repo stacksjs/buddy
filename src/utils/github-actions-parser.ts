@@ -1,6 +1,6 @@
 import type { Dependency, PackageFile, PackageUpdate } from '../types'
-import process from 'node:process'
 import { getGitHubApiUrl } from './endpoints'
+import { getGitHubReadToken } from './github-auth'
 import { fetchWithTimeout } from './http'
 import { getDefaultLogger } from './logger'
 
@@ -229,7 +229,11 @@ export async function generateGitHubActionsUpdates(
  * to a newer release without becoming a mutable tag reference. Annotated tags
  * are peeled by the commits endpoint. Null when the tag cannot be resolved.
  */
-export async function fetchActionTagCommit(actionName: string, tag: string): Promise<string | null> {
+export async function fetchActionTagCommit(
+  actionName: string,
+  tag: string,
+  token: string | undefined = getGitHubReadToken(),
+): Promise<string | null> {
   const [owner, repo] = actionName.split('/')
   if (!owner || !repo)
     return null
@@ -238,7 +242,6 @@ export async function fetchActionTagCommit(actionName: string, tag: string): Pro
     'Accept': 'application/vnd.github.v3+json',
     'User-Agent': 'buddy',
   }
-  const token = process.env.BUDDY_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN
   if (token)
     headers.Authorization = `Bearer ${token}`
 
@@ -257,7 +260,10 @@ export async function fetchActionTagCommit(actionName: string, tag: string): Pro
 /**
  * Fetch latest version for a GitHub Action from GitHub API
  */
-export async function fetchLatestActionVersion(actionName: string): Promise<string | null> {
+export async function fetchLatestActionVersion(
+  actionName: string,
+  token: string | undefined = getGitHubReadToken(),
+): Promise<string | null> {
   try {
     // GitHub Actions are typically in the format owner/repo
     if (!actionName.includes('/')) {
@@ -276,7 +282,6 @@ export async function fetchLatestActionVersion(actionName: string): Promise<stri
 
     // Authenticate when possible: anonymous GitHub API access is capped at 60
     // requests/hour, which a workflow scanning many actions exhausts quickly.
-    const token = process.env.BUDDY_TOKEN || process.env.GITHUB_TOKEN || process.env.GH_TOKEN
     if (token) {
       headers.Authorization = `Bearer ${token}`
     }
