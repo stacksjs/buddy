@@ -17,6 +17,7 @@ import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
 import { npmUpgrades } from '../utils/npm-range'
 import { OciClient, parseImageRef } from './oci-client'
+import { createPathMatcher } from '../utils/globs'
 import { listProjectFiles } from '../utils/project-files'
 
 export interface BunOutdatedResult {
@@ -469,18 +470,8 @@ export class RegistryClient {
       )
       const updates = updatesByPackage.flat()
 
-      // Also check for Composer packages if composer.json exists
-      const composerJsonPath = path.join(this.projectPath, 'composer.json')
-
-      if (fs.existsSync(composerJsonPath)) {
-        try {
-          const composerUpdates = await this.getComposerOutdatedPackages()
-          updates.push(...composerUpdates)
-        }
-        catch (error) {
-          this.logger.warn('Failed to check Composer packages:', error)
-        }
-      }
+      // Also check for Composer packages, wherever a composer.json is
+      updates.push(...await this.getComposerOutdatedPackages())
 
       this.assertRegistryAnswered()
       this.logger.success(`Found ${updates.length} package updates`)
@@ -894,10 +885,10 @@ export class RegistryClient {
   /**
    * Run a command and return its output
    */
-  private async runCommand(command: string, args: string[]): Promise<string> {
+  private async runCommand(command: string, args: string[], directory = '.'): Promise<string> {
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
-        cwd: this.projectPath,
+        cwd: path.join(this.projectPath, directory),
         stdio: 'pipe',
       })
 
@@ -1042,42 +1033,53 @@ export class RegistryClient {
    * of a package cannot both be written to its one line in `composer.json`.
    */
   async getComposerOutdatedPackages(): Promise<UpdateCandidate[]> {
+    const ignorePaths = this.config?.packages?.ignorePaths
+    const ignoredPaths = ignorePaths?.length ? createPathMatcher(ignorePaths) : null
+    const manifests = (await listProjectFiles(this.projectPath))
+      .filter(file => path.basename(file) === 'composer.json' && !ignoredPaths?.matches(file))
+    if (manifests.length === 0)
+      return []
+
     this.logger.info('Checking for outdated Composer packages...')
-
-    try {
-      const version = await this.runCommand('composer', ['--version']).catch(() => null)
-      if (version === null) {
-        this.logger.warn('Composer not found, skipping Composer package updates')
-        return []
-      }
-
-      const manifestPath = path.join(this.projectPath, 'composer.json')
-      if (!fs.existsSync(manifestPath))
-        return []
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ComposerPackage
-
-      // The lock file answers without a `composer install` having run.
-      const isLocked = fs.existsSync(path.join(this.projectPath, 'composer.lock'))
-      const output = await this.runCommand('composer', ['outdated', ...(isLocked ? ['--locked'] : []), '--format=json'])
-      const report = JSON.parse(output) as Partial<Record<'locked' | 'installed', ComposerOutdatedPackage[]>>
-      const ignored = new Set(this.config?.packages?.ignore ?? [])
-
-      const updates = await mapWithConcurrency(report.locked ?? report.installed ?? [], async (pkg) => {
-        const dependencyType = manifest['require-dev']?.[pkg.name] ? 'require-dev' : 'require'
-        const constraint = manifest[dependencyType]?.[pkg.name]
-        return constraint && pkg.latest && !ignored.has(pkg.name)
-          ? this.composerCandidate(pkg, constraint, dependencyType)
-          : null
-      }, this.concurrency)
-
-      const found = updates.filter(update => update !== null)
-      this.logger.success(`Found ${found.length} Composer package updates`)
-      return found
-    }
-    catch (error) {
-      this.logger.warn('Failed to check for outdated Composer packages:', error)
+    const version = await this.runCommand('composer', ['--version']).catch(() => null)
+    if (version === null) {
+      this.logger.warn('Composer not found, skipping Composer package updates')
       return []
     }
+
+    const found: UpdateCandidate[] = []
+    // One at a time: Composer keeps one cache for all of them.
+    for (const file of manifests) {
+      found.push(...await this.composerUpdatesIn(file).catch((error): UpdateCandidate[] => {
+        this.logger.warn(`Failed to check for outdated Composer packages in ${file}:`, error)
+        return []
+      }))
+    }
+    this.logger.success(`Found ${found.length} Composer package updates`)
+    return found
+  }
+
+  /** Updates for what one `composer.json` requires. */
+  private async composerUpdatesIn(file: string): Promise<UpdateCandidate[]> {
+    const directory = path.dirname(file)
+    const manifest = JSON.parse(fs.readFileSync(path.join(this.projectPath, file), 'utf8')) as ComposerPackage
+    if (![manifest.require, manifest['require-dev']].some(section => Object.keys(section ?? {}).some(name => name.includes('/'))))
+      return []
+
+    // The lock file answers without a `composer install` having run.
+    const isLocked = fs.existsSync(path.join(this.projectPath, directory, 'composer.lock'))
+    const output = await this.runCommand('composer', ['outdated', ...(isLocked ? ['--locked'] : []), '--format=json'], directory)
+    const report = JSON.parse(output) as Partial<Record<'locked' | 'installed', ComposerOutdatedPackage[]>>
+    const ignored = new Set(this.config?.packages?.ignore ?? [])
+
+    const updates = await mapWithConcurrency(report.locked ?? report.installed ?? [], async (pkg) => {
+      const dependencyType = manifest['require-dev']?.[pkg.name] ? 'require-dev' : 'require'
+      const constraint = manifest[dependencyType]?.[pkg.name]
+      return constraint && pkg.latest && !ignored.has(pkg.name)
+        ? this.composerCandidate(pkg, constraint, dependencyType, file)
+        : null
+    }, this.concurrency)
+    return updates.filter(update => update !== null)
   }
 
   /** Build the update for one outdated Composer requirement, if it has one. */
@@ -1085,6 +1087,7 @@ export class RegistryClient {
     pkg: ComposerOutdatedPackage,
     constraint: string,
     dependencyType: 'require' | 'require-dev',
+    file: string,
   ): Promise<UpdateCandidate | null> {
     // Measured from the constraint rather than what is installed, so every
     // environment finds the same updates.
@@ -1094,10 +1097,10 @@ export class RegistryClient {
       return null
     }
 
-    const [newest, ...older] = (await this.composerVersions(pkg))
+    const [newest, ...older] = (await this.composerVersions(pkg, path.dirname(file)))
       .filter(version => !/dev|alpha|beta|rc/i.test(version)
         && this.compareVersions(version, currentVersion) > 0
-        && rewriteComposerConstraint(constraint, version) !== null)
+        && ![null, constraint].includes(rewriteComposerConstraint(constraint, version)))
       .sort((a, b) => this.compareVersions(b, a))
       .map(version => ({ version, updateType: getUpdateType(currentVersion, version) }))
     if (!newest)
@@ -1110,7 +1113,7 @@ export class RegistryClient {
       newVersion: newest.version,
       updateType: newest.updateType,
       dependencyType,
-      file: 'composer.json',
+      file,
       metadata,
       releaseNotesUrl: this.getComposerReleaseNotesUrl(pkg.name, metadata),
       changelogUrl: this.getComposerChangelogUrl(pkg.name, metadata),
@@ -1120,10 +1123,10 @@ export class RegistryClient {
   }
 
   /** Every version Composer can see of a package, private repositories included. */
-  private async composerVersions(pkg: ComposerOutdatedPackage): Promise<string[]> {
+  private async composerVersions(pkg: ComposerOutdatedPackage, directory: string): Promise<string[]> {
     try {
       assertSafePkgArg(pkg.name, 'composer package name')
-      const output = await this.runCommand('composer', ['show', pkg.name, '--available', '--format=json'])
+      const output = await this.runCommand('composer', ['show', pkg.name, '--available', '--format=json'], directory)
       const { versions } = JSON.parse(output) as { versions?: string[] }
       if (versions?.length)
         return versions

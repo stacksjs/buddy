@@ -784,25 +784,15 @@ describe('RegistryClient HTTP behavior', () => {
 
   describe('getComposerOutdatedPackages', () => {
     it('returns [] with a warning when composer.json cannot be parsed', async () => {
+      fs.writeFileSync(path.join(testDir, 'composer.json'), '{invalid json')
       const client = makeClient()
       spyOn(client as any, 'runCommand').mockResolvedValueOnce('Composer version 2.5.8')
 
-      const existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true)
-      const readSpy = spyOn(fs, 'readFileSync').mockReturnValue('{invalid json')
-
-      try {
-        const updates = await client.getComposerOutdatedPackages()
-
-        expect(updates).toEqual([])
-        expect(mockLogger.warn).toHaveBeenCalledWith(
-          'Failed to check for outdated Composer packages:',
-          expect.any(Error),
-        )
-      }
-      finally {
-        existsSpy.mockRestore()
-        readSpy.mockRestore()
-      }
+      expect(await client.getComposerOutdatedPackages()).toEqual([])
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        'Failed to check for outdated Composer packages in composer.json:',
+        expect.any(Error),
+      )
     })
   })
 })

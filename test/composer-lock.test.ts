@@ -95,4 +95,20 @@ describe('outdated composer packages', () => {
     expect((await updates[0]!.alternatives!()).map(({ version }) => version)).toEqual(['v11.0.0', 'v10.4.1'])
     expect(commands).toContainEqual(['outdated', '--locked', '--format=json'])
   })
+
+  it('checks every composer.json, each in its own directory', async () => {
+    await Bun.write(join(root, 'services/api/composer.json'), JSON.stringify({ require: { 'acme/web': '~8.0' } }))
+    await Bun.write(join(root, 'vendor/acme/web/composer.json'), JSON.stringify({ require: { 'acme/log': '^1.0' } }))
+    const client = new RegistryClient(root, Logger.silent())
+    spyOn(client as unknown as { runCommand: (command: string, args: string[], directory?: string) => Promise<string> }, 'runCommand').mockImplementation(async (_command, args, directory) => {
+      if (args[0] === 'outdated')
+        return JSON.stringify({ installed: directory === 'services/api' ? [{ name: 'acme/web', version: '8.0.0', latest: '9.0.0' }] : [] })
+      return args[0] === 'show' ? JSON.stringify({ versions: ['8.3.1'] }) : 'Composer version 2.8.0'
+    })
+    spyOn(client, 'getComposerPackageMetadata').mockResolvedValue(undefined)
+
+    expect((await client.getComposerOutdatedPackages()).map(({ file, name, newVersion }) => [file, name, newVersion])).toEqual([
+      ['services/api/composer.json', 'acme/web', '8.3.1'],
+    ])
+  })
 })

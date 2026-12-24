@@ -11,7 +11,7 @@
 export function composerSetupSteps(): string {
   return `
       - name: Setup PHP and Composer (if needed)
-        if: \${{ hashFiles('composer.json') != '' }}
+        if: \${{ hashFiles('**/composer.json') != '' }}
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
