@@ -514,8 +514,11 @@ export async function regenerateLockFiles(updatedFilePaths: string[], root: stri
  *
  * A pull request opened by an older release, or by a run whose regeneration
  * was skipped, carries manifests its lock files do not match. Its updates
- * still "match", so it was left alone and stayed red; this is the evidence
+ * still "match", so it was left alone and stayed red; this is the first sign
  * that it needs refreshing. Only lock files the project has are expected.
+ *
+ * Judged by path alone, so a lock file may be named that the changes do not
+ * alter. `outdatedLockFiles` tells the two apart.
  *
  * @param changedPaths - Paths the pull request changes
  * @param cwd - Project root whose lock files decide what is expected

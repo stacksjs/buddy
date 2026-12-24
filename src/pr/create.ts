@@ -4,6 +4,7 @@ import type { FileChange, PullRequest, UpdateGroup, UpdateScanResult } from '../
 import process from 'node:process'
 import { findDashboard } from '../dashboard/find-dashboard'
 import { renderWaiting, withWaitingSection } from '../dashboard/waiting'
+import { outdatedLockFiles } from '../git/lock-files'
 import { createProvider, resolveProviderToken, supports } from '../git/provider'
 import { orderGroupsByPriority } from '../rules/policy'
 import { onBaseBranch } from '../run-context'
@@ -189,6 +190,9 @@ export async function createPullRequests(context: RunContext, scanResult: Update
               catch (error) {
                 context.logger.warn(`⚠️ Could not list the files of PR #${existingPR.number}; trusting it: ${formatError(error)}`)
               }
+              // One that comes out the same has nothing to add: waiting for it
+              // to change would refresh the same pull request on every run.
+              missing = await outdatedLockFiles(missing, fileUpdates, snapshot)
             }
 
             if (isCurrent && missing.length === 0) {

@@ -1,7 +1,7 @@
 import type { UpdateCandidate } from '../src/rules/version-policy'
 import type { BuddyConfig, PackageUpdate, PullRequest, UpdateSelection } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -12,6 +12,7 @@ import { belongsToGroup, isDeclined, refreshedLabels, wasClosedByBuddy } from '.
 import { parseManifest } from '../src/pr/pr-manifest'
 import { RegistryClient } from '../src/registry/registry-client'
 import { SecurityAdvisoryService } from '../src/services/security-advisories'
+import { createGitFixture } from './fixtures/git-repo'
 import { InMemoryProvider } from './git/in-memory-provider'
 
 const TOKENS = ['GITHUB_TOKEN', 'BUDDY_TOKEN', 'BUDDY_BOT_TOKEN', 'GITHUB_REPOSITORY']
@@ -245,6 +246,54 @@ describe('runs that look at part of the updates', () => {
     const [pr] = await open()
     await buddyFor({ packages: { strategy: 'patch' } }).refreshPullRequest(provider, pr!, { force: true })
     expect(contents((await open())[0])).toEqual({ 'left-pad': '1.0.1', 'react': '1.2.0' })
+  })
+})
+
+// Seen on stacksjs/buddy#1475: a pantry.lock that lists only Bun never changes
+// with package.json, and its absence had the branch force-pushed every run.
+describe('an open pull request without a lock file its manifest has', () => {
+  const originalPath = process.env.PATH
+  let dispose: () => void
+
+  /** Work in a git checkout whose `pantry` does what the script says. */
+  async function useProject(pantry: string): Promise<void> {
+    const fixture = createGitFixture({
+      'package.json': await Bun.file(join(root, 'package.json')).text(),
+      'pantry.lock': '{"packages":{}}\n',
+      'bin/pantry': `#!/bin/sh\n${pantry}\n`,
+    })
+    await rm(root, { recursive: true, force: true })
+    dispose = fixture.dispose
+    root = fixture.checkout
+    await chmod(join(root, 'bin/pantry'), 0o755)
+    process.env.PATH = `${join(root, 'bin')}:${originalPath}`
+  }
+
+  afterEach(() => {
+    process.env.PATH = originalPath
+    dispose()
+  })
+
+  /** Open the pull request, then offer it the same updates again. */
+  async function runTwice(): Promise<{ commits: number, rewrites: number }> {
+    const buddy = buddyFor()
+    const scan = await buddy.scanBaseBranch()
+    await buddy.createPullRequests(scan)
+    const committed = spyOn(provider, 'commitChanges')
+    const rewritten = spyOn(provider, 'updatePullRequest')
+    await buddy.createPullRequests(scan)
+    expect(await open()).toHaveLength(1)
+    return { commits: committed.mock.calls.length, rewrites: rewritten.mock.calls.length }
+  }
+
+  it('is left alone when the update does not alter that lock file', async () => {
+    await useProject('exit 0')
+    expect(await runTwice()).toEqual({ commits: 0, rewrites: 0 })
+  })
+
+  it('is refreshed when the update does alter it', async () => {
+    await useProject('cp package.json pantry.lock')
+    expect(await runTwice()).toEqual({ commits: 1, rewrites: 1 })
   })
 })
 

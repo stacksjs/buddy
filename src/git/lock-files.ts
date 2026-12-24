@@ -1,5 +1,6 @@
 import type { FileChange } from '../types'
 import type { Logger } from '../utils/logger'
+import type { BaseSnapshot } from '../utils/worktree'
 import { Buffer } from 'node:buffer'
 import { join } from 'node:path'
 import { fileChangeBytes, normalizeRepositoryPath } from '../utils/file-changes'
@@ -22,6 +23,60 @@ export interface LockFileContext {
   baseBranch: string
   /** Destination for progress output */
   logger: Logger
+}
+
+/**
+ * Apply changes to a throwaway checkout and run its package managers there.
+ *
+ * @returns Lock files the package managers wrote, whether or not they changed
+ * @throws {LockfileRegenerationError} When a package manager fails
+ */
+async function regenerateIn(root: string, files: FileChange[]): Promise<string[]> {
+  const changed = files.map(file => normalizeRepositoryPath(file.path))
+  for (const [index, file] of files.entries()) {
+    const target = join(root, changed[index]!)
+    if (file.type === 'delete')
+      await Bun.file(target).delete().catch(() => {})
+    else
+      await Bun.write(target, fileChangeBytes(file))
+  }
+
+  const { lockFiles, failures } = await regenerateLockFiles(changed, root)
+  if (failures.length > 0) {
+    throw new LockfileRegenerationError(
+      `Lock file regeneration failed; refusing to open PR with stale lockfiles.\n${failures.map(failure => `  - ${failure}`).join('\n')}`,
+    )
+  }
+  return lockFiles
+}
+
+/**
+ * Pick out the lock files a set of changes really alters.
+ *
+ * A lock file beside a changed manifest need not record what changed in it:
+ * a `pantry.lock` that lists system packages only stays as it is through every
+ * npm update. Only running the package manager tells.
+ *
+ * @param candidates - Lock files that may be out of date
+ * @param files - Changes to the manifests they belong to
+ * @param snapshot - Unmodified checkout of the base branch; it is reset afterwards
+ * @returns The candidates that come out different, or all of them when there is no checkout to try it in
+ * @throws {LockfileRegenerationError} When a package manager fails
+ */
+export async function outdatedLockFiles(candidates: string[], files: FileChange[], snapshot: BaseSnapshot): Promise<string[]> {
+  if (candidates.length === 0 || !snapshot.isolated)
+    return candidates
+
+  const read = (): Promise<Buffer[]> => Promise.all(candidates.map(async path => Buffer.from(await Bun.file(join(snapshot.path, path)).arrayBuffer())))
+  try {
+    const before = await read()
+    await regenerateIn(snapshot.path, files)
+    const after = await read()
+    return candidates.filter((_, index) => !before[index]!.equals(after[index]!))
+  }
+  finally {
+    await snapshot.reset()
+  }
 }
 
 /**
@@ -49,21 +104,7 @@ export async function withLockFiles(files: FileChange[], context: LockFileContex
       return files
     }
 
-    for (const [index, file] of files.entries()) {
-      const target = join(snapshot.path, changed[index]!)
-      if (file.type === 'delete')
-        await Bun.file(target).delete().catch(() => {})
-      else
-        await Bun.write(target, fileChangeBytes(file))
-    }
-
-    const { lockFiles, failures } = await regenerateLockFiles(changed, snapshot.path)
-    if (failures.length > 0) {
-      throw new LockfileRegenerationError(
-        `Lock file regeneration failed; refusing to open PR with stale lockfiles.\n${failures.map(failure => `  - ${failure}`).join('\n')}`,
-      )
-    }
-
+    const lockFiles = await regenerateIn(snapshot.path, files)
     const regenerated = await Promise.all(lockFiles.map(async (path): Promise<FileChange> => {
       const content = Bun.file(join(snapshot.path, path))
       // Bun's older lock file is binary, and text would mangle it.

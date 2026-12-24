@@ -9,8 +9,9 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { BitbucketProvider } from '../src/git/bitbucket-provider'
 import { GitLabProvider } from '../src/git/gitlab-provider'
-import { LockfileRegenerationError, withLockFiles } from '../src/git/lock-files'
+import { LockfileRegenerationError, outdatedLockFiles, withLockFiles } from '../src/git/lock-files'
 import { Logger } from '../src/utils/logger'
+import { withBaseSnapshot } from '../src/utils/worktree'
 import { createGitFixture } from './fixtures/git-repo'
 import { bitbucketApi, createRepo, gitlabApi } from './git/fake-api'
 
@@ -91,6 +92,42 @@ describe('withLockFiles', () => {
     finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('outdatedLockFiles', () => {
+  const change = (content: string) => [{ path: 'package.json', type: 'update' as const, content }]
+  const inSnapshot = <T>(use: Parameters<typeof withBaseSnapshot<T>>[1]): Promise<T> =>
+    withBaseSnapshot({ projectPath: fixture.checkout, baseBranch: 'main', logger }, use)
+
+  it('names a lock file the change alters', async () => {
+    expect(await inSnapshot(snapshot => outdatedLockFiles(['bun.lock'], change(manifest('after')), snapshot))).toEqual(['bun.lock'])
+  })
+
+  it('leaves out one the change does not reach', async () => {
+    const described = JSON.stringify({ ...JSON.parse(manifest('before')), description: 'Not in any lock file' })
+    expect(await inSnapshot(snapshot => outdatedLockFiles(['bun.lock'], change(described), snapshot))).toEqual([])
+  })
+
+  it('leaves the snapshot as it found it', async () => {
+    const content = await inSnapshot(async (snapshot) => {
+      await outdatedLockFiles(['bun.lock'], change(manifest('after')), snapshot)
+      return Promise.all(['package.json', 'bun.lock'].map(path => Bun.file(join(snapshot.path, path)).text()))
+    })
+    expect(content[0]).toBe(manifest('before'))
+    expect(content[1]).toContain('fixture@file:before')
+  })
+
+  it('fails when the package manager does, and still cleans up', async () => {
+    await inSnapshot(async (snapshot) => {
+      await expect(outdatedLockFiles(['bun.lock'], change(manifest('nowhere')), snapshot)).rejects.toBeInstanceOf(LockfileRegenerationError)
+      expect(await Bun.file(join(snapshot.path, 'package.json')).text()).toBe(manifest('before'))
+    })
+  })
+
+  it('takes the word of the paths where there is no checkout to try it in', async () => {
+    const snapshot = { path: '/nowhere', isolated: false, reset: async () => {} }
+    expect(await outdatedLockFiles(['pantry.lock'], change('{}'), snapshot)).toEqual(['pantry.lock'])
   })
 })
 
