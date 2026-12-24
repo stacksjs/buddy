@@ -1664,6 +1664,8 @@ export class GitHubProvider implements GitProvider {
   async createReview(prNumber: number, review: ReviewSubmission): Promise<ReviewSubmissionResult> {
     const endpoint = `POST /repos/${this.owner}/${this.repo}/pulls/${prNumber}/reviews`
     const comments = review.comments ?? []
+    const payload = ({ startLine, ...comment }: ReviewComment): Record<string, unknown> =>
+      startLine === undefined ? comment : { ...comment, start_line: startLine, start_side: comment.side }
     const submission = {
       body: review.body,
       event: review.event,
@@ -1671,7 +1673,7 @@ export class GitHubProvider implements GitProvider {
     }
 
     try {
-      await this.apiRequest(endpoint, { ...submission, ...(comments.length > 0 ? { comments } : {}) })
+      await this.apiRequest(endpoint, { ...submission, ...(comments.length > 0 ? { comments: comments.map(payload) } : {}) })
       this.logger.success(`✅ Posted review on PR #${prNumber} (${comments.length} inline comment(s))`)
       return { posted: true, inlineComments: comments.length, unplaced: [] }
     }
@@ -1692,7 +1694,7 @@ export class GitHubProvider implements GitProvider {
     for (const comment of comments) {
       try {
         await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/pulls/${prNumber}/comments`, {
-          ...comment,
+          ...payload(comment),
           commit_id: commitId,
         })
       }

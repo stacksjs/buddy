@@ -193,7 +193,10 @@ export interface ProviderBranch {
 /** A comment anchored to a line of the diff. */
 export interface ReviewComment {
   path: string
+  /** Line to attach it to, the last one when there are several */
   line: number
+  /** First of the lines it is about, on the same side, when that is not `line` */
+  startLine?: number
   side: 'RIGHT' | 'LEFT'
   body: string
 }

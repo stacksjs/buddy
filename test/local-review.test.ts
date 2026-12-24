@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseUnifiedDiff } from '../src/review/diff'
 import {
-  applySuggestion,
   collectLocalDiff,
   countBySeverity,
   diffArgsFor,
@@ -274,23 +273,6 @@ describe('format dispatch', () => {
   it('success case - every advertised format renders', () => {
     for (const format of REVIEW_FORMATS)
       expect(formatReview(result({ findings: [finding()] }), format).length).toBeGreaterThan(0)
-  })
-})
-
-describe('applying suggestions', () => {
-  it('success case - replaces exactly the flagged line', () => {
-    expect(applySuggestion('a\nb\nc', 2, 'B')).toBe('a\nB\nc')
-  })
-
-  it('success case - a multi-line suggestion expands in place', () => {
-    expect(applySuggestion('a\nb\nc', 2, 'x\ny')).toBe('a\nx\ny\nc')
-  })
-
-  it('failure case - an out-of-range line is refused', () => {
-    // The file moved since the review; writing anyway would corrupt an
-    // unrelated line.
-    expect(applySuggestion('a\nb', 5, 'x')).toBeNull()
-    expect(applySuggestion('a\nb', 0, 'x')).toBeNull()
   })
 })
 

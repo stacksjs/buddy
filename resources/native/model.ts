@@ -17,8 +17,14 @@ const excludedAuthors = new Set<string>()
 
 export function workKey(item: WorkItem): string { return `${item.repository}#${item.number}` }
 
-export function addedDiffLines(replacement: string): string {
-  return replacement.split('\n').map(line => `+ ${line}`).join('\n')
+export function diffLines(sign: '+' | '-', text: string): string {
+  return text.split('\n').map(line => `${sign} ${line}`).join('\n')
+}
+
+/** Where a fix goes, such as `app.ts:12` or `app.ts:12-15`. */
+export function fixPlace({ path, line, original }: { path: string, line: number, original: string }): string {
+  const lineCount = original.split('\n').length
+  return `${fileName(path)}:${lineCount > 1 ? `${line}-${line + lineCount - 1}` : line}`
 }
 
 export function fileName(path: string): string {

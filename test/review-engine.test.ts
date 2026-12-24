@@ -463,6 +463,25 @@ describe('review rendering', () => {
     expect(body).toContain('const token = redact')
   })
 
+  it('success case - renders a suggestion that deletes the lines', () => {
+    expect(renderFinding(makeFinding({ suggestion: '' }))).toEndWith('\n\n```suggestion\n```')
+    expect(renderFinding(makeFinding({ suggestion: '\n' }))).toEndWith('\n\n```suggestion\n\n```')
+    expect(renderFinding(makeFinding({ suggestion: '' }), { suggestions: false })).toEndWith('Suggested fix: delete this.')
+  })
+
+  it('success case - a finding about several lines is one comment on all of them', () => {
+    const { valid } = validateFindings([
+      makeFinding({ line: 2, endLine: 4, suggestion: 'x' }),
+      makeFinding({ line: 3, endLine: 3, suggestion: 'x' }),
+      // The diff does not show line 5, so nothing can be said to replace it.
+      makeFinding({ line: 4, endLine: 5, suggestion: 'x' }),
+    ], new Map([[makeFinding().path, new Set([2, 3, 4])]]))
+    expect(valid.map(({ line, endLine, suggestion }) => [line, endLine, suggestion])).toEqual([[2, 4, 'x'], [3, undefined, 'x'], [4, undefined, undefined]])
+
+    const { comments } = prepareReview({ summary: 's', walkthrough: [], findings: valid, effort: 1, omittedFiles: [] })
+    expect(comments.map(({ line, startLine }) => [startLine, line])).toEqual([[2, 4], [undefined, 3], [undefined, 4]])
+  })
+
   it('success case - omits the suggestion block when there is no mechanical fix', () => {
     expect(renderFinding(makeFinding())).not.toContain('```suggestion')
   })

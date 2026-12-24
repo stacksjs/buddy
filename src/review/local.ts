@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { STABLE_DIFF_OPTIONS } from './diff'
+import { lineRange } from './findings'
 
 /** Which local changes to review. */
 export type DiffMode = 'working' | 'staged' | 'branch'
@@ -159,9 +160,9 @@ export function formatPretty(result: ReviewResult): string {
     lines.push(`${path}`)
     for (const finding of [...findings].sort((a, b) => a.line - b.line)) {
       const tool = finding.tool ? ` [${finding.tool}]` : ''
-      lines.push(`  ${SEVERITY_ICON[finding.severity]} ${finding.line}: ${finding.message}${tool}`)
-      if (finding.suggestion)
-        lines.push(`     suggested: ${finding.suggestion}`)
+      lines.push(`  ${SEVERITY_ICON[finding.severity]} ${lineRange(finding)}: ${finding.message}${tool}`)
+      if (finding.suggestion !== undefined)
+        lines.push(`     suggested: ${finding.suggestion || 'delete'}`)
     }
     lines.push('')
   }
@@ -203,7 +204,7 @@ export function formatGithub(result: ReviewResult): string {
         .replace(/%/g, '%25')
         .replace(/\r/g, '%0D')
         .replace(/\n/g, '%0A')
-      return `::${level} file=${escapeProp(finding.path)},line=${finding.line}::${message}`
+      return `::${level} file=${escapeProp(finding.path)},line=${finding.line}${finding.endLine === undefined ? '' : `,endLine=${finding.endLine}`}::${message}`
     })
     .join('\n')
 }
@@ -235,10 +236,12 @@ export function formatAgent(result: ReviewResult): string {
   ]
 
   for (const finding of result.findings) {
-    lines.push(`${finding.path}:${finding.line} (${finding.severity})`)
+    lines.push(`${finding.path}:${lineRange(finding)} (${finding.severity})`)
     lines.push(`  ${finding.message}`)
-    if (finding.suggestion)
-      lines.push(`  Suggested replacement for that line:\n    ${finding.suggestion}`)
+    if (finding.suggestion !== undefined) {
+      const lineCount = finding.endLine === undefined ? 'that line' : 'those lines'
+      lines.push(finding.suggestion ? `  Suggested replacement for ${lineCount}:\n    ${finding.suggestion}` : `  Suggested fix: delete ${lineCount}.`)
+    }
     lines.push('')
   }
 
@@ -279,28 +282,6 @@ export function formatReview(review: ReviewResult, format: ReviewFormat): string
     case 'pretty':
       return formatPretty(result)
   }
-}
-
-/**
- * Apply a finding's suggestion to a file in the working tree.
- *
- * Replaces exactly the flagged line. A suggestion spanning several lines is
- * written as several lines at that position, which is what a reviewer applying
- * it by hand would do.
- *
- * @param content - Current file content
- * @param line - 1-based line to replace
- * @param suggestion - Replacement text
- * @returns The new content, or null when the line is out of range
- */
-export function applySuggestion(content: string, line: number, suggestion: string): string | null {
-  const lines = content.split('\n')
-  // Non-integer or out-of-range lines would corrupt an unrelated line.
-  if (!Number.isInteger(line) || line < 1 || line > lines.length)
-    return null
-
-  lines.splice(line - 1, 1, ...suggestion.split('\n'))
-  return lines.join('\n')
 }
 
 const VALID_SEVERITIES: ReviewFinding['severity'][] = ['critical', 'major', 'minor', 'nit']

@@ -123,15 +123,34 @@ function describeFile(lines: readonly string[]): Omit<DiffFile, 'commentableLine
   }
 }
 
+/** The head-side text of several lines in a row, or undefined when the diff does not show them all. */
+export function headText(file: DiffFile, line: number, endLine: number = line): string | undefined {
+  const lines: string[] = []
+  for (let current = line; current <= endLine; current++) {
+    const text = headLineText(file, current)
+    if (text === undefined)
+      return undefined
+    lines.push(text)
+  }
+  return lines.join('\n')
+}
+
 /** Read the exact head-side text at an anchor without consulting a local checkout. */
 export function headLineText(file: DiffFile, line: number): string | undefined {
+  return headLine(file, line)?.text
+}
+
+/** A line of the head side: its text and, unless the change added it, its number before the change. */
+export function headLine(file: DiffFile, line: number): { text: string, oldLine?: number } | undefined {
   let head: number | undefined
+  let old = 0
   let oldRemaining = 0
   let newRemaining = 0
   for (const rawEntry of file.patch.split('\n')) {
     const entry = rawEntry.endsWith('\r') ? rawEntry.slice(0, -1) : rawEntry
     const hunk = entry.match(HUNK_HEADER)
     if (hunk) {
+      old = Number(hunk[1])
       oldRemaining = hunk[2] === undefined ? 1 : Number(hunk[2])
       head = Number(hunk[3])
       newRemaining = hunk[4] === undefined ? 1 : Number(hunk[4])
@@ -142,16 +161,20 @@ export function headLineText(file: DiffFile, line: number): string | undefined {
     if (oldRemaining <= 0 && newRemaining <= 0)
       continue
     if (entry.startsWith('+')) {
-      if (head === line) return entry.slice(1)
+      if (head === line)
+        return { text: entry.slice(1) }
       head++
       newRemaining--
     }
     else if (entry.startsWith('-')) {
+      old++
       oldRemaining--
     }
     else if (entry.startsWith(' ') || (entry === '' && oldRemaining > 0 && newRemaining > 0)) {
-      if (head === line) return entry === '' ? '' : entry.slice(1)
+      if (head === line)
+        return { text: entry.slice(1), oldLine: old }
       head++
+      old++
       oldRemaining--
       newRemaining--
     }

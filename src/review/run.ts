@@ -22,7 +22,7 @@ import { reviewSkipReason } from './filters'
 import type { ReviewStateInput, TrackedFinding } from './marker'
 import { needsReview } from './marker'
 import type { PreparedReview } from './poster'
-import { prepareReview, renderUnplaced } from './poster'
+import { commentLines, prepareReview, renderUnplaced } from './poster'
 import type { DiffFiles } from './tracking'
 import { applyDismissals, isSameFinding, loadReviewState, patchHash, trackFinding, unreportedFindings } from './tracking'
 import { previewReviewFixes, renderProposedFix, type ReviewFixPreview } from './preview'
@@ -313,7 +313,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
 
 /** The review as one page, for when it cannot be put on the pull request. */
 function renderForSummary({ body, comments = [] }: Pick<ReviewSubmission, 'body' | 'comments'>): string {
-  return [body, ...comments.map(comment => `### \`${comment.path}:${comment.line}\`\n\n${comment.body}`)].join('\n\n')
+  return [body, ...comments.map(comment => `### \`${comment.path}:${commentLines(comment)}\`\n\n${comment.body}`)].join('\n\n')
 }
 
 function isOpen(finding: TrackedFinding): boolean {
@@ -459,5 +459,5 @@ function reportDryRun(prepared: PreparedReview, logger: Logger): void {
   logger.info(`\n${prepared.body}\n`)
 
   for (const comment of prepared.comments)
-    logger.info(`${comment.path}:${comment.line}\n${comment.body}\n`)
+    logger.info(`${comment.path}:${commentLines(comment)}\n${comment.body}\n`)
 }

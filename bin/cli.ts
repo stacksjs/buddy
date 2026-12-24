@@ -47,8 +47,9 @@ import {
   validatePipelineFile,
   WORKFLOW_PRESETS,
 } from '../src/setup'
-import { headLineText } from '../src/review/diff'
-import { applySuggestion, REVIEW_FORMATS } from '../src/review/local'
+import { applyFixes } from '../src/review/apply'
+import { lineRange } from '../src/review/findings'
+import { REVIEW_FORMATS } from '../src/review/local'
 import { getGitHubServerUrl } from '../src/utils/endpoints'
 import { redact } from '../src/ai/redact'
 import { findDashboard } from '../src/dashboard/find-dashboard'
@@ -126,90 +127,22 @@ async function providerFor(config: BuddyConfig, purpose: string, logger: Logger)
 
 
 /**
- * Apply committable suggestions to the working tree.
+ * Apply a review's suggestions to the working tree.
  *
  * Confirmation is per finding unless `--yes`, because a suggestion is a
- * proposal: a reviewer reads each one before accepting it, and applying a
- * batch unseen is how a review turns into an unreviewed commit.
- *
- * Findings are applied bottom-up within each file so that replacing a line
- * cannot shift the line numbers of the ones still to be applied.
- *
- * @param findings - Findings from the review
- * @param reviewed - The diff they are about
- * @param assumeYes - Apply without asking
- * @param logger - Where to report progress
- * @returns How many suggestions were applied
+ * proposal: applying a batch unseen is how a review turns into an unreviewed
+ * commit.
  */
-async function applyFixes(
-  findings: ReviewFinding[],
-  reviewed: DiffFile[],
-  assumeYes: boolean,
-  logger: Logger,
-): Promise<number> {
-  const fixable = findings.filter(finding => finding.suggestion)
-  if (fixable.length === 0) {
-    logger.info('No committable suggestions in this review')
-    return 0
-  }
-
-  const byFile = new Map<string, ReviewFinding[]>()
-  for (const finding of fixable) {
-    const existing = byFile.get(finding.path)
-    if (existing)
-      existing.push(finding)
-    else
-      byFile.set(finding.path, [finding])
-  }
-
-  let applied = 0
-
-  for (const [path, fileFindings] of byFile) {
-    const file = Bun.file(path)
-    if (!(await file.exists())) {
-      logger.warn(`⚠️ Skipping ${path}: not in the working tree`)
-      continue
-    }
-
-    const original = await file.text()
-    const originalLines = original.split(/\r?\n/)
-    const diffFile = reviewed.find(candidate => candidate.path === path)
-    let content = original
-
-    for (const finding of [...fileFindings].sort((a, b) => b.line - a.line)) {
-      // The review may have been of what is staged or committed.
-      const reviewedLine = diffFile && headLineText(diffFile, finding.line)
-      if (reviewedLine !== undefined && originalLines[finding.line - 1] !== reviewedLine) {
-        logger.warn(`⚠️ Skipping ${path}:${finding.line}: that line is different in the working tree`)
-        continue
-      }
-
-      if (!assumeYes) {
-        const apply = await confirm({
-          message: `${path}:${finding.line} — ${finding.message}\n  ${finding.suggestion}\nApply?`,
-          initialValue: false,
-        })
-
-        // A cancelled prompt must leave the suggestion unapplied.
-        if (apply !== true)
-          continue
-      }
-
-      const updated = applySuggestion(content, finding.line, finding.suggestion!)
-      if (updated === null) {
-        logger.warn(`⚠️ Skipping ${path}:${finding.line}: the file changed since the review`)
-        continue
-      }
-
-      content = updated
-      applied++
-    }
-
-    if (content !== original)
-      await Bun.write(path, content)
-  }
-
-  return applied
+async function applyReviewFixes(findings: ReviewFinding[], reviewed: DiffFile[], assumeYes: boolean, logger: Logger): Promise<number> {
+  return await applyFixes(findings, reviewed, {
+    root: process.cwd(),
+    logger,
+    // A cancelled prompt answers with a symbol, which is not a yes.
+    approve: async finding => assumeYes || await confirm({
+      message: `${finding.path}:${lineRange(finding)} — ${finding.message}\n  ${finding.suggestion || '(delete)'}\nApply?`,
+      initialValue: false,
+    }) === true,
+  })
 }
 
 /**
@@ -1747,7 +1680,7 @@ cli
         // returned before the block that applies suggestions, so the flag
         // worked everywhere except the one mode fast enough for a hook.
         if (options.fix) {
-          const applied = await applyFixes(result.findings, changedFiles, Boolean(options.yes), logger)
+          const applied = await applyReviewFixes(result.findings, changedFiles, Boolean(options.yes), logger)
           logger.success(`\u{1f527} Applied ${applied} suggestion(s)`)
         }
 
@@ -1768,7 +1701,7 @@ cli
       process.stdout.write(formatReview(result, format))
 
       if (options.fix) {
-        const applied = await applyFixes(result.findings, changedFiles, Boolean(options.yes), logger)
+        const applied = await applyReviewFixes(result.findings, changedFiles, Boolean(options.yes), logger)
         logger.success(`🔧 Applied ${applied} suggestion(s)`)
       }
 

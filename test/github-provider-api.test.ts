@@ -474,6 +474,19 @@ describe('gitHubProvider API surface', () => {
       expect(JSON.parse(placed?.body ?? '')).toEqual({ ...good, commit_id: 'abc123' })
     })
 
+    it('success case - attaches a comment to a range of lines', async () => {
+      const calls = stubFetch(() => json({}))
+      await github().createReview(4, {
+        body: 'summary',
+        event: 'COMMENT',
+        comments: [{ path: 'a.ts', line: 7, startLine: 5, side: 'RIGHT', body: 'finding' }],
+      })
+
+      expect(JSON.parse(calls[0]?.body ?? '').comments).toEqual([
+        { path: 'a.ts', start_line: 5, start_side: 'RIGHT', line: 7, side: 'RIGHT', body: 'finding' },
+      ])
+    })
+
     it('success case - anchors the review to the commit that was reviewed', async () => {
       const calls = stubFetch(() => json({}))
       await github().createReview(4, { body: 'summary', event: 'COMMENT', commitId: 'abc123' })

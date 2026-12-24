@@ -1,7 +1,7 @@
 <script client>
 import { actions } from './actions'
 import { craft, openGitHub, request, theme, valueOf } from './bridge'
-import { addedDiffLines, fileName, gitHubUrl, labelRows, shortDate, statusAppearance, statusLabel, visibleItems, workAppearance, workKey } from './model'
+import { diffLines, fileName, fixPlace, gitHubUrl, labelRows, shortDate, statusAppearance, statusLabel, visibleItems, workAppearance, workKey } from './model'
 import { testResultLabel } from './report'
 
 const defaults = { tab: 'issues', project: '', status: 'open', search: '', other: true, bots: true, key: '', page: 1, offset: 0, run: '' }
@@ -620,7 +620,7 @@ onMount(() => {
                 <View class="flex-row items-center gap-[10px] px-[14px] py-[12px]" :style="{backgroundColor: colors().surface}">
                   <Icon symbol="doc.text" class="w-[16px] h-[16px] shrink-0" :style="{color: colors().muted}" />
                   <View class="flex-1 min-w-0 gap-[3px]">
-                    <Text class="text-[14px] font-semibold" :style="{color: colors().text}" :text="fileName(fix.path) + ':' + fix.line" />
+                    <Text class="text-[14px] font-semibold" :style="{color: colors().text}" :text="fixPlace(fix)" />
                     <Text class="text-[11px]" :style="{color: colors().muted}" :text="fix.path" :numberOfLines="1" selectable="true" />
                   </View>
                   <Button :title="shownFix() === fix.key ? 'Hide diff' : 'Review diff'" appearance="mac" :testID="'review-fix-' + fix.index" @click="shownFix.set(shownFix() === fix.key ? '' : fix.key)" />
@@ -630,10 +630,10 @@ onMount(() => {
                   <Text class="text-[11px] font-medium" :style="{color: colors().muted}" :text="'Reviewed commit ' + fix.head.slice(0, 12)" />
                   <View class="gap-[2px]">
                     <View class="px-[11px] py-[9px] rounded-[6px]" :style="{backgroundColor: colors().errorFill}">
-                      <Text class="text-[12px]" :style="{color: colors().error, fontFamily: 'Menlo'}" :text="'- ' + fix.original" selectable="true" />
+                      <Text class="text-[12px]" :style="{color: colors().error, fontFamily: 'Menlo'}" :text="diffLines('-', fix.original)" selectable="true" />
                     </View>
-                    <View class="px-[11px] py-[9px] rounded-[6px]" :style="{backgroundColor: colors().successFill}">
-                      <Text class="text-[12px]" :style="{color: colors().success, fontFamily: 'Menlo'}" :text="addedDiffLines(fix.replacement)" selectable="true" />
+                    <View :if="fix.replacement !== ''" class="px-[11px] py-[9px] rounded-[6px]" :style="{backgroundColor: colors().successFill}">
+                      <Text class="text-[12px]" :style="{color: colors().success, fontFamily: 'Menlo'}" :text="diffLines('+', fix.replacement)" selectable="true" />
                     </View>
                   </View>
                   <View :if="!fix.worktree" class="flex-row items-center gap-[12px] pt-[3px]">

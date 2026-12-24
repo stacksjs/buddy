@@ -647,7 +647,9 @@ export class BitbucketProvider implements GitProvider {
           inline: {
             path: comment.path,
             // `to` anchors on the new file, `from` on the old one.
-            ...(comment.side === 'RIGHT' ? { to: comment.line } : { from: comment.line }),
+            ...(comment.side === 'RIGHT'
+              ? { to: comment.line, start_to: comment.startLine }
+              : { from: comment.line, start_from: comment.startLine }),
           },
         })
       }

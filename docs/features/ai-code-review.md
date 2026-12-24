@@ -78,7 +78,7 @@ features:
     details: "Secret scanning, actionlint, shellcheck, hadolint, markdownlint and syntax checks run alongside the model, so one command reports everything instead of you merging two reports by hand."
   - title: "Suggestions you can commit"
     icon: "✅"
-    details: "Where a fix is unambiguous, the finding carries a committable suggestion. Locally, buddy review --fix applies them bottom-up so one edit cannot shift the line numbers of the next."
+    details: "Where a fix is unambiguous, the finding carries a committable suggestion for one line or several. Locally, buddy review --fix applies them bottom-up so one edit cannot shift the line numbers of the next."
   - title: "Prompt injection is assumed"
     icon: "🔒"
     span: 2

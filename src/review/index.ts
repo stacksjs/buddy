@@ -1,5 +1,7 @@
 export { collectGitDiff, parseUnifiedDiff, renderDiffForReview } from './diff'
 export type { DiffFile, ParsedDiff } from './diff'
+export { applyFixes, applySuggestion } from './apply'
+export type { ApplyFixesOptions } from './apply'
 export {
   anchorMap,
   DEFAULT_EXCLUDED_PATHS,
@@ -39,7 +41,6 @@ export type { ReviewOutcome } from './run'
 export type { RunReviewOptions } from './run'
 export type { InlineComment, PreparedReview } from './poster'
 export {
-  applySuggestion,
   collectLocalDiff,
   countBySeverity,
   diffArgsFor,

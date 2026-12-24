@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { redact } from '../../src/ai/redact'
+import { plainText, replaceLines, type LineEdit } from '../../src/review/apply'
 import { renderProposedFix, type ProposedFix, type ReviewFixPreview } from '../../src/review/preview'
 import { normalizeRepositoryPath } from '../../src/utils/file-changes'
 import { command, desktopEnvironment, type Checkout } from './workspace'
@@ -15,8 +16,8 @@ function validFix(fix: ProposedFix): boolean {
   }
   catch { return false }
   return Number.isSafeInteger(fix.line) && fix.line > 0
-    && typeof fix.original === 'string' && fix.original.length <= 8_000 && !/[\x00\r\n]/.test(fix.original)
-    && typeof fix.replacement === 'string' && !!fix.replacement.trim() && fix.replacement.length <= 8_000
+    && typeof fix.original === 'string' && fix.original.length <= 8_000 && !/[\x00\r]/.test(fix.original)
+    && typeof fix.replacement === 'string' && (fix.replacement === '' || !!fix.replacement.trim()) && fix.replacement.length <= 8_000
     && !/[\x00\r]/.test(fix.replacement) && !/^\s*```/.test(fix.replacement) && fix.original !== fix.replacement
     && ![fix.original, fix.replacement].some(text => /\[REDACTED[^\]]*\]/i.test(text) || redact(text) !== text)
 }
@@ -61,6 +62,19 @@ export function reviewGit(cwd: string, args: string[], options: { overrides?: st
   return command(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.autocrlf=false', ...(options.overrides ?? []), ...args], { cwd, env: gitEnvironment, timeout: 120_000, input: options.input })
 }
 
+/** What a fix does to the reviewed file, or null when the file does not have the code it replaces. */
+export function fixEdit(content: string, fix: ProposedFix): LineEdit | null {
+  const edit = replaceLines(content, fix.line, fix.replacement, fix.line + fix.original.split('\n').length - 1)
+  return edit && plainText(edit.removed) === fix.original ? edit : null
+}
+
+/** Render a fix as a patch Git applies byte for byte, whatever line endings the file has. */
+function exactPatch(fix: ProposedFix, { removed, added }: LineEdit): string {
+  const header = renderProposedFix(fix).split('\n').slice(0, 3).join('\n')
+  const lines = [...removed.map(text => `-${text}`), ...added.map(text => `+${text}`)]
+  return `${header}\n${lines.map(text => text.endsWith('\n') ? text : `${text}\n\\ No newline at end of file\n`).join('')}`
+}
+
 /** Apply exactly one reviewed replacement in a new detached worktree. */
 export async function applyReviewFix(checkout: Checkout, number: number, headSha: string, fix: ProposedFix, root: string): Promise<string> {
   if (!validFix(fix) || !shaPattern.test(headSha) || !repositoryPattern.test(checkout.repository) || !Number.isSafeInteger(number) || number < 1)
@@ -89,8 +103,8 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
     git(['cat-file', 'blob', `${headSha}:${fix.path}`]),
     git(['config', '--name-only', '--get-regexp', '^filter\\.']),
   ])
-  const blobLines = blob.output.split('\n')
-  if (entry.code !== 0 || !/^100(?:644|755) blob /.test(entry.output) || blob.code !== 0 || blobLines[fix.line - 1] !== fix.original)
+  const edit = fixEdit(blob.output, fix)
+  if (entry.code !== 0 || !/^100(?:644|755) blob /.test(entry.output) || blob.code !== 0 || !edit)
     throw new Error('The saved diff does not match the reviewed commit. Run the preview again.')
 
   // A checkout from a PR can select filters in .gitattributes. Keep the local
@@ -106,17 +120,8 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
     try { rmdirSync(path) } catch {}
     throw new Error(`Git could not create the fix worktree. ${created.error.trim()}`)
   }
-  const missingTrailingNewline = !blob.output.endsWith('\n') && fix.line === blobLines.length
-  let patch = `${renderProposedFix(fix)}\n`
-  if (missingTrailingNewline) {
-    const patchLines = renderProposedFix(fix).split('\n')
-    const header = patchLines.slice(0, 3)
-    const removed = patchLines[3]
-    const added = patchLines.slice(4)
-    patch = `${[...header, removed, '\\ No newline at end of file', ...added, '\\ No newline at end of file'].join('\n')}\n`
-  }
   try {
-    const result = await git(['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], path, patch)
+    const result = await git(['apply', '--unidiff-zero', '--whitespace=nowarn', '-'], path, exactPatch(fix, edit))
     if (result.code !== 0) throw new Error(`Git could not apply the saved fix. ${result.error.trim()}`)
     return path
   }

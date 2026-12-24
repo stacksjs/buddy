@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { redact } from '../../src/ai/redact'
-import { replacementText, type ProposedFix } from '../../src/review/preview'
-import { reviewGit } from './review-fixes'
+import { applySuggestion } from '../../src/review/apply'
+import type { ProposedFix } from '../../src/review/preview'
+import { fixEdit, reviewGit } from './review-fixes'
 import { command, desktopEnvironment } from './workspace'
 
 export interface FixCheck {
@@ -49,11 +50,11 @@ export async function requireAppliedFix(worktree: string, root: string, head: st
   if (status.code !== 0 || status.output !== ` M ${fix.path}\0` || before.code !== 0 || summary.code !== 0 || summary.output)
     throw new Error('The worktree must contain only the reviewed, unstaged patch.')
 
-  const original = before.output.split('\n')
-  if (original[fix.line - 1] !== fix.original) throw new Error('The saved patch no longer matches the reviewed commit.')
-  original[fix.line - 1] = replacementText(fix.replacement)
+  const edit = fixEdit(before.output, fix)
+  if (!edit) throw new Error('The saved patch no longer matches the reviewed commit.')
+  const expected = applySuggestion(before.output, fix.line, fix.replacement, fix.line + edit.removed.length - 1)
   const file = join(path, fix.path)
-  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== file || readFileSync(file, 'utf8') !== original.join('\n'))
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== file || readFileSync(file, 'utf8') !== expected)
     throw new Error('The file has changed since the fix was applied.')
   return path
 }

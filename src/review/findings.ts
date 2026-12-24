@@ -8,20 +8,37 @@ export const SEVERITY_ORDER: FindingSeverity[] = ['critical', 'major', 'minor', 
 export interface ReviewFinding {
   /** Repository-relative path */
   path: string
-  /** Line on the head side of the diff */
+  /** Line on the head side of the diff, the first one when there are several */
   line: number
+  /** Last line the finding is about, when that is not `line` */
+  endLine?: number
   severity: FindingSeverity
   /** Short category slug, e.g. `correctness`, `security` */
   category: string
   /** What is wrong and why it matters */
   message: string
   /**
-   * Replacement for the flagged line(s), when the fix is mechanical. Rendered
-   * as a committable suggestion.
+   * What `line` to `endLine` should read instead, when the fix is mechanical.
+   * Empty to delete them. Rendered as a committable suggestion.
    */
   suggestion?: string
   /** Tool that produced the finding; absent for model findings */
   tool?: string
+}
+
+/** The lines a finding is about, such as `12` or `12-15`. */
+export function lineRange({ line, endLine }: Pick<ReviewFinding, 'line' | 'endLine'>): string {
+  return endLine === undefined ? String(line) : `${line}-${endLine}`
+}
+
+/**
+ * The lines a suggestion puts in place of the flagged ones.
+ *
+ * A model may or may not end the last one with a line break, which is not a
+ * line of its own. Nothing at all deletes the flagged lines.
+ */
+export function replacementLines(suggestion: string): string[] {
+  return suggestion === '' ? [] : suggestion.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
 }
 
 /** What a review produced. */
@@ -89,11 +106,12 @@ export const REVIEW_SCHEMA: Record<string, unknown> = {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Repository-relative path' },
-          line: { type: 'integer', description: 'Line number on the new side of the diff' },
+          line: { type: 'integer', description: 'First line it is about, numbered as on the new side of the diff' },
+          endLine: { type: 'integer', description: 'Last line it is about, only when that is another line' },
           severity: { type: 'string', enum: SEVERITY_ORDER },
           category: { type: 'string', description: 'Short slug, e.g. correctness or security' },
           message: { type: 'string', description: 'What is wrong and why it matters' },
-          suggestion: { type: 'string', description: 'Replacement code, only when the fix is mechanical' },
+          suggestion: { type: 'string', description: 'What to put in place of the lines from line to endLine, only when the fix is mechanical. Empty to delete them' },
         },
         required: ['path', 'line', 'severity', 'category', 'message'],
         additionalProperties: false,
@@ -155,10 +173,12 @@ export function validateFindings(
   const unplaced: ReviewFinding[] = []
   const dropped: ReviewFinding[] = []
 
-  for (const finding of findings) {
+  for (const given of findings) {
+    // Some models fill in every optional field, with nothing where there is nothing.
+    const { endLine, ...single } = given ?? {}
+    const finding: ReviewFinding = Number.isInteger(endLine) && endLine! > single.line ? { ...single, endLine } : single
     const wellFormed = Boolean(
-      finding
-      && typeof finding.path === 'string'
+      typeof finding.path === 'string'
       && Number.isInteger(finding.line)
       && typeof finding.message === 'string'
       && finding.message.trim().length > 0
@@ -168,13 +188,13 @@ export function validateFindings(
       && SEVERITY_ORDER.includes(finding.severity),
     )
     if (!wellFormed) {
-      dropped.push(finding)
+      dropped.push(given)
       continue
     }
 
     const lines = anchors.get(finding.path)
     if (lines?.has(finding.line))
-      valid.push(finding)
+      valid.push(isShown(finding, lines) ? finding : { ...single, suggestion: undefined })
     else if (lines)
       unplaced.push(finding)
     else
@@ -185,4 +205,13 @@ export function validateFindings(
     list.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
 
   return { valid, unplaced, dropped }
+}
+
+/** Whether the diff shows every line a finding is about, so they can be commented on and replaced as one. */
+function isShown({ line, endLine = line }: ReviewFinding, lines: ReadonlySet<number>): boolean {
+  for (let current = line; current <= endLine; current++) {
+    if (!lines.has(current))
+      return false
+  }
+  return true
 }

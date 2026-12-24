@@ -1,6 +1,8 @@
+import type { ReviewComment } from '../git/provider'
 import type { ReviewFinding, ReviewResult } from './findings'
 import type { ReviewStateInput } from './marker'
 import { redact } from '../ai/redact'
+import { replacementLines } from './findings'
 import { findingMarker, neutralizeMarkers, serializeReviewState } from './marker'
 import { findingId } from './tracking'
 
@@ -13,11 +15,8 @@ const SEVERITY_BADGE: Record<ReviewFinding['severity'], string> = {
 }
 
 /** An inline comment ready for the review API. */
-export interface InlineComment {
-  path: string
-  line: number
+export interface InlineComment extends ReviewComment {
   side: 'RIGHT'
-  body: string
 }
 
 /** A complete review, ready to post. */
@@ -49,20 +48,22 @@ export function renderFinding(finding: ReviewFinding, options?: { suggestions?: 
   const source = finding.tool ? ` \`[${finding.tool}]\`` : ''
   let body = `**${SEVERITY_BADGE[finding.severity]}** · \`${finding.category}\`${source}\n\n${redact(finding.message)}`
 
-  if (typeof finding.suggestion === 'string' && finding.suggestion.length > 0) {
-    const cleanSuggestion = finding.suggestion.replace(/\r?\n$/, '')
+  if (typeof finding.suggestion === 'string') {
+    const lines = replacementLines(finding.suggestion)
     // Use a fence strictly longer than any backtick run inside the suggestion
     // so suggestions containing triple backticks (e.g. Markdown or JSDoc)
     // cannot prematurely close the suggestion block.
     let longestRun = 0
-    for (const match of cleanSuggestion.matchAll(/`+/g)) {
+    for (const match of finding.suggestion.matchAll(/`+/g)) {
       if (match[0].length > longestRun)
         longestRun = match[0].length
     }
     const fence = '`'.repeat(Math.max(3, longestRun + 1))
-    body += options?.suggestions === false
-      ? `\n\nSuggested replacement:\n\n${fence}\n${cleanSuggestion}\n${fence}`
-      : `\n\n${fence}suggestion\n${cleanSuggestion}\n${fence}`
+    const block = [...lines, fence].join('\n')
+    if (options?.suggestions !== false)
+      body += `\n\n${fence}suggestion\n${block}`
+    else
+      body += lines.length > 0 ? `\n\nSuggested replacement:\n\n${fence}\n${block}` : '\n\nSuggested fix: delete this.'
   }
 
   return body
@@ -91,7 +92,8 @@ export function prepareReview(
 ): PreparedReview {
   const comments: InlineComment[] = result.findings.map(finding => ({
     path: finding.path,
-    line: finding.line,
+    line: finding.endLine ?? finding.line,
+    ...(finding.endLine === undefined ? {} : { startLine: finding.line }),
     side: 'RIGHT' as const,
     // The tag lets a resolved thread be matched to the finding it was about.
     body: `${neutralizeMarkers(renderFinding(finding, { suggestions: options.suggestions !== false }))}\n\n${findingMarker(findingId(finding))}`,
@@ -112,9 +114,14 @@ export function prepareReview(
  *
  * @param comments - The comments that were not placed
  */
-export function renderUnplaced(comments: ReadonlyArray<{ path: string, line: number, body: string }>): string {
-  const sections = comments.map(comment => `### \`${escapeCell(comment.path)}:${comment.line}\`\n\n${comment.body}`)
+export function renderUnplaced(comments: readonly ReviewComment[]): string {
+  const sections = comments.map(comment => `### \`${escapeCell(comment.path)}:${commentLines(comment)}\`\n\n${comment.body}`)
   return `These findings could not be attached to their lines:\n\n${sections.join('\n\n')}`
+}
+
+/** The lines a comment is attached to, such as `12` or `12-15`. */
+export function commentLines({ line, startLine }: Pick<ReviewComment, 'line' | 'startLine'>): string {
+  return startLine === undefined ? String(line) : `${startLine}-${line}`
 }
 
 /** GitHub's limit on the length of a comment. */

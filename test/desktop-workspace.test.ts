@@ -7,7 +7,7 @@ import { commitAppliedFix, removeFixWorktree, testAppliedFix } from '../app/Desk
 import { applyReviewFix, recoverReviewFixes } from '../app/Desktop/review-fixes'
 import { command, createWorkspace, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
 import { parseCodexReview } from '../src/ai/providers/codex-cli'
-import { addedDiffLines, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
+import { diffLines, fixPlace, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
 import { reviewReport, testResultLabel } from '../resources/native/report'
 
 const issue: WorkItem = {
@@ -84,7 +84,9 @@ test('recovers the exact proposed fix from an earlier saved preview', () => {
   // Trailing blank lines before the summary footer should not invalidate recovery.
   const trailingBlank = output.replace('\n✓ ✅ Would post', '\n\n\n✓ ✅ Would post')
   expect(recoverReviewFixes(trailingBlank, 42)?.fixes).toHaveLength(1)
-  expect(addedDiffLines('  first()\n  second()')).toBe('+   first()\n+   second()')
+  expect(diffLines('+', '  first()\n  second()')).toBe('+   first()\n+   second()')
+  expect(fixPlace({ path: 'src/a.ts', line: 3, original: 'x' })).toBe('a.ts:3')
+  expect(fixPlace({ path: 'src/a.ts', line: 3, original: 'x\ny' })).toBe('a.ts:3-4')
 })
 
 test('presents saved PR reviews without hiding the finding or dropped files', () => {
@@ -176,6 +178,22 @@ test('applies, tests and commits only the reviewed patch in a detached worktree'
     const eolFix = { ...fix, replacement: 'after\n' }
     const eolWorktree = await applyReviewFix(checkout, 44, headSha, eolFix, worktrees)
     expect(readFileSync(join(eolWorktree, filename), 'utf8')).toBe('start\nafter\nend\n')
+
+    // Windows line endings, a range, and lines that go away.
+    await Bun.write(join(source, 'crlf.ts'), 'one\r\ntwo\r\nthree\r\nfour\r\n')
+    await git(['add', '--', 'crlf.ts'])
+    await git(['commit', '-qm', 'Windows line endings'])
+    const crlfSha = await git(['rev-parse', 'HEAD'])
+    for (const [crlfFix, expected] of [
+      [{ path: 'crlf.ts', line: 2, original: 'two\nthree', replacement: 'x\ny\nz' }, 'one\r\nx\r\ny\r\nz\r\nfour\r\n'],
+      [{ path: 'crlf.ts', line: 1, original: 'one\ntwo', replacement: '' }, 'three\r\nfour\r\n'],
+    ] as const) {
+      const crlfWorktree = await applyReviewFix(checkout, 45, crlfSha, crlfFix, worktrees)
+      expect(readFileSync(join(crlfWorktree, 'crlf.ts'), 'utf8')).toBe(expected)
+      await commitAppliedFix(crlfWorktree, worktrees, crlfSha, crlfFix, 'fix: crlf')
+      expect(await git(['status', '--porcelain'], crlfWorktree)).toBe('')
+      await git(['worktree', 'remove', '--force', crlfWorktree])
+    }
 
     // Removing keeps a worktree somebody worked in, and a commit on its branch.
     writeFileSync(join(eolWorktree, 'notes.txt'), 'mine')
