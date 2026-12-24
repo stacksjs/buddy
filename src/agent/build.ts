@@ -12,7 +12,7 @@ import { assertSafeToInstall, readChangedFiles, takeBaseline, UnsafeInstallError
 import { implementMode } from './modes'
 import { proposeChange } from './publish'
 import { runAgent } from './runner'
-import { unverifiedReason, verifyChanges } from './stacked'
+import { unverifiedReason, verifyAgainst } from './stacked'
 import { BUILTIN_TOOLS } from './toolbelt'
 import { createReadIssueTool } from './tools/issue'
 
@@ -119,7 +119,9 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
     return { changedFiles, comment: `I opened no pull request. ${error.message}` }
   }
 
-  const verification = await verifyChanges(workspace, options.testCommand, options)
+  const files = await readChangedFiles(workspace, entries)
+  const verification = await verifyAgainst(workspace, baseline, options)
+  const leftOut = changedFiles.filter(path => !files.some(file => file.path === path))
   const branch = buildBranchName(issue.number)
   const title = `${issue.title} (#${issue.number})`
   const body = [
@@ -128,6 +130,7 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
     ...(summary ? [summary, ''] : []),
     describeVerification(verification),
     '',
+    ...(leftOut.length > 0 ? [`⚠️ Not included, because I can only commit ordinary files: ${leftOut.map(path => `\`${path}\``).join(', ')}.`, ''] : []),
     'Written by Buddy at a maintainer\'s request. It is a draft because nobody has reviewed it yet.',
   ].join('\n')
 
@@ -135,7 +138,7 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
     branch,
     base: baseBranch,
     message: title,
-    files: await readChangedFiles(workspace, entries),
+    files,
     pullRequest: { title, body, draft: true },
   })
   logger.success(`✅ ${updated ? 'Updated' : 'Opened'} draft PR #${pullRequest.number} for issue #${issue.number}`)
@@ -153,7 +156,7 @@ function describeVerification(verification: Verification): string {
     return `ℹ️ ${unverifiedReason(verification)}, so this is unverified.`
   return verification.passed
     ? '✅ The repository\'s tests pass with these changes.'
-    : '⚠️ The repository\'s tests do **not** pass with these changes.'
+    : `⚠️ The repository's tests do **not** pass with these changes${verification.failedBefore ? ', and did not without them either' : ''}.`
 }
 
 /**

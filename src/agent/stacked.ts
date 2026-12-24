@@ -1,8 +1,8 @@
 import type { AiClient } from '../ai/types'
 import type { GitProvider } from '../git/provider'
-import type { PullRequest } from '../types'
+import type { BuddyConfig, PullRequest } from '../types'
 import type { Logger } from '../utils/logger'
-import type { WorkspaceBaseline } from './changes'
+import type { ChangedEntry, WorkspaceBaseline } from './changes'
 import type { FinishingTouch } from './tasks'
 import type { AgentRunResult } from './types'
 import { redact } from '../ai/redact'
@@ -10,7 +10,8 @@ import { parseFindingMarker } from '../review/marker'
 import { loadReviewState } from '../review/tracking'
 import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
-import { assertSafeToInstall, changedSince, readChangedFiles, renderChanges, setAside, takeBaseline } from './changes'
+import { inertText } from '../utils/markdown'
+import { assertSafeToInstall, changedSince, readChangedFiles, renderChanges, setAside, takeBaseline, withoutChanges } from './changes'
 import { proposeChange } from './publish'
 import { runAgent, wrapUntrusted } from './runner'
 import { IsolationUnavailableError, runIsolated } from './sandbox'
@@ -41,6 +42,9 @@ export const TEST_COMMANDS: string[][] = [
   ['npm', 'test', '--silent'],
 ]
 
+/** What `npm init` writes for a project without tests, which always fails. */
+const NO_TESTS = /no test specified/i
+
 /** What verifying a change found. */
 export interface Verification {
   ran: boolean
@@ -48,13 +52,29 @@ export interface Verification {
   output: string
   /** Why the tests did not run although there are some */
   blocked?: string
+  /** Whether they already failed without the change, so that their failing says nothing about it */
+  failedBefore?: boolean
 }
 
 /** Say why a change is unverified, as a sentence without its full stop. */
 export function unverifiedReason(verification: Verification): string {
+  if (verification.failedBefore)
+    return 'The tests already failed without this change'
   return verification.blocked
     ? 'The tests could not be run isolated from Buddy\'s credentials'
     : 'No test script was found'
+}
+
+/**
+ * How to run a repository's tests, when somebody said how.
+ *
+ * @param config - Buddy's configuration
+ * @param override - A command for this run only
+ * @returns The command, or undefined to go by the project's test script
+ */
+export function testCommandOf(config: BuddyConfig, override?: string): string[] | undefined {
+  const command = (override ?? config.ai?.testCommand)?.trim()
+  return command ? ['sh', '-c', command] : undefined
 }
 
 /**
@@ -112,6 +132,29 @@ export async function verifyChanges(
   return { ran: false, passed: false, output: '' }
 }
 
+/**
+ * Run the repository's tests, and when they fail, once more without the change.
+ *
+ * Tests that need a service this machine lacks, or that the branch had broken
+ * already, would otherwise count against whatever was changed.
+ *
+ * @param workspace - Repository root, holding the change
+ * @param baseline - Where the workspace started
+ * @param options - As for {@link verifyChanges}, with the command to run
+ */
+export async function verifyAgainst(
+  workspace: string,
+  baseline: WorkspaceBaseline,
+  options: { testCommand?: string[], allowUnisolatedCommands?: boolean } = {},
+): Promise<Verification> {
+  const verification = await verifyChanges(workspace, options.testCommand, options)
+  if (!verification.ran || verification.passed)
+    return verification
+
+  const before = await withoutChanges(workspace, baseline, () => verifyChanges(workspace, options.testCommand, options))
+  return before?.ran && !before.passed ? { ...verification, failedBefore: true } : verification
+}
+
 /** Which test commands this repository actually supports. */
 async function applicableCommands(dir: string): Promise<string[][]> {
   const manifest = Bun.file(`${dir}/package.json`)
@@ -123,7 +166,8 @@ async function applicableCommands(dir: string): Promise<string[][]> {
     // Only run a command the repository declared. Guessing `bun test` at a
     // project with no test script runs zero tests and reports success, which
     // would let an unverified change through as verified.
-    return parsed.scripts?.test ? TEST_COMMANDS : []
+    const script = parsed.scripts?.test
+    return script && !NO_TESTS.test(script) ? TEST_COMMANDS : []
   }
   catch {
     return []
@@ -256,12 +300,10 @@ async function deliver(
 ): Promise<StackedResult> {
   const { provider, pullRequest, touch } = options
 
-  // A stacked pull request that removes a contributor's file is a much larger
-  // claim than one that edits it, so deletions are left out.
-  const changedEntries = (await baseline.changes()).filter(entry => entry.type !== 'delete')
+  const changedEntries = await baseline.changes()
   const changedFiles = changedEntries.map(entry => entry.path)
 
-  const text = redact(agentResult.output).trim()
+  const text = inertText(redact(agentResult.output)).trim()
   const answer = text.length > MAX_ANSWER_CHARS ? `${text.slice(0, MAX_ANSWER_CHARS)}…` : text
 
   if (changedFiles.length === 0) {
@@ -281,13 +323,15 @@ async function deliver(
   // a considered one, so it degrades to suggestions regardless of the tests.
   const completed = agentResult.stopReason === 'completed'
 
-  const verification = await verifyChanges(options.workspace, options.testCommand, options)
+  // Read before the tests run, because a test can write files too.
+  const files = await readChangedFiles(options.workspace, changedEntries)
+  const verification = await verifyAgainst(options.workspace, baseline, options)
 
   // A touch that declares itself suggestion-only never opens a branch, and an
   // unverified change never does either.
   const shouldStack = completed
     && touch.defaultOutput !== 'suggestion'
-    && (verification.passed || !verification.ran)
+    && (verification.passed || !verification.ran || verification.failedBefore === true)
 
   const suggest = async (reason?: string): Promise<StackedResult> => ({
     mode: 'suggestions',
@@ -308,6 +352,10 @@ async function deliver(
   // some other branch.
   if (pullRequest.isFromFork)
     return await suggest('This pull request comes from a fork, where I cannot open a branch.')
+  // The tests ran with all of it, so that is what has to be published.
+  const unreadable = changedFiles.filter(path => !files.some(file => file.path === path))
+  if (unreadable.length > 0)
+    return await suggest(`I opened no pull request, because I can only commit ordinary files and this also changes ${unreadable.map(path => `\`${path}\``).join(', ')}.`)
 
   const branch = stackedBranchName(pullRequest, touch.name)
 
@@ -319,10 +367,10 @@ async function deliver(
       branch,
       base: pullRequest.head,
       message: `chore: ${touch.description.toLowerCase()} for #${pullRequest.number}`,
-      files: await readChangedFiles(options.workspace, changedEntries),
+      files,
       pullRequest: {
         title: `${touch.description} for #${pullRequest.number}`,
-        body: renderStackedBody(touch, pullRequest, changedFiles, verification),
+        body: renderStackedBody(touch, pullRequest, changedEntries, verification),
         labels: ['buddy', 'finishing-touch'],
       },
     })
@@ -333,7 +381,7 @@ async function deliver(
       changedFiles,
       verified: verification.passed,
       comment: `**${touch.description}** — ${updated ? 'updated' : 'opened'} [#${stacked.number}](${stacked.url}) targeting this branch.`
-        + (verification.ran ? '' : ` ${unverifiedReason(verification)}, so this is unverified.`),
+        + (verification.passed ? '' : ` ${unverifiedReason(verification)}, so this is unverified.`),
     }
   }
   catch (error) {
@@ -359,7 +407,7 @@ export async function detectChangedFiles(workspace: string): Promise<string[]> {
 function renderStackedBody(
   touch: FinishingTouch,
   target: PullRequest,
-  changedFiles: string[],
+  changedEntries: ChangedEntry[],
   verification: Verification,
 ): string {
   return [
@@ -368,15 +416,13 @@ function renderStackedBody(
     `This targets \`${target.head}\` rather than \`${target.base}\`, so merging it`,
     'adds these changes to that pull request.',
     '',
-    verification.ran
-      ? verification.passed
-        ? '✅ The repository\'s tests pass with these changes.'
-        : '⚠️ The repository\'s tests do **not** pass with these changes.'
+    verification.passed
+      ? '✅ The repository\'s tests pass with these changes.'
       : `ℹ️ ${unverifiedReason(verification)}, so these changes are unverified.`,
     '',
     '### Files changed',
     '',
-    ...changedFiles.map(file => `- \`${file}\``),
+    ...changedEntries.map(({ path, type }) => `- \`${path}\`${type === 'delete' ? ' (deleted)' : ''}`),
   ].join('\n')
 }
 

@@ -1,8 +1,8 @@
 import type { AiClient, AiResponse } from '../src/ai/types'
 import type { GitProvider } from '../src/git/provider'
 import type { PullRequest } from '../src/types'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { detectChangedFiles, runStackedTouch, stackedBranchName, verifyChanges } from '../src/agent/stacked'
@@ -117,6 +117,11 @@ describe('verification', () => {
     expect(await verifyChanges(root)).toEqual({ ran: false, passed: false, output: '' })
   })
 
+  it('failure case - what npm init writes is no test script', async () => {
+    await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }))
+    expect((await verifyChanges(root)).ran).toBe(false)
+  })
+
   it('failure case - no package.json means nothing to run', async () => {
     expect((await verifyChanges(root)).ran).toBe(false)
   })
@@ -215,7 +220,7 @@ describe('stacked delivery', () => {
       touch: FINISHING_TOUCHES.docstrings,
       ai: stubClient('end', 'edited\n'),
       workspace: root,
-      testCommand: ['false'],
+      testCommand: ['sh', '-c', '! grep -q edited seed.txt'],
       allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
@@ -223,6 +228,73 @@ describe('stacked delivery', () => {
     expect(result.mode).toBe('suggestions')
     expect(result.verified).toBe(false)
     expect(result.comment).toContain('starting point')
+  })
+
+  it('edge case - tests that failed all along do not count against the change', async () => {
+    const memory = await provider()
+    const result = await runStackedTouch({
+      provider: memory,
+      pullRequest: pr(),
+      touch: FINISHING_TOUCHES.docstrings,
+      ai: stubClient('end', 'edited\n'),
+      workspace: root,
+      // Leaves something behind both times, as test runs do.
+      testCommand: ['sh', '-c', 'echo x >> seed.txt; echo x > report.txt; exit 1'],
+      allowUnisolatedCommands: true,
+      logger: Logger.silent(),
+    })
+
+    expect(result).toMatchObject({ mode: 'stacked-pr', verified: false })
+    expect(result.comment).toContain('already failed without this change, so this is unverified')
+    expect(await memory.getFileContent('seed.txt', 'contributor/feature-buddy-docstrings')).toBe('edited\n')
+    expect(await readFile(join(root, 'seed.txt'), 'utf8')).toBe('edited\nx\n')
+    expect((await Bun.$`git stash list`.cwd(root).text())).toBe('')
+  })
+
+  it('success case - publishes the deletions and modes the tests ran with', async () => {
+    const memory = await provider()
+    await memory.commitChanges('contributor/feature', 'seed', [{ path: 'seed.txt', type: 'create', content: 'seed\n' }], 'main')
+    const committed = spyOn(memory, 'commitChanges')
+    const result = await runStackedTouch({
+      provider: memory,
+      pullRequest: pr(),
+      touch: FINISHING_TOUCHES.docstrings,
+      ai: { ...stubClient(), complete: async (request) => {
+        await rm(join(root, 'seed.txt'))
+        await writeFile(join(root, 'run.sh'), '#!/bin/sh\n', { mode: 0o755 })
+        return stubClient().complete(request)
+      } },
+      workspace: root,
+      testCommand: ['test', '!', '-e', 'seed.txt'],
+      allowUnisolatedCommands: true,
+      logger: Logger.silent(),
+    })
+
+    expect(result).toMatchObject({ mode: 'stacked-pr', verified: true })
+    expect(result.pullRequest!.body).toContain('- `seed.txt` (deleted)')
+    expect(committed.mock.calls[0]![2]).toEqual([
+      { path: 'seed.txt', type: 'delete', content: '' },
+      { path: 'run.sh', type: 'create', content: '#!/bin/sh\n', executable: true },
+    ])
+  })
+
+  it('failure case - opens no branch for a change it can only publish in part', async () => {
+    const result = await runStackedTouch({
+      provider: await provider(),
+      pullRequest: pr(),
+      touch: FINISHING_TOUCHES.docstrings,
+      ai: { ...stubClient(), complete: async (request) => {
+        await symlink('seed.txt', join(root, 'link.txt'))
+        return stubClient().complete(request)
+      } },
+      workspace: root,
+      testCommand: ['true'],
+      allowUnisolatedCommands: true,
+      logger: Logger.silent(),
+    })
+
+    expect(result.mode).toBe('suggestions')
+    expect(result.comment).toContain('only commit ordinary files and this also changes `link.txt`')
   })
 
   it('success case - an unverifiable repository still stacks, and says so', async () => {

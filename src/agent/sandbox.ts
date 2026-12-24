@@ -483,15 +483,18 @@ async function execute(
 /** How long output may keep coming once the command itself has ended. */
 const OUTPUT_GRACE_MS = 500
 
-/** Read a stream to its end or until `ended`, keeping the first `maxBytes`. */
+/** Read a stream to its end or until `ended`, keeping `maxBytes` in all from its start and its end. */
 async function readBounded(
   stream: ReadableStream<Uint8Array>,
   maxBytes: number,
   ended: Promise<void>,
 ): Promise<{ text: string, truncated: boolean }> {
-  const chunks: Uint8Array[] = []
-  let kept = 0
-  let truncated = false
+  const headBytes = Math.floor(maxBytes / 3)
+  const head: Uint8Array[] = []
+  const tail: Uint8Array[] = []
+  let inHead = 0
+  let inTail = 0
+  let dropped = 0
   const reader = stream.getReader()
   const stop = ended.then(() => null)
 
@@ -502,10 +505,25 @@ async function readBounded(
         await reader.cancel().catch(() => {})
       break
     }
-    const part = next.value.subarray(0, maxBytes - kept)
-    truncated ||= part.length < next.value.length
-    chunks.push(part)
-    kept += part.length
+    const first = next.value.subarray(0, headBytes - inHead)
+    const rest = next.value.subarray(first.length)
+    head.push(first)
+    inHead += first.length
+    tail.push(rest)
+    inTail += rest.length
+    while (inTail > maxBytes - headBytes) {
+      const excess = inTail - (maxBytes - headBytes)
+      const oldest = tail[0]!
+      if (oldest.length <= excess)
+        tail.shift()
+      else
+        tail[0] = oldest.subarray(excess)
+      const removed = Math.min(oldest.length, excess)
+      inTail -= removed
+      dropped += removed
+    }
   }
-  return { text: Buffer.concat(chunks).toString('utf8'), truncated }
+
+  const parts = dropped > 0 ? [...head, Buffer.from(`\n[… ${dropped} bytes left out …]\n`), ...tail] : [...head, ...tail]
+  return { text: Buffer.concat(parts).toString('utf8'), truncated: dropped > 0 }
 }

@@ -117,7 +117,9 @@ buddy touch 128 --dry-run            # report what would run
 
 Only boxes ticked by the edit that started the run count, so one left ticked by an earlier run is not run twice. Several ticked together each start from the same code: what one changed is put in a `git stash` before the next begins.
 
-`--test-command` names the command that verifies the change. Without it Buddy uses what it can discover in the project, and a repository with no test command gets a touch that says so rather than one that claims a green run it never had.
+`--test-command` names the command that verifies the change; to set it once for everything an agent writes, use `ai.testCommand`. Without either, Buddy runs the project's `test` script, and a repository with none gets a touch that says so rather than one that claims a green run it never had.
+
+When the tests fail, Buddy runs them once more without the change. If they fail then too, they say nothing about the change, so it still becomes a pull request, marked as unverified. Everything the tests ran with is in that pull request, deletions included.
 
 ## The sandbox is the same one
 

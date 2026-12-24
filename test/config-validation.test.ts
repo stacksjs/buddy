@@ -232,6 +232,11 @@ describe('config-validation', () => {
       })).toContain('registries.docker.ghcr.io.tokenEnv')
     })
 
+    it('failure case - rejects an empty ai.testCommand', () => {
+      expect(pathsOf({ ai: { testCommand: ' ' } })).toEqual(['ai.testCommand'])
+      expect(pathsOf({ ai: { testCommand: 'bun run test:unit && bun run lint' } })).toEqual([])
+    })
+
     it('failure case - asks whose a key or an alias is', () => {
       expect(pathsOf({ ai: { apiKeyEnv: 'TEAM_KEY' } })).toEqual(['ai.apiKeyEnv'])
       expect(pathsOf({ ai: { provider: 'openrouter', model: 'opus' } })).toEqual(['ai.model'])

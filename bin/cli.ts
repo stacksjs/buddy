@@ -3027,8 +3027,7 @@ cli
         }
       }
 
-      const { runStackedTouch } = await import('../src/agent/stacked')
-      const testCommandArgs = options.testCommand?.trim().split(/\s+/).filter(Boolean)
+      const { runStackedTouch, testCommandOf } = await import('../src/agent/stacked')
 
       for (const [index, name] of selected.entries()) {
         if (!FINISHING_TOUCHES[name]) {
@@ -3043,7 +3042,7 @@ cli
           ai,
           workspace: process.cwd(),
           hasNext: index < selected.length - 1,
-          ...(testCommandArgs?.length ? { testCommand: testCommandArgs } : {}),
+          testCommand: testCommandOf(config, options.testCommand),
           ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
           logger,
         })
@@ -3186,12 +3185,14 @@ cli
           }
 
           const { runBuild } = await import('../src/agent')
+          const { testCommandOf } = await import('../src/agent/stacked')
           const { comment } = await runBuild({
             provider,
             issue: requested,
             ai,
             workspace: process.cwd(),
             baseBranch: await baseBranchOf(config),
+            testCommand: testCommandOf(config),
             ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
             logger,
           })

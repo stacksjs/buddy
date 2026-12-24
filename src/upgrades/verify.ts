@@ -52,6 +52,8 @@ export interface UpgradeTrial {
  * @param options - Whether commands may run without isolation
  * @param options.allowUnisolatedCommands - Run them even where they could read
  * Buddy's credentials
+ * @param options.testCommand - Tests the whole repository, instead of the test
+ * script of each project that is updated
  * @returns The two steps, to run before and after migrating
  * @example
  * ```ts
@@ -64,7 +66,7 @@ export function createUpgradeTrial(
   workspace: string,
   updates: PackageUpdate[],
   manifests: FileChange[],
-  options: { allowUnisolatedCommands?: boolean } = {},
+  options: { allowUnisolatedCommands?: boolean, testCommand?: string[] } = {},
 ): UpgradeTrial {
   const testable = updates.filter(isTestable)
 
@@ -120,8 +122,8 @@ export function createUpgradeTrial(
       return { ran: false, passed: false, output: '', reason: problem }
 
     const outputs: string[] = []
-    for (const dir of projectDirs(workspace, testable)) {
-      const verification = await verifyChanges(dir, undefined, options)
+    for (const dir of options.testCommand ? [workspace] : projectDirs(workspace, testable)) {
+      const verification = await verifyChanges(dir, options.testCommand, options)
       if (!verification.passed)
         return verification
       outputs.push(verification.output)

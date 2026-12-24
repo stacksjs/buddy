@@ -2,6 +2,7 @@ import type { AgentTool, AgentToolOutput } from '../types'
 import process from 'node:process'
 import { redact } from '../../ai/redact'
 import { runIsolated } from '../sandbox'
+import { headAndTail } from '../../utils/text'
 
 /** Wall-clock ceiling for a single command. */
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -126,9 +127,7 @@ export const shellTool: AgentTool = {
       })
 
       const combined = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
-      const output = result.truncated || combined.length > MAX_OUTPUT_CHARS
-        ? `${combined.slice(0, MAX_OUTPUT_CHARS)}\n\n[output truncated]`
-        : combined
+      const output = headAndTail(combined, MAX_OUTPUT_CHARS)
       const timeoutNote = result.timedOut ? `\n\n[command timed out after ${timeout}ms]` : ''
 
       return {

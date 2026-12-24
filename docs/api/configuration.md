@@ -382,6 +382,9 @@ interface AiSettings {
   /** Base URL override, for gateways and OpenAI-compatible endpoints */
   baseUrl?: string
 
+  /** Shell command that runs the tests, for checking what an agent wrote (default: the `test` script) */
+  testCommand?: string
+
   /** Hard ceiling on output tokens generated per run */
   maxTokensPerRun?: number
 

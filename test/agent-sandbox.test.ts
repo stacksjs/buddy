@@ -88,10 +88,13 @@ describe('running a command without isolation', () => {
     }
   })
 
-  it('edge case - keeps only the start of endless output', async () => {
-    const result = await run('head -c 500000 /dev/zero', { allowUnisolated })
+  it('edge case - keeps only the start and the end of endless output', async () => {
+    const result = await run('echo first; head -c 500000 /dev/zero; echo last', { allowUnisolated })
 
-    expect(result.stdout).toHaveLength(10_000)
+    expect(result.stdout).toStartWith('first\n')
+    expect(result.stdout).toEndWith('last\n')
+    expect(result.stdout).toContain('[… 490011 bytes left out …]')
+    expect(result.stdout.length).toBeLessThan(10_100)
     expect(result).toMatchObject({ exitCode: 0, truncated: true })
   })
 })

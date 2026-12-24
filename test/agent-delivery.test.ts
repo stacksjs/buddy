@@ -244,7 +244,7 @@ describe('building an issue', () => {
     fixture.git(fixture.checkout, 'checkout', '--quiet', '--', '.')
     const again = await build(worker(() => writeFileSync(path('app.txt'), 'nope\n')))
     expect(again.pullRequest!.number).toBe(pullRequest!.number)
-    expect(again.pullRequest!.body).toContain('do **not** pass')
+    expect(again.pullRequest!.body).toContain('do **not** pass with these changes, and did not without them either')
   })
 
   it('opens none without a finished change', async () => {

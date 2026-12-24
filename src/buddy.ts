@@ -17,6 +17,7 @@ import type {
   VulnerableDependency,
 } from './types'
 import fs from 'node:fs'
+import { lstat } from 'node:fs/promises'
 import { basename, isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { DashboardGenerator } from './dashboard/dashboard-generator'
@@ -143,6 +144,7 @@ export class Buddy {
     const { analyzeGroupMajors } = await import('./upgrades/wire')
     const { createUpgradeTrial } = await import('./upgrades/verify')
     const { createAiClient } = await import('./ai')
+    const { testCommandOf } = await import('./agent/stacked')
 
     const { ReleaseNotesFetcher } = await import('./services/release-notes-fetcher')
     const fetcher = new ReleaseNotesFetcher(this.logger, this.config, this.projectPath)
@@ -158,41 +160,43 @@ export class Buddy {
       fetchReleases: (name, from, to) => fetcher.fetchSpanReleases(name, from, to),
       // Installing writes to the directory, so only into a throwaway one.
       ...(isolated
-        ? { trial: majors => createUpgradeTrial(root, majors, manifests, { allowUnisolatedCommands: this.config.ai?.allowUnisolatedCommands === true }) }
+        ? { trial: majors => createUpgradeTrial(root, majors, manifests, { allowUnisolatedCommands: this.config.ai?.allowUnisolatedCommands === true, testCommand: testCommandOf(this.config) }) }
         : {}),
       logger: this.logger,
     })
 
+    const { readChangedFiles } = await import('./agent/changes')
     const migrated: FileChange[] = []
     const dropped: string[] = []
+    const unreadable: string[] = []
     for (const path of new Set(outcome.results.flatMap(entry => entry.result.outcome?.changedFiles ?? []))) {
       // Lock files are regenerated from the manifests when those are committed.
       if (getAllLockFilePaths().includes(basename(path)))
         continue
 
-      const file = Bun.file(join(root, path))
-      const exists = await file.exists()
+      const isPresent = await lstat(join(root, path)).then(() => true, () => false)
       const generated = manifests.find(change => change.path === path)
       if (!generated) {
-        migrated.push(exists ? { path, content: await file.text(), type: 'create' } : { path, content: '', type: 'delete' })
+        const files = await readChangedFiles(root, [{ path, type: isPresent ? 'create' : 'delete' }])
+        migrated.push(...files)
+        if (files.length === 0)
+          unreadable.push(path)
         continue
       }
 
-      const content = exists && isPackageJson(path) ? mergeManifest(generated.content, await file.text()) : generated.content
+      const content = isPresent && isPackageJson(path) ? mergeManifest(generated.content, await Bun.file(join(root, path)).text()) : generated.content
       if (content !== generated.content)
         migrated.push({ ...generated, content })
       else if (!isPackageJson(path))
         dropped.push(path)
     }
 
-    if (dropped.length === 0)
-      return { report: outcome.report, draft: outcome.draft, migrated }
-    const files = dropped.map(path => `\`${path}\``).join(', ')
-    return {
-      report: `${outcome.report}\n\n⚠️ The migration also edited ${files}, which this pull request updates itself. Those edits are not included, so check whether the file needs more than the new version.`,
-      draft: true,
-      migrated,
-    }
+    const listed = (paths: string[]): string => paths.map(path => `\`${path}\``).join(', ')
+    const warnings = [
+      ...(dropped.length > 0 ? [`⚠️ The migration also edited ${listed(dropped)}, which this pull request updates itself. Those edits are not included, so check whether the file needs more than the new version.`] : []),
+      ...(unreadable.length > 0 ? [`⚠️ The migration also changed ${listed(unreadable)}, which is not included because only ordinary files can be.`] : []),
+    ]
+    return { report: [outcome.report, ...warnings].join('\n\n'), draft: outcome.draft || warnings.length > 0, migrated }
   }
 
   private async createPrGenerator(): Promise<PullRequestGenerator> {

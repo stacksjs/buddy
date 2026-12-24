@@ -644,6 +644,8 @@ function validateAi(issues: ConfigIssue[], config: BuddyConfig): void {
 
   checkNumber(issues, 'ai.review.maxPasses', ai.review?.maxPasses, { min: 1, integer: true })
   checkNumber(issues, 'ai.maxTokensPerRun', ai.maxTokensPerRun, { min: 1, integer: true })
+  if (ai.testCommand !== undefined && (typeof ai.testCommand !== 'string' || !ai.testCommand.trim()))
+    issues.push({ path: 'ai.testCommand', message: `expected a non-empty string, got ${quote(ai.testCommand)}` })
   checkNumber(issues, 'ai.maxInputTokensPerRun', ai.maxInputTokensPerRun, { min: 1, integer: true })
 
   const provider = ai.provider ?? (typeof ai.model === 'string' ? providerOfModel(ai.model) : undefined)

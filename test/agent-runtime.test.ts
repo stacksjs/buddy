@@ -180,6 +180,18 @@ describe('shell environment allowlist', () => {
     expect(output.content).toContain('absent')
   })
 
+  it('success case - shows how a long command ended', async () => {
+    const output = await shellTool.run(
+      { command: 'echo starting; yes "a line of noise" | head -c 400000; echo; echo "3 tests failed"' },
+      makeContext(),
+    )
+
+    expect(output.content).toStartWith('exit code 0\n\nstarting\n')
+    expect(output.content).toContain('left out')
+    expect(output.content).toEndWith('3 tests failed')
+    expect(output.content.length).toBeLessThan(31_000)
+  })
+
   it('edge case - handles Infinity timeoutMs without immediate 1ms timer overflow', async () => {
     const output = await shellTool.run(
       { command: 'echo ok', timeoutMs: Number.POSITIVE_INFINITY },
