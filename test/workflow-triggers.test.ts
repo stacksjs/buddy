@@ -240,7 +240,6 @@ describe('workflows generated side by side', () => {
       GitHubActionsTemplate.generateComprehensiveWorkflow(),
       GitHubActionsTemplate.generateDockerWorkflow(),
       GitHubActionsTemplate.generateMonorepoWorkflow(),
-      GitHubActionsTemplate.generateTestingWorkflow(),
     ]
     for (const content of generated)
       expect((Bun.YAML.parse(content) as { concurrency: { group: string } }).concurrency.group).toBe('${{ github.workflow }}-${{ github.ref }}')

@@ -39,3 +39,42 @@ export function pantrySetupStep(): string {
           install: 'false'
 `
 }
+
+/**
+ * Step that makes `pnpm` and `yarn` available, so their lock files can be
+ * regenerated with the version `packageManager` names.
+ *
+ * Corepack is installed rather than expected: Node stopped shipping it.
+ */
+export function corepackSetupStep(): string {
+  return `
+      - name: Setup pnpm and Yarn (if needed)
+        if: \${{ hashFiles('**/pnpm-lock.yaml', '**/yarn.lock') != '' }}
+        run: npm install --global --force corepack && corepack enable
+`
+}
+
+/** Steps that install Bun, which Buddy runs on, and the project's own dependencies. */
+export function bunSetupSteps(): string {
+  return `
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+${bunInstallStep()}`
+}
+
+/** Step that installs the project's dependencies, which a config file may import. */
+export function bunInstallStep(): string {
+  return `
+      - name: Install dependencies
+        if: \${{ hashFiles('package.json') != '' }}
+        run: bun install
+`
+}
+
+/** Steps for a job that writes updates, which has to run every package manager. */
+export function updateSetupSteps(): string {
+  return `
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+${corepackSetupStep()}${composerSetupSteps()}${pantrySetupStep()}${bunInstallStep()}`
+}

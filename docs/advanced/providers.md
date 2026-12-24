@@ -178,8 +178,9 @@ variable the schedule sets, and carry instructions for creating those
 schedules. A generated file that assumed a `schedule:` block would never run
 and give no clue why.
 
-**GitLab** — Settings → CI/CD → Pipeline schedules. Create two, with variables
-`BUDDY_JOB=update` and `BUDDY_JOB=dashboard`.
+**GitLab** — Settings → CI/CD → Pipeline schedules. Create three, with variables
+`BUDDY_JOB=update`, `BUDDY_JOB=dashboard` and `BUDDY_JOB=check`. The last one acts
+on ticked rebase boxes: GitLab starts no pipeline when a description is edited.
 
 **Bitbucket** — Repository settings → Pipelines → Schedules, pointed at the
 `buddy-update` custom pipeline. There is no dashboard pipeline: the dashboard is

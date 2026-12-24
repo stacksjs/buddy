@@ -4,12 +4,16 @@ export interface PipelineSchedule {
   update: string
   /** Cron for the dashboard refresh */
   dashboard: string
+  /** Cron for rebase boxes and obsolete merge requests */
+  check?: string
 }
 
 /** Defaults matching the GitHub Actions "standard" preset. */
-export const DEFAULT_SCHEDULE: PipelineSchedule = {
+export const DEFAULT_SCHEDULE: Required<PipelineSchedule> = {
   update: '0 */2 * * *',
   dashboard: '0 9 * * 1,3,5',
+  // GitLab.com runs a schedule at most once an hour on its free plan.
+  check: '30 * * * *',
 }
 
 /**
@@ -23,7 +27,7 @@ const IMAGE_NOTE = [
   '# them, so a Composer or pantry project needs an image that has those too.',
 ]
 
-const TOOLING = ['npm install --global bun', 'corepack enable pnpm']
+const TOOLING = ['npm install --global --force bun corepack', 'corepack enable']
 
 /**
  * Generate a GitLab CI file that runs Buddy, for `.gitlab-ci.yml` to include.
@@ -43,16 +47,17 @@ const TOOLING = ['npm install --global bun', 'corepack enable pnpm']
  * ```
  */
 export function generateGitLabPipeline(options: { review?: boolean, schedule?: PipelineSchedule } = {}): string {
-  const schedule = options.schedule ?? DEFAULT_SCHEDULE
+  const schedule = { ...DEFAULT_SCHEDULE, ...options.schedule }
   const lines = [
     '# Buddy — dependency updates for GitLab',
     '#',
     '# GitLab schedules live in the project UI, not in this file:',
     '#   Settings → CI/CD → Pipeline schedules → New schedule',
     '#',
-    '# Create two schedules, each with a variable:',
+    '# Create three schedules, each with a variable:',
     `#   BUDDY_JOB=update      cron: ${schedule.update}`,
     `#   BUDDY_JOB=dashboard   cron: ${schedule.dashboard}`,
+    `#   BUDDY_JOB=check       cron: ${schedule.check}`,
     '#',
     '# Set GITLAB_TOKEN as a masked CI/CD variable with `api` scope. The',
     '# ambient CI_JOB_TOKEN cannot open merge requests.',
@@ -94,8 +99,10 @@ export function generateGitLabPipeline(options: { review?: boolean, schedule?: P
     'buddy:check:',
     '  extends: .buddy',
     '  rules:',
-    '    # Runs on merge request events so a ticked rebase box is picked up',
-    '    # without waiting for the next schedule.',
+    '    # Scheduled, because GitLab starts no pipeline when a description is',
+    '    # edited, which is all that ticking a rebase box does.',
+    '    - if: $CI_PIPELINE_SOURCE == "schedule" && $BUDDY_JOB == "check"',
+    '    - if: $CI_PIPELINE_SOURCE == "web" && $BUDDY_JOB == "check"',
     '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
     '  script:',
     '    - bunx @buddysh/buddy update-check --verbose',

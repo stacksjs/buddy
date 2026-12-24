@@ -37,7 +37,7 @@ describe('workflow presets', () => {
       expect(crons('security')).toContain('0 */4 * * *')
       expect(crons('high-frequency')).toContain('0 6 * * *')
       expect(crons('standard')).toContain('0 9 1 * *')
-      expect(crons('testing')).toContain('*/15 * * * *')
+      expect(crons('testing')).toContain('*/20 * * * *')
     })
 
     it('success case - two presets do not produce the same workflow', () => {
@@ -132,7 +132,7 @@ describe('workflow presets', () => {
 
     it('success case - every branch corresponds to a declared cron', () => {
       const script = dispatchScript('high-frequency')
-      const matched = [...script.matchAll(/"([^"]+)"\)/g)].map(match => match[1])
+      const matched = [...script.matchAll(/^\s+"([^"]+)"\)$/gm)].map(match => match[1])
 
       expect(matched.sort()).toEqual([...crons('high-frequency')].sort())
     })
@@ -140,23 +140,12 @@ describe('workflow presets', () => {
 
   describe('the dependency-health report', () => {
     it('success case - is reachable', () => {
-      // It was gated on a cron literal that `determine-jobs` never matched, so
-      // `setup` was skipped, and the report — which needs setup — was skipped
-      // with it. The job was generated and could never once have run.
+      // It was gated on a cron literal that `determine-jobs` never matched. See
+      // test/workflow-reachability.test.ts for the proof per event.
       const workflow = parse('standard')
 
       expect(workflow.jobs.report.if).toContain('run_report')
       expect(workflow.jobs['determine-jobs'].outputs).toHaveProperty('run_report')
-    })
-
-    it('success case - its setup dependency runs on a report-only tick', () => {
-      // `report` needs `setup`, and a skipped dependency skips the job that
-      // needs it. Asserted through the derived flag rather than by looking for
-      // `run_report` in setup's condition — naming one output there is what
-      // left the other seven jobs unreachable. See
-      // test/workflow-reachability.test.ts for the per-event proof.
-      expect(parse('standard').jobs.setup.if).toContain('run_any')
-      expect(parse('standard').jobs['determine-jobs'].outputs).toHaveProperty('run_any')
     })
   })
 

@@ -1613,9 +1613,9 @@ The **Development/Testing** preset is specifically designed for testing and deve
 
 ### Features
 
-- **⏰ Every 20 minutes**: Automated runs for rapid testing cycles
-- **🖱️ Manual triggers**: Full control via GitHub Actions UI
-- **🔍 Dry run by default**: Safe testing without making changes
+- **⏰ Every 20 minutes**: A dry run that logs what Buddy would do
+- **🖱️ Manual triggers**: Runs you start from the Actions tab make the changes, unless you tick dry run
+- **🔍 Safe by default**: Scheduled runs never change anything
 - **📝 Verbose logging**: Detailed output for debugging
 - **📦 Package-specific testing**: Test updates for specific packages
 - **📊 Enhanced summaries**: Detailed test reports with context

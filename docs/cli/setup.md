@@ -286,6 +286,8 @@ Generates two workflows:
 - **Purpose**: One workflow covering checks, updates, the dashboard, reviews and comment commands
 - **Features**: `workflow_dispatch` with a `job` input to run a single job by hand
 - **Concurrency**: per job. Jobs that write branches queue for each other, and a new push replaces the review of the last one. On GitHub Enterprise Server only one job can wait, so a third replaces the second
+- **Forks**: GitHub lets a run for a fork's pull request read but not write. The review and the gate results go to the job summary instead, and finishing touches are not offered
+- **Package managers**: pnpm and Yarn are set up through Corepack when the repository has their lock file
 - **Tokens**: only the steps that run Buddy get them, so installing dependencies never sees `BUDDY_TOKEN`
 
 #### 2. Security Audit Workflow (`buddy-security.yml`)
@@ -350,6 +352,7 @@ Provides clear next steps with:
 | `--non-interactive` | Run setup without prompts using defaults | `false` |
 | `--preset <type>` | Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `docker`, `monorepo`, `testing`, `custom` | The one in use, what a migrated schedule is closest to, or `standard` |
 | `--token-setup <type>` | Token setup mode: `existing-secret`, `new-pat`, `default-token` | `default-token` |
+| `--provider <type>` | Platform of a server whose name does not say: `github`, `gitlab`, `bitbucket` | Read from the `origin` remote |
 | `--force` | Replace an existing Buddy config; without it, setup keeps the file | `false` |
 | `--replace-workflows` | Replace workflow files that were edited, too; without it, setup keeps them | `false` |
 
@@ -478,7 +481,7 @@ buddy setup --non-interactive --preset testing
 ```
 
 - Reported as **Development/Testing**
-- Manual trigger + every 20 minutes (for testing)
+- A dry run every 20 minutes; runs you start yourself are live
 - Optimized for development and testing
 
 #### Security Preset
@@ -793,7 +796,7 @@ job at all; run it from the Actions tab.
 | Minimal | `0 9 * * 1` | same tick | `all` | — |
 | Docker | `0 9 * * 1` | same tick | `all` | — |
 | Monorepo | `0 9 * * *` | same tick | `all` | — |
-| Development/Testing | `*/15 * * * *` | manual | `patch` | — |
+| Development/Testing | `*/20 * * * *` (dry run) | manual | `patch` | — |
 | Custom | manual | manual | `all` | — |
 
 Auto-merge is scoped to patch updates wherever a preset enables it. The preset
@@ -828,7 +831,7 @@ describes — widen it deliberately in `buddy.config.ts` if you want more.
 ### Development/Testing
 
 - **Reported as**: Development/Testing
-- **Intent**: Manual trigger + every 20 minutes (for testing)
+- **Intent**: A dry run every 20 minutes, and manual runs for real
 - **Best for**: Testing Buddy functionality
 
 ## Post-Setup

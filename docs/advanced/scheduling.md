@@ -43,7 +43,7 @@ The presets `buddy setup` offers differ mostly in this cron:
 | High frequency | Several times a day |
 | Security | Every few hours, patches prioritised |
 | Minimal | Weekly |
-| Development / testing | Every few minutes, dry-run by default |
+| Development / testing | Every 20 minutes, as a dry run; manual runs are live |
 
 ## Holding updates back until a window
 

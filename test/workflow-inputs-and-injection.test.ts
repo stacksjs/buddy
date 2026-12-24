@@ -66,7 +66,6 @@ describe('generated workflow: declared inputs and untrusted values', () => {
       ['comprehensive', GitHubActionsTemplate.generateComprehensiveWorkflow()],
       ['docker', GitHubActionsTemplate.generateDockerWorkflow()],
       ['monorepo', GitHubActionsTemplate.generateMonorepoWorkflow()],
-      ['testing', GitHubActionsTemplate.generateTestingWorkflow()],
     ] as const
 
     for (const [label, yaml] of templates) {

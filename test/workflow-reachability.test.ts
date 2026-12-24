@@ -1,208 +1,152 @@
 import { describe, expect, it } from 'bun:test'
-import { generateUnifiedWorkflow } from '../src/setup'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import process from 'node:process'
+import type { WorkflowPreset } from '../src/setup'
+import { generateUnifiedWorkflow, getWorkflowPreset } from '../src/setup'
 
-interface Job { if?: string, needs?: string | string[] }
+interface Step { id?: string, run?: string, env?: Record<string, string> }
+interface Job { if?: string, needs?: string | string[], steps?: Step[] }
 interface Workflow { jobs: Record<string, Job> }
 
-const workflow = Bun.YAML.parse(generateUnifiedWorkflow(false)) as Workflow
+const REPOSITORY = 'acme/app'
+
+/** What GitHub knows when it evaluates a run. */
+interface Run {
+  github: { event_name: string, actor: string, repository: string, event: Record<string, unknown> }
+  secrets: Record<string, string>
+}
 
 /**
- * Evaluate the subset of GitHub's expression syntax this workflow uses.
+ * Evaluate the part of GitHub's expression syntax this workflow uses.
  *
- * Rewritten to JavaScript rather than interpreted, because the operators in
- * play — `==`, `!=`, `&&`, `||` — mean the same thing in both, and the only
- * real differences are `always()` and the hyphen in `determine-jobs`, which
- * JavaScript cannot address with a dot.
+ * Rewritten to JavaScript rather than interpreted: the operators mean the same
+ * in both, apart from properties of things that are not there, which are empty
+ * on GitHub, and the hyphen in `determine-jobs`.
  */
-function evaluate(expression: string | undefined, ctx: Record<string, unknown>): boolean {
-  if (!expression)
-    return true
-
+function evaluate(expression: string, context: Record<string, unknown>): unknown {
   const body = expression
-    .replace(/^\$\{\{/, '')
-    .replace(/\}\}$/, '')
+    .replace(/^\$\{\{|\}\}$/g, '')
     .replace(/always\(\)/g, 'true')
-    .replace(/!cancelled\(\)/g, 'true')
-    .replace(/needs\.determine-jobs\./g, 'c.needs["determine-jobs"].')
-    .replace(/(?<!c\.)\bneeds\./g, 'c.needs.')
-    .replace(/(?<!c\.)\bgithub\./g, 'c.github.')
+    .replace(/needs\.determine-jobs\./g, 'needs["determine-jobs"].')
+    .replace(/(?<=\w|\])\.(?=[a-z])/gi, '?.')
+  const contains = (text: unknown, part: string): boolean => String(text ?? '').toLowerCase().includes(part.toLowerCase())
+  const names = Object.keys(context)
 
   // eslint-disable-next-line no-new-func
-  return Boolean(new Function('c', `return (${body})`)(ctx))
+  return new Function('contains', ...names, `return (${body})`)(contains, ...names.map(name => context[name])) ?? ''
 }
 
-/**
- * What `determine-jobs` decides for an event, and what `setup` then does.
- *
- * The outputs are stated per event rather than read out of the shell script:
- * the bug this guards against is not in what the router decides, it is in
- * whether the jobs it decided for can actually start.
- */
-function context(github: Record<string, unknown>, outputs: Record<string, string>) {
-  const full = {
-    run_check: 'false',
-    run_update: 'false',
-    run_dashboard: 'false',
-    run_command: 'false',
-    run_review: 'false',
-    run_fixci: 'false',
-    run_report: 'false',
-    ...outputs,
-  }
+/** The jobs a run starts, found by running the script that decides. */
+async function startedJobs(run: Run, preset?: WorkflowPreset): Promise<string[]> {
+  const { jobs } = Bun.YAML.parse(generateUnifiedWorkflow(false, preset, { issueLinks: true })) as Workflow
+  const secrets = { ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', GOOGLE_API_KEY: '', OPENROUTER_API_KEY: '', ...run.secrets }
+  const step = jobs['determine-jobs']!.steps!.find(({ id }) => id === 'determine')!
+  const context = { github: run.github, secrets }
+  const fill = (text: string): string => text.replace(/\$\{\{.*?\}\}/g, match => String(evaluate(match, context)))
 
-  const ctx = {
-    github,
-    needs: {
-      'determine-jobs': {
-        outputs: { ...full, run_any: Object.values(full).includes('true') ? 'true' : 'false' },
-        result: 'success',
-      },
-      'setup': { result: 'success' },
+  const output = join(await mkdtemp(join(tmpdir(), 'buddy-determine-')), 'output')
+  const { exitCode, stderr } = Bun.spawnSync(['bash', '-c', fill(step.run!)], {
+    env: {
+      PATH: process.env.PATH,
+      GITHUB_OUTPUT: output,
+      GITHUB_REPOSITORY: REPOSITORY,
+      ...Object.fromEntries(Object.entries(step.env!).map(([name, value]) => [name, fill(value)])),
     },
+  })
+  expect(stderr.toString()).toBe('')
+  expect(exitCode).toBe(0)
+  const outputs = Object.fromEntries((await Bun.file(output).text()).trim().split('\n').map(line => line.split('=')))
+  await rm(dirname(output), { recursive: true })
+
+  const starts = (name: string): boolean => {
+    const job = jobs[name]
+    if (!job)
+      throw new Error(`${name} is needed and does not exist`)
+    const isWanted = job.if === undefined || Boolean(evaluate(job.if, { github: run.github, needs: { 'determine-jobs': { outputs } } }))
+    // A job whose dependency was skipped is skipped with it, unless its own
+    // condition contains a status function.
+    const isHeldBack = !/always\(\)/.test(job.if ?? '') && [job.needs ?? []].flat().some(needed => !starts(needed))
+    return isWanted && !isHeldBack
   }
-
-  return ctx
+  return Object.keys(jobs).filter(name => name !== 'determine-jobs' && starts(name))
 }
 
-/** Whether a job actually starts: its own gate, and every job it needs. */
-function runs(name: string, ctx: Record<string, unknown>): boolean {
-  const job = workflow.jobs[name]
-  const needs = job.needs ? [job.needs].flat() : []
-  const gated = evaluate(job.if, ctx)
-
-  // A job whose dependency was skipped is skipped with it, unless its own
-  // condition contains a status function. That is the whole defect.
-  const skipsWithNeeds = !/always\(\)|!cancelled\(\)/.test(job.if ?? '')
-  const needsRun = needs.every(dep => dep === 'determine-jobs' || runs(dep, ctx))
-
-  return gated && (needsRun || !skipsWithNeeds)
+function run(event_name: string, event: Record<string, unknown> = {}, options: { actor?: string, secrets?: Record<string, string> } = {}): Run {
+  return {
+    github: { event_name, actor: options.actor ?? 'octocat', repository: REPOSITORY, event },
+    secrets: options.secrets ?? { ANTHROPIC_API_KEY: 'key' },
+  }
 }
+
+const pullRequest = (action: string, fields: Record<string, unknown> = {}): Record<string, unknown> => ({
+  action,
+  pull_request: { number: 1, body: '', merged: false, head: { ref: 'feature', repo: { full_name: REPOSITORY } }, ...fields },
+})
+const fork = { head: { ref: 'main', repo: { full_name: 'somebody/app' } } }
+const buddyBranch = { head: { ref: 'buddy/update-react', repo: { full_name: REPOSITORY } } }
+const failedRun = { workflow_run: { conclusion: 'failure', head_branch: 'buddy/update-react', head_repository: { full_name: REPOSITORY } } }
 
 /**
- * `setup` is a dependency of every job in the generated workflow, and a job
- * whose `needs` was skipped is skipped with it. Its condition named four of
- * the eleven gates, so the seven it did not name could never start — the
- * review, the @buddy commands, CI repair, the pre-merge gate, the finishing
- * touches, the post-merge step and the issue quick-links.
- *
- * #1412 fixed exactly this for the health report and did not check its
- * siblings. This suite is what would have caught that.
+ * Every job used to need one called `setup`, whose condition listed four of
+ * the eleven reasons to run, so seven jobs could never start. These follow the
+ * whole path from an event to the jobs it is for.
  */
 describe('generated workflow reachability', () => {
-  const cases: Array<{ event: string, github: Record<string, unknown>, outputs: Record<string, string>, expect: string[] }> = [
-    {
-      event: 'pull request opened',
-      github: { event_name: 'pull_request', event: { action: 'opened', pull_request: { draft: false, merged: false } } },
-      outputs: { run_review: 'true' },
-      expect: ['review', 'gate'],
-    },
-    {
-      event: 'pull request synchronized',
-      github: { event_name: 'pull_request', event: { action: 'synchronize', pull_request: { draft: false, merged: false } } },
-      outputs: { run_review: 'true' },
-      expect: ['review', 'gate'],
-    },
-    {
-      event: 'buddy pull request edited',
-      github: { event_name: 'pull_request', event: { action: 'edited', pull_request: { draft: false, merged: false } } },
-      outputs: { run_check: 'true' },
-      expect: ['check', 'touch', 'gate'],
-    },
-    {
-      // The offer has to be posted before there is a box to tick, so `touch`
-      // runs on the opening event too.
-      event: 'pull request opened (finishing-touch offer)',
-      github: { event_name: 'pull_request', event: { action: 'opened', pull_request: { draft: false, merged: false } } },
-      outputs: { run_review: 'true' },
-      expect: ['touch'],
-    },
-    {
-      event: 'pull request merged',
-      github: { event_name: 'pull_request', event: { action: 'closed', pull_request: { draft: false, merged: true } } },
-      outputs: {},
-      expect: ['post-merge'],
-    },
-    {
-      event: '@buddy comment',
-      github: { event_name: 'issue_comment', event: { action: 'created' } },
-      outputs: { run_command: 'true' },
-      expect: ['command'],
-    },
-    {
-      event: 'failing run on a buddy branch',
-      github: { event_name: 'workflow_run', event: { action: 'completed', workflow_run: { conclusion: 'failure' } } },
-      outputs: { run_fixci: 'true' },
-      expect: ['fix-ci'],
-    },
-    {
-      event: 'issue opened',
-      github: { event_name: 'issues', event: { action: 'opened' } },
-      outputs: {},
-      expect: ['issue-links'],
-    },
-    {
-      event: 'scheduled update',
-      github: { event_name: 'schedule', event: { schedule: '0 9 * * 1,3,5' } },
-      outputs: { run_update: 'true', run_dashboard: 'true' },
-      expect: ['dependency-update', 'dashboard-update'],
-    },
-    {
-      event: 'weekly health report',
-      github: { event_name: 'schedule', event: { schedule: '0 9 * * 1' } },
-      outputs: { run_report: 'true' },
-      expect: ['report'],
-    },
-  ]
+  it.each<[string, Run, string[]]>([
+    ['a pull request opened', run('pull_request', pullRequest('opened')), ['gate', 'touch', 'review']],
+    ['a pull request pushed to', run('pull_request', pullRequest('synchronize')), ['gate', 'review']],
+    ['a pull request retitled', run('pull_request', pullRequest('edited')), ['gate']],
+    ['a finishing touch ticked', run('pull_request', pullRequest('edited', { body: 'x <!-- buddy:touches -->' })), ['gate', 'touch']],
+    ['a rebase box ticked', run('pull_request', pullRequest('edited', buddyBranch)), ['gate', 'check']],
+    ['a pull request merged', run('pull_request', pullRequest('closed', { merged: true })), ['post-merge']],
+    ['a pull request abandoned', run('pull_request', pullRequest('closed')), []],
+    ['a comment for buddy', run('issue_comment', { action: 'created', comment: { body: '@buddy review' } }), ['command']],
+    ['a comment for somebody else', run('issue_comment', { action: 'created', comment: { body: 'looks good' } }), []],
+    ['a failed run on a buddy branch', run('workflow_run', failedRun), ['fix-ci']],
+    ['a green run', run('workflow_run', { workflow_run: { ...failedRun.workflow_run, conclusion: 'success' } }), []],
+    ['an issue opened', run('issues', { action: 'opened', issue: { title: 'Bug', body: '' } }), ['issue-links']],
+    ['an issue edited', run('issues', { action: 'edited', issue: { title: 'Bug', body: 'more' } }), []],
+    ['an issue action ticked', run('issues', { action: 'edited', issue: { title: 'Bug', body: '<!-- buddy:quick-links -->' } }), ['issue-links']],
+    ['the dashboard edited', run('issues', { action: 'edited', issue: { title: 'Deps', body: '<!-- buddy:dashboard -->' } }), ['check']],
+    ['a manual run', run('workflow_dispatch', { inputs: { job: 'update' } }), ['dependency-update']],
+    ['a scheduled update', run('schedule', { schedule: '0 9 * * *' }), ['dependency-update']],
+    ['the health report', run('schedule', { schedule: '0 9 * * 1' }), ['report', 'dependency-update']],
+  ])('success case - %s starts what it is for, and nothing else', async (_name, event, expected) => {
+    expect(await startedJobs(event)).toEqual(expected)
+  })
 
-  for (const testCase of cases) {
-    it(`success case - ${testCase.event} reaches ${testCase.expect.join(', ')}`, () => {
-      const ctx = context(testCase.github, testCase.outputs)
+  it('failure case - offers finishing touches only where they can run', async () => {
+    // A fork's branch is not in this repository, and without a key no touch works.
+    expect(await startedJobs(run('pull_request', pullRequest('opened', fork)))).toEqual(['gate', 'review'])
+    expect(await startedJobs(run('pull_request', pullRequest('opened'), { secrets: {} }))).toEqual(['gate', 'review'])
+  })
 
-      // Named first: everything downstream depends on it, and it is where the
-      // whole family of jobs was being lost.
-      expect(runs('setup', ctx)).toBe(true)
+  it('failure case - the bot does not answer its own edits', async () => {
+    const actor = 'github-actions[bot]'
+    expect(await startedJobs(run('pull_request', pullRequest('edited', { body: '<!-- buddy:touches -->' }), { actor }))).toEqual(['gate'])
+    expect(await startedJobs(run('issues', { action: 'edited', issue: { title: 'Bug', body: '<!-- buddy:quick-links -->' } }, { actor }))).toEqual([])
+  })
 
-      for (const job of testCase.expect)
-        expect({ job, runs: runs(job, ctx) }).toEqual({ job, runs: true })
-    })
+  it('success case - a new issue starts nothing while quick-links are off', () => {
+    expect(generateUnifiedWorkflow(false)).toContain('types: [edited]')
+    expect(generateUnifiedWorkflow(false, undefined, { issueLinks: true })).toContain('types: [edited, opened]')
+  })
+})
+
+describe('the testing preset', () => {
+  /** The `DRY_RUN` a step of the update job gets. */
+  function dryRunFor(event: Run, preset: string): string {
+    const { jobs } = Bun.YAML.parse(generateUnifiedWorkflow(false, getWorkflowPreset(preset))) as Workflow
+    const step = jobs['dependency-update']!.steps!.find(({ run }) => run?.includes('buddy update'))!
+    return String(evaluate(step.env!.DRY_RUN!, { github: event.github }))
   }
 
-  it('failure case - ordinary discussion starts nothing', () => {
-    // The workflow triggers on every comment created. A comment that does not
-    // mention the bot must not pay for a checkout and an install.
-    const ctx = context(
-      { event_name: 'issue_comment', event: { action: 'created' } },
-      {},
-    )
-
-    expect(runs('setup', ctx)).toBe(false)
-    expect(runs('command', ctx)).toBe(false)
-  })
-
-  it('failure case - a green run starts nothing', () => {
-    const ctx = context(
-      { event_name: 'workflow_run', event: { action: 'completed', workflow_run: { conclusion: 'success' } } },
-      {},
-    )
-
-    expect(runs('setup', ctx)).toBe(false)
-    expect(runs('fix-ci', ctx)).toBe(false)
-  })
-
-  it('success case - every job that needs setup is reachable on some event', () => {
-    // The structural version of the same claim: a job nothing can ever start
-    // is a job that should not have been generated.
-    const dependents = Object.entries(workflow.jobs)
-      .filter(([, job]) => [job.needs ?? []].flat().includes('setup'))
-      .map(([name]) => name)
-
-    const reachable = new Set(
-      cases.flatMap(testCase => {
-        const ctx = context(testCase.github, testCase.outputs)
-        return dependents.filter(name => runs(name, ctx))
-      }),
-    )
-
-    expect([...dependents].filter(name => !reachable.has(name))).toEqual([])
+  it('success case - only shows what scheduled runs would do, and does what a person asks for', () => {
+    expect(dryRunFor(run('schedule'), 'testing')).toBe('true')
+    expect(dryRunFor(run('workflow_dispatch', { inputs: { dry_run: 'false' } }), 'testing')).toBe('false')
+    expect(dryRunFor(run('workflow_dispatch', { inputs: { dry_run: 'true' } }), 'standard')).toBe('true')
+    expect(dryRunFor(run('schedule'), 'standard')).toBe('false')
   })
 })

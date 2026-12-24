@@ -1,8 +1,7 @@
 import type { NotificationConfig } from '../events/sinks'
 import type { BuddyConfig } from '../types'
-import * as fs from 'node:fs'
 import { notificationEnvEntries } from '../events/sinks'
-import { composerSetupSteps, pantrySetupStep } from './steps'
+import { bunInstallStep, updateSetupSteps } from './steps'
 
 export interface WorkflowConfig {
   name: string
@@ -21,37 +20,16 @@ export interface WorkflowConfig {
   notifications?: BuddyConfig['notifications']
 }
 
+/** Quote text that YAML would read as something else, such as `Deps: weekly`. */
+function yamlString(text: string): string {
+  return /^[A-Z][\w ().-]*$/i.test(text) ? text : JSON.stringify(text)
+}
+
 function notificationEnv(notifications: BuddyConfig['notifications'], indent: number): string {
   return notificationEnvEntries(notifications as NotificationConfig | undefined, indent)
 }
 
 export class GitHubActionsTemplate {
-  /**
-   * Check if the project needs Composer support
-   */
-  private static needsComposerSupport(): boolean {
-    return fs.existsSync('composer.json')
-  }
-
-  /**
-   * Generate standard setup steps for workflows
-   */
-  private static getStandardSetupSteps(): string {
-    return `      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          token: \${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
-      - name: Build buddy
-        run: bun run build`
-  }
-
   /**
    * Generate GitHub Actions workflow
    */
@@ -71,7 +49,7 @@ export class GitHubActionsTemplate {
       ? config.autoMerge
       : Boolean(config.autoMerge?.enabled)
 
-    const workflow = `name: ${config.name}
+    const workflow = `name: ${yamlString(config.name)}
 
 on:
   schedule:
@@ -119,13 +97,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           token: \${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-${composerSetupSteps()}${pantrySetupStep()}
-      - name: Install dependencies
-        run: bun install
-
+${updateSetupSteps()}
       - name: Run Buddy dependency updates
         env:
           STRATEGY: \${{ github.event.inputs.strategy || '${config.strategy || 'all'}' }}
@@ -284,13 +256,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           token: \${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-${composerSetupSteps()}${pantrySetupStep()}
-      - name: Install dependencies
-        run: bun install
-
+${updateSetupSteps()}
       - name: Scan for updates
         env:
           STRATEGY: \${{ needs.determine-strategy.outputs.strategy }}
@@ -363,12 +329,19 @@ jobs:
       image: oven/bun:latest
 
     steps:
+      # The image has no git, without which there is nothing to compare with.
+      - name: Install git
+        run: apt-get update && apt-get install --yes --no-install-recommends git ca-certificates
+
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Install dependencies
-        run: bun install
-
+      # The checkout belongs to the runner's user, and this container is root.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "\$GITHUB_WORKSPACE"
+${bunInstallStep()}
       - name: Run Buddy updates
         run: bunx @buddysh/buddy update --verbose
         env:
@@ -386,11 +359,6 @@ on:
   schedule:
     - cron: '0 2 * * 1'
   workflow_dispatch:
-    inputs:
-      workspace:
-        description: 'Workspace to update'
-        required: false
-        type: string
 
 concurrency:
   group: \${{ github.workflow }}-\${{ github.ref }}
@@ -402,105 +370,9 @@ permissions:
   issues: write
 
 jobs:
-  find-workspaces:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      workspaces: \${{ steps.workspaces.outputs.workspaces }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Find workspaces
-        id: workspaces
-        env:
-          INPUT_WORKSPACE: \${{ github.event.inputs.workspace }}
-        run: |
-          if [ "\$INPUT_WORKSPACE" != "" ]; then
-            WORKSPACES=\$(printf '%s' "\$INPUT_WORKSPACE" | jq -R . | jq -s .)
-            echo "workspaces=\$WORKSPACES" >> \$GITHUB_OUTPUT
-          else
-            # Find all package.json files
-            WORKSPACES=\$(find . -name "package.json" -not -path "./node_modules/*" | sed 's|/package.json||' | sed 's|^./||' | jq -R . | jq -s .)
-            echo "workspaces=\$WORKSPACES" >> \$GITHUB_OUTPUT
-          fi
-
-  update-workspace:
-    needs: find-workspaces
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      matrix:
-        workspace: \${{ fromJson(needs.find-workspaces.outputs.workspaces) }}
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
-      - name: Update workspace dependencies
-        run: |
-          cd "\$WORKSPACE"
-          bunx @buddysh/buddy update --verbose
-        env:
-          WORKSPACE: \${{ matrix.workspace }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config?.notifications, 10)}
-`
-  }
-
-  /**
-   * Generate testing workflow with enhanced manual controls
-   */
-  static generateTestingWorkflow(config?: BuddyConfig): string {
-    return `name: Buddy Update
-
-on:
-  schedule:
-    - cron: '*/20 * * * *' # Every 20 minutes for testing
-  workflow_dispatch: # Manual triggering for development
-    inputs:
-      strategy:
-        description: 'Update strategy'
-        required: false
-        default: 'patch'
-        type: choice
-        options:
-          - all
-          - major
-          - minor
-          - patch
-      dry_run:
-        description: 'Dry run (preview only)'
-        required: false
-        default: true
-        type: boolean
-      packages:
-        description: 'Specific packages (comma-separated)'
-        required: false
-        type: string
-      verbose:
-        description: 'Enable verbose logging'
-        required: false
-        default: true
-        type: boolean
-
-env:
-  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config?.notifications, 2)}
-
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  actions: read
-  checks: read
-  statuses: read
-
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.ref }}
-  cancel-in-progress: false
-
-jobs:
-  dependency-update:
+  # One run for all of them: Buddy finds every package itself, and a run per
+  # package would have them overwrite each other's branches.
+  update-workspaces:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -508,110 +380,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          token: \${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-${composerSetupSteps()}${pantrySetupStep()}
-      - name: Install dependencies
-        run: bun install
-
-      - name: Display test configuration
+          fetch-depth: 0
+${updateSetupSteps()}
+      - name: Update every workspace
+        run: bunx @buddysh/buddy update --verbose
         env:
-          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'true' }}
-          PACKAGES: \${{ github.event.inputs.packages || 'all' }}
-          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
-          BRANCH: \${{ github.ref_name }}
-        run: |
-          echo "🧪 **Buddy Testing Mode**"
-          echo "Strategy: \$STRATEGY"
-          echo "Dry Run: \$DRY_RUN"
-          echo "Packages: \$PACKAGES"
-          echo "Verbose: \$VERBOSE"
-          echo "Triggered by: \${{ github.event_name }}"
-          echo "Repository: \${{ github.repository }}"
-          echo "Branch: \$BRANCH"
-
-      - name: Run Buddy dependency scan
-        env:
-          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
-          PACKAGES: \${{ github.event.inputs.packages }}
-          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
-        run: |
-          echo "🔍 Scanning for dependency updates..."
-
-          if [ "\$PACKAGES" != "" ]; then
-            if [ "\$VERBOSE" = "true" ]; then
-              bunx @buddysh/buddy scan --packages "\$PACKAGES" --verbose
-            else
-              bunx @buddysh/buddy scan --packages "\$PACKAGES"
-            fi
-          else
-            if [ "\$VERBOSE" = "true" ]; then
-              bunx @buddysh/buddy scan --strategy "\$STRATEGY" --verbose
-            else
-              bunx @buddysh/buddy scan --strategy "\$STRATEGY"
-            fi
-          fi
-
-      - name: Run Buddy dependency updates
-        if: \${{ github.event.inputs.dry_run == 'false' }}
-        env:
-          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
-          PACKAGES: \${{ github.event.inputs.packages }}
-          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
-        run: |
-          echo "🚀 Running dependency updates..."
-
-          if [ "\$PACKAGES" != "" ]; then
-            if [ "\$VERBOSE" = "true" ]; then
-              bunx @buddysh/buddy update --packages "\$PACKAGES" --verbose
-            else
-              bunx @buddysh/buddy update --packages "\$PACKAGES"
-            fi
-          else
-            if [ "\$VERBOSE" = "true" ]; then
-              bunx @buddysh/buddy update --strategy "\$STRATEGY" --verbose
-            else
-              bunx @buddysh/buddy update --strategy "\$STRATEGY"
-            fi
-          fi
-
-      - name: Dry run notification
-        if: \${{ github.event.inputs.dry_run != 'false' }}
-        run: |
-          echo "ℹ️ **Dry Run Mode** - No changes were made"
-          echo "To apply updates, run this workflow again with 'Dry run' set to false"
-
-      - name: Create test summary
-        if: always()
-        env:
-          STRATEGY: \${{ github.event.inputs.strategy || 'patch' }}
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'true' }}
-          PACKAGES: \${{ github.event.inputs.packages || 'all' }}
-          VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
-        run: |
-          echo "## 🧪 Buddy Testing Summary" >> \$GITHUB_STEP_SUMMARY
-          echo "" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Strategy**: \$STRATEGY" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Triggered by**: \${{ github.event_name }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: \$DRY_RUN" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Packages**: \$PACKAGES" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Verbose**: \$VERBOSE" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Time**: \$(date)" >> \$GITHUB_STEP_SUMMARY
-          echo "" >> \$GITHUB_STEP_SUMMARY
-
-          if [ "\${{ github.event_name }}" = "schedule" ]; then
-            echo "⏰ **Scheduled Run**: This was triggered automatically every 20 minutes" >> \$GITHUB_STEP_SUMMARY
-            echo "💡 **Tip**: Use 'Actions' tab to manually trigger with custom settings" >> \$GITHUB_STEP_SUMMARY
-          else
-            echo "🖱️ **Manual Trigger**: This was triggered manually from the Actions tab" >> \$GITHUB_STEP_SUMMARY
-            echo "⏰ **Auto-Schedule**: This workflow also runs every 20 minutes for testing" >> \$GITHUB_STEP_SUMMARY
-          fi
-
-          echo "" >> \$GITHUB_STEP_SUMMARY
-          echo "📊 View detailed logs above for scan and update results." >> \$GITHUB_STEP_SUMMARY
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config?.notifications, 10)}
 `
   }
 
@@ -674,13 +448,15 @@ ${composerSetupSteps()}${pantrySetupStep()}
    *
    * Driver: protect against supply-chain attack patterns (Shai-Hulud-class
    * worms) by failing CI on workflow misconfiguration.
+   *
+   * @param defaultBranch - Branch whose pushes to audit
    */
-  static generateSecurityAuditWorkflow(): string {
+  static generateSecurityAuditWorkflow(defaultBranch: string = 'main'): string {
     return `name: GH Actions Security Audit
 
 on:
   push:
-    branches: [main]
+    branches: [${yamlString(defaultBranch)}]
     paths:
       - '.github/workflows/**'
   pull_request:

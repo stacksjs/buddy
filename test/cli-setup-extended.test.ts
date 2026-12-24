@@ -32,7 +32,6 @@ describe('CLI Setup - Extended Tests', () => {
 
       // Check all jobs are present
       expect(workflow).toContain('determine-jobs:')
-      expect(workflow).toContain('setup:')
       expect(workflow).toContain('check:')
       expect(workflow).toContain('dependency-update:')
       expect(workflow).toContain('dashboard-update:')
@@ -84,7 +83,8 @@ describe('CLI Setup - Extended Tests', () => {
       // Testing preset
       const testing = getWorkflowPreset('testing')
       expect(testing.name).toBe('Development/Testing')
-      expect(testing.custom?.some(c => c.schedule === '*/20 * * * *')).toBe(true)
+      expect(testing.schedules.updates).toBe('*/20 * * * *')
+      expect(testing.dryRun).toBe(true)
 
       // Custom preset
       const custom = getWorkflowPreset('custom')

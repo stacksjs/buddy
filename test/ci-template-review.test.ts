@@ -31,7 +31,7 @@ describe('generated GitLab and Bitbucket pipelines', () => {
       written: ['.gitlab/buddy.yml', '.gitlab-ci.yml'],
       kept: [],
       notes: [],
-      schedule: { update: '0 9 * * 1', dashboard: '0 9 * * 1' },
+      schedule: { update: '0 9 * * 1', dashboard: '0 9 * * 1', check: '30 * * * *' },
     })
 
     expect(Bun.YAML.parse(await read('.gitlab-ci.yml'))).toEqual({ include: [{ local: '.gitlab/buddy.yml' }] })

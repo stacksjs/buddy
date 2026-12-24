@@ -12,7 +12,7 @@ import { findConfigFile, isStacksProject } from './config'
 import { notificationEnvEntries } from './events/sinks'
 import { convertDependabotConfig } from './rules/dependabot'
 import { convertRenovateConfig } from './rules/renovate'
-import { composerSetupSteps, pantrySetupStep } from './templates/steps'
+import { bunSetupSteps, updateSetupSteps } from './templates/steps'
 import type { WriteOptions } from './templates/generated-file'
 import type { PipelineSchedule } from './templates/gitlab-ci'
 import { presetOf, writeGeneratedFile } from './templates/generated-file'
@@ -53,6 +53,8 @@ export interface WorkflowPreset {
     updates: string
   }
   strategy: string
+  /** Whether scheduled runs only show what they would do */
+  dryRun?: boolean
   autoMerge: boolean
   custom: Array<{
     name: string
@@ -1042,8 +1044,6 @@ export function displayProgress(progress: SetupProgress): void {
   }
 }
 
-/**
- * Work out the repository and platform from a git remote.
 /** Platforms Buddy works with, by the name `--provider` takes. */
 export const PROVIDERS = ['github', 'gitlab', 'bitbucket'] as const
 
@@ -1099,33 +1099,33 @@ function apiUrlOf(provider: Provider, { host, webHost }: RemoteAddress): string 
   return host.endsWith('.ghe.com') ? `https://api.${host}` : `${webHost}/api/v3`
 }
 
+/**
+ * Work out the repository and platform from a git remote.
  *
- * The owner capture allows slashes so a GitLab subgroup path survives — those
- * are part of the project's name, and truncating them would configure a
- * project that does not exist.
+ * Everything before the last segment is the owner, so that a GitLab subgroup
+ * path survives: it is part of the project's name.
  *
  * @param remoteUrl - A git remote, HTTPS or SSH
+ * @param provider - Platform of a server whose name does not say
  * @returns The repository, or null when the host is not one buddy knows
  * @example
  * ```ts
  * parseRemote('git@gitlab.com:group/sub/repo.git')
  * // { owner: 'group/sub', name: 'repo', provider: 'gitlab' }
- * ```
- */
  * parseRemote('https://git.acme.com/team/app', 'gitlab')
  * // { owner: 'team', name: 'app', provider: 'gitlab', apiUrl: 'https://git.acme.com/api/v4' }
-export function parseRemote(remoteUrl: string): RepositoryInfo | null {
-  const hosts: Array<[RegExp, RepositoryInfo['provider']]> = [
-    [/github\.com[/:](.+?)\/([^/]+?)(?:\.git)?$/, 'github'],
-    [/gitlab\.com[/:](.+?)\/([^/]+?)(?:\.git)?$/, 'gitlab'],
-    [/bitbucket\.org[/:](.+?)\/([^/]+?)(?:\.git)?$/, 'bitbucket'],
-  ]
+ * ```
+ */
+export function parseRemote(remoteUrl: string, provider?: Provider): RepositoryInfo | null {
+  const address = remoteAddress(remoteUrl)
+  const platform = address && (provider ?? providerOf(address.host))
+  if (!address || !platform)
+    return null
 
-  for (const [pattern, provider] of hosts) {
-    const match = pattern.exec(remoteUrl.trim())
-    if (match)
-      return { owner: match[1], name: match[2], provider }
-  }
+  const segments = address.path.replace(/\/+$/, '').replace(/\.git$/, '').split('/').filter(Boolean)
+  const name = segments.pop()
+  if (!name || segments.length === 0)
+    return null
 
   const apiUrl = apiUrlOf(platform, address)
   return { owner: segments.join('/'), name, provider: platform, ...(apiUrl ? { apiUrl } : {}) }
@@ -1644,12 +1644,33 @@ function renderScheduleDispatch(plan: ScheduleEntry[]): string {
   ].join('\n')
 }
 
+/** What a generated workflow depends on besides its preset. */
+export interface UnifiedWorkflowOptions {
+  /** Whether the repository is on github.com, which knows more than Enterprise Server (default: true) */
+  isGitHubCom?: boolean
+  /** Notification settings, whose credentials the steps need */
+  notifications?: NotificationConfig
+  /** Whether `issues.quickLinks` is on, so that a new issue has to start a run */
+  issueLinks?: boolean
+}
+
+/**
+ * Generate the workflow that runs everything Buddy does on GitHub.
+ *
+ * @param _hasCustomToken - Kept for compatibility; the workflow reads the secret at run time
+ * @param preset - Schedule and strategy
+ * @param options - What else the workflow depends on
+ * @returns YAML to write to `.github/workflows/buddy.yml`
+ */
 export function generateUnifiedWorkflow(
   _hasCustomToken: boolean,
   preset: WorkflowPreset = getWorkflowPreset('standard'),
-  options: { isGitHubCom?: boolean, notifications?: NotificationConfig } = {},
+  options: UnifiedWorkflowOptions = {},
 ): string {
   const plan = schedulePlan(preset)
+  const dryRun = preset.dryRun
+    ? `github.event.inputs.dry_run || github.event_name == 'schedule' && 'true' || 'false'`
+    : `github.event.inputs.dry_run || 'false'`
   // For the steps that report what they did.
   const notificationEnv = notificationEnvEntries(options.notifications, 10)
   // Enterprise Server may not know this key, and rejects a workflow with one it
@@ -1673,7 +1694,7 @@ on:
   # The determine-jobs step filters to the dashboard issue and ignores the
   # bot's own edits, so unticking a handled box cannot re-trigger the workflow.
   issues:
-    types: [edited, opened]
+    types: [edited${options.issueLinks ? ', opened' : ''}]
 
   # @buddy commands. The guard below terminates in seconds for the
   # overwhelming majority of comments, which never mention the bot, so ordinary
@@ -1787,7 +1808,8 @@ jobs:
       run_review: \${{ steps.determine.outputs.run_review }}
       run_fixci: \${{ steps.determine.outputs.run_fixci }}
       run_report: \${{ steps.determine.outputs.run_report }}
-      run_any: \${{ steps.determine.outputs.run_any }}
+      run_touch: \${{ steps.determine.outputs.run_touch }}
+      run_issue: \${{ steps.determine.outputs.run_issue }}
       update_strategy: \${{ steps.determine.outputs.update_strategy }}
     steps:
       - name: Determine which jobs to run
@@ -1811,6 +1833,10 @@ jobs:
           # an environment variable may be.
           IS_DASHBOARD: \${{ contains(github.event.issue.body, 'buddy:dashboard') }}
           MENTIONS_BUDDY: \${{ contains(github.event.comment.body, '@buddy') }}
+          HAS_TOUCHES: \${{ contains(github.event.pull_request.body, 'buddy:touches') }}
+          HAS_QUICK_LINKS: \${{ contains(github.event.issue.body, 'buddy:quick-links') }}
+          IS_OWN_BRANCH: \${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          HAS_AI_KEY: \${{ secrets.ANTHROPIC_API_KEY != '' || secrets.OPENAI_API_KEY != '' || secrets.GOOGLE_API_KEY != '' || secrets.OPENROUTER_API_KEY != '' }}
           INPUT_JOB: \${{ github.event.inputs.job || 'all' }}
         run: |
           # Default to not running any jobs
@@ -1821,6 +1847,8 @@ jobs:
           echo "run_review=false" >> \$GITHUB_OUTPUT
           echo "run_fixci=false" >> \$GITHUB_OUTPUT
           echo "run_report=false" >> \$GITHUB_OUTPUT
+          echo "run_touch=false" >> \$GITHUB_OUTPUT
+          echo "run_issue=false" >> \$GITHUB_OUTPUT
 
           if [ "\${{ github.event_name }}" = "pull_request" ] && ( [ "\$EVENT_ACTION" = "opened" ] || [ "\$EVENT_ACTION" = "ready_for_review" ] || [ "\$EVENT_ACTION" = "synchronize" ] ); then
             # Opened, marked ready, or pushed to — review it. Draft handling and
@@ -1900,51 +1928,32 @@ jobs:
 ${renderScheduleDispatch(plan)}
           fi
 
-          # Every job below needs \`setup\`, and a job whose \`needs\` was skipped
-          # is skipped with it — so \`setup\` has to run whenever anything does.
-          # Derived from what was just written rather than restated, because
-          # restating it is how review, command and fix-ci came to be
-          # unreachable: each was added with its own output and nobody added it
-          # to setup's condition.
-          if grep -q '=true\$' "\$GITHUB_OUTPUT"; then
-            echo "run_any=true" >> \$GITHUB_OUTPUT
-          else
-            echo "run_any=false" >> \$GITHUB_OUTPUT
+          # Finishing touches: opened to offer them, edited for the box somebody
+          # ticked. They need a model, and a branch this workflow may push to.
+          IS_BOT=false
+          if [[ "\$PR_ACTOR" == *"[bot]" ]] || [ "\$PR_ACTOR" = "buddy" ]; then
+            IS_BOT=true
+          fi
+          if [ "\${{ github.event_name }}" = "pull_request" ] && [ "\$IS_OWN_BRANCH" = "true" ] && [ "\$HAS_AI_KEY" = "true" ]; then
+            if [ "\$EVENT_ACTION" = "opened" ] || [ "\$EVENT_ACTION" = "ready_for_review" ]; then
+              echo "run_touch=true" >> \$GITHUB_OUTPUT
+            elif [ "\$EVENT_ACTION" = "edited" ] && [ "\$HAS_TOUCHES" = "true" ] && [ "\$IS_BOT" = "false" ]; then
+              echo "run_touch=true" >> \$GITHUB_OUTPUT
+            fi
           fi
 
-  # Shared setup job for common dependencies
-  setup:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    needs: determine-jobs
-    # \`gate\`, \`touch\`, \`post-merge\` and \`issue-links\` gate on \`github.event_name\`
-    # rather than on an output, so those two events are named here instead of
-    # having their conditions restated a second time and left to drift.
-    if: \${{ needs.determine-jobs.outputs.run_any == 'true' || github.event_name == 'pull_request' || github.event_name == 'issues' }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          token: \${{ secrets.GITHUB_TOKEN }}
-          fetch-depth: 0 # Fetch full history for rebasing
-          persist-credentials: true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-${composerSetupSteps()}
-      - name: Install dependencies
-        run: bun install
-
-      - name: Configure Git
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          # Issue quick-links: the same two moments.
+          if [ "\${{ github.event_name }}" = "issues" ] && [ "\$IS_BOT" = "false" ]; then
+            if [ "\$EVENT_ACTION" = "opened" ] || [ "\$HAS_QUICK_LINKS" = "true" ]; then
+              echo "run_issue=true" >> \$GITHUB_OUTPUT
+            fi
+          fi
 
   # Handle an @buddy command from a comment
   command:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ needs.determine-jobs.outputs.run_command == 'true' }}
 
     steps:
@@ -1956,13 +1965,7 @@ ${composerSetupSteps()}
           # Pinned: for a comment on a line, the default checkout is the pull
           # request's code, and this job's environment holds BUDDY_TOKEN.
           ref: \${{ github.event.repository.default_branch }}
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${updateSetupSteps()}
       - name: Handle command
         run: bunx @buddysh/buddy handle-comment --verbose
         env:
@@ -1977,7 +1980,7 @@ ${composerSetupSteps()}
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
     concurrency:
       group: buddy-gate-\${{ github.event.pull_request.number }}
@@ -1990,13 +1993,7 @@ ${composerSetupSteps()}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${bunSetupSteps()}
       - name: Run gates
         run: bunx @buddysh/buddy gate "\$PR_NUMBER" --verbose
         env:
@@ -2011,11 +2008,9 @@ ${composerSetupSteps()}
   touch:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [determine-jobs, setup]
-    # Two moments, not one: the offer has to be posted before there is a box to
-    # tick, and \`edited\` is when a tick arrives. Offering only on \`edited\`
-    # would mean the checkboxes never appeared at all.
-    if: \${{ github.event_name == 'pull_request' && (github.event.action == 'edited' || github.event.action == 'opened' || github.event.action == 'ready_for_review') }}
+    needs: determine-jobs
+    # The branch is checked again here, next to the checkout of its code.
+    if: \${{ needs.determine-jobs.outputs.run_touch == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     concurrency:
       group: buddy-touch-\${{ github.event.pull_request.number }}
       cancel-in-progress: false${queue}
@@ -2026,13 +2021,7 @@ ${composerSetupSteps()}
         with:
           ref: \${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${updateSetupSteps()}
       # Idempotent: a body that already carries the offer is left alone, so a
       # pull request opened as a draft and later marked ready is not offered
       # a second set of boxes that tick independently of the first.
@@ -2059,7 +2048,7 @@ ${composerSetupSteps()}
   post-merge:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true }}
     concurrency:
       group: buddy-post-merge
@@ -2070,25 +2059,19 @@ ${composerSetupSteps()}
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${bunSetupSteps()}
       - name: Run post-merge actions
         run: bunx @buddysh/buddy post-merge "\$PR_NUMBER" --verbose
         env:
           PR_NUMBER: \${{ github.event.pull_request.number }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
 
   # Quick-links on a new issue, and the actions a maintainer ticks there.
   issue-links:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [determine-jobs, setup]
-    if: \${{ github.event_name == 'issues' }}
+    needs: determine-jobs
+    if: \${{ needs.determine-jobs.outputs.run_issue == 'true' }}
     concurrency:
       group: buddy-issue-\${{ github.event.issue.number }}
       cancel-in-progress: false${queue}
@@ -2096,13 +2079,7 @@ ${composerSetupSteps()}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${bunSetupSteps()}
       - name: Handle issue
         run: bunx @buddysh/buddy handle-issue --verbose
         env:
@@ -2117,7 +2094,7 @@ ${composerSetupSteps()}
   report:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ needs.determine-jobs.outputs.run_report == 'true' }}
 
     steps:
@@ -2125,13 +2102,7 @@ ${composerSetupSteps()}
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${bunSetupSteps()}
       - name: Generate report
         # --scheduled is what makes reports.enabled mean anything: the cron
         # cannot read the config, so the command has to know this run came
@@ -2148,7 +2119,7 @@ ${composerSetupSteps()}
   review:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ needs.determine-jobs.outputs.run_review == 'true' }}
     concurrency:
       group: buddy-review-\${{ github.event.pull_request.number }}
@@ -2160,13 +2131,7 @@ ${composerSetupSteps()}
         with:
           token: \${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${bunSetupSteps()}
       # --auto honours the ai.review filters: enabled, autoReview, drafts,
       # ignoreTitleKeywords and ignoreUsernames. Adding the trigger therefore
       # does not turn reviews on by itself, and a draft or WIP pull request
@@ -2185,7 +2150,7 @@ ${composerSetupSteps()}
   fix-ci:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ needs.determine-jobs.outputs.run_fixci == 'true' }}
     concurrency:
       group: buddy-fix-ci-\${{ github.event.workflow_run.head_branch }}
@@ -2211,13 +2176,7 @@ ${composerSetupSteps()}
           token: \${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
           persist-credentials: true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${updateSetupSteps()}
       # --pr is what carries the diagnosis back to the pull request, and it is
       # also where the attempt counter lives: without it the anti-loop guard
       # has nothing to read and every failure looks like the first one.
@@ -2238,7 +2197,7 @@ ${composerSetupSteps()}
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ needs.determine-jobs.outputs.run_check == 'true' }}
     concurrency:
       group: buddy-branches
@@ -2255,13 +2214,7 @@ ${composerSetupSteps()}
           # job whose environment holds BUDDY_TOKEN.
           ref: \${{ github.event.repository.default_branch }}
           persist-credentials: true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-${pantrySetupStep()}
-      - name: Install dependencies
-        run: bun install
-
+${updateSetupSteps()}
       - name: Configure Git
         run: |
           git config --global user.name "github-actions[bot]"
@@ -2303,14 +2256,14 @@ ${pantrySetupStep()}
           fi
 
         env:
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          DRY_RUN: \${{ ${dryRun} }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
       - name: Create check summary
         if: always()
         env:
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          DRY_RUN: \${{ ${dryRun} }}
         run: |
           echo "## 🔍 Check Summary" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
@@ -2332,7 +2285,7 @@ ${pantrySetupStep()}
   dependency-update:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [determine-jobs, setup]
+    needs: determine-jobs
     if: \${{ needs.determine-jobs.outputs.run_update == 'true' }}
     concurrency:
       group: buddy-branches
@@ -2345,13 +2298,7 @@ ${pantrySetupStep()}
           token: \${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
           persist-credentials: true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-${composerSetupSteps()}${pantrySetupStep()}
-      - name: Install dependencies
-        run: bun install
-
+${updateSetupSteps()}
       - name: Configure Git
         run: |
           git config --global user.name "github-actions[bot]"
@@ -2360,7 +2307,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
       - name: Display update configuration
         env:
           STRATEGY: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          DRY_RUN: \${{ ${dryRun} }}
           PACKAGES: \${{ github.event.inputs.packages || 'all' }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
           REF_NAME: \${{ github.ref_name }}
@@ -2375,10 +2322,13 @@ ${composerSetupSteps()}${pantrySetupStep()}
           echo "Branch: \$REF_NAME"
 
       - name: Run Buddy dependency updates
-        if: \${{ github.event.inputs.dry_run != 'true' }}
         run: |
           echo "🚀 Running dependency updates..."
-          echo "This will create/update PRs if outdated dependencies are found"
+          if [ "\$DRY_RUN" = "true" ]; then
+            echo "📋 Dry run: this shows what would change, and changes nothing"
+          else
+            echo "This will create/update PRs if outdated dependencies are found"
+          fi
           echo ""
 
           set -e  # Exit on any error
@@ -2392,26 +2342,24 @@ ${composerSetupSteps()}${pantrySetupStep()}
           if [ "\$VERBOSE" = "true" ]; then
             CMD+=(--verbose)
           fi
+          if [ "\$DRY_RUN" = "true" ]; then
+            CMD+=(--dry-run)
+          fi
           "\${CMD[@]}"
 
         env:
+          DRY_RUN: \${{ ${dryRun} }}
           STRATEGY: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}
           PACKAGES: \${{ github.event.inputs.packages }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
-      - name: Dry run notification
-        if: \${{ github.event.inputs.dry_run == 'true' }}
-        run: |
-          echo "ℹ️ **Dry Run Mode** - No changes were made"
-          echo "To apply updates, run this workflow again with 'Dry run' set to false"
-
       - name: Create update summary
         if: always()
         env:
           STRATEGY: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          DRY_RUN: \${{ ${dryRun} }}
           PACKAGES: \${{ github.event.inputs.packages || 'all' }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
         run: |
@@ -2440,7 +2388,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
   dashboard-update:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [determine-jobs, setup, dependency-update]
+    needs: [determine-jobs, dependency-update]
     if: \${{ needs.determine-jobs.outputs.run_dashboard == 'true' && always() }}
     concurrency:
       group: buddy-dashboard
@@ -2451,20 +2399,14 @@ ${composerSetupSteps()}${pantrySetupStep()}
         uses: actions/checkout@v4
         with:
           token: \${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies
-        run: bun install
-
+${bunSetupSteps()}
       - name: Display dashboard configuration
         env:
           PIN: \${{ github.event.inputs.pin || 'true' }}
           TITLE: \${{ github.event.inputs.title || 'default' }}
           ISSUE_NUMBER: \${{ github.event.inputs.issue_number || 'auto-detect' }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          DRY_RUN: \${{ ${dryRun} }}
           REF_NAME: \${{ github.ref_name }}
         run: |
           echo "📊 **Buddy Dashboard Management**"
@@ -2563,7 +2505,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
           TITLE: \${{ github.event.inputs.title }}
           ISSUE_NUMBER: \${{ github.event.inputs.issue_number }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          DRY_RUN: \${{ ${dryRun} }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
@@ -2602,7 +2544,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
           PIN: \${{ github.event.inputs.pin || 'true' }}
           TITLE: \${{ github.event.inputs.title || 'default' }}
           ISSUE_NUMBER: \${{ github.event.inputs.issue_number || 'auto-detect' }}
-          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
+          DRY_RUN: \${{ ${dryRun} }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
         run: |
           echo "## 📊 Dependency Dashboard Summary" >> \$GITHUB_STEP_SUMMARY
@@ -2660,6 +2602,10 @@ export interface GeneratedWorkflows {
 /** How to generate workflows into a repository that may have some. */
 export interface GenerateWorkflowsOptions {
   notifications?: BuddyConfig['notifications']
+  /** Branch whose pushes the security audit checks (default: main) */
+  defaultBranch?: string
+  /** Whether `issues.quickLinks` is on */
+  issueLinks?: boolean
   /** Asked before replacing a file somebody edited (default: never replace) */
   shouldReplace?: WriteOptions['shouldReplace']
 }
@@ -2707,6 +2653,7 @@ export async function generateCoreWorkflows(
     result.schedule = {
       update: updates === 'manual' ? DEFAULT_SCHEDULE.update : updates,
       dashboard: dashboard === 'manual' ? DEFAULT_SCHEDULE.dashboard : dashboard,
+      check: DEFAULT_SCHEDULE.check,
     }
     await write(PIPELINE_FILES.gitlab, generateGitLabPipeline({ review: true, schedule: result.schedule }))
     await includeInGitLabPipeline(result, options)
@@ -2725,13 +2672,14 @@ export async function generateCoreWorkflows(
   await write(PIPELINE_FILES.github, generateUnifiedWorkflow(hasCustomToken, preset, {
     isGitHubCom: await isHostedOnGitHubCom(),
     notifications: options.notifications as NotificationConfig | undefined,
+    issueLinks: options.issueLinks ?? false,
   }))
   for (const { cron, jobs } of schedulePlan(preset))
     logger.info(`  ${cron} — ${jobs.join(', ')}`)
 
   // Lives as its own file so it runs (and triggers on workflow path filters)
   // independently of the dependency-update pipeline.
-  await write(path.join(outputDir, 'buddy-security.yml'), GitHubActionsTemplate.generateSecurityAuditWorkflow())
+  await write(path.join(outputDir, 'buddy-security.yml'), GitHubActionsTemplate.generateSecurityAuditWorkflow(options.defaultBranch))
 
   // Clean up old workflow files if they exist (`gh-audit.yml` was the
   // previous name of `buddy-security.yml` before the monorepo flatten).
@@ -2879,22 +2827,16 @@ export function getWorkflowPreset(useCase: string): WorkflowPreset {
     },
     'testing': {
       name: 'Development/Testing',
-      description: 'Manual trigger + every 20 minutes (for testing)',
+      description: 'A dry run every 20 minutes, and manual runs for real',
       templates: {},
       schedules: {
         dashboard: 'manual',
-        updates: '*/15 * * * *',
+        updates: '*/20 * * * *',
       },
       strategy: 'patch',
+      dryRun: true,
       autoMerge: false,
-      custom: [
-        {
-          name: 'testing-updates',
-          schedule: '*/20 * * * *',
-          strategy: 'patch',
-          autoMerge: false, // No auto-merge for testing
-        },
-      ],
+      custom: [],
     },
     'custom': {
       name: 'Custom Configuration',
@@ -2918,29 +2860,8 @@ export function getWorkflowPreset(useCase: string): WorkflowPreset {
 /** What `--preset` accepts. */
 export const WORKFLOW_PRESETS: string[] = ['standard', 'high-frequency', 'security', 'minimal', 'docker', 'monorepo', 'testing', 'custom']
 
-  result.success = result.errors.length === 0
 /** Every preset by key, with the name it goes by in generated files. */
 const PRESET_NAMES = Object.fromEntries(WORKFLOW_PRESETS.map(key => [key, getWorkflowPreset(key).name]))
-
-/**
- * Check a file setup wrote, whichever platform it is for.
- *
- * @param file - Path of the file
- * @param content - What was written
- */
-export async function validatePipelineFile(file: string, content: string): Promise<ValidationResult> {
-  if (file.startsWith('.github/'))
-    return validateWorkflowGeneration(content)
-
-  const errors: string[] = []
-  try {
-    Bun.YAML.parse(content)
-  }
-  catch (error) {
-    errors.push(`${file} is not valid YAML: ${formatError(error)}`)
-  }
-  return { success: errors.length === 0, errors, warnings: [], suggestions: [] }
-}
 
 /**
  * The preset an earlier setup generated this repository's workflows with.
@@ -2967,6 +2888,7 @@ export async function validateWorkflowGeneration(workflowContent: string): Promi
   catch (error) {
     result.errors.push(`Workflow is not valid YAML: ${formatError(error)}`)
     result.success = false
+    return result
   }
 
   for (const [field, kind] of [['name', 'field'], ['on', 'trigger field'], ['jobs', 'field']] as const) {
@@ -2994,10 +2916,30 @@ export async function validateWorkflowGeneration(workflowContent: string): Promi
   // Check for required buddy steps
   if (!/bunx\s+(?:--bun\s+)?@buddysh\/buddy\b/.test(workflowContent)) {
     result.errors.push('Workflow missing buddy execution commands')
-    result.success = false
   }
 
+  result.success = result.errors.length === 0
   return result
+}
+
+/**
+ * Check a file setup wrote, whichever platform it is for.
+ *
+ * @param file - Path of the file
+ * @param content - What was written
+ */
+export async function validatePipelineFile(file: string, content: string): Promise<ValidationResult> {
+  if (file.startsWith('.github/'))
+    return validateWorkflowGeneration(content)
+
+  const errors: string[] = []
+  try {
+    Bun.YAML.parse(content)
+  }
+  catch (error) {
+    errors.push(`${file} is not valid YAML: ${formatError(error)}`)
+  }
+  return { success: errors.length === 0, errors, warnings: [], suggestions: [] }
 }
 
 export async function validateRepositoryAccess(repoInfo: RepositoryInfo): Promise<ValidationResult> {
@@ -3101,6 +3043,21 @@ export function displayValidationResults(results: ValidationResult, title: strin
   }
 }
 
+const DAILY = { name: 'daily-patch', schedule: '0 9 * * *', strategy: 'patch' }
+const WEEKLY = { name: 'weekly-minor', schedule: '0 9 * * 1', strategy: 'minor' }
+const MONTHLY = { name: 'monthly-major', schedule: '0 9 1 * *', strategy: 'major' }
+const EVERYTHING = { name: 'weekly-updates', schedule: '0 9 * * 1', strategy: 'all' }
+
+/** The updates each built-in template stands for. */
+const TEMPLATE_SCHEDULES: Record<keyof WorkflowPreset['templates'], Array<Pick<WorkflowPreset['custom'][number], 'name' | 'schedule' | 'strategy'>>> = {
+  daily: [DAILY],
+  weekly: [WEEKLY],
+  monthly: [MONTHLY],
+  comprehensive: [DAILY, WEEKLY, MONTHLY],
+  docker: [EVERYTHING],
+  monorepo: [EVERYTHING],
+}
+
 export async function setupCustomWorkflow(preset: WorkflowPreset, _logger: Logger): Promise<void> {
   const templates = await multiselect<keyof WorkflowPreset['templates']>({
     message: 'Which built-in workflow templates would you like to enable?',
@@ -3115,15 +3072,21 @@ export async function setupCustomWorkflow(preset: WorkflowPreset, _logger: Logge
     required: false,
   })
   if (!Array.isArray(templates)) return
-  for (const template of templates)
+  preset.custom ??= []
+  for (const template of templates) {
     preset.templates[template] = true
+    // `templates` are separate files. The main workflow needs the schedule too.
+    for (const slot of TEMPLATE_SCHEDULES[template]) {
+      if (!preset.custom.some(({ schedule }) => schedule === slot.schedule))
+        preset.custom.push({ ...slot, autoMerge: false })
+    }
+  }
 
   const addCustom = await confirm({
     message: 'Would you like to add custom workflow schedules?',
     initialValue: false,
   })
   if (addCustom !== true) return
-  preset.custom ??= []
 
   let addMore: boolean
   do {
@@ -3225,6 +3188,7 @@ export async function showFinalInstructions(
     say(`\n3. 🕐 Create a schedule for each of these (Build → Pipeline schedules), with the variable it names:`)
     say(`   • BUDDY_JOB=update      ${(workflows.schedule ?? DEFAULT_SCHEDULE).update}`)
     say(`   • BUDDY_JOB=dashboard   ${(workflows.schedule ?? DEFAULT_SCHEDULE).dashboard}`)
+    say(`   • BUDDY_JOB=check       ${workflows.schedule?.check ?? DEFAULT_SCHEDULE.check} (rebase boxes; GitLab starts nothing when a description is edited)`)
     say(`\n🎉 Setup Complete! Buddy starts with the first of those schedules.`)
   }
   else if (provider === 'bitbucket') {

@@ -125,6 +125,8 @@ Gates start at `warning` deliberately. A project that suddenly starts blocking o
 issues: { quickLinks: true }
 ```
 
+Run `buddy setup` again after turning this on: the workflow only listens for new issues when it is.
+
 Buddy posts a small set of checkboxes on new issues. Tick "plan this" and it replies with an implementation plan — which is often exactly what a would-be contributor needs to turn "I'd like to help" into a pull request. Both actions are opt-in checkboxes on purpose: an issue is a request for a conversation as often as for code, and a bot that opens a pull request against every new issue is one a maintainer turns off in a week.
 
 ## Reduce the noise on your own terms

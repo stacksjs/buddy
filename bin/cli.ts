@@ -53,11 +53,11 @@ import { getGitHubServerUrl } from '../src/utils/endpoints'
 import { redact } from '../src/ai/redact'
 import { findDashboard } from '../src/dashboard/find-dashboard'
 import { formatError } from '../src/utils/errors'
-import { Logger } from '../src/utils/logger'
-import { isBuddyBranch } from '../src/utils/branches'
 import { isRefusedToFork } from '../src/utils/job-summary'
-import { runStacks, stacksArgs } from '../src/stacks-cli'
+import { Logger } from '../src/utils/logger'
 import { baseBranchOf, detectDefaultBranch } from '../src/utils/base-branch'
+import { isBuddyBranch } from '../src/utils/branches'
+import { runStacks, stacksArgs } from '../src/stacks-cli'
 
 let _resolvedConfig: BuddyConfig | null = null
 
@@ -664,8 +664,11 @@ cli
       }
 
       // Generate the core workflows based on the provided templates
+      const { notifications, issues } = await resolveConfig(undefined)
       const workflows = await generateCoreWorkflows(preset, repoInfo, tokenSetup.hasCustomToken, logger, {
-        notifications: (await resolveConfig(undefined)).notifications,
+        notifications,
+        issueLinks: issues?.quickLinks === true,
+        defaultBranch: await detectDefaultBranch(),
         shouldReplace: async file => options.replaceWorkflows === true || (!options.nonInteractive && await confirm({
           message: `${file} was edited, or comes from an older Buddy. Replace it?`,
           initialValue: false,
@@ -2010,7 +2013,7 @@ cli
       if (finalConfig.workflows?.custom?.length) {
         for (const customWorkflow of finalConfig.workflows.custom) {
           const workflowContent = GitHubActionsTemplate.generateCustomWorkflow(customWorkflow, finalConfig)
-          const filename = `buddy-${customWorkflow.name.toLowerCase().replace(/\s+/g, '-')}.yml`
+          const filename = `buddy-${customWorkflow.name.toLowerCase().replace(/[^\w.-]+/g, '-').replace(/^[-.]+|-+$/g, '')}.yml`
           writeFileSync(resolve(outputDir, filename), workflowContent)
           logger.success(`Generated: ${filename}`)
           generatedCount++
@@ -3451,6 +3454,7 @@ cli
     }
     catch (error) {
       logger.error('Post-merge actions failed:', error)
+      await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'run.failed', { command: 'post-merge', error: error instanceof Error ? error.message : String(error) })
       process.exit(1)
     }
   })

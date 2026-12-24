@@ -251,7 +251,6 @@ describe('credentials of notifications', () => {
       GitHubActionsTemplate.generateComprehensiveWorkflow(config),
       GitHubActionsTemplate.generateDockerWorkflow(config),
       GitHubActionsTemplate.generateMonorepoWorkflow(config),
-      GitHubActionsTemplate.generateTestingWorkflow(config),
     ]
     type Env = { env?: Record<string, string> }
     for (const source of workflows) {
