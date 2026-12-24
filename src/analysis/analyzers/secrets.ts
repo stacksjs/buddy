@@ -17,7 +17,7 @@ interface SecretRule {
  * that reason — these are patterns that are almost never anything else.
  */
 export const SECRET_RULES: SecretRule[] = [
-  { id: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/, description: 'AWS access key ID' },
+  { id: 'aws-access-key', pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/, description: 'AWS access key ID' },
   { id: 'github-token', pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})\b/, description: 'GitHub token' },
   { id: 'gitlab-token', pattern: /\bglpat-[A-Za-z0-9_-]{20,}\b/, description: 'GitLab token' },
   { id: 'anthropic-key', pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/, description: 'Anthropic API key' },

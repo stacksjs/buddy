@@ -1,7 +1,7 @@
 import type { ReviewFinding } from '../../review/findings'
 import type { Analyzer } from '../types'
 import { join } from 'node:path'
-import { commandExists, mapSeverity, parseToolJson, relativize, runTool, safeToolFiles } from './external'
+import { commandExists, mapSeverity, readToolReport, relativize, runTool, safeToolFiles } from './external'
 
 /** One ShellCheck replacement span (1-based line and column offsets). */
 interface ShellCheckReplacement {
@@ -37,8 +37,8 @@ export const shellcheckAnalyzer: Analyzer = {
   },
 
   async run(files: string[], root: string): Promise<ReviewFinding[]> {
-    const { stdout } = await runTool('shellcheck', ['--format=json', '--severity=warning', '--', ...safeToolFiles(files)], root)
-    const comments = parseToolJson<ShellCheckComment[]>(stdout)
+    const run = await runTool('shellcheck', ['--format=json', '--severity=warning', '--', ...safeToolFiles(files)], root)
+    const comments = readToolReport<ShellCheckComment[]>('shellcheck', run)
     if (!Array.isArray(comments))
       return []
 

@@ -3,7 +3,7 @@ import type { Analyzer } from '../types'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { commandExists, mapSeverity, parseToolJson, relativize, runTool, safeToolFiles } from './external'
+import { commandExists, mapSeverity, parseToolJson, readToolReport, relativize, runTool, safeToolFiles } from './external'
 
 /** A JS/TS linter buddy knows how to drive. */
 interface LinterSpec {
@@ -342,11 +342,13 @@ export const linterAnalyzer: Analyzer = {
 
     const safeFiles = safeToolFiles(files)
     const localBin = join(root, 'node_modules', '.bin', spec.name)
-    const { stdout } = existsSync(localBin)
+    const run = existsSync(localBin)
       ? await runTool(localBin, [...spec.args, ...safeFiles], root)
       : await runTool('bunx', ['--bun', spec.packageName ?? spec.name, ...spec.args, ...safeFiles], root)
 
-    const findings = await spec.parse(stdout, root)
+    // Read here for the check alone: each linter's report has its own shape.
+    readToolReport(spec.name, run)
+    const findings = await spec.parse(run.stdout, root)
     return findings.map(finding => ({ ...finding, tool: spec.name }))
   },
 }

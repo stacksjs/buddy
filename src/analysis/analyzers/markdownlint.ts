@@ -1,6 +1,6 @@
 import type { ReviewFinding } from '../../review/findings'
 import type { Analyzer } from '../types'
-import { commandExists, relativize, runTool, safeToolFiles } from './external'
+import { commandExists, relativize, requireCompleted, runTool, safeToolFiles } from './external'
 
 /** `file:line[:col] [error|warning] MDxxx/name description` (markdownlint & markdownlint-cli2). */
 const DEFAULT_FORMAT = /^(.+?):(\d+)(?::\d+)?\s+(?:(?:error|warning)\s+)?(MD\d+)\/(\S+)\s+(.*)$/
@@ -39,7 +39,7 @@ export const markdownlintAnalyzer: Analyzer = {
     const command = (await commandExists('markdownlint')) ? 'markdownlint' : 'markdownlint-cli2'
     const safeFiles = safeToolFiles(files)
     const args = command === 'markdownlint' ? ['--', ...safeFiles] : safeFiles
-    const { stdout, stderr } = await runTool(command, args, root)
+    const { stdout, stderr } = requireCompleted(command, await runTool(command, args, root))
 
     const findings: ReviewFinding[] = []
 

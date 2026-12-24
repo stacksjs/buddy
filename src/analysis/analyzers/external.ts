@@ -2,6 +2,7 @@ import type { FindingSeverity } from '../../review/findings'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import process from 'node:process'
+import { redact } from '../../ai/redact'
 
 /** What running an external tool produced. */
 export interface ToolRun {
@@ -122,6 +123,46 @@ export async function runTool(command: string, args: string[], cwd: string): Pro
     if (killTimer)
       clearTimeout(killTimer)
   }
+}
+
+/**
+ * Refuse the output of a tool that did not do its job.
+ *
+ * A linter exits 0 when it found nothing and 1 when it found something. Any
+ * other status means it crashed, was killed or rejected its configuration, and
+ * its empty output is not a clean result.
+ *
+ * @param name - Tool to name in the error
+ * @param run - What running it produced
+ * @returns The same run
+ * @throws {Error} When the tool failed, with its own explanation
+ */
+export function requireCompleted(name: string, run: ToolRun): ToolRun {
+  if (run.exitCode === 0 || run.exitCode === 1)
+    return run
+
+  throw new Error(`${name} failed (exit ${run.exitCode})${explain(run)}`)
+}
+
+/**
+ * Parse the JSON report of a tool that ran.
+ *
+ * @param name - Tool to name in the error
+ * @param run - What running it produced
+ * @returns The report, or null when a successful run printed nothing
+ * @throws {Error} When the tool failed or printed something else
+ */
+export function readToolReport<T>(name: string, run: ToolRun): T | null {
+  const report = parseToolJson<T>(requireCompleted(name, run).stdout)
+  if (report === null && (run.exitCode !== 0 || run.stdout.trim()))
+    throw new Error(`${name} printed no report${explain(run)}`)
+  return report
+}
+
+/** The first thing a failed tool said, on one line. */
+function explain(run: ToolRun): string {
+  const line = `${run.stderr}\n${run.stdout}`.split('\n').map(text => text.trim()).find(Boolean)
+  return line ? `: ${redact(line).slice(0, 200)}` : ''
 }
 
 /**

@@ -10,8 +10,9 @@ import { detectLinter, LINTER_SPECS, offsetToLine } from '../src/analysis/analyz
 import { markdownlintAnalyzer } from '../src/analysis/analyzers/markdownlint'
 import { shellcheckAnalyzer } from '../src/analysis/analyzers/shellcheck'
 import { syntaxAnalyzer } from '../src/analysis/analyzers/syntax'
-import { BUILTIN_ANALYZERS } from '../src/analysis/engine'
+import { BUILTIN_ANALYZERS, runAnalyzers } from '../src/analysis/engine'
 import { validateConfig } from '../src/config-validation'
+import { Logger } from '../src/utils/logger'
 
 let root: string
 let bin: string
@@ -49,6 +50,29 @@ async function fakeTool(name: string, stdout: string, exitCode = 1): Promise<voi
   await chmod(path, 0o755)
   process.env.PATH = `${bin}:${originalPath}`
 }
+
+describe('a tool that crashes', () => {
+  it.each([
+    ['shellcheck', shellcheckAnalyzer, 'a.sh'],
+    ['actionlint', actionlintAnalyzer, '.github/workflows/a.yml'],
+    ['hadolint', hadolintAnalyzer, 'Dockerfile'],
+    ['markdownlint', markdownlintAnalyzer, 'a.md'],
+  ] as const)('failure case - %s is reported as skipped, not as clean', async (name, analyzer, file) => {
+    await write(file, 'x\n')
+    await fakeTool(name, 'cannot read configuration', 3)
+
+    const result = await runAnalyzers({ files: [file], root, analyzers: [analyzer], logger: Logger.silent() })
+    expect(result.ran).toEqual([])
+    expect(result.skipped).toEqual([{ name, reason: `${name} failed (exit 3): cannot read configuration` }])
+  })
+
+  it('failure case - a failing exit with no report is not a clean result', async () => {
+    await write('a.sh', 'x\n')
+    await fakeTool('shellcheck', 'Segmentation fault', 1)
+
+    await expect(shellcheckAnalyzer.run(['a.sh'], root)).rejects.toThrow('shellcheck printed no report: Segmentation fault')
+  })
+})
 
 describe('external tool helpers', () => {
   it('success case - maps tool severities onto review severities', () => {
@@ -126,12 +150,6 @@ describe('shellcheck analyzer', () => {
     }]))
 
     expect((await shellcheckAnalyzer.run(['a.sh'], root))[0].suggestion).toBeUndefined()
-  })
-
-  it('failure case - unparseable output yields no findings', async () => {
-    await fakeTool('shellcheck', 'shellcheck: command failed')
-
-    expect(await shellcheckAnalyzer.run(['a.sh'], root)).toEqual([])
   })
 })
 

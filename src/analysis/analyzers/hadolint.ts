@@ -1,6 +1,6 @@
 import type { ReviewFinding } from '../../review/findings'
 import type { Analyzer } from '../types'
-import { commandExists, mapSeverity, parseToolJson, relativize, runTool, safeToolFiles } from './external'
+import { commandExists, mapSeverity, readToolReport, relativize, runTool, safeToolFiles } from './external'
 
 /** One Hadolint diagnostic, as `--format json` emits it. */
 interface HadolintMessage {
@@ -29,8 +29,8 @@ export const hadolintAnalyzer: Analyzer = {
   async run(files: string[], root: string): Promise<ReviewFinding[]> {
     // `--no-fail` keeps the exit status out of the picture; the findings are
     // read from stdout either way.
-    const { stdout } = await runTool('hadolint', ['--format', 'json', '--no-fail', '--', ...safeToolFiles(files)], root)
-    const messages = parseToolJson<HadolintMessage[]>(stdout)
+    const run = await runTool('hadolint', ['--format', 'json', '--no-fail', '--', ...safeToolFiles(files)], root)
+    const messages = readToolReport<HadolintMessage[]>('hadolint', run)
     if (!Array.isArray(messages))
       return []
 
