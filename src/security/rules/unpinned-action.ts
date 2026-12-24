@@ -1,5 +1,5 @@
 import type { Finding, Rule } from '../types'
-import { findLine } from '../parser'
+import { createLocator } from '../parser'
 import { walkJobs, walkSteps } from './walk'
 
 const SHA_RE = /^[0-9a-f]{40}$/i
@@ -19,7 +19,8 @@ export const unpinnedAction: Rule = {
   description: 'Third-party actions should be pinned to a full commit SHA, not a tag or branch.',
   check(wf): Finding[] {
     const findings: Finding[] = []
-    const checkUses = (uses: unknown): void => {
+    const locate = createLocator(wf.raw)
+    const checkUses = (uses: unknown, jobId: string): void => {
       if (typeof uses !== 'string' || !uses)
         return
       // Local actions/workflows (`./.github/...`) and docker images
@@ -34,7 +35,7 @@ export const unpinnedAction: Rule = {
           severity: this.defaultSeverity,
           message: `Action \`${uses}\` is missing a version reference.`,
           file: wf.file,
-          line: findLine(wf.raw, uses),
+          line: locate(uses, jobId),
           fix: `Pin to a commit SHA: \`${uses}@<full-sha>  # vX.Y.Z\``,
         })
         return
@@ -54,15 +55,15 @@ export const unpinnedAction: Rule = {
         severity: this.defaultSeverity,
         message: `Action \`${uses}\` is pinned to a mutable ref (\`${ref}\`).`,
         file: wf.file,
-        line: findLine(wf.raw, uses),
+        line: locate(uses, jobId),
         fix: `Replace with a SHA-pinned reference: \`${uses.slice(0, at)}@<full-sha>  # ${ref}\``,
       })
     }
 
-    for (const { job } of walkJobs(wf))
-      checkUses(job.uses)
-    for (const { step } of walkSteps(wf))
-      checkUses(step.uses)
+    for (const { job, jobId } of walkJobs(wf))
+      checkUses(job.uses, jobId)
+    for (const { step, jobId } of walkSteps(wf))
+      checkUses(step.uses, jobId)
 
     return findings
   },

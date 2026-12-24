@@ -1,4 +1,5 @@
 import type { ParsedWorkflow, WorkflowData } from './types'
+import { escapeRegex } from '../ecosystems/shared'
 
 /**
  * Parse a workflow file. Returns `null` if the YAML is unparseable so the
@@ -51,4 +52,36 @@ export function findLine(raw: string, needle: string): number | undefined {
       return i + 1
   }
   return undefined
+}
+
+/** Finds the line of a value, in one job when that is given. */
+export type Locator = (needle: string, jobId?: string) => number | undefined
+
+/**
+ * Build a {@link findLine} that knows where it has been.
+ *
+ * Asked again for the same value, it returns the next occurrence, so that two
+ * findings about one action are two places and not the first one twice.
+ *
+ * @param raw - The workflow file
+ */
+export function createLocator(raw: string): Locator {
+  const lines = raw.split('\n').map(line => line.trimStart().startsWith('#') ? '' : line)
+  const jobsLine = Math.max(lines.findIndex(line => /^jobs\s*:/.test(line)), 0)
+  const seen = new Map<string, number>()
+
+  return (needle, jobId) => {
+    if (!needle || needle.includes('\n'))
+      return findLine(raw, needle)
+
+    const header = jobId === undefined
+      ? -1
+      : lines.findIndex((line, index) => index > jobsLine && new RegExp(`^\\s+["']?${escapeRegex(jobId)}["']?\\s*:`).test(line))
+    const pattern = new RegExp(`${escapeRegex(needle)}${/[\w.-]$/.test(needle) ? '(?![\\w.-])' : ''}`)
+    const matches = lines.flatMap((line, index) => index >= header && pattern.test(line) ? [index + 1] : [])
+    const key = `${jobId ?? ''}\0${needle}`
+    const turn = seen.get(key) ?? 0
+    seen.set(key, turn + 1)
+    return matches[Math.min(turn, matches.length - 1)] ?? findLine(raw, needle)
+  }
 }

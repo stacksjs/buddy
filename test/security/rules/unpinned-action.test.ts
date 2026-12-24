@@ -45,4 +45,9 @@ describe('unpinned-action rule', () => {
     const findings = check(`name: t\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker://alpine:3.18\n`)
     expect(findings).toEqual([])
   })
+
+  it('gives every use of an action its own line', () => {
+    const job = (id: string): string => `  ${id}:\n    steps:\n      - uses: a/b@v1\n      - uses: a/b@v1\n`
+    expect(check(`on: push\njobs:\n${job('one')}${job('two')}`).map(x => x.line)).toEqual([5, 6, 9, 10])
+  })
 })

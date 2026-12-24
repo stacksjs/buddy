@@ -1,5 +1,5 @@
 import type { AuditOptions, AuditResult, Finding, ParsedWorkflow } from './types'
-import { loadWorkflows } from './loader'
+import { loadWorkflowFiles } from './loader'
 import { rules as defaultRules } from './rules'
 
 /**
@@ -8,9 +8,27 @@ import { rules as defaultRules } from './rules'
  * `error`-severity finding so callers can `process.exit` on it.
  */
 export async function audit(root: string, options: AuditOptions = {}): Promise<AuditResult> {
-  const workflows = await loadWorkflows(root)
-  return auditParsed(workflows, options)
+  const { workflows, unreadable } = await loadWorkflowFiles(root)
+  const result = auditParsed(workflows, options)
+  if (unreadable.length === 0 || options.ignore?.includes(UNREADABLE_WORKFLOW))
+    return result
+
+  // Passing over it would report a file nobody checked as one without problems.
+  return {
+    ...result,
+    findings: [...result.findings, ...unreadable.map((file): Finding => ({
+      ruleId: UNREADABLE_WORKFLOW,
+      severity: 'error',
+      message: 'Workflow could not be read as YAML, so nothing in it was checked.',
+      file,
+      fix: 'Fix the syntax. `actionlint` names the line.',
+    }))],
+    failed: true,
+  }
 }
+
+/** Rule ID of a workflow file that no rule could look at. */
+const UNREADABLE_WORKFLOW = 'unreadable-workflow'
 
 /**
  * Run rules against an already-loaded set of workflows. Useful when the

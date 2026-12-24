@@ -1,5 +1,6 @@
 import type { Finding, Rule, WorkflowPermissions } from '../types'
-import { findLine } from '../parser'
+import type { Locator } from '../parser'
+import { createLocator } from '../parser'
 import { walkJobs } from './walk'
 
 /**
@@ -9,10 +10,10 @@ import { walkJobs } from './walk'
  * 1. `permissions: write-all` — grants every scope, defeating GitHub's
  *    least-privilege model. A compromised step can do anything the token
  *    can do.
- * 2. No top-level `permissions` block at all — the job inherits the
- *    repository default, which is `write-all` on most repos created
- *    before 2023. Explicit `permissions: contents: read` or similar is
- *    the safer default.
+ * 2. No `permissions` block for a job, neither its own nor a top-level one —
+ *    it inherits the repository default, which is `write-all` on most repos
+ *    created before 2023. Explicit `permissions: contents: read` or similar
+ *    is the safer default.
  */
 export const excessivePermissions: Rule = {
   id: 'excessive-permissions',
@@ -22,11 +23,18 @@ export const excessivePermissions: Rule = {
     const findings: Finding[] = []
     const top = wf.data.permissions
 
-    if (top === undefined) {
+    const locate = createLocator(wf.raw)
+    // A job's own block replaces the default, so only jobs without one inherit it.
+    const jobs = [...walkJobs(wf)]
+    const inheriting = jobs.filter(({ job }) => job.permissions === undefined).map(({ jobId }) => `\`${jobId}\``)
+
+    if (top === undefined && (inheriting.length > 0 || jobs.length === 0)) {
       findings.push({
         ruleId: this.id,
         severity: this.defaultSeverity,
-        message: 'Workflow does not declare top-level `permissions:`.',
+        message: inheriting.length === jobs.length
+          ? 'Workflow does not declare top-level `permissions:`.'
+          : `Workflow does not declare \`permissions:\` for ${inheriting.join(', ')}.`,
         detail: 'Without an explicit `permissions:` block, jobs inherit the repository default — historically `write-all`. Add a least-privilege block at the workflow root.',
         file: wf.file,
         line: 1,
@@ -39,12 +47,12 @@ export const excessivePermissions: Rule = {
         severity: 'error',
         message: 'Workflow grants `permissions: write-all`.',
         file: wf.file,
-        line: findLine(wf.raw, 'write-all'),
+        line: locate('write-all'),
         fix: 'Replace with explicit per-scope grants (e.g. `contents: read`, `pull-requests: write`).',
       })
     }
-    else if (top !== 'read-all' && typeof top === 'object') {
-      findings.push(...flagDangerousScopes(this.id, wf.file, wf.raw, top, 'workflow'))
+    else if (top !== undefined && top !== 'read-all' && typeof top === 'object') {
+      findings.push(...flagDangerousScopes(this.id, wf.file, locate, top, 'workflow'))
     }
 
     for (const { jobId, job } of walkJobs(wf)) {
@@ -57,12 +65,12 @@ export const excessivePermissions: Rule = {
           severity: 'error',
           message: `Job \`${jobId}\` grants \`permissions: write-all\`.`,
           file: wf.file,
-          line: findLine(wf.raw, 'write-all'),
+          line: locate('write-all', jobId),
           fix: 'Replace with explicit per-scope grants.',
         })
       }
       else if (perms !== 'read-all' && typeof perms === 'object') {
-        findings.push(...flagDangerousScopes(this.id, wf.file, wf.raw, perms, `job \`${jobId}\``))
+        findings.push(...flagDangerousScopes(this.id, wf.file, locate, perms, `job \`${jobId}\``, jobId))
       }
     }
 
@@ -73,9 +81,10 @@ export const excessivePermissions: Rule = {
 function flagDangerousScopes(
   ruleId: string,
   file: string,
-  raw: string,
+  locate: Locator,
   perms: Exclude<WorkflowPermissions, 'read-all' | 'write-all'>,
   context: string,
+  jobId?: string,
 ): Finding[] {
   // Plain map form. We don't have anything to flag yet beyond `write-all`
   // sneaking in via individual scopes — but the structure is here so we
@@ -93,7 +102,7 @@ function flagDangerousScopes(
           ? '`id-token: write` is needed for OIDC federation but should never be combined with running untrusted code.'
           : '`actions: write` allows the workflow to dispatch other workflows, increasing blast radius if compromised.',
         file,
-        line: findLine(raw, `${scope}: write`),
+        line: locate(`${scope}: write`, jobId),
       })
     }
   }

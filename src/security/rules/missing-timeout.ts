@@ -1,5 +1,5 @@
 import type { Finding, Rule } from '../types'
-import { findLine } from '../parser'
+import { createLocator } from '../parser'
 import { walkJobs } from './walk'
 
 /**
@@ -14,6 +14,7 @@ export const missingTimeout: Rule = {
   defaultSeverity: 'warning',
   description: 'Jobs should declare an explicit `timeout-minutes` to bound runaway execution.',
   check(wf): Finding[] {
+    const locate = createLocator(wf.raw)
     const findings: Finding[] = []
     for (const { jobId, job } of walkJobs(wf)) {
       // Reusable workflow caller jobs (`uses:`) are not allowed by GitHub
@@ -34,7 +35,7 @@ export const missingTimeout: Rule = {
         severity: this.defaultSeverity,
         message: `Job \`${jobId}\` has no \`timeout-minutes\`.`,
         file: wf.file,
-        line: findLine(wf.raw, `${jobId}:`),
+        line: locate(`${jobId}:`, jobId),
         fix: 'Add `timeout-minutes: <n>` (15–60 is a reasonable default for most CI jobs).',
       })
     }

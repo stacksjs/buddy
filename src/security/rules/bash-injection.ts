@@ -1,5 +1,5 @@
 import type { Finding, Rule } from '../types'
-import { findLine } from '../parser'
+import { createLocator } from '../parser'
 import { walkSteps } from './walk'
 
 /**
@@ -23,6 +23,7 @@ export const bashInjection: Rule = {
   defaultSeverity: 'error',
   description: 'Avoid `${{ }}` interpolation of untrusted input inside `run:` or `github-script` blocks.',
   check(wf): Finding[] {
+    const locate = createLocator(wf.raw)
     const findings: Finding[] = []
     const workflowEnv = (wf.data.env && typeof wf.data.env === 'object') ? wf.data.env as Record<string, unknown> : {}
 
@@ -44,10 +45,17 @@ export const bashInjection: Rule = {
         // Match `${{ ... }}` expressions even when they contain single-quoted
         // strings or single `}` characters like `format('{0}', ...)`.
         const matches = [...script.matchAll(/\$\{\{\s*((?:\u0027(?:\u0027\u0027|[^\u0027])*\u0027|[^}]|\}(?!\}))+?)\s*\}\}/g)]
+        const lineOf = new Map<number, number | undefined>()
         for (const m of matches) {
           const expr = m[1].trim()
           if (isSafeExpression(expr, taintedEnvKeys))
             continue
+
+          // The line of script, because `env:` may name the same expression safely.
+          const start = script.lastIndexOf('\n', m.index) + 1
+          const scriptLine = script.slice(start).split('\n')[0]!.trim()
+          if (!lineOf.has(start))
+            lineOf.set(start, locate(scriptLine, jobId) ?? locate(m[0], jobId))
 
           const surface = kind === 'github-script' ? 'an `actions/github-script` script' : 'a shell'
           findings.push({
@@ -56,7 +64,7 @@ export const bashInjection: Rule = {
             message: `Job \`${jobId}\`, step ${stepIndex + 1}: \`${expr}\` is interpolated into ${surface}.`,
             detail: 'GitHub evaluates `${{ ... }}` before the script runs, so attacker-controlled values become executable code. Move the value into `env:` and reference it from the environment.',
             file: wf.file,
-            line: findLine(wf.raw, m[0]),
+            line: lineOf.get(start),
             fix: kind === 'github-script'
               ? 'Put the value in `env:` and read `process.env.NAME` inside `script:` instead.'
               : 'Put the value in `env:` and reference it with `"$NAME"` instead.',
@@ -104,7 +112,14 @@ const SAFE_GITHUB_FIELDS = new Set([
   'github.action_status',
   'github.job',
   'github.job_workflow_sha',
+  'github.base_ref', // A branch of this repository
 ])
+
+/**
+ * Event fields GitHub fills in itself: numbers, hashes and flags have no room
+ * for a command. `client_payload` and `inputs` hold whatever the caller sent.
+ */
+const SAFE_EVENT_FIELD = /^github\.event\.(?!client_payload\.|inputs\.)(?:[\w-]+(?:\[\d+\])?\.)*(?:number|id|run_number|sha|head_sha|merge_commit_sha|before|after|draft|merged|fork)$/
 
 const EXPRESSION_KEYWORDS = new Set([
   'true',
@@ -148,7 +163,7 @@ function collectTaintedEnvKeys(...scopes: Array<Record<string, unknown>>): Set<s
 
 function isSafeReference(ref: string, taintedEnvKeys: Set<string>): boolean {
   const lower = ref.toLowerCase()
-  if (SAFE_GITHUB_FIELDS.has(lower))
+  if (SAFE_GITHUB_FIELDS.has(lower) || SAFE_EVENT_FIELD.test(lower))
     return true
   if (lower.startsWith('env.')) {
     const key = lower.slice(4).split(/[.[]/)[0]

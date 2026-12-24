@@ -1,5 +1,5 @@
 import type { Finding, Rule } from '../types'
-import { findLine } from '../parser'
+import { createLocator } from '../parser'
 import { walkJobs } from './walk'
 
 /**
@@ -29,6 +29,7 @@ export const selfHostedExposure: Rule = {
   defaultSeverity: 'warning',
   description: 'Self-hosted runners should be scoped with additional labels, not used bare.',
   check(wf): Finding[] {
+    const locate = createLocator(wf.raw)
     const findings: Finding[] = []
     for (const { jobId, job } of walkJobs(wf)) {
       const runsOn = job['runs-on']
@@ -63,7 +64,7 @@ export const selfHostedExposure: Rule = {
           severity: this.defaultSeverity,
           message: `Job \`${jobId}\` uses \`self-hosted\` without a custom scoping label.`,
           file: wf.file,
-          line: findLine(wf.raw, 'self-hosted'),
+          line: locate('self-hosted', jobId),
           fix: 'Add at least one custom scoping label (e.g. `runs-on: [self-hosted, my-project]`) or a runner `group:`, and disable persistence on the runner.',
         })
       }

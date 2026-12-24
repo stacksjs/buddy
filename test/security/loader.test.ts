@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { audit } from '../../src/security/engine'
 import { loadWorkflows } from '../../src/security/loader'
 
 const VALID = `name: CI
@@ -66,5 +67,18 @@ describe('workflow loader', () => {
 
   it('edge case - a repository without workflows loads as empty', async () => {
     expect(await loadWorkflows(root())).toEqual([])
+  })
+
+  it('failure case - an audit fails on a workflow nobody can read', async () => {
+    const dir = root()
+    mkdirSync(join(dir, '.github', 'workflows'), { recursive: true })
+    writeFileSync(join(dir, '.github', 'workflows', 'broken.yml'), 'on: push\njobs:\n  a: [unclosed\n')
+    writeFileSync(join(dir, '.github', 'workflows', 'empty.yml'), '\n')
+
+    const result = await audit(dir)
+
+    expect(result.failed).toBe(true)
+    expect(result.findings.map(finding => `${finding.ruleId} ${finding.file}`)).toEqual(['unreadable-workflow .github/workflows/broken.yml'])
+    expect((await audit(dir, { ignore: ['unreadable-workflow'] })).failed).toBe(false)
   })
 })
