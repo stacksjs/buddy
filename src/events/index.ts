@@ -10,6 +10,8 @@ export {
   createSinks,
   createSlackSink,
   createWebhookSink,
+  notificationEnvEntries,
+  notificationEnvNames,
   sign,
   WEBHOOK_PAYLOAD_VERSION,
 } from './sinks'

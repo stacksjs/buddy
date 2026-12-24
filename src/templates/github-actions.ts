@@ -1,5 +1,7 @@
+import type { NotificationConfig } from '../events/sinks'
 import type { BuddyConfig } from '../types'
 import * as fs from 'node:fs'
+import { notificationEnvEntries } from '../events/sinks'
 import { composerSetupSteps, pantrySetupStep } from './steps'
 
 export interface WorkflowConfig {
@@ -15,6 +17,12 @@ export interface WorkflowConfig {
   reviewers?: string[]
   assignees?: string[]
   labels?: string[]
+  /** Notification settings, whose credentials the steps need */
+  notifications?: BuddyConfig['notifications']
+}
+
+function notificationEnv(notifications: BuddyConfig['notifications'], indent: number): string {
+  return notificationEnvEntries(notifications as NotificationConfig | undefined, indent)
 }
 
 export class GitHubActionsTemplate {
@@ -87,7 +95,7 @@ on:
         type: boolean
 
 env:
-  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config.notifications, 2)}
 
 permissions:
   contents: write
@@ -165,6 +173,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
         schedule: config?.schedule?.cron || '0 2 * * *', // 2 AM daily
         strategy: 'patch',
         autoMerge: dailyAutoMerge,
+        notifications: config?.notifications,
       }),
 
       'dependency-updates-weekly.yml': this.generateWorkflow({
@@ -172,6 +181,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
         schedule: '0 2 * * 1', // 2 AM Monday
         strategy: 'minor',
         autoMerge: weeklyAutoMerge,
+        notifications: config?.notifications,
       }),
 
       'dependency-updates-monthly.yml': this.generateWorkflow({
@@ -179,6 +189,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
         schedule: '0 2 1 * *', // 2 AM first of month
         strategy: 'major',
         autoMerge: monthlyAutoMerge,
+        notifications: config?.notifications,
       }),
     }
   }
@@ -186,7 +197,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
   /**
    * Generate comprehensive workflow with multiple strategies
    */
-  static generateComprehensiveWorkflow(_config?: BuddyConfig): string {
+  static generateComprehensiveWorkflow(config?: BuddyConfig): string {
     return `name: Buddy Dependency Updates
 
 on:
@@ -221,7 +232,7 @@ on:
         type: string
 
 env:
-  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config?.notifications, 2)}
 
 permissions:
   contents: write
@@ -327,7 +338,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
   /**
    * Generate Docker-based workflow for complex setups
    */
-  static generateDockerWorkflow(_config?: BuddyConfig): string {
+  static generateDockerWorkflow(config?: BuddyConfig): string {
     return `name: Buddy Dependencies (Docker)
 
 on:
@@ -361,14 +372,14 @@ jobs:
       - name: Run Buddy updates
         run: bunx @buddysh/buddy update --verbose
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config?.notifications, 10)}
 `
   }
 
   /**
    * Generate workflow for monorepos
    */
-  static generateMonorepoWorkflow(_config?: BuddyConfig): string {
+  static generateMonorepoWorkflow(config?: BuddyConfig): string {
     return `name: Buddy Monorepo Updates
 
 on:
@@ -433,14 +444,14 @@ jobs:
           bunx @buddysh/buddy update --verbose
         env:
           WORKSPACE: \${{ matrix.workspace }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config?.notifications, 10)}
 `
   }
 
   /**
    * Generate testing workflow with enhanced manual controls
    */
-  static generateTestingWorkflow(_config?: BuddyConfig): string {
+  static generateTestingWorkflow(config?: BuddyConfig): string {
     return `name: Buddy Update
 
 on:
@@ -474,7 +485,7 @@ on:
         type: boolean
 
 env:
-  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv(config?.notifications, 2)}
 
 permissions:
   contents: write
@@ -651,6 +662,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
       reviewers: customConfig.reviewers ?? [],
       assignees: customConfig.assignees ?? [],
       labels: customConfig.labels ?? [],
+      notifications: config?.notifications,
     })
   }
 

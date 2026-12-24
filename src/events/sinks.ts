@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto'
 import process from 'node:process'
 import { redact } from '../ai/redact'
 import { fetchWithTimeout } from '../utils/http'
+import { getDefaultLogger } from '../utils/logger'
 import { describeEvent } from './bus'
 
 /** Payload schema version, so a webhook consumer can branch on shape changes. */
@@ -13,6 +14,48 @@ export interface NotificationConfig {
   slack?: { webhookEnv?: string, events?: Array<keyof BuddyEvents> }
   discord?: { webhookEnv?: string, events?: Array<keyof BuddyEvents> }
   webhooks?: Array<{ url: string, secretEnv?: string, events?: Array<keyof BuddyEvents> }>
+}
+
+/** Variables to say something about once per process, however often sinks are built. */
+const reportedMissing = new Set<string>()
+
+/** Read a credential, saying so when a configured destination has none. */
+function credential(name: string, destination: string): string | undefined {
+  const value = readEnv(name)
+  if (!value && !reportedMissing.has(name)) {
+    reportedMissing.add(name)
+    getDefaultLogger().warn(`⚠️ ${destination} notifications are configured, but ${name} is not set, so none are sent. In GitHub Actions, add it as a secret and to the \`env:\` of the step.`)
+  }
+  return value
+}
+
+/**
+ * Name the environment variables the notifications of a project need.
+ *
+ * Slack's and Discord's own are always included, so that turning either on
+ * later does not need new workflows.
+ *
+ * @param config - Notification configuration
+ */
+export function notificationEnvNames(config?: NotificationConfig): string[] {
+  return [...new Set([
+    'SLACK_WEBHOOK_URL',
+    'DISCORD_WEBHOOK_URL',
+    config?.slack?.webhookEnv,
+    config?.discord?.webhookEnv,
+    ...(config?.webhooks ?? []).map(webhook => webhook.secretEnv),
+  ].filter((name): name is string => name !== undefined && /^[A-Z_]\w*$/i.test(name)))]
+}
+
+/**
+ * Render those variables as entries of a workflow's `env:`, one per line.
+ *
+ * @param config - Notification configuration
+ * @param indent - Spaces before each entry
+ * @returns Lines that each start with a line break, to put after another entry
+ */
+export function notificationEnvEntries(config: NotificationConfig | undefined, indent: number): string {
+  return notificationEnvNames(config).map(name => `\n${' '.repeat(indent)}${name}: \${{ secrets.${name} }}`).join('')
 }
 
 /**
@@ -32,19 +75,19 @@ export function createSinks(config: NotificationConfig | undefined): EventSink[]
   const sinks: EventSink[] = []
 
   if (config.slack) {
-    const slackUrl = readEnv(config.slack.webhookEnv ?? 'SLACK_WEBHOOK_URL')
+    const slackUrl = credential(config.slack.webhookEnv ?? 'SLACK_WEBHOOK_URL', 'Slack')
     if (slackUrl)
       sinks.push(createSlackSink(slackUrl, config.slack.events))
   }
 
   if (config.discord) {
-    const discordUrl = readEnv(config.discord.webhookEnv ?? 'DISCORD_WEBHOOK_URL')
+    const discordUrl = credential(config.discord.webhookEnv ?? 'DISCORD_WEBHOOK_URL', 'Discord')
     if (discordUrl)
       sinks.push(createDiscordSink(discordUrl, config.discord.events))
   }
 
   for (const [index, webhook] of (config.webhooks ?? []).entries()) {
-    if (webhook.secretEnv && !readEnv(webhook.secretEnv))
+    if (webhook.secretEnv && !credential(webhook.secretEnv, 'Webhook'))
       continue
     sinks.push(createWebhookSink(webhook, index))
   }

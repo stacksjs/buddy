@@ -178,12 +178,7 @@ function isOwnGitLab(host: string): boolean {
   return host === (process.env.CI_SERVER_HOST || 'gitlab.com')
 }
 
-/**
- * Environment variables buddy never hands to a package manager or registry.
- *
- * @see {@link npmrcServiceTokens} for the exception
- */
-export const PRIVATE_ENV_KEYS: ReadonlySet<string> = new Set([
+const privateEnvKeys = new Set([
   'GITHUB_TOKEN',
   'GITHUB_COM_TOKEN',
   'GH_TOKEN',
@@ -209,6 +204,23 @@ export const PRIVATE_ENV_KEYS: ReadonlySet<string> = new Set([
   'AWS_SECRET_ACCESS_KEY',
   'AWS_SESSION_TOKEN',
 ])
+
+/**
+ * Environment variables buddy never hands to a package manager or registry.
+ *
+ * @see {@link npmrcServiceTokens} for the exception
+ */
+export const PRIVATE_ENV_KEYS: ReadonlySet<string> = privateEnvKeys
+
+/**
+ * Keep more variables private, such as credentials a project named itself.
+ *
+ * @param names - Environment variable names
+ */
+export function keepEnvPrivate(names: string[]): void {
+  for (const name of names)
+    privateEnvKeys.add(name.toUpperCase())
+}
 
 /**
  * Locate the user's home directory the way npm does.

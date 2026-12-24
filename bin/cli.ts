@@ -634,7 +634,7 @@ cli
       }
 
       // Generate the core workflows based on the provided templates
-      await generateCoreWorkflows(preset, repoInfo, tokenSetup.hasCustomToken, logger)
+      await generateCoreWorkflows(preset, repoInfo, tokenSetup.hasCustomToken, logger, (await resolveConfig(undefined)).notifications)
 
       // Step 7: Workflow Validation
       updateProgress(progress, 'Workflow Validation', true)

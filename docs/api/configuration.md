@@ -487,6 +487,12 @@ interface NotificationSettings {
 Credentials are referenced by environment variable name, never inlined, so a
 destination can be committed without committing its credential.
 
+In GitHub Actions the variable has to reach the step as well. Generated
+workflows pass `SLACK_WEBHOOK_URL`, `DISCORD_WEBHOOK_URL` and any name you
+configured from the repository secret of the same name. When a configured
+destination has no credential, Buddy says so and sends nothing there. Generate
+the workflows again after changing a name.
+
 Every event can be named in an `events` filter, and every one of them fires:
 
 | Event | Fired when |

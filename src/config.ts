@@ -1,9 +1,12 @@
+import type { NotificationConfig } from './events/sinks'
 import type { BuddyConfig } from './types'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { deepMerge, loadConfig } from 'bunfig'
 import { assertValidConfig } from './config-validation'
+import { notificationEnvNames } from './events/sinks'
+import { keepEnvPrivate } from './utils/endpoints'
 import { getDefaultLogger } from './utils/logger'
 import { resolveRepositoryConfig } from './utils/repository'
 
@@ -201,6 +204,7 @@ export async function getConfig(configPath?: string): Promise<BuddyConfig> {
       getDefaultLogger().warn(`⚠️ ${resolution.warning}`)
 
     assertValidConfig(loaded)
+    keepEnvPrivate(notificationEnvNames(loaded.notifications as NotificationConfig | undefined))
     return loaded
   }
 
@@ -234,6 +238,7 @@ export async function getConfig(configPath?: string): Promise<BuddyConfig> {
     // group with no patterns otherwise produces a run that silently does the
     // wrong thing and reports success.
     assertValidConfig(loaded)
+    keepEnvPrivate(notificationEnvNames(loaded.notifications as NotificationConfig | undefined))
 
     _config = loaded
   }

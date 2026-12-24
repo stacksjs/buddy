@@ -1,10 +1,12 @@
 import type { EventSink } from '../src/events/bus'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import process from 'node:process'
 import { emitEvent } from '../src/events'
 import { describeEvent, EventBus } from '../src/events/bus'
-import { createSinks, createWebhookSink, sign, WEBHOOK_PAYLOAD_VERSION } from '../src/events/sinks'
-import { Logger } from '../src/utils/logger'
+import { createSinks, createWebhookSink, notificationEnvNames, sign, WEBHOOK_PAYLOAD_VERSION } from '../src/events/sinks'
+import { generateUnifiedWorkflow, getWorkflowPreset } from '../src/setup'
+import { GitHubActionsTemplate } from '../src/templates/github-actions'
+import { getDefaultLogger, Logger, setDefaultLogger } from '../src/utils/logger'
 
 const ENV_VARS = ['SLACK_WEBHOOK_URL', 'DISCORD_WEBHOOK_URL', 'TEST_WEBHOOK_SECRET']
 let saved: Record<string, string | undefined> = {}
@@ -219,5 +221,53 @@ describe('webhook delivery', () => {
   it('success case - the signature changes with the payload', () => {
     expect(sign('a', 'secret')).not.toBe(sign('b', 'secret'))
     expect(sign('a', 'secret1')).not.toBe(sign('a', 'secret2'))
+  })
+})
+
+describe('credentials of notifications', () => {
+  const notifications = { slack: {}, webhooks: [{ url: 'https://example.test/hook', secretEnv: 'ACME_HOOK_SECRET' }] }
+
+  it('failure case - says once that a configured destination has no credential', () => {
+    const logger = Logger.silent()
+    const warn = spyOn(logger, 'warn')
+    const previous = getDefaultLogger()
+    setDefaultLogger(logger)
+    try {
+      createSinks({ slack: { webhookEnv: 'UNSET_FOR_THIS_TEST' } })
+      createSinks({ slack: { webhookEnv: 'UNSET_FOR_THIS_TEST' } })
+    }
+    finally {
+      setDefaultLogger(previous)
+    }
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]![0]).toContain('UNSET_FOR_THIS_TEST is not set')
+  })
+
+  it('success case - every generated workflow hands them to the steps that notify', () => {
+    const config = { notifications }
+    const workflows = [
+      generateUnifiedWorkflow(true, getWorkflowPreset('standard'), { notifications }),
+      ...Object.values(GitHubActionsTemplate.generateScheduledWorkflows(config)),
+      GitHubActionsTemplate.generateComprehensiveWorkflow(config),
+      GitHubActionsTemplate.generateDockerWorkflow(config),
+      GitHubActionsTemplate.generateMonorepoWorkflow(config),
+      GitHubActionsTemplate.generateTestingWorkflow(config),
+    ]
+    type Env = { env?: Record<string, string> }
+    for (const source of workflows) {
+      const workflow = Bun.YAML.parse(source) as Env & { jobs: Record<string, Env & { steps?: Array<Env & { run?: string }> }> }
+      const notifying = Object.values(workflow.jobs).flatMap(job => job.steps ?? [])
+        .filter(step => /@buddysh\/buddy (?:update|scan|dashboard|review|gate|fix-ci|handle-comment)/.test(step.run ?? ''))
+      expect(notifying.length).toBeGreaterThan(0)
+      for (const step of notifying) {
+        const env = { ...workflow.env, ...step.env }
+        expect([env.SLACK_WEBHOOK_URL, env.DISCORD_WEBHOOK_URL, env.ACME_HOOK_SECRET])
+          .toEqual(['${{ secrets.SLACK_WEBHOOK_URL }}', '${{ secrets.DISCORD_WEBHOOK_URL }}', '${{ secrets.ACME_HOOK_SECRET }}'])
+      }
+    }
+  })
+
+  it('edge case - a name that is not a variable never reaches a workflow', () => {
+    expect(notificationEnvNames({ slack: { webhookEnv: 'X }}\n run: evil' } })).toEqual(['SLACK_WEBHOOK_URL', 'DISCORD_WEBHOOK_URL'])
   })
 })

@@ -1,3 +1,4 @@
+import type { NotificationConfig } from './events/sinks'
 import type { PackageRule } from './rules/engine'
 import type { BuddyConfig } from './types'
 import type { Logger } from './utils/logger'
@@ -8,6 +9,7 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { confirm, multiselect, select, text as askText } from '@stacksjs/clapp'
 import { findConfigFile, isStacksProject } from './config'
+import { notificationEnvEntries } from './events/sinks'
 import { convertDependabotConfig } from './rules/dependabot'
 import { convertRenovateConfig } from './rules/renovate'
 import { composerSetupSteps, pantrySetupStep } from './templates/steps'
@@ -1530,9 +1532,11 @@ function renderScheduleDispatch(plan: ScheduleEntry[]): string {
 export function generateUnifiedWorkflow(
   _hasCustomToken: boolean,
   preset: WorkflowPreset = getWorkflowPreset('standard'),
-  options: { isGitHubCom?: boolean } = {},
+  options: { isGitHubCom?: boolean, notifications?: NotificationConfig } = {},
 ): string {
   const plan = schedulePlan(preset)
+  // For the steps that report what they did.
+  const notificationEnv = notificationEnvEntries(options.notifications, 10)
   // Enterprise Server may not know this key, and rejects a workflow with one it
   // does not. There, a second waiting job still replaces the first.
   const queue = options.isGitHubCom === false ? '' : '\n      queue: max'
@@ -1846,7 +1850,7 @@ ${composerSetupSteps()}
         run: bunx @buddysh/buddy handle-comment --verbose
         env:
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
@@ -1880,7 +1884,7 @@ ${composerSetupSteps()}
         run: bunx @buddysh/buddy gate "\$PR_NUMBER" --verbose
         env:
           PR_NUMBER: \${{ github.event.pull_request.number }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
@@ -2054,7 +2058,7 @@ ${composerSetupSteps()}
         run: bunx @buddysh/buddy review "\$PR_NUMBER" --auto --verbose
         env:
           PR_NUMBER: \${{ github.event.pull_request.number }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
@@ -2107,7 +2111,7 @@ ${composerSetupSteps()}
         env:
           RUN_ID: \${{ github.event.workflow_run.id }}
           PR_NUMBER: \${{ github.event.workflow_run.pull_requests[0].number }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
           GOOGLE_API_KEY: \${{ secrets.GOOGLE_API_KEY }}
@@ -2183,7 +2187,7 @@ ${pantrySetupStep()}
 
         env:
           DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
       - name: Create check summary
@@ -2277,7 +2281,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
           STRATEGY: \${{ github.event.inputs.strategy || needs.determine-jobs.outputs.update_strategy || '${preset.strategy}' }}
           PACKAGES: \${{ github.event.inputs.packages }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
       - name: Dry run notification
@@ -2443,7 +2447,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
           ISSUE_NUMBER: \${{ github.event.inputs.issue_number }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
           DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}${notificationEnv}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
       - name: Dry run notification
@@ -2517,7 +2521,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
 `
 }
 
-export async function generateCoreWorkflows(preset: WorkflowPreset, _repoInfo: RepositoryInfo, hasCustomToken: boolean, logger: Logger): Promise<void> {
+export async function generateCoreWorkflows(preset: WorkflowPreset, _repoInfo: RepositoryInfo, hasCustomToken: boolean, logger: Logger, notifications?: BuddyConfig['notifications']): Promise<void> {
   // GitLab and Bitbucket get their own pipeline format. Writing GitHub Actions
   // workflows into a GitLab repository would produce files that never run,
   // which reads as a successful setup until the first schedule does nothing.
@@ -2545,6 +2549,7 @@ export async function generateCoreWorkflows(preset: WorkflowPreset, _repoInfo: R
   // Generate unified workflow that combines all three previous workflows
   const unifiedWorkflow = generateUnifiedWorkflow(hasCustomToken, preset, {
     isGitHubCom: await isHostedOnGitHubCom(),
+    notifications: notifications as NotificationConfig | undefined,
   })
   fs.writeFileSync(path.join(outputDir, 'buddy.yml'), unifiedWorkflow)
   logger.info(`Generated unified buddy workflow for ${preset.name} (combines check, update, and dashboard)`)
