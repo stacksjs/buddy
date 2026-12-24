@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { audit } from '../../src/security/engine'
-import { loadWorkflows } from '../../src/security/loader'
+import { loadWorkflowFiles, loadWorkflows } from '../../src/security/loader'
 
 const VALID = `name: CI
 on: push
@@ -92,6 +92,8 @@ describe('workflow loader', () => {
 
     const { findings, workflows } = await audit(dir)
     expect(workflows.map(({ file, kind }) => [file, kind])).toEqual([['tools/publish/action.yml', 'action'], ['.github/actions/setup/action.yml', 'action']])
+    // What GitHub runs is checked whatever the configuration leaves out.
+    expect((await loadWorkflowFiles(dir, ['tools/**', '.github/**'])).workflows.map(({ file }) => file)).toEqual(['.github/actions/setup/action.yml'])
     expect(findings.filter(f => f.file.startsWith('tools')).map(f => [f.ruleId, f.severity, f.line])).toEqual([
       ['unpinned-action', 'warning', 6],
       ['bash-injection', 'warning', 4],

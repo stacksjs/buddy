@@ -93,6 +93,11 @@ export interface AuditOptions {
    * `.buddy-ignore` style overrides without rewriting the rule list.
    */
   ignore?: string[]
+  /**
+   * Globs of paths whose `action.yml` files are not the repository's own, such
+   * as fixtures. Files below `.github` are what GitHub runs, and always checked.
+   */
+  ignorePaths?: string[]
 }
 
 export interface AuditResult {

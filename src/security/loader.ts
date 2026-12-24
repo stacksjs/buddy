@@ -2,6 +2,7 @@ import type { ParsedWorkflow } from './types'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { detectFiles } from '../ecosystems/shared'
+import { createPathMatcher } from '../utils/globs'
 import { parseWorkflow } from './parser'
 
 /**
@@ -22,7 +23,7 @@ export interface LoadedWorkflows {
 }
 
 /** {@link loadWorkflows}, saying which files it had to leave out. */
-export async function loadWorkflowFiles(root: string): Promise<LoadedWorkflows> {
+export async function loadWorkflowFiles(root: string, ignorePaths: string[] = []): Promise<LoadedWorkflows> {
   const workflows: ParsedWorkflow[] = []
   const unreadable: string[] = []
 
@@ -32,7 +33,7 @@ export async function loadWorkflowFiles(root: string): Promise<LoadedWorkflows> 
 
   for (const { file, kind } of [
     ...(directory ?? []).map(name => ({ file: join('.github', 'workflows', name), kind: undefined })),
-    ...(await listActions(root)).map(name => ({ file: name, kind: 'action' as const })),
+    ...(await listActions(root, ignorePaths)).map(name => ({ file: name, kind: 'action' as const })),
   ]) {
     const raw = await Bun.file(join(root, file)).text().catch(() => null)
     // GitHub does not run a file without content, so there is nothing to miss.
@@ -63,8 +64,10 @@ function listWorkflows(directory: string): string[] | null {
 }
 
 /** Every `action.yml` of the repository: anywhere in it, or below `.github`. */
-async function listActions(root: string): Promise<string[]> {
+async function listActions(root: string, ignorePaths: string[]): Promise<string[]> {
   const names = ['action.yml', 'action.yaml']
   const shared = await detectFiles(join(root, '.github'), names)
-  return [...await detectFiles(root, names), ...shared.map(file => join('.github', file))]
+  const ignored = ignorePaths.length > 0 ? createPathMatcher(ignorePaths) : null
+  const own = (await detectFiles(root, names)).filter(file => !ignored?.matches(file))
+  return [...own, ...shared.map(file => join('.github', file))]
 }

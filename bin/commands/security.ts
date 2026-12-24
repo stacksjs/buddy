@@ -1,4 +1,5 @@
 import type { CLI } from '@stacksjs/clapp'
+import type { VulnerabilitySeverity } from '../../src/types'
 import process from 'node:process'
 import { version } from '../../package.json'
 import { formatError } from '../../src/utils/errors'
@@ -10,9 +11,9 @@ export function registerSecurityCommands(cli: CLI): void {
   cli
     .command('audit [path]', '🔒 Audit direct and transitive dependencies for known security vulnerabilities (Dependabot parity+)')
     .alias('advisories')
-    .option('-f, --format <format>', 'Output format (pretty | markdown | json | sarif | github). Default: pretty')
-    .option('--severity <level>', 'Minimum severity to report (low | moderate | high | critical). Default: low')
-    .option('--fail-on <level>', 'Exit with code 1 when advisories at or above this severity exist (low | moderate | high | critical | none). Default: moderate')
+    .option('-f, --format <pretty|markdown|md|json|sarif|github>', 'Output format. Default: pretty')
+    .option('--severity <low|moderate|high|critical>', 'Minimum severity to report. Default: low')
+    .option('--fail-on <low|moderate|high|critical|none>', 'Exit with code 1 when advisories at or above this severity exist. Default: moderate')
     .option('--direct-only', 'Only audit direct dependencies declared in manifests (skip transitive lockfile deps)')
     .option('--fix', 'Automatically add minimal package.json overrides for fixable transitive npm vulnerabilities')
     .option('-o, --output <file>', 'Write formatted report to a file (e.g. buddy-audit.sarif)')
@@ -31,6 +32,7 @@ export function registerSecurityCommands(cli: CLI): void {
       output?: string
       githubSummary?: boolean
       verbose?: boolean
+      config?: string
     }) => {
       const { resolve } = await import('node:path')
       const { appendFileSync, writeFileSync } = await import('node:fs')
@@ -47,32 +49,16 @@ export function registerSecurityCommands(cli: CLI): void {
         formatAuditSarif,
       } = await import('../../src/utils/security-format')
 
-      const validSeverities = ['low', 'moderate', 'high', 'critical'] as const
-      type AuditSeverityArg = typeof validSeverities[number]
-      const isSeverity = (val: string): val is AuditSeverityArg => (validSeverities as readonly string[]).includes(val)
-
-      const rawSeverity = (options.severity ?? 'low').toLowerCase()
-      if (!isSeverity(rawSeverity)) {
-        process.stderr.write(`Unknown --severity ${options.severity}. Use low | moderate | high | critical.\n`)
-        process.exit(2)
-        return
-      }
-
-      const rawFailOn = (options.failOn ?? 'moderate').toLowerCase()
-      if (rawFailOn !== 'none' && !isSeverity(rawFailOn)) {
-        process.stderr.write(`Unknown --fail-on ${options.failOn}. Use low | moderate | high | critical | none.\n`)
-        process.exit(2)
-        return
-      }
-      const failOn: AuditSeverityArg | 'none' = rawFailOn
+      const minimumSeverity = (options.severity ?? 'low') as VulnerabilitySeverity
+      const failOn = (options.failOn ?? 'moderate') as VulnerabilitySeverity | 'none'
 
       const rootDir = resolve(path ?? process.cwd())
-      const logger = new Logger(options.verbose ?? false)
+      const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
       // Manifests cover what no lockfile does: workflow actions, and projects
       // that do not commit one.
       const { PackageScanner } = await import('../../src/scanner/package-scanner')
-      const config = await resolveConfig()
+      const config = await resolveConfig(options)
       // The report owns stdout, so scan progress would corrupt json and sarif.
       const scanLogger = options.verbose ? logger : Logger.silent()
       const packageFiles = await new PackageScanner(rootDir, scanLogger, config.packages?.ignorePaths).scanProject()
@@ -80,7 +66,7 @@ export function registerSecurityCommands(cli: CLI): void {
       const report = await auditRepositoryVulnerabilities({
         rootDir,
         packageFiles,
-        minimumSeverity: rawSeverity,
+        minimumSeverity,
         directOnly: options.directOnly ?? false,
         includeLockfiles: true,
         ignorePaths: config.packages?.ignorePaths ?? [],
@@ -111,12 +97,9 @@ export function registerSecurityCommands(cli: CLI): void {
         }
       }
 
-      const format = (options.format ?? 'pretty').toLowerCase()
+      const format = options.format ?? 'pretty'
       let formatted: string
       switch (format) {
-        case 'pretty':
-          formatted = formatAuditPretty(report)
-          break
         case 'markdown':
         case 'md':
           formatted = formatAuditMarkdown(report)
@@ -131,9 +114,7 @@ export function registerSecurityCommands(cli: CLI): void {
           formatted = formatAuditGitHubAnnotations(report)
           break
         default:
-          process.stderr.write(`Unknown --format ${options.format}. Use pretty | markdown | json | sarif | github.\n`)
-          process.exit(2)
-          return
+          formatted = formatAuditPretty(report)
       }
 
       if (options.output)
@@ -150,17 +131,32 @@ export function registerSecurityCommands(cli: CLI): void {
 
   cli
     .command('security [path]', '🛡  Static-analyse GitHub Actions workflows for supply-chain footguns')
-    .option('-f, --format <format>', 'Reporter (pretty | json | github). Defaults to github on a runner, pretty otherwise.')
+    .option('-f, --format <pretty|json|github>', 'Reporter. Defaults to github on a runner, pretty otherwise.')
     .option('--ignore <ids>', 'Comma-separated rule ids to skip (e.g. missing-timeout,unpinned-action)')
     .option('--no-color', 'Disable ANSI colours in pretty output')
-    .action(async (path: string | undefined, options: { format?: string, ignore?: string, color?: boolean }) => {
-      const { audit } = await import('../../src/security/engine')
+    .action(async (path: string | undefined, options: { format?: string, ignore?: string, color?: boolean, config?: string }) => {
+      const { statSync } = await import('node:fs')
+      const { audit, UNREADABLE_WORKFLOW } = await import('../../src/security/engine')
+      const { rules } = await import('../../src/security/rules')
       const { formatPretty } = await import('../../src/security/reporters/pretty')
       const { formatJson } = await import('../../src/security/reporters/json')
       const { formatGitHub } = await import('../../src/security/reporters/github')
 
-      const ignore = options.ignore?.split(',').filter(Boolean) ?? []
-      const result = await audit(path ?? '.', { ignore })
+      const ignore = options.ignore?.split(',').map(id => id.trim()).filter(Boolean) ?? []
+      const known = [...rules.map(rule => rule.id), UNREADABLE_WORKFLOW]
+      const unknown = ignore.filter(id => !known.includes(id))
+      const root = path ?? '.'
+      const mistake = unknown.length > 0
+        ? `Unknown rule${unknown.length > 1 ? 's' : ''} in --ignore: ${unknown.join(', ')}. Use ${known.join(', ')}.`
+        // Without it, a mistyped path is a repository without problems.
+        : statSync(root, { throwIfNoEntry: false })?.isDirectory() ? undefined : `${root} is not a directory.`
+      if (mistake) {
+        process.stderr.write(`${mistake}\n`)
+        process.exit(2)
+      }
+
+      const config = await resolveConfig(options)
+      const result = await audit(root, { ignore, ignorePaths: config.packages?.ignorePaths })
 
       const format = options.format ?? (process.env.GITHUB_ACTIONS === 'true' ? 'github' : 'pretty')
       let output: string
@@ -171,13 +167,8 @@ export function registerSecurityCommands(cli: CLI): void {
         case 'github':
           output = formatGitHub(result)
           break
-        case 'pretty':
-          output = formatPretty(result, { color: options.color !== false })
-          break
         default:
-          process.stderr.write(`Unknown --format ${format}. Use pretty | json | github.\n`)
-          process.exit(2)
-          return
+          output = formatPretty(result, { color: options.color !== false })
       }
       if (output)
         process.stdout.write(`${output}\n`)

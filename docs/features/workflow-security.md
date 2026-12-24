@@ -104,7 +104,7 @@ features:
 buddy security                       # pretty, for a terminal
 buddy security --format json         # for a dashboard
 buddy security --format github       # ::error annotations
-buddy security --ignore missing-timeout,unpinned-action
+buddy security --ignore missing-timeout,unpinned-action  # rules, by ID
 buddy security path/to/repo
 ```
 

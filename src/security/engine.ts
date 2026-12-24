@@ -8,7 +8,7 @@ import { rules as defaultRules } from './rules'
  * `error`-severity finding so callers can `process.exit` on it.
  */
 export async function audit(root: string, options: AuditOptions = {}): Promise<AuditResult> {
-  const { workflows, unreadable } = await loadWorkflowFiles(root)
+  const { workflows, unreadable } = await loadWorkflowFiles(root, options.ignorePaths)
   const result = auditParsed(workflows, options)
   if (unreadable.length === 0 || options.ignore?.includes(UNREADABLE_WORKFLOW))
     return result
@@ -28,7 +28,7 @@ export async function audit(root: string, options: AuditOptions = {}): Promise<A
 }
 
 /** Rule ID of a workflow file that no rule could look at. */
-const UNREADABLE_WORKFLOW = 'unreadable-workflow'
+export const UNREADABLE_WORKFLOW = 'unreadable-workflow'
 
 /**
  * Run rules against an already-loaded set of workflows. Useful when the
