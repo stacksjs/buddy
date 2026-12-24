@@ -1,10 +1,13 @@
 {
   "version": "1.0",
   "packages": {
-    "bun.sh@1.3.14": {
+    "bun.sh@1.4.4": {
       "name": "bun.sh",
-      "version": "1.3.14",
-      "resolved": "registry:bun.sh@1.3.14"
+      "version": "1.4.4",
+      "resolved": "registry:bun.sh@1.4.4",
+      "artifacts": {
+        "darwin-arm64": "sha256:77539d41f8c0a164619674b7c09040d2d80b415b512d938d349c4da1ba09a1b1"
+      }
     }
   }
 }
