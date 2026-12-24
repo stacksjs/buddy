@@ -5,7 +5,7 @@ import type { BunPressConfig, NavItem } from '@stacksjs/bunpress'
  * It is a real .css file so an editor treats it as one; `themeConfig.css`
  * only accepts a string.
  */
-const themeCss = await Bun.file(new URL('./docs/.theme/buddy.css', import.meta.url)).text()
+const themeCss = await Bun.file(new URL('../docs/.theme/buddy.css', import.meta.url)).text()
 
 const REPO = 'https://github.com/stacksjs/buddy'
 

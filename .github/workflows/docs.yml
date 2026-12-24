@@ -7,7 +7,7 @@ on:
     # Only rebuild when something the site is made of changed.
     paths:
       - 'docs/**'
-      - 'bunpress.config.ts'
+      - 'config/docs.ts'
       - 'scripts/deploy-docs.ts'
       - '.github/workflows/docs.yml'
       - 'package.json'
@@ -18,7 +18,7 @@ on:
       - main
     paths:
       - 'docs/**'
-      - 'bunpress.config.ts'
+      - 'config/docs.ts'
       - 'scripts/deploy-docs.ts'
       - '.github/workflows/docs.yml'
 
