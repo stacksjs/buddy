@@ -387,7 +387,7 @@ jobs:
   dashboard-update:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [determine-jobs, setup, dependency-update]
+    needs: [determine-jobs, dependency-update]
     if: ${{ needs.determine-jobs.outputs.run_dashboard == 'true' && always() }}
     concurrency:
       group: buddy-dashboard
