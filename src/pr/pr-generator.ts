@@ -3,9 +3,11 @@ import type { BuddyConfig, PackageUpdate, PullRequest, UpdateGroup } from '../ty
 import type { Logger } from '../utils/logger'
 import process from 'node:process'
 import { ReleaseNotesFetcher } from '../services/release-notes-fetcher'
-import { getGitHubServerUrl } from '../utils/endpoints'
+import { mapWithConcurrency } from '../utils/concurrency'
+import { getGitHubServerUrl, getRepositoryServerUrl } from '../utils/endpoints'
 import { getUpdateType } from '../utils/helpers'
 import { getDefaultLogger } from '../utils/logger'
+import { balanceDetails, mapOutsideCode, truncateMarkdown } from '../utils/markdown'
 import { formatSecurityAdvisorySection } from '../utils/security-format'
 import { serializeGroupManifest } from './pr-manifest'
 import { applyTemplate, templateTokensForGroup } from './templates'
@@ -28,6 +30,56 @@ export const AUTOMATIC_LABELS: readonly string[] = [
   'ruby',
   'bulk-update',
 ]
+
+/** Packages looked up at once; a group can hold hundreds. */
+const LOOKUP_CONCURRENCY = 8
+
+/** Path between a repository and a branch in a link to a file, by host. */
+const FILE_LINK = { github: 'blob', gitlab: '-/blob', bitbucket: 'src' } as const
+
+/** Where a package's code can be read. */
+interface PackageRepository {
+  /** Page of the repository, or whatever the package points at */
+  url: string
+  /** `owner/repo`, or the full path on GitLab */
+  name: string
+  /** Its releases, where the host has such a page */
+  releases: string | null
+  isGitHub: boolean
+}
+
+/**
+ * Turn the repository a package names, in any of the forms registries allow,
+ * into links that work.
+ *
+ * @param declared - Repository URL, git URL or shorthand
+ */
+function packageRepository(declared: string): PackageRepository {
+  const address = declared
+    .trim()
+    .replace(/^git\+/, '')
+    .replace(/#.*$/, '')
+    .replace(/^(?:github:)?([\w.-]+\/[\w.-]+)$/, 'https://github.com/$1')
+    .replace(/^(gitlab|bitbucket):(?!\/)/, (_match, host: string) => `https://${host}.${host === 'gitlab' ? 'com' : 'org'}/`)
+    .replace(/^(?:ssh:\/\/)?git@([^:/]+)[:/]/, 'https://$1/')
+    .replace(/^(?:git|ssh):\/\//, 'https://')
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '')
+  const url = URL.canParse(address) ? new URL(address) : null
+  const segments = url?.pathname.split('/').filter(Boolean) ?? []
+  if (!url || segments.length < 2)
+    return { url: address, name: address, releases: null, isGitHub: false }
+
+  if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
+    const name = segments.slice(0, 2).join('/').replace(/\.git$/, '')
+    return { url: `https://github.com/${name}`, name, releases: `https://github.com/${name}/releases`, isGitHub: true }
+  }
+  if (url.hostname.startsWith('gitlab.')) {
+    const name = url.pathname.split('/-/')[0]!.slice(1)
+    return { url: `${url.origin}/${name}`, name, releases: `${url.origin}/${name}/-/releases`, isGitHub: false }
+  }
+  return { url: address, name: segments.slice(0, 2).join('/'), releases: null, isGitHub: false }
+}
 
 export class PullRequestGenerator {
   private readonly releaseNotesFetcher: ReleaseNotesFetcher
@@ -68,16 +120,22 @@ export class PullRequestGenerator {
   /**
    * Build a web link to a file in the repository under review.
    *
-   * Uses the configured server rather than a hardcoded github.com so file
-   * links in a GitHub Enterprise Server PR resolve against that instance.
+   * Uses the configured host and server, so that links work on GitLab, on
+   * Bitbucket and on an instance of one's own.
    *
    * @param filePath - Repository-relative path
    * @returns Absolute blob URL on the configured base branch
    */
   private repositoryFileUrl(filePath: string): string {
-    const server = getGitHubServerUrl(this.config)
-    const { owner, name, baseBranch } = this.config?.repository ?? {}
-    return `${server}/${owner}/${name}/blob/${baseBranch || 'main'}/${filePath}`
+    const server = getRepositoryServerUrl(this.config)
+    const { owner, name, baseBranch, provider = 'github' } = this.config?.repository ?? {}
+    const path = `${baseBranch || 'main'}/${filePath}`.split('/').map(encodeURIComponent).join('/')
+    return `${server}/${owner}/${name}/${FILE_LINK[provider as keyof typeof FILE_LINK] ?? FILE_LINK.github}/${path}`
+  }
+
+  /** Page of the repository an action is in, which may hold several: `owner/repo/path`. */
+  private actionRepositoryUrl(action: string): string {
+    return `${getGitHubServerUrl(this.config)}/${action.split('/').slice(0, 2).join('/')}`
   }
 
   private log(message: string, data?: any) {
@@ -489,7 +547,7 @@ export class PullRequestGenerator {
         }
       }
 
-      const fetchPromises = Array.from(uniqueNpmFetches.values()).map(async (entry) => {
+      const results = await mapWithConcurrency([...uniqueNpmFetches.values()], async (entry) => {
         const singleFetchStart = Date.now()
         try {
           const result = await this.releaseNotesFetcher.fetchPackageInfo(
@@ -504,10 +562,7 @@ export class PullRequestGenerator {
           this.logger.warn(`Failed to fetch info for ${entry.cleanName}:`, error)
           return null
         }
-      })
-
-      // Wait for all fetches to complete
-      const results = await Promise.all(fetchPromises)
+      }, LOOKUP_CONCURRENCY)
 
       // Store results in map
       results.forEach((item) => {
@@ -571,7 +626,7 @@ export class PullRequestGenerator {
     if (uniqueComposerUpdates.length > 0) {
       // Fetch Composer package information in parallel (gated on releaseNotes.enabled)
       if (this.releaseNotesSettings.enabled) {
-        const composerResults = await Promise.all(uniqueComposerUpdates.map(async (update) => {
+        const composerResults = await mapWithConcurrency(uniqueComposerUpdates, async (update) => {
           try {
             const packageInfo = await this.releaseNotesFetcher.fetchComposerPackageInfo(update.name)
             return { name: update.name, packageInfo }
@@ -580,7 +635,7 @@ export class PullRequestGenerator {
             this.logger.warn(`Failed to fetch Composer info for ${update.name}:`, error)
             return null
           }
-        }))
+        }, LOOKUP_CONCURRENCY)
         for (const item of composerResults) {
           if (item)
             composerPackageInfos.set(item.name, item.packageInfo)
@@ -607,11 +662,11 @@ export class PullRequestGenerator {
         // Generate package link: homepage first, then source
         let packageCell: string
         if (packageInfo.homepage && packageInfo.repository?.url) {
-          const sourceUrl = this.getComposerRedirectSourceUrl(packageInfo.repository.url, update.name)
+          const sourceUrl = this.getComposerRedirectSourceUrl(packageInfo.repository.url)
           packageCell = `[${update.name}](${packageInfo.homepage}) ([source](${sourceUrl}))`
         }
         else if (packageInfo.repository?.url) {
-          const sourceUrl = this.getComposerRedirectSourceUrl(packageInfo.repository.url, update.name)
+          const sourceUrl = this.getComposerRedirectSourceUrl(packageInfo.repository.url)
           packageCell = `[${update.name}](${sourceUrl})`
         }
         else {
@@ -760,7 +815,7 @@ export class PullRequestGenerator {
 
       for (const update of uniqueGithubActionsUpdates) {
         // Generate action link
-        const actionUrl = `${getGitHubServerUrl(this.config)}/${update.name}`
+        const actionUrl = this.actionRepositoryUrl(update.name)
         const actionCell = `[${update.name}](${actionUrl})`
 
         // Enhanced version change display with update type and proper constraint format
@@ -859,7 +914,6 @@ export class PullRequestGenerator {
       return this.finalizeBody(body, group)
 
     const releaseNotesStart = body.length
-    body += `### Release Notes\n\n`
 
     // Deduplicate npm release-notes sections for monorepo updates to the same package.
     const seenNpmNotes = new Set<string>()
@@ -881,7 +935,7 @@ export class PullRequestGenerator {
       let summaryTitle: string
 
       if (info.repository?.url) {
-        const repoName = this.getRepositoryName(info.repository.url)
+        const repoName = packageRepository(info.repository.url).name
         // Always show in format "owner/repo (package)" to match Renovate
         summaryTitle = `${repoName} (${cleanPackageName})`
       }
@@ -905,13 +959,14 @@ export class PullRequestGenerator {
 
           if (release.body) {
             // Limit release body length and clean up markdown
-            const cleanBody = this.cleanReleaseBody(release.body)
+            const cleanBody = this.cleanReleaseBody(release.body, release.htmlUrl)
             body += `${cleanBody}\n\n`
           }
 
           if (release.author) {
             // Strip '@' in rendered text to avoid accidental pings
-            body += `*Released by [${release.author}](https://github.com/${release.author}) on ${new Date(release.date).toLocaleDateString()}*\n\n`
+            const profile = release.author.replace(/^(.+)\[bot\]$/, 'apps/$1')
+            body += `*Released by [${release.author.replace(/[[\]]/g, '\\$&')}](https://github.com/${profile}) on ${new Date(release.date).toLocaleDateString()}*\n\n`
           }
         }
       }
@@ -927,11 +982,10 @@ export class PullRequestGenerator {
 
         // Generate release notes links based on repository
         if (info.repository?.url) {
-          const repoName = this.getRepositoryName(info.repository.url)
-          if (repoName) {
-            body += `📖 [View Release Notes](https://github.com/${repoName}/releases)\n\n`
-            body += `🔗 [View Changelog](https://github.com/${repoName}/blob/main/CHANGELOG.md)\n\n`
-          }
+          const { url, releases } = packageRepository(info.repository.url)
+          body += releases
+            ? `📖 [View Release Notes](${releases})\n\n`
+            : `🔗 [View Source](${url})\n\n`
         }
         else {
           // Fallback to npm page
@@ -1019,12 +1073,15 @@ export class PullRequestGenerator {
         .replace(/`/g, '') // Remove backticks for clean display in details
       body += `**${versionChange}**\n\n`
 
-      body += `Visit [${update.name}](${getGitHubServerUrl(this.config)}/${update.name}/releases) for release notes.\n\n`
+      body += `Visit [${update.name}](${this.actionRepositoryUrl(update.name)}/releases) for release notes.\n\n`
       body += `</details>\n\n`
     }
 
-    const releaseNotesSection = body.slice(releaseNotesStart).trim()
-    body += `---\n\n`
+    // Not every ecosystem has a section here, and a heading over nothing reads as a failure.
+    const releaseNotesSections = body.slice(releaseNotesStart).trim()
+    const releaseNotesSection = releaseNotesSections ? `### Release Notes\n\n${releaseNotesSections}` : ''
+    if (releaseNotesSection)
+      body = `${body.slice(0, releaseNotesStart)}${releaseNotesSection}\n\n---\n\n`
 
     // Package statistics section (deduplicated)
     if (packageInfos.size > 0 || uniqueComposerUpdates.length > 0 || dependencyOnlyUpdates.length > 0 || uniqueGithubActionsUpdates.length > 0) {
@@ -1070,6 +1127,16 @@ export class PullRequestGenerator {
     return this.finalizeBody(body, group, releaseNotesSection)
   }
 
+  /** What the configuration says about merging this without anybody asking. */
+  private autoMergeText(): string {
+    const autoMerge = this.config?.pullRequest?.autoMerge
+    if (autoMerge?.enabled && autoMerge.conditions?.length)
+      return `Enabled (${autoMerge.strategy ?? 'squash'}) for updates that are ${autoMerge.conditions.map(condition => `\`${condition}\``).join(' or ')}, once their checks pass.`
+    if (this.config?.packages?.rules?.some(rule => rule.autoMerge))
+      return 'Decided by your package rules.'
+    return 'Disabled by config. Please merge this manually once you are satisfied.'
+  }
+
   /**
    * Append the configuration footer, enforce GitHub's body limit and attach
    * the metadata manifest.
@@ -1106,7 +1173,7 @@ export class PullRequestGenerator {
       // Configuration section
       body += `### Configuration\n\n`
       body += `📅 **Schedule**: Branch creation - At any time (no schedule defined), Automerge - At any time (no schedule defined).\n\n`
-      body += `🚦 **Automerge**: Disabled by config. Please merge this manually once you are satisfied.\n\n`
+      body += `🚦 **Automerge**: ${this.autoMergeText()}\n\n`
       body += `♻ **Rebasing**: Whenever PR is behind base branch, or you tick the rebase/retry checkbox.\n\n`
       const ignoreText = group.updates.length === 1 ? 'this version again' : 'these versions again'
       body += `🔕 **Ignore**: Close this PR and you won't be reminded about ${ignoreText}. Reopen it to change your mind.\n\n`
@@ -1128,15 +1195,7 @@ export class PullRequestGenerator {
     const checkboxBlock = `---\n\n${rebaseCheckbox}\n\n`
     const MAX_BODY_LENGTH = 60000 - manifest.length - checkboxBlock.length // Leave some buffer
     if (body.length > MAX_BODY_LENGTH) {
-      const truncatedBody = body.substring(0, MAX_BODY_LENGTH)
-      const lastDetailsEnd = truncatedBody.lastIndexOf('</details>')
-      if (lastDetailsEnd > 0) {
-        // Truncate at the last complete details section
-        body = `${truncatedBody.substring(0, lastDetailsEnd + 10)}\n\n---\n\n**Note**: This PR body was truncated due to GitHub's character limit. View the full details in the individual commits.\n\n`
-      }
-      else {
-        body = `${truncatedBody}\n\n---\n\n**Note**: This PR body was truncated due to GitHub's character limit.\n\n`
-      }
+      body = `${truncateMarkdown(body, MAX_BODY_LENGTH, '---\n\n**Note**: This PR body was truncated due to GitHub\'s character limit.')}\n\n`
       body += checkboxBlock
       body += `This PR was generated by [Buddy](https://github.com/stacksjs/buddy) 🤖`
     }
@@ -1168,95 +1227,14 @@ export class PullRequestGenerator {
   }
 
   /**
-   * Extract repository name from GitHub URL
-   */
-  private getRepositoryName(repositoryUrl: string): string {
-    try {
-      const cleanUrl = repositoryUrl
-        .replace(/^git\+/, '')
-        .replace(/\.git$/, '')
-        .replace(/^git:\/\//, 'https://')
-        .replace(/^ssh:\/\/git@/, 'https://')
-        .replace(/^git@github\.com:/, 'https://github.com/')
-
-      const url = new URL(cleanUrl)
-      const pathParts = url.pathname.split('/').filter(Boolean)
-
-      if (pathParts.length >= 2) {
-        return `${pathParts[0]}/${pathParts[1]}`
-      }
-
-      return repositoryUrl
-    }
-    catch {
-      return repositoryUrl
-    }
-  }
-
-  /**
    * Generate repository source URL for packages (Renovate style)
    */
   private getRepositorySourceUrl(repositoryUrl: string, packageName: string, ref: string = 'master'): string {
-    try {
-      const cleanUrl = repositoryUrl
-        .replace(/^git\+/, '')
-        .replace(/\.git$/, '')
-        .replace(/^git:\/\//, 'https://')
-        .replace(/^ssh:\/\/git@/, 'https://')
-        .replace(/^git@github\.com:/, 'https://github.com/')
-
-      const url = new URL(cleanUrl)
-
-      // For DefinitelyTyped packages, use the types subdirectory
-      if (packageName.startsWith('@types/') && url.pathname.includes('DefinitelyTyped')) {
-        const typeName = packageName.replace('@types/', '')
-        return `https://redirect.github.com/DefinitelyTyped/DefinitelyTyped/tree/${ref}/types/${typeName}`
-      }
-
-      // For regular GitHub repositories
-      if (url.hostname === 'github.com') {
-        return `${cleanUrl}/tree/${ref}`
-      }
-
-      // Fallback to repository URL
-      return cleanUrl
-    }
-    catch {
-      return repositoryUrl
-    }
-  }
-
-  /**
-   * Generate Composer source URL for packages (like npm)
-   */
-  private getComposerSourceUrl(repositoryUrl: string, packageName: string): string {
-    try {
-      const cleanUrl = repositoryUrl
-        .replace(/^git\+/, '')
-        .replace(/\.git$/, '')
-        .replace(/^git:\/\//, 'https://')
-        .replace(/^ssh:\/\/git@/, 'https://')
-        .replace(/^git@github\.com:/, 'https://github.com/')
-
-      const url = new URL(cleanUrl)
-
-      // For DefinitelyTyped packages, use the types subdirectory
-      if (packageName.startsWith('@types/') && url.pathname.includes('DefinitelyTyped')) {
-        const typeName = packageName.replace('@types/', '')
-        return `https://redirect.github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/${typeName}`
-      }
-
-      // For regular GitHub repositories
-      if (url.hostname === 'github.com') {
-        return `${cleanUrl}/tree/master` // Assuming master branch for source link
-      }
-
-      // Fallback to repository URL
-      return cleanUrl
-    }
-    catch {
-      return repositoryUrl
-    }
+    const { url, name, isGitHub } = packageRepository(repositoryUrl)
+    if (packageName.startsWith('@types/') && name === 'DefinitelyTyped/DefinitelyTyped')
+      return `https://redirect.github.com/${name}/tree/${ref}/types/${packageName.slice('@types/'.length)}`
+    // `HEAD` is the default branch, whatever it is called.
+    return isGitHub && ref === 'HEAD' ? `${url}/tree/HEAD` : url
   }
 
   /**
@@ -1285,169 +1263,76 @@ export class PullRequestGenerator {
   /**
    * Generate a redirect source URL for Composer packages (like npm)
    */
-  private getComposerRedirectSourceUrl(repositoryUrl: string, packageName: string): string {
-    try {
-      const cleanUrl = repositoryUrl
-        .replace(/^git\+/, '')
-        .replace(/\.git$/, '')
-        .replace(/^git:\/\//, 'https://')
-        .replace(/^ssh:\/\/git@/, 'https://')
-        .replace(/^git@github\.com:/, 'https://github.com/')
-
-      const url = new URL(cleanUrl)
-
-      // For DefinitelyTyped packages, use the types subdirectory
-      if (packageName.startsWith('@types/') && url.pathname.includes('DefinitelyTyped')) {
-        const typeName = packageName.replace('@types/', '')
-        return `https://redirect.github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/${typeName}`
-      }
-
-      // For regular GitHub repositories, use redirect.github.com
-      if (url.hostname === 'github.com') {
-        const pathParts = url.pathname.split('/').filter(p => p)
-        if (pathParts.length >= 2) {
-          const owner = pathParts[0]
-          const repo = pathParts[1]
-          return `https://redirect.github.com/${owner}/${repo}`
-        }
-      }
-
-      // Fallback to repository URL
-      return cleanUrl
-    }
-    catch {
-      return repositoryUrl
-    }
+  private getComposerRedirectSourceUrl(repositoryUrl: string): string {
+    const { url, name, isGitHub } = packageRepository(repositoryUrl)
+    return isGitHub ? `https://redirect.github.com/${name}` : url
   }
 
   /**
    * Clean and truncate release body content
+   *
+   * @param body - Text somebody else wrote
+   * @param url - Where all of it can be read
    */
-  private cleanReleaseBody(body: string): string {
-    // Remove excessive whitespace and neutralize HTML comments / closing details tags
-    // so third-party release notes cannot inject Buddy control markers (`<!-- rebase-check -->`)
-    // or prematurely close the enclosing `<details>` block.
-    let cleaned = body
+  private cleanReleaseBody(body: string, url?: string): string {
+    // Neutralize HTML comments, so third-party release notes cannot inject
+    // Buddy control markers (`<!-- rebase-check -->`).
+    const cleaned = body
       .replace(/\r\n/g, '\n')
       .replace(/<!--[\s\S]*?-->/g, '')
       // Escaped rather than removed: removing one opener can join the text
       // around it into another.
       .replace(/<!/g, '&lt;!')
-      .replace(/<\/details\s*>/gi, '&lt;/details&gt;')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
 
-    // Sanitize @mentions to avoid pinging real users in PRs
-    cleaned = this.sanitizeMentions(cleaned)
-
-    // Sanitize GitHub issue/PR references to prevent spam notifications
-    cleaned = this.sanitizeGitHubReferences(cleaned)
-
-    // Limit to reasonable length for PR body (configurable, default: 1000)
-    const maxLength = this.config?.releaseNotes?.maxBodyLength ?? 1000
-    if (cleaned.length > maxLength) {
-      let truncated = cleaned.substring(0, maxLength)
-      // Close any unclosed triple-backtick code fence caused by mid-block truncation
-      const fenceCount = (truncated.match(/```/g) ?? []).length
-      if (fenceCount % 2 === 1)
-        truncated += '\n```'
-      cleaned = `${truncated}...\n\n*[View full release notes]*`
-    }
-
-    return cleaned
+    return balanceDetails(truncateMarkdown(
+      this.sanitizeGitHubReferences(this.sanitizeMentions(cleaned)),
+      this.config?.releaseNotes?.maxBodyLength ?? 1000,
+      url ? `*[View full release notes](${url})*` : '…',
+    ))
   }
 
   /**
    * Convert plain @mentions into non-pinging links.
    * Examples:
-   *   @user -> [@user](https://github.com/user)
-   * Avoids matching emails and things inside code fences.
+   *   @user -> [user](https://github.com/user)
+   * Avoids matching emails and things inside code.
    */
   private sanitizeMentions(text: string): string {
-    // Protect fenced code blocks and inline code by temporarily replacing them
-    const fences: string[] = []
-    const placeholders: string[] = []
-
-    // Replace fenced code blocks ```...``` with placeholders
-    let protectedText = text.replace(/```[\s\S]*?```/g, (match) => {
-      fences.push(match)
-      return `__FENCE_PLACEHOLDER_${fences.length - 1}__`
-    })
-
-    // Replace inline code `...` with placeholders (do this after fences)
-    protectedText = protectedText.replace(/`[^`\n]+`/g, (match) => {
-      placeholders.push(match)
-      return `__INLINE_CODE_PLACEHOLDER_${placeholders.length - 1}__`
-    })
-
-    // Replace plain @mentions not part of emails, scoped npm packages (`@types/node`),
-    // or already-linked markdown labels (`[@alice](...)`).
-    protectedText = protectedText.replace(/(?<![\w./[])@([A-Z0-9-]+)(?![A-Z0-9-/\]])/gi, (_m, user: string) => {
+    // Not part of emails, scoped npm packages (`@types/node`), or
+    // already-linked markdown labels (`[@alice](...)`).
+    return mapOutsideCode(text, prose => prose.replace(
+      /(?<![\w./[])@([A-Z0-9-]+)(?![A-Z0-9-/\]])/gi,
       // Strip '@' in rendered text to prevent any possibility of pings
-      return `[${user}](https://github.com/${user})`
-    })
-
-    // Restore inline code placeholders
-    protectedText = protectedText.replace(/__INLINE_CODE_PLACEHOLDER_(\d+)__/g, (_m, i: string) => placeholders[Number(i)])
-
-    // Restore fenced code placeholders
-    protectedText = protectedText.replace(/__FENCE_PLACEHOLDER_(\d+)__/g, (_m, i: string) => fences[Number(i)])
-
-    return protectedText
+      (_match, user: string) => `[${user}](https://github.com/${user})`,
+    ))
   }
 
   /**
-   * Sanitize GitHub issue/PR references to prevent spam notifications.
-   * Converts references like #123 and GitHub URLs into non-linking text.
+   * Keep release notes from leaving a cross-reference in other people's issues.
    * Examples:
-   *   #123 -> `#123`
-   *   fixes #456 -> fixes `#456`
+   *   #123, GH-123 and org/repo#123 -> the same in backticks
    *   https://github.com/org/repo/pull/123 -> `org/repo#123`
-   *   https://github.com/org/repo/issues/456 -> `org/repo#456`
+   *   [text](https://github.com/org/repo/pull/123) -> the same link through
+   *   redirect.github.com, which GitHub does not count as a reference
    */
   private sanitizeGitHubReferences(text: string): string {
     // Check if sanitization is enabled (default: true)
-    if (this.config?.releaseNotes?.sanitizeReferences === false) {
+    if (this.config?.releaseNotes?.sanitizeReferences === false)
       return text
-    }
 
-    // Protect fenced code blocks and inline code by temporarily replacing them
-    const fences: string[] = []
-    const inlineCode: string[] = []
-
-    // Replace fenced code blocks ```...``` with placeholders
-    let protectedText = text.replace(/```[\s\S]*?```/g, (match) => {
-      fences.push(match)
-      return `__FENCE_PLACEHOLDER_${fences.length - 1}__`
-    })
-
-    // Replace inline code `...` with placeholders
-    protectedText = protectedText.replace(/`[^`\n]+`/g, (match) => {
-      inlineCode.push(match)
-      return `__INLINE_CODE_PLACEHOLDER_${inlineCode.length - 1}__`
-    })
-
-    // Replace full GitHub issue/PR URLs with non-linking format
-    // https://github.com/org/repo/pull/123 -> `org/repo#123`
-    // https://github.com/org/repo/issues/456 -> `org/repo#456`
-    protectedText = protectedText.replace(
-      /https?:\/\/github\.com\/([^\s/)]+)\/([^\s/)]+)\/(?:pull|issues)\/(\d+)/g,
-      (_match, owner: string, repo: string, num: string) => `\`${owner}/${repo}#${num}\``,
-    )
-
-    // Replace standalone issue/PR references #123 with backtick-wrapped version
-    // This prevents GitHub from creating links/notifications
-    // Negative lookbehind: don't match if preceded by `, [, or alphanumeric (URL, markdown link, or already wrapped)
-    // Negative lookahead: don't match if followed by alphanumeric
-    protectedText = protectedText.replace(/(?<![`\w[])#(\d+)(?!\d)/g, '`#$1`')
-
-    // Restore inline code placeholders
-    protectedText = protectedText.replace(/__INLINE_CODE_PLACEHOLDER_(\d+)__/g, (_m, i: string) => inlineCode[Number(i)])
-
-    // Restore fenced code placeholders
-    protectedText = protectedText.replace(/__FENCE_PLACEHOLDER_(\d+)__/g, (_m, i: string) => fences[Number(i)])
-
-    return protectedText
+    const isolated = mapOutsideCode(text, prose => prose
+      .replace(/\]\(https?:\/\/(?:www\.)?github\.com\/(?=[^\s/)]+\/[^\s/)]+\/(?:pull|issues|discussions)\/\d)/g, '](https://redirect.github.com/')
+      .replace(
+        /https?:\/\/(?:www\.)?github\.com\/([^\s/)]+)\/([^\s/)]+)\/(?:pull|issues|discussions)\/(\d+)(?:[/#?][^\s)\]>]*)?/g,
+        (_match, owner: string, repo: string, number: string) => `\`${owner}/${repo}#${number}\``,
+      ))
+    // A second pass, because the first one made code of its own.
+    return mapOutsideCode(isolated, prose => prose.replace(
+      /(?<![\w`/.&-])(?:[\w.-]+\/[\w.-]+#|GH-|#)\d+(?![\w-]|\]\()/gi,
+      reference => `\`${reference}\``,
+    ))
   }
 
   /**
