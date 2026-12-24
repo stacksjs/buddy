@@ -86,18 +86,9 @@ describe('Buddy - GitHub Actions Integration', () => {
 
       // Mock GitHub API responses
       fetchSpy = spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: 'v4.2.2' }),
-        } as Response) // actions/checkout
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: 'v2.0.2' }),
-        } as Response) // oven-sh/setup-bun
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: 'v4.1.0' }),
-        } as Response) // actions/cache (no update)
+        .mockResolvedValueOnce(Response.json({ tag_name: 'v4.2.2' })) // actions/checkout
+        .mockResolvedValueOnce(Response.json({ tag_name: 'v2.0.2' })) // oven-sh/setup-bun
+        .mockResolvedValueOnce(Response.json({ tag_name: 'v4.1.0' })) // actions/cache (no update)
 
       // Mock PackageScanner to return GitHub Actions file
       packageScannerSpy.mockResolvedValue([mockGitHubActionsFile])
@@ -141,13 +132,13 @@ describe('Buddy - GitHub Actions Integration', () => {
 
           // actions/checkout - all endpoints fail
           if (urlStr.includes('actions/checkout/releases/latest')) {
-            return { ok: false, status: 404 } as Response
+            return new Response(null, { status: 404 })
           }
           if (urlStr.includes('actions/checkout/releases')) {
-            return { ok: false, status: 404 } as Response
+            return new Response(null, { status: 404 })
           }
           if (urlStr.includes('actions/checkout/tags')) {
-            return { ok: false, status: 404 } as Response
+            return new Response(null, { status: 404 })
           }
 
           // oven-sh/setup-bun - network error
@@ -157,14 +148,11 @@ describe('Buddy - GitHub Actions Integration', () => {
 
           // actions/cache - success
           if (urlStr.includes('actions/cache/releases/latest')) {
-            return {
-              ok: true,
-              json: async () => ({ tag_name: 'v4.2.0' }),
-            } as Response
+            return Response.json({ tag_name: 'v4.2.0' })
           }
 
           // Default: not found
-          return { ok: false, status: 404 } as Response
+          return new Response(null, { status: 404 })
         }) as typeof fetch)
 
       packageScannerSpy.mockResolvedValue([mockGitHubActionsFile])
@@ -200,10 +188,9 @@ describe('Buddy - GitHub Actions Integration', () => {
       ]
 
       fetchSpy = spyOn(globalThis, 'fetch')
-        .mockResolvedValue({
-          ok: true,
-          json: async () => ({ tag_name: 'v4.2.2' }),
-        } as Response)
+        .mockImplementation((async (url: unknown, init?: RequestInit) => String(url).includes('osv.dev')
+          ? Response.json({ results: (JSON.parse(String(init?.body)) as { queries: unknown[] }).queries.map(() => ({})) })
+          : Response.json({ tag_name: 'v4.2.2' })) as unknown as typeof fetch)
 
       packageScannerSpy.mockResolvedValue(mixedFiles)
 
@@ -245,18 +232,9 @@ describe('Buddy - GitHub Actions Integration', () => {
       }
 
       fetchSpy = spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: '4.0.0' }), // major update
-        } as Response)
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: '1.3.0' }), // minor update
-        } as Response)
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: '4.0.1' }), // patch update
-        } as Response)
+        .mockResolvedValueOnce(Response.json({ tag_name: '4.0.0' }))
+        .mockResolvedValueOnce(Response.json({ tag_name: '1.3.0' }))
+        .mockResolvedValueOnce(Response.json({ tag_name: '4.0.1' }))
 
       packageScannerSpy.mockResolvedValue([actionsFileWithVersions])
 
@@ -281,10 +259,7 @@ describe('Buddy - GitHub Actions Integration', () => {
       const buddy = new Buddy(mockConfig)
 
       fetchSpy = spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: 'v4.2.2' }),
-        } as Response)
+        .mockResolvedValueOnce(Response.json({ tag_name: 'v4.2.2' }))
 
       packageScannerSpy.mockResolvedValue([mockGitHubActionsFile])
 
@@ -335,18 +310,9 @@ describe('Buddy - GitHub Actions Integration', () => {
       }
 
       fetchSpy = spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: 'v4.2.2' }),
-        } as Response) // actions/checkout (has update)
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: 'v2' }),
-        } as Response) // oven-sh/setup-bun (no update)
-        .mockResolvedValueOnce({
-          ok: true,
-          json: async () => ({ tag_name: 'v4.1.0' }),
-        } as Response) // actions/cache (no update)
+        .mockResolvedValueOnce(Response.json({ tag_name: 'v4.2.2' })) // actions/checkout (has update)
+        .mockResolvedValueOnce(Response.json({ tag_name: 'v2' })) // oven-sh/setup-bun (no update)
+        .mockResolvedValueOnce(Response.json({ tag_name: 'v4.1.0' })) // actions/cache (no update)
 
       packageScannerSpy.mockResolvedValue(allFiles)
 

@@ -331,6 +331,9 @@ export class SecurityAdvisoryService {
   /** Memoized advisory detail lookups, keyed by OSV id. */
   private readonly detailCache = new AsyncMemo<OsvVulnerability | null>()
 
+  /** Advisory ids of every package OSV answered for, keyed by {@link advisoryKey}. */
+  private readonly answered = new Map<string, string[]>()
+
   constructor(
     private readonly logger: Logger,
     private readonly concurrency: number = 8,
@@ -493,6 +496,7 @@ export class SecurityAdvisoryService {
 
   /**
    * Run the OSV batch endpoint over all queries, chunked to the API limit.
+   * A package it already answered for is not asked about again.
    *
    * @returns Advisory ids per {@link advisoryKey}, and how many queries went
    * unanswered with the reason the last one did
@@ -501,7 +505,10 @@ export class SecurityAdvisoryService {
     queries: readonly AdvisoryQuery[],
   ): Promise<{ byKey: Map<string, string[]>, unchecked: number, reason: string }> {
     const byKey = new Map<string, string[]>()
-    let pending: Array<{ query: AdvisoryQuery, pageToken?: string }> = queries.map(query => ({ query }))
+    const failed = new Set<string>()
+    const isNew = (query: AdvisoryQuery): boolean => !this.answered.has(advisoryKey(query))
+    const asked = queries.filter(isNew)
+    let pending: Array<{ query: AdvisoryQuery, pageToken?: string }> = asked.map(query => ({ query }))
     let unchecked = 0
     let reason = ''
 
@@ -522,12 +529,23 @@ export class SecurityAdvisoryService {
         }
         catch (error) {
           unchecked += batch.length
+          batch.forEach(({ query }) => failed.add(advisoryKey(query)))
           reason = formatError(error)
           this.logger.warn(`OSV advisory lookup failed: ${reason}`)
         }
       }
 
       pending = nextPages
+    }
+
+    for (const key of asked.map(advisoryKey)) {
+      if (!failed.has(key))
+        this.answered.set(key, byKey.get(key) ?? [])
+    }
+    for (const key of queries.map(advisoryKey)) {
+      const ids = this.answered.get(key)
+      if (ids?.length)
+        byKey.set(key, ids)
     }
 
     return { byKey, unchecked, reason }
