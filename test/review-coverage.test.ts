@@ -229,7 +229,8 @@ describe('diffs the platform cuts short', () => {
         { filename: 'to.ts', previous_filename: 'from.ts', status: 'renamed', changes: 2, patch: '@@ -1 +1 @@\n-a\n+b' },
         { filename: 'gone.ts', status: 'removed', changes: 1, patch: '@@ -1 +0,0 @@\n-a' },
         { filename: 'huge.ts', status: 'modified', changes: 90000, sha: 'abc' },
-        { filename: 'logo.png', status: 'modified', changes: 0 },
+        { filename: 'logo.png', status: 'modified', changes: 0, sha: 'def' },
+        { filename: 'empty.txt', status: 'added', changes: 0, sha: 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' },
       ])
     }) as unknown as typeof fetch
 
@@ -239,7 +240,9 @@ describe('diffs the platform cuts short', () => {
       ['to.ts', 'from.ts', 'renamed', [1], undefined],
       ['gone.ts', undefined, 'deleted', [], undefined],
       ['huge.ts', undefined, 'modified', [], 'abc'],
-      ['logo.png', undefined, 'modified', [], undefined],
+      // Binary, or only a new mode: there is something nobody looked at.
+      ['logo.png', undefined, 'modified', [], 'def'],
+      ['empty.txt', undefined, 'added', [], undefined],
     ])
   })
 
@@ -251,12 +254,19 @@ describe('diffs the platform cuts short', () => {
         changes: [
           { old_path: 'a.ts', new_path: 'a.ts', new_file: true, diff: '@@ -0,0 +1 @@\n+const a = 1\n' },
           { old_path: 'huge.ts', new_path: 'huge.ts', diff: '', too_large: true },
+          { old_path: 'run.sh', new_path: 'run.sh', diff: '', a_mode: '100644', b_mode: '100755' },
+          { old_path: 'x.png', new_path: 'x.png', diff: 'Binary files a/x.png and b/x.png differ\n' },
         ],
       })
     }) as unknown as typeof fetch
 
     const { files } = parseUnifiedDiff(await new GitLabProvider('t', 'acme', 'app', undefined, Logger.silent()).getPullRequestDiff(5))
     expect(asked).toContain('access_raw_diffs=true')
-    expect(files.map(file => [file.path, file.status, file.unavailable])).toEqual([['a.ts', 'added', undefined], ['huge.ts', 'modified', 'too large']])
+    expect(files.map(file => [file.path, file.status, file.unavailable ?? file.note])).toEqual([
+      ['a.ts', 'added', undefined],
+      ['huge.ts', 'modified', 'too large'],
+      ['run.sh', 'modified', 'mode changed from 100644 to 100755'],
+      ['x.png', 'modified', 'binary'],
+    ])
   })
 })

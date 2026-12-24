@@ -15,8 +15,10 @@ export interface DiffFile {
   commentableLines: Set<number>
   /** The file's hunks, as unified-diff text */
   patch: string
-  /** Set when the platform would not show this file's changes; differs per version of the file */
+  /** Set when there are changes to the file that cannot be shown; differs per version of the file */
   unavailable?: string
+  /** What the hunks do not say, such as a new file mode */
+  note?: string
 }
 
 /** A parsed unified diff. */
@@ -26,75 +28,99 @@ export interface ParsedDiff {
   changedLines: number
 }
 
-const FILE_HEADER_PLAIN = /^diff --git a\/(.+?) b\/(.+)$/
-const FILE_HEADER_MIXED = /^diff --git (?:\u0022a\/((?:\\.|[^\u0022])*)\u0022|a\/(\S+)) (?:\u0022b\/((?:\\.|[^\u0022])*)\u0022|b\/(\S+))$/
 /** Stands in for the hunks of a file whose changes the platform withheld. */
 const UNAVAILABLE = /^buddy: changes unavailable \((.*)\)$/
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
+const QUOTED = '"((?:\\\\.|[^"\\\\])*)"'
+const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 }
+
 /** Unescape a git C-quoted path (decoding octal byte sequences as UTF-8). */
 function unescapeGitPath(raw: string): string {
-  const bytes: number[] = []
   const encoder = new TextEncoder()
-
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === '\\' && i + 1 < raw.length) {
-      const next = raw[i + 1]
-      const oct = raw.slice(i + 1, i + 4)
-      if (/^[0-7]{3}$/.test(oct)) {
-        bytes.push(Number.parseInt(oct, 8))
-        i += 3
-        continue
-      }
-      if (next === 'n') {
-        bytes.push(0x0A)
-        i++
-        continue
-      }
-      if (next === 't') {
-        bytes.push(0x09)
-        i++
-        continue
-      }
-      if (next === 'r') {
-        bytes.push(0x0D)
-        i++
-        continue
-      }
-      for (const b of encoder.encode(next))
-        bytes.push(b)
-      i++
-      continue
-    }
-    for (const b of encoder.encode(raw[i]))
-      bytes.push(b)
-  }
-
-  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes))
+  const bytes = [...raw.matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/gsu)].flatMap(([, octal, escaped, plain]) => {
+    if (octal)
+      return [Number.parseInt(octal, 8)]
+    if (escaped)
+      return ESCAPES[escaped] ?? [...encoder.encode(escaped)]
+    return [...encoder.encode(plain)]
+  })
+  return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
+/** Read a path as git writes one: quoted when it has to be, else ending at a tab or the end of the line. */
+function readPath(text: string): string {
+  const quoted = new RegExp(`^${QUOTED}`).exec(text)
+  return quoted ? unescapeGitPath(quoted[1]!) : text.replace(/\t.*$/, '')
+}
+
+/** The two paths of a `diff --git` line, null when it cannot be told where one ends. */
 function parseFileHeader(line: string): { oldPath: string, newPath: string } | null {
-  const mixed = line.match(FILE_HEADER_MIXED)
-  if (mixed) {
-    const oldPath = mixed[1] !== undefined ? unescapeGitPath(mixed[1]) : mixed[2]
-    const newPath = mixed[3] !== undefined ? unescapeGitPath(mixed[3]) : mixed[4]
-    return { oldPath, newPath }
+  const rest = line.slice('diff --git '.length)
+  const pathOf = (text: string): string => readPath(text).slice(2)
+
+  const quotedFirst = new RegExp(`^(${QUOTED}) (.+)$`).exec(rest)
+  if (quotedFirst)
+    return { oldPath: pathOf(quotedFirst[1]!), newPath: pathOf(quotedFirst[3]!) }
+  const quotedLast = new RegExp(`^(a/.+) (${QUOTED})$`).exec(rest)
+  if (quotedLast)
+    return { oldPath: pathOf(quotedLast[1]!), newPath: pathOf(quotedLast[2]!) }
+
+  // Nothing marks where an unquoted path with spaces ends, but both are the
+  // same unless the file was renamed, which has lines of its own.
+  const half = (rest.length - 1) / 2
+  if (rest[half] === ' ' && pathOf(rest.slice(0, half)) === pathOf(rest.slice(half + 1)))
+    return { oldPath: pathOf(rest.slice(0, half)), newPath: pathOf(rest.slice(half + 1)) }
+  const [, oldPath, newPath] = /^a\/(.+?) b\/(.+)$/.exec(rest) ?? []
+  return oldPath && newPath ? { oldPath, newPath } : null
+}
+
+const FILE_KINDS: Record<string, string> = { 120000: 'symbolic link', 160000: 'submodule' }
+
+/** Work out what a file's part of a diff is about from the lines before its first hunk. */
+function describeFile(lines: readonly string[]): Omit<DiffFile, 'commentableLines' | 'patch'> {
+  const [header = '', ...details] = lines
+  const after = (prefix: string): string | undefined => details.find(line => line.startsWith(prefix))?.slice(prefix.length)
+  const sideOf = (prefix: string): string | undefined => {
+    const text = after(prefix)
+    return text === undefined || text === '/dev/null' ? undefined : readPath(text).slice(2)
   }
-  // When both paths are unquoted and contain spaces (including ` b/`), prefer an exact midpoint split
-  // if `oldPath === newPath` (the common non-rename case).
-  const prefix = 'diff --git a/'
-  if (line.startsWith(prefix)) {
-    const rest = line.slice(prefix.length)
-    const mid = Math.floor((rest.length - 3) / 2)
-    if (mid > 0 && rest.slice(mid, mid + 3) === ' b/' && rest.slice(0, mid) === rest.slice(mid + 3)) {
-      const samePath = rest.slice(0, mid)
-      return { oldPath: samePath, newPath: samePath }
-    }
+
+  // The header is ambiguous where the lines under it are not.
+  const named = parseFileHeader(header)
+  const from = after('rename from ') ?? after('copy from ')
+  const to = after('rename to ') ?? after('copy to ')
+  const oldPath = from !== undefined ? readPath(from) : sideOf('--- ') ?? named?.oldPath
+  const newPath = to !== undefined ? readPath(to) : sideOf('+++ ') ?? named?.newPath
+  const path = newPath ?? oldPath ?? header.slice('diff --git '.length)
+
+  const newMode = after('new file mode ') ?? after('new mode ')
+  const mode = newMode ?? after('deleted file mode ') ?? / (\d{6})$/.exec(after('index ') ?? '')?.[1]
+  const status = after('new file mode ') !== undefined || after('copy from ') !== undefined
+    ? 'added'
+    : after('deleted file mode ') !== undefined
+      ? 'deleted'
+      : oldPath !== undefined && oldPath !== path ? 'renamed' : 'modified'
+
+  const isBinary = details.some(line => /^(?:Binary files .* differ|GIT binary patch)$/.test(line))
+  const withheld = details.map(line => UNAVAILABLE.exec(line)?.[1]).find(reason => reason !== undefined)
+  const unavailable = withheld
+    ?? (newPath === undefined && oldPath === undefined ? 'its name could not be read' : undefined)
+    ?? (isBinary && status !== 'deleted' ? `binary ${after('index ') ?? ''}`.trim() : undefined)
+
+  const notes = [
+    FILE_KINDS[mode ?? ''],
+    after('old mode ') !== undefined ? `mode changed from ${after('old mode ')} to ${newMode}` : undefined,
+    status === 'added' && newMode === '100755' ? 'executable' : undefined,
+  ].filter(note => note !== undefined)
+
+  return {
+    path,
+    ...(status === 'renamed' ? { previousPath: oldPath } : {}),
+    status,
+    ...(unavailable !== undefined ? { unavailable } : {}),
+    ...(notes.length > 0 ? { note: notes.join(', ') } : {}),
   }
-  const plain = line.match(FILE_HEADER_PLAIN)
-  if (plain)
-    return { oldPath: plain[1], newPath: plain[2] }
-  return null
 }
 
 /** Read the exact head-side text at an anchor without consulting a local checkout. */
@@ -151,18 +177,18 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
   const files: DiffFile[] = []
   let changedLines = 0
 
-  let current: DiffFile | null = null
+  /** Lines before the first hunk of the file being read, null before the first file */
+  let details: string[] | null = null
+  let commentableLines = new Set<number>()
   let patchLines: string[] = []
   let headLine = 0
   let oldRemaining = 0
   let newRemaining = 0
 
   const flush = (): void => {
-    if (current) {
-      current.patch = patchLines.join('\n')
-      files.push(current)
-    }
-    current = null
+    if (details)
+      files.push({ ...describeFile(details), commentableLines, patch: patchLines.join('\n') })
+    commentableLines = new Set()
     patchLines = []
     oldRemaining = 0
     newRemaining = 0
@@ -170,34 +196,15 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
 
   for (const rawLine of diff.split('\n')) {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
-    const header = parseFileHeader(line)
-    if (header) {
+    // Lines of a hunk never start with this, so nothing in one ends the file.
+    if (line.startsWith('diff --git ')) {
       flush()
-      current = {
-        path: header.newPath,
-        ...(header.oldPath !== header.newPath
-          ? { previousPath: header.oldPath, status: 'renamed' as const }
-          : { status: 'modified' as const }),
-        commentableLines: new Set<number>(),
-        patch: '',
-      }
-      patchLines = []
+      details = [line]
       continue
     }
 
-    if (!current)
+    if (!details)
       continue
-
-    if (patchLines.length === 0) {
-      if (line.startsWith('new file mode'))
-        current.status = 'added'
-      else if (line.startsWith('deleted file mode'))
-        current.status = 'deleted'
-
-      const unavailable = line.match(UNAVAILABLE)
-      if (unavailable)
-        current.unavailable = unavailable[1]
-    }
 
     const hunk = line.match(HUNK_HEADER)
     if (hunk) {
@@ -210,8 +217,10 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
 
     // Only lines inside an active hunk carry positions; metadata lines and the
     // trailing empty element from `diff.split('\n')` do not.
-    if (patchLines.length === 0)
+    if (patchLines.length === 0) {
+      details.push(line)
       continue
+    }
 
     if (line.startsWith('\\ No newline at end of file')) {
       patchLines.push(line)
@@ -224,7 +233,7 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
     patchLines.push(line)
 
     if (line.startsWith('+')) {
-      current.commentableLines.add(headLine)
+      commentableLines.add(headLine)
       headLine++
       newRemaining--
       changedLines++
@@ -235,7 +244,7 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
     }
     else if (line.startsWith(' ') || (line === '' && oldRemaining > 0 && newRemaining > 0)) {
       // Context lines are commentable and advance both old and head counters.
-      current.commentableLines.add(headLine)
+      commentableLines.add(headLine)
       headLine++
       oldRemaining--
       newRemaining--
@@ -254,6 +263,9 @@ export interface ListedFile {
   status: DiffFile['status']
   /** The file's hunks */
   patch: string
+  /** File modes such as `100755`, where the platform lists them */
+  oldMode?: string
+  newMode?: string
   /** Set when the platform withheld the hunks; identifies this version of the file */
   unavailable?: string
 }
@@ -267,10 +279,11 @@ export interface ListedFile {
  * @param files - Changed files with their hunks
  */
 export function joinFileDiffs(files: readonly ListedFile[]): string {
-  return files.map(({ path, previousPath = path, status, patch, unavailable }) => [
+  return files.map(({ path, previousPath = path, status, patch, unavailable, oldMode, newMode }) => [
     `diff --git a/${previousPath} b/${path}`,
-    ...(status === 'added' ? ['new file mode 100644'] : []),
-    ...(status === 'deleted' ? ['deleted file mode 100644'] : []),
+    ...(status === 'added' ? [`new file mode ${newMode ?? '100644'}`] : []),
+    ...(status === 'deleted' ? [`deleted file mode ${oldMode ?? '100644'}`] : []),
+    ...(oldMode && newMode && oldMode !== newMode && (status === 'modified' || status === 'renamed') ? [`old mode ${oldMode}`, `new mode ${newMode}`] : []),
     ...(status === 'renamed' ? [`rename from ${previousPath}`, `rename to ${path}`] : []),
     ...(unavailable !== undefined
       ? [`buddy: changes unavailable (${unavailable})`]
@@ -359,7 +372,7 @@ export function renderDiffForReview(
     const extra = Math.min(text.length - size, room)
     room -= extra
     const end = size + extra
-    const header = `--- ${file.path} (${file.status}) ---\n${start > 0 ? '… [the changes before this were reviewed already]\n' : ''}`
+    const header = `--- ${file.path} (${[file.status, file.note].filter(Boolean).join(', ')}) ---\n${start > 0 ? '… [the changes before this were reviewed already]\n' : ''}`
     if (end >= text.length)
       return header + text
 

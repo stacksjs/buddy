@@ -2,9 +2,13 @@ import type { AiClient, AiCompletionRequest, AiResponse } from '../src/ai/types'
 import type { ReviewFinding } from '../src/review/findings'
 import type { ReviewStateInput } from '../src/review/marker'
 import { describe, expect, it } from 'bun:test'
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { parseUnifiedDiff, renderDiffForReview } from '../src/review/diff'
 import { defaultIncludePath, reviewDiff } from '../src/review/engine'
 import { fingerprint, validateFindings } from '../src/review/findings'
+import { collectLocalDiff } from '../src/review/local'
 import {
   emptyReviewState,
   latestReviewState,
@@ -152,6 +156,82 @@ deleted file mode 100644
     const parsed = parseUnifiedDiff(diff)
 
     expect(parsed.files[0]).toMatchObject({ path: 'new.ts', previousPath: 'old.ts', status: 'renamed' })
+  })
+
+  it('success case - reads names from the lines git writes them on', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'buddy-diff-'))
+    const git = (...args: string[]): void => {
+      const { exitCode, stderr } = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t.test', ...args], { cwd: root, env: process.env })
+      expect([exitCode, stderr.toString()]).toEqual([0, expect.any(String)])
+    }
+    const text = (start: string): string => `${start}\n${Array.from({ length: 8 }, (_, index) => `${start} line ${index}`).join('\n')}\n`
+    try {
+      git('init', '--quiet')
+      for (const name of ['plain.txt', 'with space.txt', 'run.sh', 'kept b/x.txt', 'say "hi".txt'])
+        await Bun.write(join(root, name), text(name))
+      await Bun.write(join(root, 'image.dat'), new Uint8Array([1, 0, 2]))
+      symlinkSync('plain.txt', join(root, 'link'))
+      git('add', '.')
+      git('commit', '--quiet', '-m', 'one')
+
+      mkdirSync(join(root, 'new b'))
+      renameSync(join(root, 'plain.txt'), join(root, 'new b', 'moved.txt'))
+      renameSync(join(root, 'with space.txt'), join(root, 'now "quoted".txt'))
+      await Bun.write(join(root, 'now "quoted".txt'), `${text('with space.txt')}more\n`)
+      await Bun.write(join(root, 'kept b/x.txt'), `${text('kept b/x.txt')}more\n`)
+      rmSync(join(root, 'say "hi".txt'))
+      await Bun.write(join(root, 'image.dat'), new Uint8Array([1, 0, 3]))
+      chmodSync(join(root, 'run.sh'), 0o755)
+      rmSync(join(root, 'link'))
+      symlinkSync('elsewhere', join(root, 'link'))
+      git('add', '.')
+
+      const { files } = parseUnifiedDiff(await collectLocalDiff('staged', 'main', root))
+      const summary = files.map(({ path, previousPath, status, note, unavailable }) => ({ path, previousPath, status, note, isShown: unavailable === undefined }))
+      expect(summary.sort((a, b) => a.path < b.path ? -1 : 1)).toEqual([
+        { path: 'image.dat', previousPath: undefined, status: 'modified', note: undefined, isShown: false },
+        { path: 'kept b/x.txt', previousPath: undefined, status: 'modified', note: undefined, isShown: true },
+        { path: 'link', previousPath: undefined, status: 'modified', note: 'symbolic link', isShown: true },
+        { path: 'new b/moved.txt', previousPath: 'plain.txt', status: 'renamed', note: undefined, isShown: true },
+        { path: 'now "quoted".txt', previousPath: 'with space.txt', status: 'renamed', note: undefined, isShown: true },
+        { path: 'run.sh', previousPath: undefined, status: 'modified', note: 'mode changed from 100644 to 100755', isShown: true },
+        { path: 'say "hi".txt', previousPath: undefined, status: 'deleted', note: undefined, isShown: true },
+      ])
+      expect(renderDiffForReview({ files, changedLines: 0 }).omitted).toEqual(['image.dat'])
+      expect(renderDiffForReview({ files, changedLines: 0 }).text).toContain('--- run.sh (modified, mode changed from 100644 to 100755) ---')
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('edge case - decodes escaped names, and never credits one file with the next one\'s lines', () => {
+    const { files } = parseUnifiedDiff([
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      'diff --git "a/caf\\303\\251 \\360\\237\\230\\200.ts" "b/caf\\303\\251 \\360\\237\\230\\200.ts"',
+      '--- "a/caf\\303\\251 \\360\\237\\230\\200.ts"',
+      '+++ "b/caf\\303\\251 \\360\\237\\230\\200.ts"',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      'diff --git unreadable',
+      '@@ -5 +5 @@',
+      '-a',
+      '+b',
+      'diff --git "a/x\\ty 😀" "b/x\\ty 😀"',
+      'new file mode 100755',
+    ].join('\n'))
+    expect(files.map(({ path, commentableLines, unavailable, note }) => [path, [...commentableLines], unavailable, note])).toEqual([
+      ['a.ts', [1], undefined, undefined],
+      ['café 😀.ts', [1], undefined, undefined],
+      ['unreadable', [5], 'its name could not be read', undefined],
+      ['x\ty 😀', [], undefined, 'executable'],
+    ])
   })
 
   it('edge case - returns nothing for an empty diff', () => {

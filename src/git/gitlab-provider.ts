@@ -522,6 +522,8 @@ export class GitLabProvider implements GitProvider {
         old_path: string
         new_path: string
         diff?: string
+        a_mode?: string
+        b_mode?: string
         new_file?: boolean
         deleted_file?: boolean
         renamed_file?: boolean
@@ -537,6 +539,8 @@ export class GitLabProvider implements GitProvider {
       previousPath: change.old_path,
       status: change.new_file ? 'added' : change.deleted_file ? 'deleted' : change.renamed_file ? 'renamed' : 'modified',
       patch: change.diff ?? '',
+      oldMode: change.a_mode,
+      newMode: change.b_mode,
       ...(!change.diff && (change.collapsed || change.too_large) ? { unavailable: 'too large' } : {}),
     })))
   }

@@ -167,6 +167,9 @@ function isPullRequestCreationForbidden(error: unknown): boolean {
     || ((error as { status?: number })?.status === 403 && /pull/i.test(text))
 }
 
+/** The object id git gives every empty file. */
+const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
+
 export class GitHubProvider implements GitProvider {
   /**
    * REST API base URL. Resolved once per instance from `GITHUB_API_URL` or an
@@ -1641,8 +1644,10 @@ export class GitHubProvider implements GitProvider {
       previousPath: file.previous_filename,
       status: statuses[file.status] ?? 'modified',
       patch: file.patch ?? '',
-      // A binary file has no patch either, but counts no changed lines.
-      ...(file.patch === undefined && file.changes > 0 ? { unavailable: file.sha ?? 'too large' } : {}),
+      // One that was only renamed, deleted or added empty has no changes to show.
+      ...(file.patch === undefined && (file.changes > 0 || file.status === 'modified' || file.status === 'changed' || (file.status === 'added' && file.sha !== EMPTY_BLOB))
+        ? { unavailable: file.sha ?? 'too large' }
+        : {}),
     })))
   }
 
