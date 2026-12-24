@@ -86,6 +86,36 @@ describe('gitlab specifics', () => {
     expect(seen).toContain('group%2Fsub%2Frepo')
   })
 
+  it('success case - places comments on renamed files, unchanged lines and ranges', async () => {
+    const posted: Array<{ body: string, position?: Record<string, unknown> }> = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST')
+        posted.push(JSON.parse(String(init.body)))
+      if (url.includes('/versions'))
+        return Response.json([{ head_commit_sha: 'h', base_commit_sha: 'b', start_commit_sha: 's' }])
+      if (url.includes('/changes'))
+        return Response.json({ changes: [{ old_path: 'old.ts', new_path: 'new.ts', renamed_file: true, diff: '@@ -10,3 +10,4 @@\n-gone\n+new\n+newer\n same\n more\n' }] })
+      return Response.json({})
+    }) as unknown as typeof fetch
+
+    const provider = new GitLabProvider('t', 'acme', 'app', undefined, Logger.silent())
+    const body = 'why\n\n```suggestion\nx\n```'
+    const result = await provider.createReview(1, {
+      body: 'summary',
+      event: 'COMMENT',
+      comments: [
+        { path: 'new.ts', line: 11, startLine: 10, side: 'RIGHT', body },
+        { path: 'new.ts', line: 13, side: 'RIGHT', body },
+      ],
+    })
+
+    expect(result.inlineComments).toBe(2)
+    expect(posted.slice(1).map(({ body, position }) => [body.split('\n')[2], position?.old_path, position?.new_path, position?.old_line, position?.new_line])).toEqual([
+      ['```suggestion:-1+0', 'old.ts', 'new.ts', undefined, 11],
+      ['```suggestion', 'old.ts', 'new.ts', 12, 13],
+    ])
+  })
+
   it('success case - a draft is marked by a title prefix', async () => {
     const { provider } = gitlab()
     const pr = await provider.createPullRequest({

@@ -17,8 +17,22 @@ import { getGitLabApiUrl } from '../utils/endpoints'
 import { formatError } from '../utils/errors'
 import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
-import { joinFileDiffs } from '../review/diff'
+import { headLine, joinFileDiffs, parseUnifiedDiff } from '../review/diff'
 import { withLockFiles } from './lock-files'
+
+/** Lines above the one a comment is on that a GitLab suggestion can replace. */
+const MAX_SUGGESTION_LINES_ABOVE = 100
+
+/**
+ * Tell GitLab how much a suggestion replaces: it goes by the fence, where
+ * GitHub goes by the lines the comment is attached to.
+ */
+function withSuggestionRange({ body, line, startLine = line }: ReviewComment): string {
+  const above = line - startLine
+  if (above === 0)
+    return body
+  return body.replace(/^(`{3,})suggestion$/m, above > MAX_SUGGESTION_LINES_ABOVE ? '$1' : `$1suggestion:-${above}+0`)
+}
 
 class GitLabApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -725,20 +739,29 @@ export class GitLabProvider implements GitProvider {
       return { posted: true, inlineComments: 0, unplaced: review.comments }
     }
 
+    // GitLab wants the name a file had, and both numbers of a line the merge
+    // request leaves alone. Without the diff only comments on added lines fit.
+    const diff = await this.getPullRequestDiff(prNumber).catch((error: unknown) => {
+      this.logger.debug(`Could not read the diff of !${prNumber}: ${formatError(error)}`)
+      return ''
+    })
+    const files = new Map(parseUnifiedDiff(diff).files.map(file => [file.path, file]))
     const unplaced: ReviewComment[] = []
 
     for (const comment of review.comments) {
+      const file = files.get(comment.path)
+      const oldLine = file && headLine(file, comment.line)?.oldLine
       try {
         await this.request('POST', `/projects/${this.projectId}/merge_requests/${prNumber}/discussions`, {
-          body: comment.body,
+          body: withSuggestionRange(comment),
           position: {
             position_type: 'text',
             base_sha: version.base_commit_sha,
             start_sha: version.start_commit_sha,
             head_sha: version.head_commit_sha,
             new_path: comment.path,
-            old_path: comment.path,
-            ...(comment.side === 'RIGHT' ? { new_line: comment.line } : { old_line: comment.line }),
+            old_path: file?.previousPath ?? comment.path,
+            ...(comment.side === 'RIGHT' ? { new_line: comment.line, old_line: oldLine } : { old_line: comment.line }),
           },
         })
       }
