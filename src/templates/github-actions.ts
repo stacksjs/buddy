@@ -1,5 +1,6 @@
 import type { BuddyConfig } from '../types'
 import * as fs from 'node:fs'
+import { composerSetupSteps, pantrySetupStep } from './steps'
 
 export interface WorkflowConfig {
   name: string
@@ -22,25 +23,6 @@ export class GitHubActionsTemplate {
    */
   private static needsComposerSupport(): boolean {
     return fs.existsSync('composer.json')
-  }
-
-  /**
-   * Generate PHP and Composer setup steps for workflows
-   */
-  private static generateComposerSetupSteps(): string {
-    return `
-      - name: Setup PHP and Composer (if needed)
-        if: \${{ hashFiles('composer.json') != '' }}
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer
-          coverage: none
-
-      - name: Install Composer dependencies (if needed)
-        if: \${{ hashFiles('composer.json') != '' }}
-        run: composer install --prefer-dist --optimize-autoloader
-`
   }
 
   /**
@@ -132,7 +114,7 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-${GitHubActionsTemplate.generateComposerSetupSteps()}
+${composerSetupSteps()}${pantrySetupStep()}
       - name: Install dependencies
         run: bun install
 
@@ -294,7 +276,7 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-${GitHubActionsTemplate.generateComposerSetupSteps()}
+${composerSetupSteps()}${pantrySetupStep()}
       - name: Install dependencies
         run: bun install
 
@@ -519,7 +501,7 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-${GitHubActionsTemplate.generateComposerSetupSteps()}
+${composerSetupSteps()}${pantrySetupStep()}
       - name: Install dependencies
         run: bun install
 

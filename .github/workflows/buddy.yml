@@ -210,6 +210,13 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
+      # Buddy regenerates pantry.lock when it exists, and needs the tool to do so.
+      - name: Setup Pantry (if needed)
+        if: ${{ hashFiles('**/pantry.lock') != '' }}
+        uses: pantry-pm/pantry/packages/action@v0.11.26
+        with:
+          install: 'false'
+
       - name: Install dependencies
         run: bun install
 
@@ -303,6 +310,13 @@ jobs:
       - name: Install Composer dependencies (if needed)
         if: ${{ hashFiles('composer.json') != '' }}
         run: composer install --prefer-dist --optimize-autoloader
+
+      # Buddy regenerates pantry.lock when it exists, and needs the tool to do so.
+      - name: Setup Pantry (if needed)
+        if: ${{ hashFiles('**/pantry.lock') != '' }}
+        uses: pantry-pm/pantry/packages/action@v0.11.26
+        with:
+          install: 'false'
 
       - name: Install dependencies
         run: bun install

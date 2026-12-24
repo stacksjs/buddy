@@ -48,6 +48,22 @@ describe('generated workflow triggers', () => {
   })
 })
 
+describe('generated jobs that write updates', () => {
+  it.each(['check', 'dependency-update'])('%s can regenerate pantry.lock', (name) => {
+    // Without the tool, every update in a repository with a pantry.lock failed
+    // with "Executable not found in $PATH".
+    const pantry = parse().jobs[name].steps?.find(step => String(step.uses).startsWith('pantry-pm/pantry'))
+
+    expect(pantry?.if).toContain('pantry.lock')
+  })
+
+  it('checks out the default branch when a pull request edit starts the check job', () => {
+    const checkout = parse().jobs.check.steps?.find(step => String(step.uses).startsWith('actions/checkout'))
+
+    expect(checkout?.with).toMatchObject({ ref: '${{ github.event.repository.default_branch }}' })
+  })
+})
+
 describe('generated workflow jobs', () => {
   it('success case - defines a job per gated output', () => {
     const jobs = parse().jobs

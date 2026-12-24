@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { confirm, multiselect, select, text as askText } from '@stacksjs/clapp'
 import { isStacksProject } from './config'
 import { convertRenovateRules } from './rules/renovate'
+import { composerSetupSteps, pantrySetupStep } from './templates/steps'
 import { ciTemplateFor } from './templates/gitlab-ci'
 import { GitHubActionsTemplate } from './templates/github-actions'
 import { getGitHubApiUrl } from './utils/endpoints'
@@ -1391,25 +1392,6 @@ export default config
 }
 
 /**
- * Generate PHP and Composer setup steps for workflows
- */
-function generateComposerSetupSteps(): string {
-  return `
-      - name: Setup PHP and Composer (if needed)
-        if: \${{ hashFiles('composer.json') != '' }}
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          tools: composer
-          coverage: none
-
-      - name: Install Composer dependencies (if needed)
-        if: \${{ hashFiles('composer.json') != '' }}
-        run: composer install --prefer-dist --optimize-autoloader
-`
-}
-
-/**
  * Cron for the daily orphan-branch and obsolete-pull-request sweep.
  *
  * Not preset-driven: housekeeping is the same job whatever cadence a project
@@ -1810,7 +1792,7 @@ ${renderScheduleDispatch(plan)}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-${generateComposerSetupSteps()}
+${composerSetupSteps()}
       - name: Install dependencies
         run: bun install
 
@@ -2084,11 +2066,15 @@ ${generateComposerSetupSteps()}
         with:
           token: \${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
+          # Pinned: this job also runs when somebody edits a pull request, where
+          # the default checkout is that pull request's code. Never run it in a
+          # job whose environment holds BUDDY_TOKEN.
+          ref: \${{ github.event.repository.default_branch }}
           persist-credentials: true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-
+${pantrySetupStep()}
       - name: Install dependencies
         run: bun install
 
@@ -2170,7 +2156,7 @@ ${generateComposerSetupSteps()}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-${generateComposerSetupSteps()}
+${composerSetupSteps()}${pantrySetupStep()}
       - name: Install dependencies
         run: bun install
 
