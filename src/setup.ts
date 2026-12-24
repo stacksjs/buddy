@@ -13,9 +13,12 @@ import { notificationEnvEntries } from './events/sinks'
 import { convertDependabotConfig } from './rules/dependabot'
 import { convertRenovateConfig } from './rules/renovate'
 import { composerSetupSteps, pantrySetupStep } from './templates/steps'
-import { ciTemplateFor } from './templates/gitlab-ci'
+import type { WriteOptions } from './templates/generated-file'
+import type { PipelineSchedule } from './templates/gitlab-ci'
+import { presetOf, writeGeneratedFile } from './templates/generated-file'
 import { GitHubActionsTemplate } from './templates/github-actions'
-import { getGitHubApiUrl } from './utils/endpoints'
+import { DEFAULT_SCHEDULE, generateBitbucketPipeline, generateGitLabPipeline } from './templates/gitlab-ci'
+import { getGitHubApiUrl, getGitHubServerUrl } from './utils/endpoints'
 import { fetchWithTimeout } from './utils/http'
 import { getDefaultLogger } from './utils/logger'
 
@@ -29,6 +32,8 @@ export interface RepositoryInfo {
 }
 
 export interface WorkflowPreset {
+  /** What `--preset` calls it */
+  key?: string
   name: string
   description: string
   templates: {
@@ -1085,7 +1090,7 @@ async function isHostedOnGitHubCom(): Promise<boolean> {
 export async function guideTokenCreation(repoInfo: RepositoryInfo): Promise<void> {
   getDefaultLogger().info(`\n🔑 Personal Access Token Setup Guide:`)
   getDefaultLogger().info(`\n📋 Step 1: Create the Token`)
-  getDefaultLogger().info(`1. Go to https://github.com/settings/tokens`)
+  getDefaultLogger().info(`1. Go to ${getGitHubServerUrl()}/settings/tokens`)
   getDefaultLogger().info(`2. Click "Generate new token (classic)"`)
   getDefaultLogger().info(`3. Give it a descriptive name (e.g., "buddy-${repoInfo.name}")`)
   getDefaultLogger().info(`4. Set expiration (recommended: 90 days or custom)`)
@@ -1098,14 +1103,14 @@ export async function guideTokenCreation(repoInfo: RepositoryInfo): Promise<void
   getDefaultLogger().info(`\n📋 Step 2: Configure the Secret`)
   getDefaultLogger().info(`Choose one of these options:`)
   getDefaultLogger().info(`\n🏢 Option A: Organization Secret (Recommended for multiple repos)`)
-  getDefaultLogger().info(`   - Go to: https://github.com/organizations/${repoInfo.owner}/settings/secrets/actions`)
+  getDefaultLogger().info(`   - Go to: ${getGitHubServerUrl()}/organizations/${repoInfo.owner}/settings/secrets/actions`)
   getDefaultLogger().info(`   - Click "New organization secret"`)
   getDefaultLogger().info(`   - Name: BUDDY_TOKEN`)
   getDefaultLogger().info(`   - Value: your_generated_token`)
   getDefaultLogger().info(`   - Repository access: Selected repositories or All repositories`)
 
   getDefaultLogger().info(`\n📦 Option B: Repository Secret (For this repository only)`)
-  getDefaultLogger().info(`   - Go to: https://github.com/${repoInfo.owner}/${repoInfo.name}/settings/secrets/actions`)
+  getDefaultLogger().info(`   - Go to: ${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}/settings/secrets/actions`)
   getDefaultLogger().info(`   - Click "New repository secret"`)
   getDefaultLogger().info(`   - Name: BUDDY_TOKEN`)
   getDefaultLogger().info(`   - Value: your_generated_token`)
@@ -1163,7 +1168,7 @@ export async function confirmTokenSetup(): Promise<{ hasCustomToken: boolean, ne
 
 export async function guideRepositorySettings(repoInfo: RepositoryInfo): Promise<void> {
   getDefaultLogger().info(`\n🔧 To configure GitHub Actions permissions:`)
-  getDefaultLogger().info(`1. Go to your repository settings (https://github.com/${repoInfo.owner}/${repoInfo.name}/settings/actions)`)
+  getDefaultLogger().info(`1. Go to your repository settings (${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}/settings/actions)`)
   getDefaultLogger().info(`2. Under "Workflow permissions":`)
   getDefaultLogger().info(`   ✅ Select "Read and write permissions"`)
   getDefaultLogger().info(`   ✅ Check "Allow GitHub Actions to create and approve pull requests"`)
@@ -1233,6 +1238,21 @@ function presetCustomWorkflows(preset: WorkflowPreset): Array<Record<string, unk
     schedule,
     strategy,
     autoMerge,
+  }))
+}
+
+/**
+ * The schedules of a custom preset, as {@link generateConfigFile} recorded them.
+ *
+ * @param config - The project's configuration
+ * @returns Schedules for {@link WorkflowPreset.custom}
+ */
+export function customSchedulesOf(config: BuddyConfig): WorkflowPreset['custom'] {
+  return (config.workflows?.custom ?? []).map(({ name, schedule, strategy, autoMerge }) => ({
+    name,
+    schedule,
+    strategy: strategy ?? 'all',
+    autoMerge: autoMerge ?? false,
   }))
 }
 
@@ -2534,67 +2554,136 @@ ${composerSetupSteps()}${pantrySetupStep()}
 `
 }
 
-export async function generateCoreWorkflows(preset: WorkflowPreset, _repoInfo: RepositoryInfo, hasCustomToken: boolean, logger: Logger, notifications?: BuddyConfig['notifications']): Promise<void> {
+/** Where setup writes the pipeline of each platform. */
+const PIPELINE_FILES = {
+  github: '.github/workflows/buddy.yml',
+  gitlab: '.gitlab/buddy.yml',
+  bitbucket: 'bitbucket-pipelines.yml',
+} as const
+
+/** What became of the files setup generates. */
+export interface GeneratedWorkflows {
+  /** Files that are now as setup generates them */
+  written: string[]
+  /** Files left alone because somebody edited them */
+  kept: string[]
+  /** What is left to do by hand, one paragraph each */
+  notes: string[]
+  /** Schedules to create on a platform whose files cannot declare them */
+  schedule?: PipelineSchedule
+}
+
+/** How to generate workflows into a repository that may have some. */
+export interface GenerateWorkflowsOptions {
+  notifications?: BuddyConfig['notifications']
+  /** Asked before replacing a file somebody edited (default: never replace) */
+  shouldReplace?: WriteOptions['shouldReplace']
+}
+
+/** The part of `.gitlab-ci.yml` that runs Buddy. */
+const GITLAB_INCLUDE = `include:\n  - local: ${PIPELINE_FILES.gitlab}\n`
+
+/**
+ * Write the workflows that run Buddy, leaving alone what somebody edited.
+ *
+ * @param preset - Schedule and strategy to generate
+ * @param repoInfo - The repository, whose platform decides the format
+ * @param hasCustomToken - Whether a personal access token is set up
+ * @param logger - Logger for what was generated
+ * @param options - Notifications to pass on, and what to do with edited files
+ * @returns What was written, what was kept, and what is left to do by hand
+ */
+export async function generateCoreWorkflows(
+  preset: WorkflowPreset,
+  repoInfo: RepositoryInfo,
+  hasCustomToken: boolean,
+  logger: Logger,
+  options: GenerateWorkflowsOptions = {},
+): Promise<GeneratedWorkflows> {
+  const result: GeneratedWorkflows = { written: [], kept: [], notes: [] }
+  const write = async (file: string, content: string): Promise<boolean> => {
+    const outcome = await writeGeneratedFile(file, content, {
+      preset: preset.key ?? 'standard',
+      ...(options.shouldReplace ? { shouldReplace: options.shouldReplace } : {}),
+    })
+    result[outcome === 'kept' ? 'kept' : 'written'].push(file)
+    if (outcome === 'kept')
+      logger.warn(`⚠️ Kept ${file}: it was edited, or comes from an older Buddy. Run setup with --replace-workflows to replace it.`)
+    else
+      logger.info(`${outcome === 'written' ? 'Generated' : 'Already up to date:'} ${file}`)
+    return outcome !== 'kept'
+  }
+
   // GitLab and Bitbucket get their own pipeline format. Writing GitHub Actions
   // workflows into a GitLab repository would produce files that never run,
   // which reads as a successful setup until the first schedule does nothing.
-  const provider = _repoInfo.provider ?? 'github'
-  // The review job is what makes the pipeline more than a scheduler. The
-  // GitHub workflow has always carried one; these two were generated without
-  // it because the option existed and the call site never passed it. The
-  // command honours `ai.review` at run time and works without a key, so the
-  // job is as safe to include here as it is there.
-  const template = ciTemplateFor(provider, { review: true })
-
-  if (template) {
-    fs.writeFileSync(template.path, template.content)
-    logger.info(`Generated ${template.path} for ${provider}`)
-    logger.info(`⚠️ ${provider} schedules are configured in the project UI — see the comments at the top of ${template.path}`)
-    return
+  const provider = repoInfo.provider ?? 'github'
+  if (provider === 'gitlab') {
+    const { updates, dashboard } = preset.schedules
+    result.schedule = {
+      update: updates === 'manual' ? DEFAULT_SCHEDULE.update : updates,
+      dashboard: dashboard === 'manual' ? DEFAULT_SCHEDULE.dashboard : dashboard,
+    }
+    await write(PIPELINE_FILES.gitlab, generateGitLabPipeline({ review: true, schedule: result.schedule }))
+    await includeInGitLabPipeline(result, options)
+    return result
+  }
+  if (provider === 'bitbucket') {
+    // Bitbucket reads one file and has no way to include another.
+    const pipeline = generateBitbucketPipeline({ review: true })
+    if (!await write(PIPELINE_FILES.bitbucket, pipeline))
+      result.notes.push(`Merge this into your ${PIPELINE_FILES.bitbucket} to run Buddy:\n\n${pipeline}`)
+    return result
   }
 
-  // Ensure output directory exists
-  const outputDir = '.github/workflows'
-  if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true })
-  }
-
-  // Generate unified workflow that combines all three previous workflows
-  const unifiedWorkflow = generateUnifiedWorkflow(hasCustomToken, preset, {
+  const outputDir = path.dirname(PIPELINE_FILES.github)
+  // One workflow for the checks, the updates and the dashboard.
+  await write(PIPELINE_FILES.github, generateUnifiedWorkflow(hasCustomToken, preset, {
     isGitHubCom: await isHostedOnGitHubCom(),
-    notifications: notifications as NotificationConfig | undefined,
-  })
-  fs.writeFileSync(path.join(outputDir, 'buddy.yml'), unifiedWorkflow)
-  logger.info(`Generated unified buddy workflow for ${preset.name} (combines check, update, and dashboard)`)
-
+    notifications: options.notifications as NotificationConfig | undefined,
+  }))
   for (const { cron, jobs } of schedulePlan(preset))
     logger.info(`  ${cron} — ${jobs.join(', ')}`)
 
-  // Generate the security-audit workflow alongside. Lives as its own
-  // file so it runs (and triggers on workflow path filters) independently
-  // of the dependency-update pipeline.
-  const securityWorkflow = GitHubActionsTemplate.generateSecurityAuditWorkflow()
-  fs.writeFileSync(path.join(outputDir, 'buddy-security.yml'), securityWorkflow)
-  logger.info('Generated GitHub Actions security audit workflow (buddy-security.yml)')
+  // Lives as its own file so it runs (and triggers on workflow path filters)
+  // independently of the dependency-update pipeline.
+  await write(path.join(outputDir, 'buddy-security.yml'), GitHubActionsTemplate.generateSecurityAuditWorkflow())
 
   // Clean up old workflow files if they exist (`gh-audit.yml` was the
   // previous name of `buddy-security.yml` before the monorepo flatten).
-  const oldFiles = ['buddy-check.yml', 'buddy-update.yml', 'buddy-dashboard.yml', 'gh-audit.yml']
-  let cleanedUp = 0
-
-  for (const oldFile of oldFiles) {
+  for (const oldFile of ['buddy-check.yml', 'buddy-update.yml', 'buddy-dashboard.yml', 'gh-audit.yml']) {
     const oldPath = path.join(outputDir, oldFile)
     if (fs.existsSync(oldPath)) {
       fs.unlinkSync(oldPath)
       logger.info(`Removed old workflow file: ${oldFile}`)
-      cleanedUp++
     }
   }
 
-  logger.success(`Generated unified workflow in ${outputDir}`)
-  if (cleanedUp > 0) {
-    logger.info(`Cleaned up ${cleanedUp} old workflow file${cleanedUp === 1 ? '' : 's'}`)
+  return result
+}
+
+/** Have the project's own `.gitlab-ci.yml` run Buddy's jobs, or say how. */
+async function includeInGitLabPipeline(result: GeneratedWorkflows, options: GenerateWorkflowsOptions): Promise<void> {
+  const file = '.gitlab-ci.yml'
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
+  if (existing?.includes(PIPELINE_FILES.gitlab))
+    return
+
+  // Until setup wrote a file of its own, Buddy's jobs were all this one had.
+  const isOldBuddyFile = existing?.startsWith('# Buddy — dependency updates for GitLab') ?? false
+  if (existing === null || (isOldBuddyFile && await options.shouldReplace?.(file))) {
+    fs.writeFileSync(file, GITLAB_INCLUDE)
+    result.written.push(file)
+    return
   }
+
+  result.kept.push(file)
+  result.notes.push([
+    isOldBuddyFile
+      ? `Your ${file} has the Buddy jobs of an earlier setup. Replace them with this:`
+      : `Add this to your ${file} to run Buddy. If it has an \`include\` already, add the second line to that. If it lists its own \`stages\`, one of them has to be \`test\`:`,
+    GITLAB_INCLUDE,
+  ].join('\n\n'))
 }
 
 export function getWorkflowPreset(useCase: string): WorkflowPreset {
@@ -2737,7 +2826,24 @@ export function getWorkflowPreset(useCase: string): WorkflowPreset {
     },
   }
 
-  return presets[useCase] || presets.standard
+  return Object.hasOwn(presets, useCase)
+    ? { key: useCase, ...presets[useCase]! }
+    : { key: 'standard', ...presets.standard! }
+}
+
+/** What `--preset` accepts. */
+export const WORKFLOW_PRESETS: string[] = ['standard', 'high-frequency', 'security', 'minimal', 'docker', 'monorepo', 'testing', 'custom']
+
+/** Every preset by key, with the name it goes by in generated files. */
+const PRESET_NAMES = Object.fromEntries(WORKFLOW_PRESETS.map(key => [key, getWorkflowPreset(key).name]))
+
+/**
+ * The preset an earlier setup generated this repository's workflows with.
+ *
+ * @returns The preset's key, or null when there are none or it is not recorded
+ */
+export function installedPreset(): string | null {
+  return Object.values(PIPELINE_FILES).map(file => presetOf(file, PRESET_NAMES)).find(preset => preset !== null) ?? null
 }
 
 // Enhanced testing and validation functions
@@ -2972,69 +3078,75 @@ export async function setupCustomWorkflow(preset: WorkflowPreset, _logger: Logge
   } while (addMore)
 }
 
-export async function showFinalInstructions(repoInfo: RepositoryInfo, hasCustomToken: boolean): Promise<void> {
+/**
+ * Say what setup did and what is left to do.
+ *
+ * @param repoInfo - The repository, whose platform decides the steps
+ * @param hasCustomToken - Whether a personal access token is set up
+ * @param workflows - What {@link generateCoreWorkflows} reported
+ */
+export async function showFinalInstructions(
+  repoInfo: RepositoryInfo,
+  hasCustomToken: boolean,
+  workflows: GeneratedWorkflows = { written: [], kept: [], notes: [] },
+): Promise<void> {
+  const say = (line: string): void => getDefaultLogger().info(line)
   const provider = repoInfo.provider ?? 'github'
-  const configPath = isStacksProject() ? 'config/buddy-bot.ts' : 'buddy.config.ts'
-  const workflowPath = provider === 'gitlab'
-    ? '.gitlab-ci.yml'
-    : provider === 'bitbucket'
-      ? 'bitbucket-pipelines.yml'
-      : '.github/workflows/'
+  const configPath = findConfigFile() ?? (isStacksProject() ? 'config/buddy-bot.ts' : 'buddy.config.ts')
+
+  for (const file of workflows.written)
+    say(`✅ ${file}`)
+  for (const file of workflows.kept)
+    say(`⏭️  ${file} (yours, not changed)`)
+  say(`📁 Configuration file: ${configPath}`)
+
+  for (const note of workflows.notes)
+    say(`\n📝 ${note}`)
+
+  say(`\n🚀 Next Steps:`)
+  say(`1. Review and commit the generated files`)
+  say(`   git add ${[...workflows.written, configPath].join(' ')}`)
+  say(`   git commit -m "Add Buddy dependency management workflows"`)
+  say(`   git push`)
 
   if (provider === 'gitlab') {
-    getDefaultLogger().info('✅ Generated GitLab CI configuration in .gitlab-ci.yml')
+    say(`\n2. 🔑 Add a CI/CD variable GITLAB_TOKEN (Settings → CI/CD → Variables):`)
+    say(`   • a Project or Group Access Token with the api and write_repository scopes`)
+    say(`\n3. 🕐 Create a schedule for each of these (Build → Pipeline schedules), with the variable it names:`)
+    say(`   • BUDDY_JOB=update      ${(workflows.schedule ?? DEFAULT_SCHEDULE).update}`)
+    say(`   • BUDDY_JOB=dashboard   ${(workflows.schedule ?? DEFAULT_SCHEDULE).dashboard}`)
+    say(`\n🎉 Setup Complete! Buddy starts with the first of those schedules.`)
   }
   else if (provider === 'bitbucket') {
-    getDefaultLogger().info('✅ Generated Bitbucket Pipelines configuration in bitbucket-pipelines.yml')
-  }
-  else {
-    getDefaultLogger().info('✅ Generated unified buddy workflow in .github/workflows/:')
-    getDefaultLogger().info(`   - buddy.yml (Combined check, update, and dashboard management)`)
-  }
-  getDefaultLogger().info(`📁 Configuration file: ${configPath}`)
-
-  getDefaultLogger().info(`\n🚀 Next Steps:`)
-  getDefaultLogger().info(`1. Review and commit the generated workflow files`)
-  getDefaultLogger().info(`   git add ${workflowPath} ${configPath}`)
-  getDefaultLogger().info(`   git commit -m "Add Buddy dependency management workflows"`)
-  getDefaultLogger().info(`   git push`)
-
-  if (provider === 'gitlab') {
-    getDefaultLogger().info(`\n2. 🔑 Configure CI/CD variables in GitLab:`)
-    getDefaultLogger().info(`   • Add GITLAB_TOKEN (Project or Group Access Token with api + write_repository scope)`)
-    getDefaultLogger().info(`   • Schedule a pipeline in GitLab → Build → Pipeline schedules`)
-  }
-  else if (provider === 'bitbucket') {
-    getDefaultLogger().info(`\n2. 🔑 Configure Repository variables in Bitbucket:`)
-    getDefaultLogger().info(`   • Add BITBUCKET_TOKEN (Repository Access Token with pullrequest:write + repository:write)`)
-    getDefaultLogger().info(`   • Configure a Pipelines schedule in Bitbucket → Pipelines → Schedules`)
+    say(`\n2. 🔑 Add a secured repository variable BITBUCKET_TOKEN (Repository settings → Repository variables):`)
+    say(`   • a Repository Access Token with pullrequest:write and repository:write`)
+    say(`\n3. 🕐 Create a schedule for the buddy-update pipeline (Repository settings → Pipelines → Schedules)`)
+    say(`\n🎉 Setup Complete! Buddy starts with the first of those schedules.`)
   }
   else {
     if (hasCustomToken) {
-      getDefaultLogger().info(`\n2. 🔑 Complete your token setup:`)
-      getDefaultLogger().info(`   ✅ Your Personal Access Token should be configured as:`)
-      getDefaultLogger().info(`      • Organization secret: BUDDY_TOKEN (recommended), or`)
-      getDefaultLogger().info(`      • Repository secret: BUDDY_TOKEN`)
-      getDefaultLogger().info(`   💡 The workflows will automatically detect and use your token`)
+      say(`\n2. 🔑 Complete your token setup:`)
+      say(`   ✅ Your Personal Access Token should be configured as:`)
+      say(`      • Organization secret: BUDDY_TOKEN (recommended), or`)
+      say(`      • Repository secret: BUDDY_TOKEN`)
+      say(`   💡 The workflows will automatically detect and use your token`)
     }
     else {
-      getDefaultLogger().info(`\n2. ⚠️  Using default GITHUB_TOKEN (limited functionality):`)
-      getDefaultLogger().info(`   • Dependency updates: ✅ Will work`)
-      getDefaultLogger().info(`   • Dashboard creation: ✅ Will work`)
-      getDefaultLogger().info(`   • Workflow file updates: ❌ Won't work`)
-      getDefaultLogger().info(`   💡 Consider setting up a Personal Access Token later for full functionality`)
+      say(`\n2. ⚠️  Using default GITHUB_TOKEN (limited functionality):`)
+      say(`   • Dependency updates: ✅ Will work`)
+      say(`   • Dashboard creation: ✅ Will work`)
+      say(`   • Workflow file updates: ❌ Won't work`)
+      say(`   💡 Consider setting up a Personal Access Token later for full functionality`)
     }
 
-    getDefaultLogger().info(`\n3. 🔧 Configure repository permissions:`)
-    getDefaultLogger().info(`   - Go to: https://github.com/${repoInfo.owner}/${repoInfo.name}/settings/actions`)
-    getDefaultLogger().info(`   - Under "Workflow permissions":`)
-    getDefaultLogger().info(`     ✅ Select "Read and write permissions"`)
-    getDefaultLogger().info(`     ✅ Check "Allow GitHub Actions to create and approve pull requests"`)
-    getDefaultLogger().info(`   - Click "Save"`)
+    say(`\n3. 🔧 Configure repository permissions:`)
+    say(`   - Go to: ${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}/settings/actions`)
+    say(`   - Under "Workflow permissions":`)
+    say(`     ✅ Select "Read and write permissions"`)
+    say(`     ✅ Check "Allow GitHub Actions to create and approve pull requests"`)
+    say(`   - Click "Save"`)
+    say(`\n🎉 Setup Complete!`)
+    say(`💡 Once they are on your default branch, the workflows run on their schedule`)
   }
-
-  getDefaultLogger().info(`\n🎉 Setup Complete!`)
-  getDefaultLogger().info(`💡 Your workflows will now run automatically on schedule!`)
-  getDefaultLogger().info(`📊 First dashboard update will appear within 24 hours`)
-  getDefaultLogger().info(`🔗 Learn more: https://buddy.sh`)
+  say(`🔗 Learn more: https://buddy.sh`)
 }

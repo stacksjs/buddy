@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { BitbucketProvider } from '../src/git/bitbucket-provider'
 import { GitLabProvider } from '../src/git/gitlab-provider'
 import {
-  ciTemplateFor,
   generateBitbucketPipeline,
   generateGitLabPipeline,
 } from '../src/templates/gitlab-ci'
@@ -419,13 +418,6 @@ describe('CI templates', () => {
     expect(steps).toHaveLength(3)
     expect(steps.every(({ step }) => step.script[0] === 'npm install --global bun')).toBe(true)
   })
-
-  it('success case - resolves a template per provider', () => {
-    expect(ciTemplateFor('gitlab')?.path).toBe('.gitlab-ci.yml')
-    expect(ciTemplateFor('bitbucket')?.path).toBe('bitbucket-pipelines.yml')
-    // GitHub has the richer generator in setup.ts.
-    expect(ciTemplateFor('github')).toBeNull()
-  })
 })
 
 describe('remote detection', () => {
@@ -493,14 +485,6 @@ describe('repository detection across CI platforms', () => {
 })
 
 describe('setup generates the right CI file', () => {
-  it('success case - a GitLab repository gets a GitLab pipeline', () => {
-    // Writing GitHub Actions workflows into a GitLab repository produces files
-    // that never run, which reads as a successful setup until the first
-    // schedule does nothing.
-    expect(ciTemplateFor('gitlab')?.path).toBe('.gitlab-ci.yml')
-    expect(ciTemplateFor('bitbucket')?.path).toBe('bitbucket-pipelines.yml')
-  })
-
   it('success case - the GitLab template declares no variable nothing reads', () => {
     // A setting in generated output that no code consults is worse than none:
     // it implies configuration that does nothing.

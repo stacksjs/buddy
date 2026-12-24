@@ -25,6 +25,7 @@ import {
   ConfigurationMigrator,
   confirmTokenSetup,
   createProgressTracker,
+  customSchedulesOf,
   detectRepository,
   displayProgress,
   displayValidationResults,
@@ -33,6 +34,7 @@ import {
   getWorkflowPreset,
   guideRepositorySettings,
   guideTokenCreation,
+  installedPreset,
   PluginManager,
   runPreflightChecks,
   setupCustomWorkflow,
@@ -41,6 +43,7 @@ import {
   toMigratedConfig,
   validateRepositoryAccess,
   validateWorkflowGeneration,
+  WORKFLOW_PRESETS,
 } from '../src/setup'
 import { headLineText } from '../src/review/diff'
 import { applySuggestion, REVIEW_FORMATS } from '../src/review/local'
@@ -346,6 +349,13 @@ interface CLIOptions {
   auto?: boolean
 }
 
+/** What `--token-setup` stands for. */
+const TOKEN_SETUPS = {
+  'existing-secret': { hasCustomToken: true, needsGuide: false },
+  'new-pat': { hasCustomToken: true, needsGuide: true },
+  'default-token': { hasCustomToken: false, needsGuide: false },
+}
+
 cli
   .command('setup', '🚀 Interactive setup for automated dependency updates (recommended)')
   // `init` is what people type first, by convention from npm, git and cargo.
@@ -353,15 +363,27 @@ cli
   .alias('init')
   .option('--verbose, -v', 'Enable verbose logging')
   .option('--non-interactive', 'Run setup without prompts (use defaults)')
-  .option('--preset <type>', 'Workflow preset: standard|high-frequency|security|minimal|testing (default: standard, or what the migrated schedule is closest to)')
+  .option('--preset <type>', 'Workflow preset: standard|high-frequency|security|minimal|docker|monorepo|testing|custom (default: the one in use, what the migrated schedule is closest to, or standard)')
   .option('--token-setup <type>', 'Token setup: existing-secret|new-pat|default-token', { default: 'default-token' })
   .option('--force', 'Replace an existing Buddy config')
+  .option('--replace-workflows', 'Replace workflow files somebody edited, too')
   .example('buddy setup')
   .example('buddy setup --verbose')
   .example('buddy setup --non-interactive')
   .example('buddy setup --non-interactive --preset testing --verbose')
-  .action(async (options: CLIOptions & { nonInteractive?: boolean, preset?: string, tokenSetup?: string, force?: boolean }) => {
+  .action(async (options: CLIOptions & { nonInteractive?: boolean, preset?: string, tokenSetup?: string, force?: boolean, replaceWorkflows?: boolean }) => {
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
+
+    // A mistyped preset would set up a schedule nobody asked for.
+    const mistakes = [
+      ['--preset', options.preset, WORKFLOW_PRESETS],
+      ['--token-setup', options.tokenSetup, Object.keys(TOKEN_SETUPS)],
+    ].filter((option): option is [string, string, string[]] => option[1] !== undefined && !option[2]!.includes(option[1] as string))
+    if (mistakes.length > 0) {
+      for (const [flag, value, allowed] of mistakes)
+        console.error(`❌ ${flag} "${value}" is not one of: ${allowed.join(', ')}`)
+      process.exit(1)
+    }
 
     try {
       console.log('🤖 Welcome to Buddy Setup!')
@@ -493,7 +515,9 @@ cli
       }
 
       console.log(`✅ Detected repository: ${repoInfo.owner}/${repoInfo.name}`)
-      console.log(`🔗 GitHub URL: https://github.com/${repoInfo.owner}/${repoInfo.name}`)
+      const isGitHub = (repoInfo.provider ?? 'github') === 'github'
+      if (isGitHub)
+        console.log(`🔗 GitHub URL: ${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}`)
 
       // Validate repository access
       const repoValidation = await validateRepositoryAccess(repoInfo)
@@ -501,37 +525,29 @@ cli
         displayValidationResults(repoValidation, '🔍 Repository Validation')
       }
 
-      // Step 2: Token Setup Guide
-      updateProgress(progress, 'GitHub Token Setup', true)
+      // Step 2: Token Setup Guide. Other platforms take one kind of token and
+      // have no settings to change; the closing instructions cover both.
+      updateProgress(progress, 'Token Setup', true)
       displayProgress(progress)
 
-      console.log('\n🔑 GitHub Token Setup')
-      console.log('For full functionality, Buddy needs appropriate GitHub permissions.')
-      console.log('This enables workflow file updates and advanced GitHub Actions features.\n')
+      let tokenSetup = { hasCustomToken: false, needsGuide: false }
+      if (isGitHub) {
+        console.log('\n🔑 GitHub Token Setup')
+        console.log('For full functionality, Buddy needs appropriate GitHub permissions.')
+        console.log('This enables workflow file updates and advanced GitHub Actions features.\n')
 
-      let tokenSetup
-      if (options.nonInteractive) {
-        // Use default token setup based on flag
-        switch (options.tokenSetup) {
-          case 'existing-secret':
-            tokenSetup = { hasCustomToken: true, needsGuide: false }
-            console.log('✅ Using existing organization/repository secrets')
-            break
-          case 'new-pat':
-            tokenSetup = { hasCustomToken: true, needsGuide: true }
-            console.log('⚠️  Non-interactive mode: Will use custom token but skip setup guide')
-            break
-          case 'default-token':
-          default:
-            tokenSetup = { hasCustomToken: false, needsGuide: false }
-            console.log('✅ Using default GITHUB_TOKEN (limited functionality)')
-            break
+        if (options.nonInteractive) {
+          tokenSetup = TOKEN_SETUPS[options.tokenSetup as keyof typeof TOKEN_SETUPS]
+          console.log(tokenSetup.needsGuide
+            ? '⚠️  Non-interactive mode: Will use custom token but skip setup guide'
+            : tokenSetup.hasCustomToken
+              ? '✅ Using existing organization/repository secrets'
+              : '✅ Using default GITHUB_TOKEN (limited functionality)')
         }
-      }
-      else {
-        tokenSetup = await confirmTokenSetup()
-        if (tokenSetup.needsGuide) {
-          await guideTokenCreation(repoInfo)
+        else {
+          tokenSetup = await confirmTokenSetup()
+          if (tokenSetup.needsGuide)
+            await guideTokenCreation(repoInfo)
         }
       }
 
@@ -539,15 +555,17 @@ cli
       updateProgress(progress, 'Repository Settings', true)
       displayProgress(progress)
 
-      console.log('\n🔧 Repository Settings')
-      await guideRepositorySettings(repoInfo)
+      if (isGitHub) {
+        console.log('\n🔧 Repository Settings')
+        await guideRepositorySettings(repoInfo)
+      }
 
       // Step 4: Workflow Configuration
       updateProgress(progress, 'Workflow Configuration', true)
       displayProgress(progress)
 
       console.log('\n⚙️  Workflow Configuration')
-      let useCase = options.preset ?? migrated?.preset ?? 'standard'
+      let useCase = options.preset ?? installedPreset() ?? migrated?.preset ?? 'standard'
       if (options.nonInteractive) {
         console.log(`✅ Using ${useCase} preset for workflow configuration`)
       }
@@ -599,8 +617,12 @@ cli
       // The preset supplies the update strategy and auto-merge policy for the generated config.
       const preset = getWorkflowPreset(useCase)
 
-      if (useCase === 'custom' && !options.nonInteractive) {
-        await setupCustomWorkflow(preset, logger)
+      if (useCase === 'custom') {
+        // The schedules of an earlier setup live in the config.
+        if (options.nonInteractive)
+          preset.custom = customSchedulesOf(await resolveConfig(undefined))
+        else
+          await setupCustomWorkflow(preset, logger)
       }
 
       // Step 5: Generate Configuration File
@@ -635,7 +657,13 @@ cli
       }
 
       // Generate the core workflows based on the provided templates
-      await generateCoreWorkflows(preset, repoInfo, tokenSetup.hasCustomToken, logger, (await resolveConfig(undefined)).notifications)
+      const workflows = await generateCoreWorkflows(preset, repoInfo, tokenSetup.hasCustomToken, logger, {
+        notifications: (await resolveConfig(undefined)).notifications,
+        shouldReplace: async file => options.replaceWorkflows === true || (!options.nonInteractive && await confirm({
+          message: `${file} was edited, or comes from an older Buddy. Replace it?`,
+          initialValue: false,
+        }) === true),
+      })
 
       // Step 7: Workflow Validation
       updateProgress(progress, 'Workflow Validation', true)
@@ -684,7 +712,7 @@ cli
       displayProgress(progress)
 
       console.log('\n🎉 Setup Complete!')
-      await showFinalInstructions(repoInfo, tokenSetup.hasCustomToken)
+      await showFinalInstructions(repoInfo, tokenSetup.hasCustomToken, workflows)
 
       // Execute plugin hooks for setup completion
       if (availablePlugins.length > 0) {

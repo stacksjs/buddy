@@ -946,6 +946,7 @@ buddy setup --non-interactive --preset security --token-setup existing-secret
 - `--preset <type>` - Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `testing` (default: `standard`)
 - `--token-setup <type>` - Token mode: `default-token`, `existing-secret`, `new-pat` (default: `default-token`)
 - `--force` - Replace an existing `buddy.config.ts`; without it, setup keeps the file
+- `--replace-workflows` - Replace workflow files you edited; without it, setup keeps them
 
 The setup process includes:
 

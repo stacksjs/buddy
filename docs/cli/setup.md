@@ -348,9 +348,29 @@ Provides clear next steps with:
 |--------|-------------|---------|
 | `--verbose, -v` | Enable verbose logging and detailed output | `false` |
 | `--non-interactive` | Run setup without prompts using defaults | `false` |
-| `--preset <type>` | Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `testing` | `standard`, or what a migrated schedule is closest to |
+| `--preset <type>` | Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `docker`, `monorepo`, `testing`, `custom` | The one in use, what a migrated schedule is closest to, or `standard` |
 | `--token-setup <type>` | Token setup mode: `existing-secret`, `new-pat`, `default-token` | `default-token` |
 | `--force` | Replace an existing Buddy config; without it, setup keeps the file | `false` |
+| `--replace-workflows` | Replace workflow files that were edited, too; without it, setup keeps them | `false` |
+
+## Running Setup Again
+
+Run setup again after updating Buddy to get the current workflows:
+
+- **Your schedule stays.** Setup records the preset in the first line of each file it generates and uses it again, unless you pass `--preset`.
+- **Your edits stay.** A file you edited is kept, as is one from a Buddy older than this record. In interactive mode setup asks; otherwise pass `--replace-workflows` to replace them.
+- **Updated actions do not count as edits.** Setup replaces the file and keeps the versions of its actions.
+
+### GitLab and Bitbucket
+
+On GitLab, setup writes `.gitlab/buddy.yml` and has `.gitlab-ci.yml` include it. If you have a `.gitlab-ci.yml`, setup leaves it alone and prints the lines to add:
+
+```yaml
+include:
+  - local: .gitlab/buddy.yml
+```
+
+Bitbucket reads one file and cannot include another. If you have a `bitbucket-pipelines.yml`, setup leaves it alone and prints the pipelines to merge into it.
 
 ## Non-Interactive Mode
 

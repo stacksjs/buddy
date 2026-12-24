@@ -5,7 +5,6 @@ export { BitbucketProvider } from './git/bitbucket-provider'
 export { GitHubProvider } from './git/github-provider'
 export { GitLabProvider } from './git/gitlab-provider'
 export {
-  ciTemplateFor,
   DEFAULT_SCHEDULE,
   generateBitbucketPipeline,
   generateGitLabPipeline,
