@@ -28,9 +28,9 @@ import { appendUpgradeReport } from './upgrades/wire'
 import { EventBus } from './events/bus'
 import { createSinks } from './events/sinks'
 import type { PackageRule } from './rules/engine'
-import type { ReleaseDate, UpdateCandidate } from './rules/version-policy'
+import type { ReleaseDate, UpdateCandidate, VersionCandidate } from './rules/version-policy'
 import { settleVersion } from './rules/version-policy'
-import { applyRules, groupsToRules, mergeGroupEffects, resolveRuleEffects, strategyAllows } from './rules/engine'
+import { applyRules, ecosystemOf, groupsToRules, mergeGroupEffects, resolveRuleEffects, strategyAllows } from './rules/engine'
 import { applyTemplate, templateTokensForGroup } from './pr/templates'
 import { RegistryClient } from './registry/registry-client'
 import { PackageScanner } from './scanner/package-scanner'
@@ -317,7 +317,7 @@ export class Buddy {
         : []
       this.logger.info(`⏱️  Zig dependency checks took ${Date.now() - zigStartTime}ms (found ${zigUpdates.length} updates)`)
 
-      // pnpm catalogs are where the version lives in a workspace that uses
+      // Catalogs are where the version lives in a workspace that uses
       // them: every package.json says `catalog:`, so updating those files
       // would write the protocol string over itself and change nothing.
       const { scanCatalogs } = await import('./scanner/catalog-scan')
@@ -325,12 +325,13 @@ export class Buddy {
         this.projectPath,
         name => this.registryClient.getLatestVersion(name),
         {
+          versionsOf: name => this.registryClient.getReleaseVersions(name),
           ...(this.config.packages?.ignore ? { ignore: this.config.packages.ignore } : {}),
           logger: this.logger,
         },
       )
       if (catalogScan.entries.length > 0)
-        this.logger.info(`📦 pnpm catalogs: ${catalogScan.updates.length} update(s) across ${catalogScan.entries.length} entr(ies)`)
+        this.logger.info(`📦 Catalogs: ${catalogScan.updates.length} update(s) across ${catalogScan.entries.length} entr(ies)`)
 
       // Ecosystems behind the adapter interface: Python, Rust, Go and Ruby.
       // These run as one pass rather than a method each, which is the point of
@@ -1243,11 +1244,11 @@ export class Buddy {
   /**
    * Check dependency files for updates using ts-pantry
    */
-  private async checkDependencyFilesForUpdates(packageFiles: PackageFile[]): Promise<PackageUpdate[]> {
+  private async checkDependencyFilesForUpdates(packageFiles: PackageFile[]): Promise<UpdateCandidate[]> {
     const { isDependencyFile } = await import('./utils/dependency-file-parser')
     const { resolveDependencyFile } = await import('ts-pantry')
 
-    const updates: PackageUpdate[] = []
+    const updates: UpdateCandidate[] = []
 
     // Filter to only dependency files (not package.json or lock files)
     const dependencyFiles = packageFiles.filter(file => isDependencyFile(file.path))
@@ -1262,7 +1263,7 @@ export class Buddy {
         // Use ts-pantry to resolve latest versions
         const resolved = await resolveDependencyFile(file.path)
 
-        const fileUpdates: PackageUpdate[] = []
+        const fileUpdates: UpdateCandidate[] = []
 
         for (const dep of resolved.allDependencies || []) {
           if (this.shouldRespectVersion(dep.constraint)) {
@@ -1297,6 +1298,14 @@ export class Buddy {
               updateType,
               dependencyType: 'dependencies',
               file: file.path,
+              alternatives: async () => {
+                const { getAvailableVersions } = await import('ts-pantry')
+                const versions = await getAvailableVersions(dep.name as Parameters<typeof getAvailableVersions>[0])
+                return versions
+                  .filter(version => this.isNewerVersion(constraintVersion, version) && this.isNewerVersion(version, dep.version))
+                  .sort((a, b) => Bun.semver.order(b, a))
+                  .map(version => ({ version, updateType: getUpdateType(constraintVersion, version) }))
+              },
               metadata: undefined, // Could enhance with package metadata later
               releaseNotesUrl: undefined,
               changelogUrl: undefined,
@@ -1321,9 +1330,6 @@ export class Buddy {
   }
 
   /**
-   * Check GitHub Actions for updates
-   */
-  /**
    * Check `build.zig.zon` dependencies for newer upstream releases.
    *
    * Zig package hashes are content-addressed, so an update has to rewrite both
@@ -1334,10 +1340,11 @@ export class Buddy {
    * @param packageFiles - Scanned files, filtered to Zig manifests here
    * @returns Updates with the resolved hash carried in metadata
    */
-  private async checkZigForUpdates(packageFiles: PackageFile[]): Promise<PackageUpdate[]> {
+  private async checkZigForUpdates(packageFiles: PackageFile[]): Promise<UpdateCandidate[]> {
     const { isZigManifest } = await import('./utils/zig-parser')
     const { fetchLatestZigVersion, fetchZigHash, isZigAvailable, parseZigSource, zigUrlForVersion }
       = await import('./utils/zig-registry')
+    const { fetchGitHubReleases } = await import('./utils/github-releases')
 
     const zigFiles = packageFiles.filter(file => isZigManifest(file.path))
     if (zigFiles.length === 0)
@@ -1360,7 +1367,7 @@ export class Buddy {
 
     this.logger.info(`⚡ Checking ${candidates.length} Zig dependencies...`)
 
-    const results = await Promise.all(candidates.map(async ({ file, dep }): Promise<PackageUpdate | null> => {
+    const results = await Promise.all(candidates.map(async ({ file, dep }): Promise<UpdateCandidate | null> => {
       const url = dep.metadata?.url
       if (!url) {
         this.logger.debug(`Skipping ${dep.name}: no URL recorded`)
@@ -1394,6 +1401,13 @@ export class Buddy {
         return null
       }
 
+      let listed: Promise<Array<{ version: string, publishedAt?: Date }>> | undefined
+      const releases = () => listed ??= fetchGitHubReleases(source.owner, source.repo, token).then(entries =>
+        entries.map(({ tag, publishedAt }) => ({
+          version: tag.trim().replace(/^v/i, ''),
+          ...(publishedAt ? { publishedAt } : {}),
+        })))
+
       this.logger.info(`📦 ${dep.name}: ${dep.currentVersion} → ${latest}`)
       return {
         name: dep.name,
@@ -1403,16 +1417,39 @@ export class Buddy {
         dependencyType: 'zig-dependencies' as const,
         file: file.path,
         resolved: { url: newUrl, hash },
+        publishedAt: async () =>
+          (await releases()).find(({ version }) => version === latest)?.publishedAt ?? null,
+        alternatives: async () => (await releases())
+          .filter(({ version }) => this.compareVersionsSafe(dep.currentVersion, version) === 'behind'
+            && this.compareVersionsSafe(version, latest) === 'behind')
+          .sort((a, b) => Bun.semver.order(b.version, a.version))
+          .map(({ version, publishedAt }) => ({
+            version,
+            updateType: getUpdateType(dep.currentVersion, version),
+            ...(publishedAt ? { publishedAt } : {}),
+            resolve: async () => {
+              const releaseUrl = zigUrlForVersion(url, version)
+              const releaseHash = await fetchZigHash(releaseUrl)
+              return releaseHash ? { url: releaseUrl, hash: releaseHash } : null
+            },
+          })),
       }
     }))
 
-    return results.filter((update): update is PackageUpdate => update !== null)
+    return results.filter(update => update !== null)
   }
 
-  private async checkGitHubActionsForUpdates(packageFiles: PackageFile[]): Promise<PackageUpdate[]> {
-    const { fetchActionTagCommit, fetchLatestActionVersion, isGitHubActionsFile, sameActionVersion } = await import('./utils/github-actions-parser')
+  /**
+   * Check workflow actions for newer releases.
+   *
+   * @param packageFiles - Scanned files, filtered to workflows here
+   * @returns Updates, with a commit SHA for actions pinned to one
+   */
+  private async checkGitHubActionsForUpdates(packageFiles: PackageFile[]): Promise<UpdateCandidate[]> {
+    const { fetchActionTagCommit, fetchLatestActionVersion, isGitHubActionsFile, isVersionRef, sameActionVersion } = await import('./utils/github-actions-parser')
+    const { fetchGitHubReleases } = await import('./utils/github-releases')
 
-    const updates: PackageUpdate[] = []
+    const updates: UpdateCandidate[] = []
 
     // Filter to only GitHub Actions files
     const githubActionsFiles = packageFiles.filter(file => isGitHubActionsFile(file.path))
@@ -1438,8 +1475,43 @@ export class Buddy {
           return null
         }
 
+        if (!dep.metadata?.pinnedSha && !isVersionRef(dep.currentVersion)) {
+          this.logger.debug(`Skipping ${dep.name}@${dep.currentVersion}: it follows a branch, not a version`)
+          return null
+        }
+
         // Fetch latest version for this action
         const latestVersion = await fetchLatestActionVersion(dep.name)
+        if (latestVersion && !isVersionRef(latestVersion)) {
+          this.logger.debug(`Skipping ${dep.name}: its latest release, ${latestVersion}, is not a version`)
+          return null
+        }
+
+        // Releases between the current version and the newest, for when a
+        // policy rules the newest one out.
+        const olderReleases = async (current: string): Promise<VersionCandidate[]> => {
+          const [owner, repo] = dep.name.split('/')
+          const releases = await fetchGitHubReleases(owner!, repo!)
+          return releases
+            .filter(({ tag }) => isVersionRef(tag)
+              && tag !== latestVersion
+              && !this.isAtOrAheadActionVersion(current, tag)
+              && this.isAtOrAheadActionVersion(latestVersion!, tag))
+            .sort((a, b) => this.isAtOrAheadActionVersion(a.tag, b.tag) ? -1 : 1)
+            .map(({ tag, publishedAt }) => ({
+              version: tag,
+              updateType: getUpdateType(current, tag),
+              ...(publishedAt ? { publishedAt } : {}),
+              ...(dep.metadata?.pinnedSha
+                ? {
+                    resolve: async () => {
+                      const sha = await fetchActionTagCommit(dep.name, tag)
+                      return sha ? { sha } : null
+                    },
+                  }
+                : {}),
+            }))
+        }
 
         if (latestVersion && dep.metadata?.pinnedSha) {
           // A SHA pin is compared through its `# vX.Y.Z` comment: a SHA never
@@ -1470,6 +1542,7 @@ export class Buddy {
             file: file.path,
             metadata: undefined,
             resolved: { sha },
+            alternatives: () => olderReleases(pinnedVersion),
             releaseNotesUrl: `${getGitHubServerUrl(this.config)}/${dep.name}/releases`,
             changelogUrl: undefined,
             homepage: `${getGitHubServerUrl(this.config)}/${dep.name}`,
@@ -1493,6 +1566,7 @@ export class Buddy {
               dependencyType: 'github-actions' as const,
               file: file.path,
               metadata: undefined,
+              alternatives: () => olderReleases(dep.currentVersion),
               releaseNotesUrl: `${getGitHubServerUrl(this.config)}/${dep.name}/releases`,
               changelogUrl: undefined,
               homepage: `${getGitHubServerUrl(this.config)}/${dep.name}`,
@@ -1533,7 +1607,7 @@ export class Buddy {
         acc.push(update)
       }
       return acc
-    }, [] as PackageUpdate[])
+    }, [] as UpdateCandidate[])
 
     this.logger.info(`After deduplication: ${deduplicatedUpdates.length} unique GitHub Actions updates`)
 
@@ -1608,11 +1682,10 @@ export class Buddy {
   /**
    * Check Dockerfiles for updates
    */
-  private async checkDockerfilesForUpdates(packageFiles: PackageFile[]): Promise<PackageUpdate[]> {
-    const { isDockerfile } = await import('./utils/dockerfile-parser')
-    const { fetchLatestDockerImageVersion } = await import('./utils/dockerfile-parser')
+  private async checkDockerfilesForUpdates(packageFiles: PackageFile[]): Promise<UpdateCandidate[]> {
+    const { fetchDockerImageUpgrades, isDockerfile } = await import('./utils/dockerfile-parser')
 
-    const updates: PackageUpdate[] = []
+    const updates: UpdateCandidate[] = []
 
     // Filter to only Dockerfile files
     const dockerfiles = packageFiles.filter(file => isDockerfile(file.path))
@@ -1640,7 +1713,7 @@ export class Buddy {
 
         // The current tag is passed so its variant and precision survive: an
         // `-alpine` image must not be "updated" to a Debian one.
-        const latestVersion = await fetchLatestDockerImageVersion(dep.name, dep.currentVersion, {
+        const [latestVersion, ...olderVersions] = await fetchDockerImageUpgrades(dep.name, dep.currentVersion, {
           ...(this.config.registries?.docker ? { registries: this.config.registries.docker } : {}),
           ...(this.config.packages?.includePrerelease !== undefined
             ? { includePrerelease: this.config.packages.includePrerelease }
@@ -1663,6 +1736,10 @@ export class Buddy {
               updateType,
               dependencyType: 'docker-image' as const,
               file: file.path,
+              alternatives: () => olderVersions.map(version => ({
+                version,
+                updateType: getUpdateType(dep.currentVersion, version),
+              })),
               metadata: undefined,
               releaseNotesUrl: `https://hub.docker.com/r/${dep.name}/tags`,
               changelogUrl: undefined,
@@ -1703,7 +1780,7 @@ export class Buddy {
         acc.push(update)
       }
       return acc
-    }, [] as PackageUpdate[])
+    }, [] as UpdateCandidate[])
 
     this.logger.info(`After deduplication: ${deduplicatedUpdates.length} unique Docker image updates`)
 
@@ -1852,17 +1929,20 @@ export class Buddy {
     const packageJsonUpdates = updates.filter(update =>
       update.file.endsWith('package.json')
       && update.dependencyType !== 'engines'
+      && update.dependencyType !== 'catalog'
       && !update.file.includes('.yaml')
       && !update.file.includes('.yml')
       && !update.file.includes('.github/workflows/'),
     )
     const engineUpdates = updates.filter(update => update.dependencyType === 'engines')
+    const catalogUpdates = updates.filter(update => update.dependencyType === 'catalog')
+    const { applyCatalogUpdates } = await import('./scanner/catalog-scan')
 
-    const updatesByPackageFile = new Map<string, { deps: PackageUpdate[], engines: PackageUpdate[] }>()
+    const updatesByPackageFile = new Map<string, { deps: PackageUpdate[], engines: PackageUpdate[], catalogs: PackageUpdate[] }>()
     const ensureEntry = (file: string) => {
       let entry = updatesByPackageFile.get(file)
       if (!entry) {
-        entry = { deps: [], engines: [] }
+        entry = { deps: [], engines: [], catalogs: [] }
         updatesByPackageFile.set(file, entry)
       }
       return entry
@@ -1871,6 +1951,9 @@ export class Buddy {
       ensureEntry(update.file).deps.push(update)
     for (const update of engineUpdates)
       ensureEntry(update.file).engines.push(update)
+    // Bun keeps its catalogs in the root manifest, beside the dependencies.
+    for (const update of catalogUpdates.filter(update => update.file.endsWith('package.json')))
+      ensureEntry(update.file).catalogs.push(update)
 
     const applyEngineUpdatesFn = engineUpdates.length > 0
       ? (await import('./scanner/package-json-extras')).applyEngineUpdates
@@ -1878,13 +1961,13 @@ export class Buddy {
 
     // Process each package.json file once, combining dependency and engine edits
     const hasCustomProjectPath = root !== process.cwd()
-    for (const [packageJsonPath, { deps: packageUpdates, engines: fileEngines }] of updatesByPackageFile) {
+    for (const [packageJsonPath, { deps: packageUpdates, engines: fileEngines, catalogs: fileCatalogs }] of updatesByPackageFile) {
       try {
         const resolvedPath = isAbsolute(packageJsonPath) || !hasCustomProjectPath
           ? packageJsonPath
           : join(root, packageJsonPath)
         const originalContent = fs.readFileSync(resolvedPath, 'utf-8')
-        let packageJsonContent = originalContent
+        let packageJsonContent = applyCatalogUpdates(originalContent, fileCatalogs, 'package.json')
 
         if (fileEngines.length > 0 && applyEngineUpdatesFn) {
           packageJsonContent = applyEngineUpdatesFn(packageJsonContent, fileEngines)
@@ -2057,13 +2140,10 @@ export class Buddy {
     }
 
     // pnpm catalog entries live in the workspace file, not in any package.json.
-    const catalogUpdates = updates.filter(update => update.dependencyType === 'catalog')
-    if (catalogUpdates.length > 0) {
+    for (const path of new Set(catalogUpdates.map(update => update.file).filter(file => !file.endsWith('package.json')))) {
       try {
-        const { applyCatalogUpdates } = await import('./scanner/catalog-scan')
-        const path = catalogUpdates[0].file
         const original = await Bun.file(join(root, path)).text()
-        const content = applyCatalogUpdates(original, catalogUpdates)
+        const content = applyCatalogUpdates(original, catalogUpdates.filter(update => update.file === path), path)
 
         if (content === original)
           this.logger.warn(`⚠️ No catalog changes written to ${path}`)
@@ -2309,7 +2389,8 @@ export class Buddy {
     return this.registryClient.meetsMinimumReleaseAge(
       update.name,
       update.newVersion,
-      update.dependencyType,
+      // Pantry packages share npm's dependency types but not its registry.
+      ecosystemOf(update) === 'pkgx' ? 'pkgx' : update.dependencyType,
       required,
       published ?? undefined,
     )

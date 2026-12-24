@@ -103,6 +103,16 @@ export function isCommitSha(ref: string): boolean {
   return /^[0-9a-f]{40}$/i.test(ref)
 }
 
+/**
+ * Whether a ref names a version (`v4`, `1.2.3`) rather than a branch.
+ *
+ * `rust-toolchain@stable` and `@main` follow whatever they point at. Moving
+ * one to a version tag would change what the workflow asks for.
+ */
+export function isVersionRef(ref: string): boolean {
+  return /^v?\d+(?:\.\d+){0,2}(?:[-+][\w.-]+)?$/i.test(ref)
+}
+
 /** `v1.2.3` and `1.2.3` name the same release. */
 export function sameActionVersion(a: string, b: string): boolean {
   return a.replace(/^v/i, '') === b.replace(/^v/i, '')
