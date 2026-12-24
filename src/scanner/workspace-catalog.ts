@@ -1,3 +1,5 @@
+import { setJsonString } from '../utils/json-edit'
+
 /** A dependency declared in a pnpm workspace catalog. */
 export interface CatalogEntry {
   name: string
@@ -41,6 +43,59 @@ export function parseWorkspaceCatalogs(content: string): WorkspaceCatalogs {
     return { entries: [], hasCatalogs: false }
   }
 
+  return collectCatalogs(parsed)
+}
+
+/**
+ * Parse the catalogs from a Bun workspace's root `package.json`.
+ *
+ * Bun reads them from inside `workspaces`, and from the top level as well.
+ *
+ * @param content - File content
+ * @returns Catalog entries, and whether any catalog was declared
+ */
+export function parseBunCatalogs(content: string): WorkspaceCatalogs {
+  let manifest: { workspaces?: unknown } | null
+  try {
+    manifest = JSON.parse(content)
+  }
+  catch {
+    return { entries: [], hasCatalogs: false }
+  }
+
+  const nested = collectCatalogs(manifest?.workspaces)
+  const topLevel = collectCatalogs(manifest)
+  return {
+    entries: [
+      ...nested.entries,
+      ...topLevel.entries.filter(entry => !nested.entries.some(({ name, catalog }) => name === entry.name && catalog === entry.catalog)),
+    ],
+    hasCatalogs: nested.hasCatalogs || topLevel.hasCatalogs,
+  }
+}
+
+/**
+ * Write an updated version into a Bun catalog.
+ *
+ * @param content - Current `package.json` content
+ * @param entry - The entry to update
+ * @param newVersion - Range to write
+ * @returns The updated content, unchanged when the entry was not found
+ */
+export function applyBunCatalogUpdate(content: string, entry: CatalogEntry, newVersion: string): string {
+  const table = entry.catalog === 'default' ? ['catalog'] : ['catalogs', entry.catalog]
+  const manifest = JSON.parse(content) as Record<string, unknown>
+
+  return [['workspaces', ...table, entry.name], [...table, entry.name]].reduce((updated, path) => {
+    const declared = path.reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], manifest)
+    return typeof declared === 'string' && declared.trim() === entry.version
+      ? setJsonString(updated, path, newVersion)
+      : updated
+  }, content)
+}
+
+/** Read the `catalog` and `catalogs` tables of a workspace declaration. */
+function collectCatalogs(parsed: unknown): WorkspaceCatalogs {
   if (typeof parsed !== 'object' || parsed === null)
     return { entries: [], hasCatalogs: false }
 

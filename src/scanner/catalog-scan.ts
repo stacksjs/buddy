@@ -1,12 +1,13 @@
+import type { UpdateCandidate } from '../rules/version-policy'
 import type { PackageUpdate } from '../types'
 import type { Logger } from '../utils/logger'
 import type { CatalogEntry } from './workspace-catalog'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isLocationRange } from '../utils/dependency-file-parser'
-import { getUpdateType } from '../utils/helpers'
 import { getDefaultLogger } from '../utils/logger'
-import { applyCatalogUpdate, parseWorkspaceCatalogs } from './workspace-catalog'
+import { npmUpgrades, rewriteNpmRange } from '../utils/npm-range'
+import { applyBunCatalogUpdate, applyCatalogUpdate, parseBunCatalogs, parseWorkspaceCatalogs } from './workspace-catalog'
 
 /** Where pnpm workspace catalogs live. */
 export const WORKSPACE_FILE = 'pnpm-workspace.yaml'
@@ -14,11 +15,14 @@ export const WORKSPACE_FILE = 'pnpm-workspace.yaml'
 /** Alternative spelling pnpm also accepts. */
 export const WORKSPACE_FILE_ALT = 'pnpm-workspace.yml'
 
+/** Where Bun workspace catalogs live. */
+export const BUN_CATALOG_FILE = 'package.json'
+
 /** What a catalog scan found. */
 export interface CatalogScanResult {
-  updates: PackageUpdate[]
+  updates: UpdateCandidate[]
   entries: CatalogEntry[]
-  /** The workspace file that was read, absent when there is none */
+  /** The first file found to declare catalogs, absent when there is none */
   file?: string
 }
 
@@ -42,76 +46,60 @@ export interface CatalogScanResult {
 export async function scanCatalogs(
   dir: string,
   resolveLatest: (name: string) => Promise<string | null>,
-  options: { ignore?: string[], logger?: Logger } = {},
+  options: {
+    ignore?: string[]
+    logger?: Logger
+    /** Every version that may be proposed, for when a policy rules out the newest */
+    versionsOf?: (name: string) => Promise<string[]>
+  } = {},
 ): Promise<CatalogScanResult> {
   const logger = options.logger ?? getDefaultLogger()
   const ignore = new Set(options.ignore ?? [])
+  const result: CatalogScanResult = { updates: [], entries: [] }
 
-  for (const candidate of [WORKSPACE_FILE, WORKSPACE_FILE_ALT]) {
-    const path = join(dir, candidate)
-    const entry = await lstat(path).catch(() => null)
-    if (!entry?.isFile())
+  // pnpm reads whichever spelling it finds first; Bun keeps its own catalogs
+  // in the root package.json.
+  for (const candidate of [await workspaceFile(dir), BUN_CATALOG_FILE]) {
+    if (!candidate || !(await isRegularFile(join(dir, candidate))))
       continue
 
-    const { entries, hasCatalogs } = parseWorkspaceCatalogs(await Bun.file(path).text())
-    if (!hasCatalogs)
-      return { updates: [], entries: [], file: candidate }
+    const content = await Bun.file(join(dir, candidate)).text()
+    const { entries, hasCatalogs } = candidate === BUN_CATALOG_FILE
+      ? parseBunCatalogs(content)
+      : parseWorkspaceCatalogs(content)
+    if (candidate !== BUN_CATALOG_FILE || hasCatalogs)
+      result.file ??= candidate
 
     logger.debug(`📦 ${candidate}: ${entries.length} catalog entr(ies)`)
 
-    const resolved = await Promise.all(entries.map(async (entry) => {
-      if (ignore.has(entry.name))
+    const updates = await Promise.all(entries.map(async (entry): Promise<UpdateCandidate | null> => {
+      if (ignore.has(entry.name) || isLocationRange(entry.version))
         return null
-
-      const rawVersion = entry.version.trim()
-      // Skip location ranges (`workspace:*`, `file:`, `npm:`, `jsr:`, etc.),
-      // dynamic indicators (`latest`, `*`), compound ranges (`||`, spaces),
-      // upper-bound caps (`<`, `<=`), and wildcard pins (`1.x`, `1.*`).
-      if (
-        !rawVersion
-        || isLocationRange(rawVersion)
-        || ['latest', '*', 'main', 'master', 'develop', 'dev', 'next', 'canary'].includes(rawVersion.toLowerCase())
-        || /\s|\|\|/.test(rawVersion)
-        || /^<=?/.test(rawVersion)
-        || /[xX*]/.test(rawVersion)
-      ) {
-        return null
-      }
 
       try {
         const latest = await resolveLatest(entry.name)
-        if (!latest)
+        // The first version written is where the workspace is; short ones are
+        // padded because `Bun.semver.order` misorders partial versions.
+        const floor = /\d+(?:\.\d+){0,2}(?:-[\w.-]+)?/.exec(entry.version)?.[0]
+        if (!latest || !floor)
           return null
+        const declared = floor.includes('-') ? floor : [...floor.split('.'), '0', '0'].slice(0, 3).join('.')
 
-        // The declared version carries an operator; comparing the operator
-        // against a bare version would report every entry as outdated.
-        const declared = rawVersion.replace(/^[\^~>=<\s]+/, '').replace(/^v/i, '').trim()
-        if (!declared || declared === latest)
+        const [newest] = npmUpgrades(entry.version, declared, [latest])
+        if (!newest)
           return null
-
-        // Pad short declared versions (`18` -> `18.0.0`, `18.2` -> `18.2.0`)
-        // before `Bun.semver.order` (which misorders partial versions).
-        const shortMatch = /^(\d+)(?:\.(\d+))?$/.exec(declared)
-        const comparableDeclared = shortMatch ? `${shortMatch[1]}.${shortMatch[2] ?? '0'}.0` : declared
-
-        // Never propose a downgrade or update on non-semver strings.
-        try {
-          if (Bun.semver.order(latest, comparableDeclared) <= 0)
-            return null
-        }
-        catch {
-          return null
-        }
 
         return {
           name: entry.name,
           currentVersion: entry.version,
-          newVersion: preserveOperator(entry.version, latest),
-          updateType: getUpdateType(declared, latest),
-          dependencyType: 'catalog' as const,
+          newVersion: newest.version,
+          updateType: newest.updateType,
+          dependencyType: 'catalog',
           file: candidate,
           resolved: { catalog: entry.catalog },
-        } as PackageUpdate
+          alternatives: async () => npmUpgrades(entry.version, declared, await options.versionsOf?.(entry.name) ?? [])
+            .filter(({ version }) => version !== latest),
+        }
       }
       catch (error) {
         logger.debug(`Could not resolve catalog entry ${entry.name}: ${error}`)
@@ -119,44 +107,58 @@ export async function scanCatalogs(
       }
     }))
 
-    return {
-      updates: resolved.filter((update): update is PackageUpdate => update !== null),
-      entries,
-      file: candidate,
-    }
+    result.entries.push(...entries)
+    result.updates.push(...updates.filter(update => update !== null))
   }
 
-  return { updates: [], entries: [] }
+  return result
 }
 
-/** Carry the declared operator onto a new version. */
-function preserveOperator(declared: string, version: string): string {
-  const operator = /^([\^~]|>=|<=|>|<|=)?/.exec(declared.trim())?.[1] ?? ''
-  return `${operator}${version}`
+async function isRegularFile(path: string): Promise<boolean> {
+  return (await lstat(path).catch(() => null))?.isFile() ?? false
+}
+
+/** The pnpm workspace file present in a directory. */
+async function workspaceFile(dir: string): Promise<string | null> {
+  for (const candidate of [WORKSPACE_FILE, WORKSPACE_FILE_ALT]) {
+    if (await isRegularFile(join(dir, candidate)))
+      return candidate
+  }
+  return null
 }
 
 /**
- * Write catalog updates into the workspace file.
+ * Write catalog updates into the file that declares the catalogs.
  *
  * @param content - Current file content
  * @param updates - Catalog updates to apply
+ * @param file - File being written (default: the pnpm workspace file)
  * @returns The updated content
  */
-export function applyCatalogUpdates(content: string, updates: PackageUpdate[]): string {
+export function applyCatalogUpdates(
+  content: string,
+  updates: PackageUpdate[],
+  file: string = WORKSPACE_FILE,
+): string {
+  const write = file.endsWith(BUN_CATALOG_FILE) ? applyBunCatalogUpdate : applyCatalogUpdate
   let result = content
 
   for (const update of updates) {
     if (update.dependencyType !== 'catalog')
       continue
 
-    result = applyCatalogUpdate(
+    const range = rewriteNpmRange(update.currentVersion, update.newVersion)
+    if (!range)
+      continue
+
+    result = write(
       result,
       {
         name: update.name,
         version: update.currentVersion,
         catalog: update.resolved?.catalog ?? 'default',
       },
-      update.newVersion,
+      range,
     )
   }
 

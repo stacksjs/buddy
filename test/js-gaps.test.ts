@@ -139,7 +139,8 @@ describe('catalog scanning', () => {
 
     const result = await scanCatalogs(root, async () => '18.3.1', { logger: Logger.silent() })
 
-    expect(result.updates[0].newVersion).toBe('^18.3.1')
+    expect(result.updates[0].newVersion).toBe('18.3.1')
+    expect(applyCatalogUpdates('catalog:\n  react: ^18.2.0\n', result.updates)).toBe('catalog:\n  react: ^18.3.1\n')
   })
 
   it('success case - records which catalog an update belongs to', async () => {

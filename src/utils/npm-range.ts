@@ -1,3 +1,6 @@
+import type { VersionCandidate } from '../rules/version-policy'
+import { getUpdateType } from './helpers'
+
 /** One comparator of a range: its operator and the version it applies to. */
 interface Comparator {
   operator: string
@@ -149,4 +152,29 @@ export function rewriteNpmRange(
   }
 
   return rewritten && rewritten !== declared && admits(rewritten, version) ? rewritten : null
+}
+
+/**
+ * The versions a declared range could move to, newest first.
+ *
+ * Leaves out any version the range has no way to adopt, or already covers by
+ * design. Those would be proposed again on every run and never change a file.
+ *
+ * @param range - Range exactly as declared
+ * @param currentVersion - Version the package is on
+ * @param versions - Published versions that may be proposed
+ * @param options - Passed on to {@link rewriteNpmRange}
+ */
+export function npmUpgrades(
+  range: string,
+  currentVersion: string,
+  versions: string[],
+  options: RangeRewriteOptions = {},
+): VersionCandidate[] {
+  return versions
+    .filter(version => EXACT.test(version)
+      && Bun.semver.order(version, currentVersion) > 0
+      && rewriteNpmRange(range, version, options) !== null)
+    .sort((a, b) => Bun.semver.order(b, a))
+    .map(version => ({ version, updateType: getUpdateType(currentVersion, version) }))
 }
