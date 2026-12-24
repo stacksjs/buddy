@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import * as fs from 'node:fs'
-import { generateComposerUpdates } from '../src/utils/composer-parser'
+import { generateComposerUpdates, rewriteComposerConstraint } from '../src/utils/composer-parser'
 
 /**
  * This file sat in the tree as zero bytes — a suite that ran, passed and
@@ -50,7 +50,7 @@ describe('composer constraint updates', () => {
   it('success case - a tilde constraint keeps its tilde', async () => {
     const json = await updated('monolog/monolog', '3.9.0')
 
-    expect(json.require['monolog/monolog']).toBe('~3.9.0')
+    expect(json.require['monolog/monolog']).toBe('~3.9')
   })
 
   it('success case - an exact pin stays exact', async () => {
@@ -79,6 +79,16 @@ describe('composer constraint updates', () => {
     expect(json.require['symfony/console']).toBe('>=6.0,<7.0')
     expect(json.require['monolog/monolog']).toBe('~3.0')
     expect(json.require.php).toBe('^8.1')
+  })
+
+  it.each([
+    ['~8.0', 'v8.3.1', '~8.3'],
+    ['~8', '9.1.0', '~9'],
+    ['~8.0.1', '8.3.1', '~8.3.1'],
+    ['~8.0,<9.0', '8.3.1', '~8.3,<9.0'],
+    ['8.0', '8.3.1', '8.3.1'],
+  ])('success case - %s adopts %s as %s', (constraint, version, expected) => {
+    expect(rewriteComposerConstraint(constraint, version)).toBe(expected)
   })
 
   it('failure case - an unknown package leaves the file untouched', async () => {

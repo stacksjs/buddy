@@ -6,16 +6,39 @@ import type {
   PublishedVersion,
   VersionInfo,
 } from './types'
-import { floorOf, rewriteConstraint } from './constraints'
+import type { TomlTable } from './toml'
+import { atPrecision, floorOf, rewriteConstraint } from './constraints'
 import { compareNumeric, detectFiles, escapeRegex, fetchRegistryJson, numericUpdateType, regenerateWith } from './shared'
+import { replaceTableVersion, tomlString, tomlTables } from './toml'
 
-/** Cargo tables that hold dependencies, and what to call them. */
-const DEPENDENCY_TABLES: Array<[RegExp, string]> = [
-  [/^\[dependencies\]/m, 'dependencies'],
-  [/^\[dev-dependencies\]/m, 'devDependencies'],
-  [/^\[build-dependencies\]/m, 'buildDependencies'],
-  [/^\[workspace\.dependencies\]/m, 'workspaceDependencies'],
-]
+/** Cargo keys that hold dependencies, and what to call them. */
+const DEPENDENCY_KEYS: Record<string, string> = {
+  'dependencies': 'dependencies',
+  'dev-dependencies': 'devDependencies',
+  'build-dependencies': 'buildDependencies',
+}
+
+/**
+ * What a table holds: dependencies, or the settings of a single one.
+ *
+ * `[target.'cfg(unix)'.dependencies]` and `[dependencies.serde]` both count,
+ * and `[workspace.dependencies]` has a name of its own.
+ */
+function dependencyTable({ path }: TomlTable): { section: string, crate?: string } | null {
+  const isWorkspace = path[0] === 'workspace'
+  const [key, crate, ...rest] = path.slice(isWorkspace ? 1 : path[0] === 'target' ? 2 : 0)
+  if (!key || rest.length > 0 || !Object.hasOwn(DEPENDENCY_KEYS, key) || (isWorkspace && key !== 'dependencies'))
+    return null
+  return { section: isWorkspace ? 'workspaceDependencies' : DEPENDENCY_KEYS[key]!, ...(crate ? { crate } : {}) }
+}
+
+/** Rewrite a requirement. A bare `1` or `~1.2` already names a range, so it keeps its precision. */
+function rewriteRequirement(requirement: string, version: string): string | null {
+  if (!/^\d+(?:\.\d+)?$/.test(requirement.trim()))
+    return rewriteConstraint(requirement, version, compareNumeric)
+  const rewritten = atPrecision(requirement.trim(), version)
+  return rewritten === requirement.trim() ? null : rewritten
+}
 
 interface CratesResponse {
   crate?: {
@@ -45,14 +68,21 @@ export const rustAdapter: EcosystemAdapter = {
   async parse(file: string, content: string): Promise<EcosystemDependency[]> {
     const dependencies: EcosystemDependency[] = []
 
-    for (const [heading, section] of DEPENDENCY_TABLES) {
-      const match = heading.exec(content)
-      if (!match)
+    for (const table of tomlTables(content)) {
+      const held = dependencyTable(table)
+      if (!held)
         continue
+      const { section, crate } = held
+      const body = content.slice(table.start, table.end)
 
-      const start = match.index + match[0].length
-      const nextTable = content.slice(start).search(/\n\[/)
-      const body = nextTable === -1 ? content.slice(start) : content.slice(start, start + nextTable)
+      if (crate) {
+        const version = tomlString(body, 'version')
+        if (!version || /^\s*(?:path|git)\s*=/m.test(body))
+          continue
+        const name = tomlString(body, 'package')
+        dependencies.push({ name: name ?? crate, currentVersion: version, section, file, ...(name ? { metadata: { alias: crate } } : {}) })
+        continue
+      }
 
       for (const entry of body.matchAll(/^\s*([\w-]+)\s*=\s*(.+)$/gm)) {
         const alias = entry[1]
@@ -124,16 +154,18 @@ export const rustAdapter: EcosystemAdapter = {
     }
   },
 
-  rewriteConstraint: (constraint, version) => rewriteConstraint(constraint, version, compareNumeric),
+  rewriteConstraint: rewriteRequirement,
 
   applyUpdate(content: string, update: EcosystemUpdate): string {
-    const key = escapeRegex(update.metadata?.alias ?? update.name)
+    const crate = update.metadata?.alias ?? update.name
+    const key = escapeRegex(crate)
     const current = escapeRegex(update.currentVersion)
-    const replacement = rewriteConstraint(update.currentVersion, floorOf(update.newVersion) ?? update.newVersion, compareNumeric)
+    const replacement = rewriteRequirement(update.currentVersion, floorOf(update.newVersion) ?? update.newVersion)
     if (!replacement)
       return content
 
-    return content
+    // [dependencies.name]
+    return replaceTableVersion(content, table => dependencyTable(table)?.crate === crate, update.currentVersion, replacement)
       // name = "1.0"
       .replace(
         new RegExp(`^(\\s*${key}\\s*=\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gm'),

@@ -6,12 +6,17 @@ import type {
   PublishedVersion,
   VersionInfo,
 } from './types'
+import type { TomlTable } from './toml'
 import { rewriteConstraint } from './constraints'
 import { comparePep440, isPep440Prerelease, pep440UpdateType, splitConstraint } from './pep440'
 import { detectFiles, escapeRegex, fetchRegistryJson, regenerateWith } from './shared'
+import { replaceTableVersion, tomlString, tomlTables } from './toml'
 
-/** `name >= 1.2` / `name[extra]~=1.4` / `name==1.0 ; python_version<"3.9"`. */
-const REQUIREMENT = /^\s*([A-Z0-9][\w.-]*)\s*(\[[^\]]*\])?\s*([<>=!~^].*?)?\s*(?:;.*)?$/i
+/**
+ * `name >= 1.2` / `name[extra]~=1.4` / `name==1.0 ; python_version<"3.9"`, and
+ * the `name (>=1.2,<2.0)` that Poetry 2 writes.
+ */
+const REQUIREMENT = /^\s*([A-Z0-9][\w.-]*)\s*(\[[^\]]*\])?\s*(?:\(\s*)?([<>=!~^][^;()]*?)?\s*\)?\s*(?:;.*)?$/i
 
 /** Lines in a requirements file that are directives rather than requirements. */
 const DIRECTIVE = /^\s*(?:-|#|$)/
@@ -54,11 +59,37 @@ function parseRequirements(file: string, content: string): EcosystemDependency[]
   return dependencies
 }
 
-/** Sections of a `pyproject.toml` that hold dependency lists. */
-const PYPROJECT_ARRAYS: Array<[RegExp, string]> = [
-  [/^\s*dependencies\s*=\s*\[/gm, 'dependencies'],
-  [/^\s*(?:dev-dependencies|dev)\s*=\s*\[/gm, 'devDependencies'],
-]
+/** `key = [`, the start of a list in a `pyproject.toml`. */
+const ARRAY = /^[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([\w.-]+))[ \t]*=[ \t]*\[/gm
+
+/** Tables in which every list holds dependencies, whatever its key. */
+const GROUP_TABLES: Record<string, string> = {
+  'project.optional-dependencies': 'optionalDependencies',
+  'dependency-groups': 'devDependencies',
+  'tool.pdm.dev-dependencies': 'devDependencies',
+}
+
+/** Which kind of dependencies a list holds, or `null` for any other list. */
+function sectionOf(table: string, key: string): string | null {
+  if (Object.hasOwn(GROUP_TABLES, table))
+    return GROUP_TABLES[table]!
+  if (table === 'project' && key.startsWith('optional-dependencies.'))
+    return 'optionalDependencies'
+  if (key === 'dependencies')
+    return 'dependencies'
+  return key === 'dev-dependencies' ? 'devDependencies' : null
+}
+
+/** What a Poetry table holds: dependencies, or the settings of a single one. */
+function poetryTable({ path }: TomlTable): { section: string, name?: string } | null {
+  if (path[0] !== 'tool' || path[1] !== 'poetry')
+    return null
+  const isGroup = path[2] === 'group'
+  const [key, name, ...rest] = path.slice(isGroup ? 4 : 2)
+  if (rest.length > 0 || (key !== 'dependencies' && key !== 'dev-dependencies'))
+    return null
+  return { section: key === 'dependencies' ? 'dependencies' : 'devDependencies', ...(name ? { name } : {}) }
+}
 
 /**
  * Find the matching closing `]` of a TOML array starting after `[`,
@@ -119,18 +150,20 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
   const seen = new Set<string>()
 
   const add = (name: string, version: string, section: string): void => {
-    const key = `${section}:${name}`
+    const key = `${section}:${name}:${version.trim()}`
     if (!version.trim() || version.trim() === '*' || seen.has(key))
       return
     seen.add(key)
     dependencies.push({ name, currentVersion: version.trim(), section, file })
   }
 
-  // PEP 621 and uv: string arrays of requirement specifiers.
-  for (const [heading, section] of PYPROJECT_ARRAYS) {
-    heading.lastIndex = 0
-    for (const match of content.matchAll(heading)) {
-      const start = match.index + match[0].length
+  // PEP 621, PEP 735 and uv: string arrays of requirement specifiers.
+  for (const table of tomlTables(content)) {
+    for (const match of content.slice(table.start, table.end).matchAll(ARRAY)) {
+      const section = sectionOf(table.path.join('.'), match[1] ?? match[2] ?? match[3]!)
+      if (!section)
+        continue
+      const start = table.start + match.index + match[0].length
       const end = findClosingBracket(content, start)
       if (end === -1)
         continue
@@ -151,14 +184,18 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
   }
 
   // Poetry: a table of name = "constraint" or name = { version = "..." }.
-  const poetryTables = content.matchAll(
-    /\[tool\.poetry\.(?:group\.[\w-]+\.)?(dependencies|dev-dependencies)\]([\s\S]*?)(?=\n\[|$)/g,
-  )
+  for (const table of tomlTables(content)) {
+    const held = poetryTable(table)
+    if (!held)
+      continue
+    const { section, name: only } = held
+    const body = content.slice(table.start, table.end)
+    if (only) {
+      add(only, tomlString(body, 'version') ?? '', section)
+      continue
+    }
 
-  for (const table of poetryTables) {
-    const section = table[1] === 'dependencies' ? 'dependencies' : 'devDependencies'
-
-    for (const entry of table[2].matchAll(/^\s*([A-Z0-9][\w.-]*)\s*=\s*(.+)$/gim)) {
+    for (const entry of body.matchAll(/^\s*([A-Z0-9][\w.-]*)\s*=\s*(.+)$/gim)) {
       const name = entry[1]
       // Poetry's own marker for the interpreter, not a package.
       if (name.toLowerCase() === 'python')
@@ -281,11 +318,12 @@ export const pythonAdapter: EcosystemAdapter = {
             `${prefix}${replacement}${marker}${hashes.map(hash => `${separator}${hash}`).join('')}`)
     }
 
-    return content
+    // [tool.poetry.dependencies.name]
+    return replaceTableVersion(content, table => poetryTable(table)?.name === update.name, update.currentVersion, replacement)
       // requirements.txt and PEP 621 arrays: name followed by the constraint,
       // anchored on a trailing delimiter so `==1.0` cannot corrupt `==1.0.1`.
       .replace(
-        new RegExp(`(^|[\\u0022\\u0027\\s])(${name})(\\[[^\\]]*\\])?(\\s*)${current}(?=$|[\\s\\u0022\\u0027;#])`, 'gim'),
+        new RegExp(`(^|[\\u0022\\u0027\\s])(${name})(\\[[^\\]]*\\])?(\\s*(?:\\(\\s*)?)${current}(?=$|[\\s\\u0022\\u0027;#)])`, 'gim'),
         (_, prefix, matchedName, extras, space) => `${prefix}${matchedName}${extras ?? ''}${space}${replacement}`,
       )
       // Poetry tables: name = "constraint".

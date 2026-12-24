@@ -143,7 +143,8 @@ export function rewriteNpmRange(
   if (comparators.length > 1 || only!.operator.startsWith('<') || only!.operator === '>') {
     rewritten = rewriteWindow(comparators, version)
   }
-  else if (/[x*]/i.test(only!.version) || (!only!.operator && !EXACT.test(only!.version))) {
+  // `~1.2` allows as much as `1.2` does, and `~1.4.7` would allow less.
+  else if (/[x*]/i.test(only!.version) || (/^(?:|=|~>?)$/.test(only!.operator) && !EXACT.test(only!.version))) {
     rewritten = `${only!.operator}${rewritePartial(only!.version, version)}`
   }
   else {

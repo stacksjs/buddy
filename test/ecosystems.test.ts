@@ -621,3 +621,91 @@ dependencies = [
     ])
   })
 })
+
+describe('manifests with more than plain dependency tables', () => {
+  const PYPROJECT = `[project]
+dependencies = [
+  "requests (>=2.28,<3.0)",
+  "rich[jupyter] (>=13.0) ; python_version < '4'",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[dependency-groups]
+lint = [{ include-group = "test" }, "ruff==0.4.0"]
+
+[tool.poetry.group.docs.dependencies.sphinx]
+version = "^7.0"
+optional = true
+
+[tool.ruff]
+select = ["E>1"]
+`
+
+  it('success case - reads and writes every Python dependency list', async () => {
+    const found = await pythonAdapter.parse('pyproject.toml', PYPROJECT)
+    expect(found.map(({ name, currentVersion, section }) => [name, currentVersion, section])).toEqual([
+      ['requests', '>=2.28,<3.0', 'dependencies'],
+      ['rich', '>=13.0', 'dependencies'],
+      ['pytest', '>=7.0', 'optionalDependencies'],
+      ['ruff', '==0.4.0', 'devDependencies'],
+      ['sphinx', '^7.0', 'dependencies'],
+    ])
+
+    const updated = found.reduce((content, update) => pythonAdapter.applyUpdate(content, { ...update, newVersion: '99.1.0' }), PYPROJECT)
+    expect(updated).toContain('"requests (>=99.1.0,<100.0)"')
+    expect(updated).toContain(`"rich[jupyter] (>=99.1.0) ; python_version < '4'"`)
+    expect(updated).toContain('"pytest>=99.1.0"')
+    expect(updated).toContain('"ruff==99.1.0"')
+    expect(updated).toContain('sphinx]\nversion = "^99.1.0"\noptional')
+  })
+
+  const MANIFEST = `[package]
+name = "app"
+version = "1.0"
+
+[dependencies.serde]
+version = "1.0"
+features = ["derive"]
+
+[dependencies.local]
+path = "../local"
+version = "1.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = "0.27"
+
+[target.x86_64-pc-windows-msvc.dev-dependencies.win]
+package = "windows"
+version = "0.52.0"
+
+[package.metadata.dependencies]
+ignored = "1.0"
+`
+
+  it('success case - reads and writes Cargo sub-tables and target tables', async () => {
+    const found = await rustAdapter.parse('Cargo.toml', MANIFEST)
+    expect(found.map(({ name, currentVersion, section }) => [name, currentVersion, section])).toEqual([
+      ['serde', '1.0', 'dependencies'],
+      ['nix', '0.27', 'dependencies'],
+      ['windows', '0.52.0', 'devDependencies'],
+    ])
+
+    const updated = found.reduce((content, update) => rustAdapter.applyUpdate(content, { ...update, newVersion: '2.3.4' }), MANIFEST)
+    expect(updated).toBe(MANIFEST
+      .replace('serde]\nversion = "1.0"', 'serde]\nversion = "2.3"')
+      .replace('"0.27"', '"2.3"')
+      .replace('"0.52.0"', '"2.3.4"'))
+  })
+
+  it.each([
+    ['1', '1.0.228', null],
+    ['1', '2.3.4', '2'],
+    ['0.4', '0.5.1', '0.5'],
+    ['~1.2', '1.4.7', '~1.4'],
+    ['^1.2', '1.4.7', '^1.4.7'],
+  ])('success case - Cargo %s adopts %s as %s', (constraint, version, expected) => {
+    expect(rustAdapter.rewriteConstraint(constraint, version)).toBe(expected)
+  })
+})

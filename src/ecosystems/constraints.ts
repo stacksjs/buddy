@@ -43,7 +43,7 @@ function release(version: string): number[] {
 }
 
 /** Write a version with as many components as the constraint had. */
-function atPrecision(written: string, version: string): string {
+export function atPrecision(written: string, version: string): string {
   const parts = release(version)
   return written.split('.').map((part, index) => /^v?\d/.test(part) ? parts[index] ?? 0 : part).join('.')
 }
@@ -101,7 +101,9 @@ export function rewriteConstraint(
       return `${prefix}${compare(version, declared) < 0 ? declared : raiseCeiling(declared, version)}${suffix}`
     if (operator === '<=')
       return `${prefix}${compare(version, declared) <= 0 ? declared : version}${suffix}`
-    if (/[*x]$/i.test(declared) || COMPATIBLE.has(operator))
+    // `~1.2` reaches as far as `~=1.2` does; `~1.4.7` would reach less far.
+    const isPartialTilde = operator === '~' && /^v?\d+(?:\.\d+)?$/.test(declared)
+    if (/[*x]$/i.test(declared) || COMPATIBLE.has(operator) || isPartialTilde)
       return `${prefix}${atPrecision(declared, version)}${suffix}`
     // `>2.0` would exclude the very version being proposed.
     return `${operator === '>' ? prefix.replace('>', '>=') : prefix}${version}${suffix}`

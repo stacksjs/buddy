@@ -180,6 +180,15 @@ function extractComposerDependencies(
 }
 
 /**
+ * The part of a version a clause should name. `~8.0` allows any 8.x, which
+ * `~8.3.1` would narrow to 8.3.x, so a tilde keeps its precision.
+ */
+function versionForClause(clause: string, version: string): string {
+  const tilde = /^\s*~\s*v?(\d+(?:\.\d+)?)(?![\d.])/i.exec(clause)
+  return tilde ? version.split('.').slice(0, tilde[1]!.split('.').length).join('.') : version
+}
+
+/**
  * Compute the updated Composer version constraint while preserving the author's
  * constraint style (`^`, `~`, exact, or compound range) and preventing
  * unsatisfiable bounds or corrupting branch/wildcard constraints.
@@ -212,7 +221,7 @@ export function rewriteComposerConstraint(currentConstraint: string, targetVersi
     if (!firstVersionMatch)
       return null
 
-    const updatedLower = parts[0].replace(firstVersionMatch[0], cleanTarget)
+    const updatedLower = parts[0].replace(firstVersionMatch[0], versionForClause(parts[0], cleanTarget))
     const rest = parts.slice(1)
 
     // Guard against creating an unsatisfiable range like `>=7.1.0,<7` or `>=3.0.0,<=2.0`
@@ -237,7 +246,8 @@ export function rewriteComposerConstraint(currentConstraint: string, targetVersi
   const prefixMatch = /^([^\d]*)/.exec(core)
   const originalPrefix = prefixMatch ? prefixMatch[1] : ''
   // Avoid duplicating `v` when the existing prefix already ends with `v` (e.g. `^v` + `v7.3.1`).
-  const suffix = /v$/i.test(originalPrefix) ? cleanTarget : trimmedTarget
+  const isPartialTilde = versionForClause(core, cleanTarget) !== cleanTarget
+  const suffix = /v$/i.test(originalPrefix) || isPartialTilde ? versionForClause(core, cleanTarget) : trimmedTarget
   return `${originalPrefix}${suffix}${stabilitySuffix}`
 }
 

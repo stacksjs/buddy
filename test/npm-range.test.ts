@@ -21,6 +21,8 @@ describe('rewriteNpmRange', () => {
     ['1.2.x', '1.3.4', '1.3.x'],
     ['1.*', '2.0.0', '2.*'],
     ['18', '19.1.0', '19'],
+    ['~1.2', '1.4.7', '~1.4'],
+    ['=1.2', '1.4.7', '=1.4'],
   ])('keeps the precision of %s', (range, version, expected) => {
     expect(rewriteNpmRange(range, version)).toBe(expected)
   })
