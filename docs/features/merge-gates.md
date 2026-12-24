@@ -130,6 +130,8 @@ npm and Composer facts come from the registry your project is configured to use;
 
 The assertion gates — linked issue, and your own `custom` rules — need a provider. With none configured they return a **neutral** result rather than a pass, because a check that could not run must never read as one that succeeded. The same applies when a provider errors mid-run.
 
+A large change is judged in up to four parts. If some of it still does not fit, or a file could not be read, the gate is neutral and names the files nobody checked. Lockfiles and build output are only mentioned by name.
+
 The dependency gate works the same way per package. One whose registry gave no answer, such as a private package Buddy has no token for, is listed as not checked and turns the result neutral, while a violation in any other package still blocks. GitHub lets a pull request merge when a required check is neutral, so give Buddy access to the registries your dependencies come from.
 
 Assertions are written to pass on an unclear case, deliberately. A gate that blocks on uncertainty is a gate that gets turned off within a month.

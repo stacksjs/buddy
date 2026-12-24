@@ -152,6 +152,46 @@ describe('linked-issue gate', () => {
   })
 })
 
+describe('changes too large for one request', () => {
+  const file = (path: string, lines: number, last = 'end'): string =>
+    `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1,${lines} @@\n${'+const value = "0123456789"\n'.repeat(lines - 1)}+${last}`
+  const assertion = [{ name: 'no-console', assertion: 'Adds no console.log calls', mode: 'error' as const }]
+
+  it('success case - shows the rest in further requests', async () => {
+    const ai = scriptedClient({ passed: true, reason: 'nothing in src/a.ts' })
+    const [result] = await checkCustomAssertions(ai, {
+      ...INPUT,
+      diff: [file('src/a.ts', 5000, 'LAST_OF_A'), file('src/b.ts', 1000, 'LAST_OF_B'), file('bun.lock', 9000, 'LAST_OF_LOCK')].join('\n'),
+    }, assertion)
+
+    const prompts = ai.requests.map(request => String(request.messages[0]!.content))
+    expect(prompts.length).toBeGreaterThan(1)
+    expect(prompts.join()).toContain('LAST_OF_A')
+    expect(prompts.join()).toContain('LAST_OF_B')
+    expect(prompts.join()).not.toContain('LAST_OF_LOCK')
+    expect(prompts[0]).toContain('generated and not shown: bun.lock')
+    expect(prompts[1]).toContain('So far: passes. nothing in src/a.ts')
+    expect(result).toMatchObject({ mode: 'error', passed: true })
+    expect(result!.neutral).toBeUndefined()
+  })
+
+  it('failure case - what nobody read is not a pass', async () => {
+    const ai = scriptedClient({ passed: true, reason: 'fine' })
+    const diff = Array.from({ length: 30 }, (_, index) => file(`src/f${index}.ts`, 1000)).join('\n')
+    const results = [
+      ...await checkCustomAssertions(ai, { ...INPUT, diff }, assertion),
+      await checkLinkedIssue(ai, { ...INPUT, diff }, 'error'),
+      await checkLinkedIssue(ai, { ...INPUT, diff: 'diff --git a/x.ts b/x.ts\nbuddy: changes unavailable (abc)' }, 'error'),
+    ]
+
+    expect(results.every(result => result.neutral)).toBe(true)
+    expect(results[0]!.detail).toContain('src/f29.ts')
+    expect(results[2]!.detail).toContain('Not checked: x.ts')
+    expect(ai.requests).toHaveLength(9)
+    expect(summarizeGates(results).conclusion).toBe('neutral')
+  })
+})
+
 describe('custom assertions', () => {
   const assertions = [
     { name: 'no-console', assertion: 'The change adds no console.log calls' },
