@@ -1,5 +1,143 @@
 # Changelog
 
+[Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.23...v0.12.0)
+
+## ✨ Features
+
+- **commands**: dismiss a finding, and learn from the reason ([2aa2cbe](https://github.com/stacksjs/buddy/commit/2aa2cbe)) _(by Chris)_
+- **review**: let the model look at code outside of the diff ([393868c](https://github.com/stacksjs/buddy/commit/393868c)) _(by Chris)_
+- **agent**: search the repository and read part of a file ([7a61914](https://github.com/stacksjs/buddy/commit/7a61914)) _(by Chris)_
+- **review**: choose pull requests by base branch, label and path ([927969a](https://github.com/stacksjs/buddy/commit/927969a)) _(by Chris)_
+- **desktop**: stop a run, and add a folder from the window ([6835fd2](https://github.com/stacksjs/buddy/commit/6835fd2)) _(by Chris)_
+- **config**: name settings there are none of, and check every type ([ed796ef](https://github.com/stacksjs/buddy/commit/ed796ef)) _(by Chris)_
+- **cli**: check arguments in one place ([8a79b86](https://github.com/stacksjs/buddy/commit/8a79b86)) _(by Chris)_
+- **pr**: show release notes for every ecosystem ([367111e](https://github.com/stacksjs/buddy/commit/367111e)) _(by Chris)_
+- **review**: comment on and replace several lines at once ([dbd0f97](https://github.com/stacksjs/buddy/commit/dbd0f97)) _(by Chris)_
+- **images**: update build arguments, Compose files and workflow containers ([4c07609](https://github.com/stacksjs/buddy/commit/4c07609)) _(by Chris)_
+- **review**: review large pull requests in several parts ([98f2601](https://github.com/stacksjs/buddy/commit/98f2601)) _(by Chris)_
+- **registry**: authenticate npm lookups from .npmrc and bunfig.toml ([3ee4bf8](https://github.com/stacksjs/buddy/commit/3ee4bf8)) _(by Chris)_
+- **catalogs**: update bun workspace catalogs ([a376069](https://github.com/stacksjs/buddy/commit/a376069)) _(by Chris)_
+- **docker**: list every upgrade tag and read image build dates ([da1bb2f](https://github.com/stacksjs/buddy/commit/da1bb2f)) _(by Chris)_
+- **npm**: add a range rewriter that keeps the declared shape ([ae4051c](https://github.com/stacksjs/buddy/commit/ae4051c)) _(by Chris)_
+
+## 🐛 Bug Fixes
+
+- **pr**: stop refreshing a pull request over a lock file it does not alter ([1cb152e](https://github.com/stacksjs/buddy/commit/1cb152e)) _(by Chris)_
+- **review**: cut a search that finds too much short instead of failing it ([34664ef](https://github.com/stacksjs/buddy/commit/34664ef)) _(by Chris)_
+- **ci**: fail fix-ci when there is no such pull request ([bfef583](https://github.com/stacksjs/buddy/commit/bfef583)) _(by Chris)_
+- **ai**: let Gemini answer in a schema while it has tools ([ee6836b](https://github.com/stacksjs/buddy/commit/ee6836b)) _(by Chris)_
+- **ci**: never push the repair of a fork's pull request ([018d85f](https://github.com/stacksjs/buddy/commit/018d85f)) _(by Chris)_
+- **action**: run the release the action is pinned to ([aafaa29](https://github.com/stacksjs/buddy/commit/aafaa29)) _(by Chris)_
+- **commands**: rebase in the running process instead of the latest release ([7651b61](https://github.com/stacksjs/buddy/commit/7651b61)) _(by Chris)_
+- **dashboard**: let the configuration decide about pinning on a schedule ([7a46753](https://github.com/stacksjs/buddy/commit/7a46753)) _(by Chris)_
+- **review**: fail for a pull request there is none of, and keep json clean ([5f384bd](https://github.com/stacksjs/buddy/commit/5f384bd)) _(by Chris)_
+- **security**: refuse a path or rule there is none of, and read --config ([d753db1](https://github.com/stacksjs/buddy/commit/d753db1)) _(by Chris)_
+- **github**: use GITHUB_COM_TOKEN for projects on other hosts too ([3f19965](https://github.com/stacksjs/buddy/commit/3f19965)) _(by Chris)_
+- **gitlab**: rebase a merge request that is to be merged by rebasing ([a9ebfbd](https://github.com/stacksjs/buddy/commit/a9ebfbd)) _(by Chris)_
+- **security**: follow values through env, outputs and jobs, and read conditions ([17120b4](https://github.com/stacksjs/buddy/commit/17120b4)) _(by Chris)_
+- **ci**: give a repair the log around the failure, and promise only what happens ([4adaaa1](https://github.com/stacksjs/buddy/commit/4adaaa1)) _(by Chris)_
+- **agent**: publish exactly what the tests ran with ([124765f](https://github.com/stacksjs/buddy/commit/124765f)) _(by Chris)_
+- **git**: keep scripts executable when committing through an API ([df3369a](https://github.com/stacksjs/buddy/commit/df3369a)) _(by Chris)_
+- **ai**: send a key only to the vendor it belongs to ([6b7d8ac](https://github.com/stacksjs/buddy/commit/6b7d8ac)) _(by Chris)_
+- **gates**: find every issue a pull request says it closes ([349ada3](https://github.com/stacksjs/buddy/commit/349ada3)) _(by Chris)_ ([#12](https://github.com/stacksjs/buddy/issues/12))
+- **commands**: understand polite requests, and leave remarks alone ([06dbaa0](https://github.com/stacksjs/buddy/commit/06dbaa0)) _(by Chris)_
+- never let text a model wrote ping people or close issues ([aef9ac0](https://github.com/stacksjs/buddy/commit/aef9ac0)) _(by Chris)_
+- **review**: find more credentials, and miss none in large files ([ca62f66](https://github.com/stacksjs/buddy/commit/ca62f66)) _(by Chris)_
+- **gitlab**: place comments on renamed files and unchanged lines ([429a967](https://github.com/stacksjs/buddy/commit/429a967)) _(by Chris)_
+- **review**: never post a review twice because of an outage ([02be3fc](https://github.com/stacksjs/buddy/commit/02be3fc)) _(by Chris)_
+- **http**: give up at once on a rate limit that outlasts the run ([30e65e2](https://github.com/stacksjs/buddy/commit/30e65e2)) _(by Chris)_
+- **review**: read every file name git writes, and say what was not shown ([46f0f88](https://github.com/stacksjs/buddy/commit/46f0f88)) _(by Chris)_
+- **ci**: stop the dashboard job from waiting for a job that is gone ([ebd99f2](https://github.com/stacksjs/buddy/commit/ebd99f2)) _(by Chris)_
+- **reports**: count each declared package once ([5904a91](https://github.com/stacksjs/buddy/commit/5904a91)) _(by Chris)_
+- **audit**: trace who asked for every locked package ([b6c32c6](https://github.com/stacksjs/buddy/commit/b6c32c6)) _(by Chris)_
+- **upgrades**: report and ship everything a migration changed ([08a1eb0](https://github.com/stacksjs/buddy/commit/08a1eb0)) _(by Chris)_
+- **schedule**: read every cron expression the same way ([fdc7e01](https://github.com/stacksjs/buddy/commit/fdc7e01)) _(by Chris)_
+- **pins**: hold a pinned package at exactly its version ([819e762](https://github.com/stacksjs/buddy/commit/819e762)) _(by Chris)_
+- **ecosystems**: write renamed crates, Poetry lists and what go mod tidy changes ([4d474ed](https://github.com/stacksjs/buddy/commit/4d474ed)) _(by Chris)_
+- **overrides**: only hold back what an override really decides ([f5d2ec2](https://github.com/stacksjs/buddy/commit/f5d2ec2)) _(by Chris)_
+- **scan**: ask about the same dependency once ([77e9647](https://github.com/stacksjs/buddy/commit/77e9647)) _(by Chris)_
+- **runtimes**: move Node and Ubuntu between long-term support releases ([faad543](https://github.com/stacksjs/buddy/commit/faad543)) _(by Chris)_
+- **docker**: keep to the distribution an image is built on ([6f0aaea](https://github.com/stacksjs/buddy/commit/6f0aaea)) _(by Chris)_
+- **updates**: refresh open pull requests past the limit, and list what waits ([06ba87a](https://github.com/stacksjs/buddy/commit/06ba87a)) _(by Chris)_
+- **drift**: do not call a package capped that is at its latest ([91eca59](https://github.com/stacksjs/buddy/commit/91eca59)) _(by Chris)_
+- **migration**: keep rule-level automerge and Dependabot's zero limit ([6ca2b53](https://github.com/stacksjs/buddy/commit/6ca2b53)) _(by Chris)_
+- **workflows**: install only what a job needs, and only start jobs that can work ([0cfbaae](https://github.com/stacksjs/buddy/commit/0cfbaae)) _(by Chris)_
+- **setup**: parse the generated files to check them ([5304e78](https://github.com/stacksjs/buddy/commit/5304e78)) _(by Chris)_
+- **setup**: recognise GitHub Enterprise, GitLab servers and SSH aliases ([a8b6ca0](https://github.com/stacksjs/buddy/commit/a8b6ca0)) _(by Chris)_
+- **config**: find the default branch instead of assuming main ([82d49a2](https://github.com/stacksjs/buddy/commit/82d49a2)) _(by Chris)_
+- **ci**: put a fork's review in the job summary ([d253bad](https://github.com/stacksjs/buddy/commit/d253bad)) _(by Chris)_
+- **lockfiles**: only expect lock files that cover the changed manifest ([55e6742](https://github.com/stacksjs/buddy/commit/55e6742)) _(by Chris)_
+- **audit**: cover projects without a lockfile ([e3cd88d](https://github.com/stacksjs/buddy/commit/e3cd88d)) _(by Chris)_
+- **agent**: never run a tool call that was cut off ([499cdce](https://github.com/stacksjs/buddy/commit/499cdce)) _(by Chris)_
+- **gates**: never pass a change that was only partly read ([1783b27](https://github.com/stacksjs/buddy/commit/1783b27)) _(by Chris)_
+- **config**: stop when a config file cannot be loaded ([a6979ab](https://github.com/stacksjs/buddy/commit/a6979ab)) _(by Chris)_
+- **setup**: keep pipelines and workflow edits that are already there ([4fa63b3](https://github.com/stacksjs/buddy/commit/4fa63b3)) _(by Chris)_
+
+## ⚡ Performance Improvements
+
+- **security**: ask OSV about each package once per run ([f2e9a1b](https://github.com/stacksjs/buddy/commit/f2e9a1b)) _(by Chris)_
+- **scan**: list the project's files once ([0fdf837](https://github.com/stacksjs/buddy/commit/0fdf837)) _(by Chris)_
+- **ai**: cache agent conversations with Anthropic ([ca60510](https://github.com/stacksjs/buddy/commit/ca60510)) _(by Chris)_
+
+## ♻️ Code Refactoring
+
+- **gates**: run the merge gates from their own module ([cfbc60e](https://github.com/stacksjs/buddy/commit/cfbc60e)) _(by Chris)_
+- **buddy**: give each step of a run its own module ([de0ec42](https://github.com/stacksjs/buddy/commit/de0ec42)) _(by Chris)_
+- **cli**: give each group of commands its own file ([3d55e57](https://github.com/stacksjs/buddy/commit/3d55e57)) _(by Chris)_
+- move the tool configs into config/ ([f4ad4c2](https://github.com/stacksjs/buddy/commit/f4ad4c2)) _(by Chris)_
+- **scanner**: parse package manifests and lockfiles from content ([875f27a](https://github.com/stacksjs/buddy/commit/875f27a)) _(by Chris)_
+
+## 📝 Documentation
+
+- mention that reviews look beyond the diff ([854cc18](https://github.com/stacksjs/buddy/commit/854cc18)) _(by Chris)_
+- say where release notes and repository lookups come from ([387599d](https://github.com/stacksjs/buddy/commit/387599d)) _(by Chris)_
+- explain repair limits, untested migrations and unreadable workflows ([a9245f5](https://github.com/stacksjs/buddy/commit/a9245f5)) _(by Chris)_
+- correct cron lines, globs and migration examples ([8700727](https://github.com/stacksjs/buddy/commit/8700727)) _(by Chris)_
+- **action**: use a release that exists and hand output over safely ([a297b8e](https://github.com/stacksjs/buddy/commit/a297b8e)) _(by Chris)_
+- **providers**: explain Bitbucket reviewers and branch rebuilds ([a57ca5a](https://github.com/stacksjs/buddy/commit/a57ca5a)) _(by Chris)_
+- describe exit codes, declined updates and setup's config handling ([68b1003](https://github.com/stacksjs/buddy/commit/68b1003)) _(by Chris)_
+
+## ✅ Tests
+
+- **release-age**: stop waiting for advisories these tests do not use ([75a28a4](https://github.com/stacksjs/buddy/commit/75a28a4)) _(by Chris)_
+- **scan**: stop waiting for advisories the strategy tests do not use ([1614e7e](https://github.com/stacksjs/buddy/commit/1614e7e)) _(by Chris)_
+- **review**: accept how Linux words a broken search pattern ([1f50ed8](https://github.com/stacksjs/buddy/commit/1f50ed8)) _(by Chris)_
+- **commands**: run a comment through the real command ([dcb2c11](https://github.com/stacksjs/buddy/commit/dcb2c11)) _(by Chris)_
+- use a key the scanner takes for real, and allow markdown.ts its links ([6999c4d](https://github.com/stacksjs/buddy/commit/6999c4d)) _(by Chris)_
+- **groups**: expect every file that declares a dependency ([7c7351a](https://github.com/stacksjs/buddy/commit/7c7351a)) _(by Chris)_
+- stop version tests from waiting for the network ([9838ed5](https://github.com/stacksjs/buddy/commit/9838ed5)) _(by Chris)_
+- **auth**: do not depend on which suite ran before ([4eb2cf1](https://github.com/stacksjs/buddy/commit/4eb2cf1)) _(by Chris)_
+- **desktop**: wait for a killed process to be cleaned up ([0e3ceaf](https://github.com/stacksjs/buddy/commit/0e3ceaf)) _(by Chris)_
+- **composer**: never run the Composer installed on the machine ([953f850](https://github.com/stacksjs/buddy/commit/953f850)) _(by Chris)_
+- give stubs the files and answers the code now asks for ([dab8c98](https://github.com/stacksjs/buddy/commit/dab8c98)) _(by Chris)_
+- **registry**: cover npm credentials end to end ([010dd32](https://github.com/stacksjs/buddy/commit/010dd32)) _(by Chris)_
+- put ts-pantry back after mocking it ([238aadc](https://github.com/stacksjs/buddy/commit/238aadc)) _(by Chris)_
+- apply the ten second timeout through the test script ([6912311](https://github.com/stacksjs/buddy/commit/6912311)) _(by Chris)_
+- restore the working directory on macOS after deps.yaml tests ([f1b1609](https://github.com/stacksjs/buddy/commit/f1b1609)) _(by Chris)_
+- **ci**: match quoted PR/MR env vars in GitLab and Bitbucket review templates ([c7e36b3](https://github.com/stacksjs/buddy/commit/c7e36b3)) _(by [Chris Breuer](https://github.com/github-actions[bot]))_
+
+## 👷 Build System
+
+- clear dist and fail on build errors ([7a64ac0](https://github.com/stacksjs/buddy/commit/7a64ac0)) _(by Chris)_
+
+## 💚 Continuous Integration
+
+- check a release before publishing it, and pin every action ([fbdd4de](https://github.com/stacksjs/buddy/commit/fbdd4de)) _(by Chris)_
+- drop the setup job nothing used ([ccc7c9c](https://github.com/stacksjs/buddy/commit/ccc7c9c)) _(by Chris)_
+- keep untrusted values out of the buddy workflow's scripts ([582c5de](https://github.com/stacksjs/buddy/commit/582c5de)) _(by Chris)_
+
+## 🔧 Chores
+
+- release v0.12.0 ([8b85138](https://github.com/stacksjs/buddy/commit/8b85138)) _(by Chris)_
+- change to Pantry name ([cf86354](https://github.com/stacksjs/buddy/commit/cf86354)) _(by Chris)_
+- remove the netlify config ([3c1cb60](https://github.com/stacksjs/buddy/commit/3c1cb60)) _(by Chris)_
+- **deps**: require bun ^1.4.4 ([38e8320](https://github.com/stacksjs/buddy/commit/38e8320)) _(by Chris)_
+
+## Contributors
+
+- _Chris_
+- _[Chris Breuer](https://github.com/github-actions[bot])_
+
 [Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.22...v0.11.23)
 
 ## ✨ Features
