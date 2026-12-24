@@ -1,9 +1,11 @@
+import type { BuddyConfig } from '../src/types'
 import type { MigrationResult } from '../src/setup'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import fs from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { ConfigurationMigrator } from '../src/setup'
+import { dirname, join } from 'node:path'
+import { validateConfig } from '../src/config-validation'
+import { ConfigurationMigrator, generateConfigFile, getWorkflowPreset, toMigratedConfig } from '../src/setup'
 
 describe('Configuration Migration & Import System', () => {
   let migrator: ConfigurationMigrator
@@ -188,8 +190,8 @@ updates:
       // Rules migrate as rules. The old path flattened them into legacy
       // groups, which cannot express `matchUpdateTypes` — so a rule scoped to
       // minor and patch silently became one that also matched majors.
-      expect(result.migratedSettings.packages.rules).toHaveLength(1)
-      expect(result.migratedSettings.packages.rules[0]).toEqual({
+      expect(result.migratedSettings.packages!.rules).toHaveLength(1)
+      expect(result.migratedSettings.packages!.rules[0]).toEqual({
         matchPackages: ['react*', '@types/react*'],
         matchUpdateTypes: ['minor', 'patch'],
         groupName: 'React ecosystem',
@@ -197,7 +199,7 @@ updates:
 
       // `enabled: false` on a name-only rule is how Renovate spells "ignore",
       // and it reads better in buddy's own ignore list.
-      expect(result.migratedSettings.packages.ignore).toEqual(['typescript', '@types/node'])
+      expect(result.migratedSettings.packages!.ignore).toEqual(['typescript', '@types/node'])
     })
 
     it('should detect incompatible features', async () => {
@@ -269,6 +271,70 @@ updates:
     })
   })
 
+  describe('writing the config', () => {
+    const repository = { owner: 'o', name: 'r' }
+
+    it('success case - carries migrated settings into it', async () => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), `{
+        // Renovate allows comments
+        "schedule": ["every weekend"],
+        "labels": ["deps"],
+        "reviewers": ["octocat", "team:core"],
+        "ignoreDeps": ["left-pad"],
+        "automerge": true,
+        "automergeStrategy": "merge-commit",
+        "packageRules": [
+          { "matchPackageNames": ["react"], "matchUpdateTypes": ["major"], "enabled": false },
+          { "matchPackageNames": ["it's-odd"], "enabled": false },
+        ],
+      }`)
+      const migrated = toMigratedConfig([await migrator.migrateFromRenovate('renovate.json')])
+      await generateConfigFile(repository, false, getWorkflowPreset('security'), { migrated })
+      const config = (await import(join(testDir, 'buddy.config.ts'))).default as BuddyConfig
+
+      expect(validateConfig(config)).toEqual([])
+      expect(migrated?.preset).toBe('minimal')
+      expect(config.packages?.ignore).toEqual(['left-pad', 'it\'s-odd'])
+      expect(config.packages?.rules).toEqual([{ matchPackages: ['react'], matchUpdateTypes: ['major'], enabled: false }])
+      expect(config.pullRequest).toEqual({
+        autoMerge: { enabled: true, strategy: 'merge', conditions: ['all'] },
+        labels: ['deps'],
+        reviewers: ['octocat'],
+        teamReviewers: ['core'],
+      })
+    })
+
+    it('success case - a tool that turned auto-merge off outranks the preset', async () => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), '{ "automerge": false }')
+      const migrated = toMigratedConfig([await migrator.migrateFromRenovate('renovate.json')])
+
+      expect(migrated?.pullRequest.autoMerge?.enabled).toBe(false)
+    })
+
+    it('failure case - nothing is migrated from a file that cannot be read', async () => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), '{ nope')
+
+      expect(toMigratedConfig([await migrator.migrateFromRenovate('renovate.json')])).toBeUndefined()
+    })
+
+    it.each(['buddy.config.ts', '.config/buddy.json', 'config/buddy-bot.ts'])('failure case - keeps an existing %s', async (file) => {
+      fs.mkdirSync(dirname(join(testDir, file)), { recursive: true })
+      fs.writeFileSync(join(testDir, file), 'mine')
+
+      expect(await generateConfigFile(repository, false)).toBe(false)
+      expect(fs.readFileSync(join(testDir, file), 'utf8')).toBe('mine')
+      expect(fs.existsSync(join(testDir, 'buddy.config.ts'))).toBe(file === 'buddy.config.ts')
+    })
+
+    it('success case - replaces an existing config where it is, when asked to', async () => {
+      fs.mkdirSync(join(testDir, 'config'))
+      fs.writeFileSync(join(testDir, 'config/buddy.ts'), 'mine')
+
+      expect(await generateConfigFile(repository, false, undefined, { overwrite: true })).toBe(true)
+      expect(fs.readFileSync(join(testDir, 'config/buddy.ts'), 'utf8')).toContain('owner: \'o\'')
+    })
+  })
+
   describe('Dependabot Migration', () => {
     it('should migrate basic Dependabot configuration', async () => {
       const dependabotYml = `
@@ -295,6 +361,57 @@ updates:
       expect(result.migratedSettings.ignore).toContain('typescript')
     })
 
+    it('reads each update block for what it says', async () => {
+      fs.mkdirSync(join(testDir, '.github'), { recursive: true })
+      fs.writeFileSync(join(testDir, '.github/dependabot.yml'), `
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    labels: [deps]
+    allow:
+      - dependency-name: express
+    ignore:
+      - dependency-name: left-pad
+      - dependency-name: react
+        update-types: ["version-update:semver-major"]
+      - dependency-name: lodash
+        versions: ["4.x"]
+    groups:
+      tooling:
+        dependency-type: development
+        patterns: ["eslint*"]
+        exclude-patterns: ["eslint-plugin-x"]
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: monthly }
+    reviewers: [octocat, org/team]
+`)
+
+      const result = await migrator.migrateFromDependabot('.github/dependabot.yml')
+
+      expect(result.migratedSettings).toEqual({
+        schedule: { preset: 'standard' },
+        // Not `express`, which the file allows, nor `lodash`, which is only
+        // held back at some versions.
+        ignore: ['left-pad'],
+        packages: {
+          ignore: [],
+          rules: [
+            { matchEcosystems: ['npm'], matchPackages: ['react'], matchUpdateTypes: ['major'], enabled: false },
+            { matchEcosystems: ['npm'], matchPackages: ['eslint*', '!eslint-plugin-x'], matchDepTypes: ['devDependencies'], groupName: 'tooling' },
+          ],
+        },
+        labels: ['deps'],
+        reviewers: ['octocat', 'org/team'],
+      })
+      expect(result.incompatibleFeatures).toEqual([
+        'ignore: the versions of lodash to skip',
+        'allow: Buddy updates every dependency that is not ignored',
+      ])
+    })
+
     it('should convert different schedule intervals', async () => {
       const dailyConfig = `
 version: 2
@@ -319,9 +436,10 @@ updates:
 
       const result = await migrator.migrateFromDependabot('.github/dependabot.yml')
 
-      expect(result.configFound).toBe(true) // File exists but content may fail
+      expect(result.configFound).toBe(false)
+      expect(result.migratedSettings).toEqual({})
       expect(result.warnings).toHaveLength(1)
-      expect(result.warnings[0]).toBe('Dependabot configuration is limited. Consider customizing Buddy settings.')
+      expect(result.warnings[0]).toStartWith('Failed to parse Dependabot config:')
     })
   })
 

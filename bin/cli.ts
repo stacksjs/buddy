@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import type { MigrationResult } from '../src/setup'
 import type { FailureKind } from '../src/ci/classify'
 import type { GitProvider } from '../src/git/provider'
 import type { ReviewFinding } from '../src/review/findings'
@@ -10,7 +11,7 @@ import process from 'node:process'
 import { CLI, confirm, select } from '@stacksjs/clapp'
 import { version } from '../package.json'
 import { Buddy } from '../src/buddy'
-import { getConfig } from '../src/config'
+import { findConfigFile, getConfig } from '../src/config'
 import { assertSupports, createProvider, supports } from '../src/git/provider'
 import {
   hasDashboardActions,
@@ -36,6 +37,7 @@ import {
   setupCustomWorkflow,
   showFinalInstructions,
   updateProgress,
+  toMigratedConfig,
   validateRepositoryAccess,
   validateWorkflowGeneration,
 } from '../src/setup'
@@ -318,13 +320,14 @@ cli
   .alias('init')
   .option('--verbose, -v', 'Enable verbose logging')
   .option('--non-interactive', 'Run setup without prompts (use defaults)')
-  .option('--preset <type>', 'Workflow preset: standard|high-frequency|security|minimal|testing', { default: 'standard' })
+  .option('--preset <type>', 'Workflow preset: standard|high-frequency|security|minimal|testing (default: standard, or what the migrated schedule is closest to)')
   .option('--token-setup <type>', 'Token setup: existing-secret|new-pat|default-token', { default: 'default-token' })
+  .option('--force', 'Replace an existing Buddy config')
   .example('buddy setup')
   .example('buddy setup --verbose')
   .example('buddy setup --non-interactive')
   .example('buddy setup --non-interactive --preset testing --verbose')
-  .action(async (options: CLIOptions & { nonInteractive?: boolean, preset?: string, tokenSetup?: string }) => {
+  .action(async (options: CLIOptions & { nonInteractive?: boolean, preset?: string, tokenSetup?: string, force?: boolean }) => {
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
     try {
@@ -341,14 +344,14 @@ cli
 
       const migrator = new ConfigurationMigrator()
       const existingTools = await migrator.detectExistingTools()
-      const migrationResults: any[] = []
+      const migrationResults: MigrationResult[] = []
 
-      if (existingTools.length > 0 && !options.nonInteractive) {
+      if (existingTools.length > 0) {
         console.log(`\n🔍 Configuration Migration Detection:`)
         console.log(`Found ${existingTools.length} existing dependency management tool(s):`)
         existingTools.forEach(tool => console.log(`   • ${tool.name} (${tool.configFile})`))
 
-        const migrate = await confirm({
+        const migrate = options.nonInteractive || await confirm({
           message: 'Would you like to migrate existing configurations to Buddy?',
           initialValue: true,
         })
@@ -381,9 +384,7 @@ cli
           }
         }
       }
-      else if (existingTools.length > 0 && options.nonInteractive) {
-        console.log(`\n🔍 Found ${existingTools.length} existing tool(s), skipping migration in non-interactive mode`)
-      }
+      const migrated = toMigratedConfig(migrationResults)
 
       // Plugin Discovery
       updateProgress(progress, 'Discovering integrations', true)
@@ -513,13 +514,14 @@ cli
       displayProgress(progress)
 
       console.log('\n⚙️  Workflow Configuration')
-      let useCase = options.preset ?? 'standard'
+      let useCase = options.preset ?? migrated?.preset ?? 'standard'
       if (options.nonInteractive) {
         console.log(`✅ Using ${useCase} preset for workflow configuration`)
       }
       else {
         const selected = await select({
           message: 'What type of update schedule would you like?',
+          initialValue: useCase,
           options: [
             {
               label: 'Standard Setup (Recommended)',
@@ -573,7 +575,19 @@ cli
       displayProgress(progress)
 
       console.log('\n📝 Configuration File')
-      await generateConfigFile(repoInfo, tokenSetup.hasCustomToken, preset)
+      const existingConfig = findConfigFile()
+      const overwrite = Boolean(existingConfig) && (options.force || (!options.nonInteractive && await confirm({
+        message: `${existingConfig} already exists. Replace it?`,
+        initialValue: false,
+      }) === true))
+      const isWritten = await generateConfigFile(repoInfo, tokenSetup.hasCustomToken, preset, {
+        overwrite,
+        ...(migrated ? { migrated } : {}),
+      })
+      if (!isWritten && migrated) {
+        console.log(`\n⚠️  The migrated settings are not in ${existingConfig}. Add what you want to keep, or run setup again with --force:`)
+        console.log(JSON.stringify({ packages: migrated.packages, pullRequest: migrated.pullRequest }, null, 2))
+      }
 
       // Step 6: Generate Workflows
       updateProgress(progress, 'Workflow Generation', true)

@@ -1,4 +1,5 @@
 import type { PackageRule } from './rules/engine'
+import type { BuddyConfig } from './types'
 import type { Logger } from './utils/logger'
 import { exec } from 'node:child_process'
 import fs from 'node:fs'
@@ -6,7 +7,8 @@ import path from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { confirm, multiselect, select, text as askText } from '@stacksjs/clapp'
-import { isStacksProject } from './config'
+import { findConfigFile, isStacksProject } from './config'
+import { convertDependabotConfig } from './rules/dependabot'
 import { convertRenovateRules } from './rules/renovate'
 import { composerSetupSteps, pantrySetupStep } from './templates/steps'
 import { ciTemplateFor } from './templates/gitlab-ci'
@@ -79,10 +81,22 @@ export interface SetupProgress {
 }
 
 // Configuration Migration & Import System
+/** What was read from another tool's configuration. */
+export interface MigratedSettings {
+  /** The workflow preset closest to the tool's schedule */
+  schedule?: { preset: string }
+  packages?: { rules: PackageRule[], ignore: string[] }
+  ignore?: string[]
+  autoMerge?: { enabled: boolean, strategy: string }
+  labels?: string[]
+  assignees?: string[]
+  reviewers?: string[]
+}
+
 export interface MigrationResult {
   source: 'renovate' | 'dependabot' | 'greenkeeper' | 'custom'
   configFound: boolean
-  migratedSettings: Partial<any>
+  migratedSettings: MigratedSettings
   warnings: string[]
   incompatibleFeatures: string[]
   confidence: 'high' | 'medium' | 'low'
@@ -162,16 +176,28 @@ export interface SetupContext {
   plugins: SetupPlugin[]
 }
 
+/** Where Renovate looks for its configuration, in its own order. */
+const RENOVATE_FILES = [
+  'renovate.json',
+  'renovate.json5',
+  '.github/renovate.json',
+  '.github/renovate.json5',
+  '.renovaterc',
+  '.renovaterc.json',
+  '.renovaterc.json5',
+]
+
 // Configuration Migration Implementation
 export class ConfigurationMigrator {
   async detectExistingTools(): Promise<DetectedTool[]> {
     const tools: DetectedTool[] = []
 
     // Check for Renovate
-    if (fs.existsSync('renovate.json') || fs.existsSync('.renovaterc') || fs.existsSync('.renovaterc.json')) {
+    const renovateConfig = RENOVATE_FILES.find(file => fs.existsSync(file))
+    if (renovateConfig) {
       tools.push({
         name: 'renovate',
-        configFile: this.findRenovateConfig(),
+        configFile: renovateConfig,
         active: true,
       })
     }
@@ -205,16 +231,6 @@ export class ConfigurationMigrator {
     return tools
   }
 
-  private findRenovateConfig(): string {
-    const renovateFiles = ['renovate.json', '.renovaterc', '.renovaterc.json', '.renovaterc.js']
-    for (const file of renovateFiles) {
-      if (fs.existsSync(file)) {
-        return file
-      }
-    }
-    return 'package.json'
-  }
-
   async migrateFromRenovate(configPath: string): Promise<MigrationResult> {
     const result: MigrationResult = {
       source: 'renovate',
@@ -234,7 +250,8 @@ export class ConfigurationMigrator {
       }
       else {
         const configContent = fs.readFileSync(configPath, 'utf8')
-        renovateConfig = JSON.parse(configContent)
+        // Renovate reads all of its files as JSON5, comments included.
+        renovateConfig = Bun.JSON5.parse(configContent)
       }
 
       result.configFound = true
@@ -264,7 +281,10 @@ export class ConfigurationMigrator {
         }
       }
 
-      // Migrate assignees/reviewers
+      // Migrate labels/assignees/reviewers
+      if (renovateConfig.labels) {
+        result.migratedSettings.labels = renovateConfig.labels
+      }
       if (renovateConfig.assignees) {
         result.migratedSettings.assignees = renovateConfig.assignees
       }
@@ -302,37 +322,18 @@ export class ConfigurationMigrator {
     try {
       const yamlContent = fs.readFileSync(configPath, 'utf8')
 
-      // Basic YAML parsing (simplified)
-      const lines = yamlContent.split('\n')
-      let schedule = ''
-      const ignore: string[] = []
-
-      for (const line of lines) {
-        const trimmed = line.trim()
-        // Skip package-ecosystem lines as they don't affect migration logic
-        if (trimmed.includes('interval:')) {
-          const scheduleMatch = trimmed.match(/interval:\s*['"]*([^'"\s]+)['"]*/)
-          if (scheduleMatch) {
-            schedule = scheduleMatch[1]
-          }
-        }
-        if (trimmed.includes('- dependency-name:')) {
-          const depMatch = trimmed.match(/dependency-name:\s*['"]*([^'"\s]+)['"]*/)
-          if (depMatch) {
-            ignore.push(depMatch[1])
-          }
-        }
-      }
+      const converted = convertDependabotConfig(Bun.YAML.parse(yamlContent))
+      const { ignore, rules, labels, reviewers, assignees, preset, incompatible } = converted
 
       result.configFound = true
-
-      // Convert Dependabot schedule to Buddy format
-      if (schedule) {
-        result.migratedSettings.schedule = this.convertDependabotSchedule(schedule)
-      }
-
-      if (ignore.length > 0) {
-        result.migratedSettings.ignore = ignore
+      result.incompatibleFeatures.push(...incompatible)
+      result.migratedSettings = {
+        ...(preset ? { schedule: { preset } } : {}),
+        ...(ignore.length > 0 ? { ignore } : {}),
+        ...(rules.length > 0 ? { packages: { rules, ignore: [] } } : {}),
+        ...(labels.length > 0 ? { labels } : {}),
+        ...(reviewers.length > 0 ? { reviewers } : {}),
+        ...(assignees.length > 0 ? { assignees } : {}),
       }
 
       // Dependabot has limited configuration options
@@ -345,7 +346,7 @@ export class ConfigurationMigrator {
     return result
   }
 
-  private convertRenovateSchedule(schedule: string[]): any {
+  private convertRenovateSchedule(schedule: string | string[]): { preset: string } {
     if (schedule.includes('every weekend')) {
       return { preset: 'minimal' }
     }
@@ -367,7 +368,7 @@ export class ConfigurationMigrator {
    * two. What still cannot be carried over is reported on the migration result
    * instead of vanishing.
    */
-  private convertRenovatePackageRules(packageRules: any[]): any {
+  private convertRenovatePackageRules(packageRules: unknown): { rules: PackageRule[], ignore: string[] } {
     const { rules, incompatible, warnings } = convertRenovateRules(packageRules)
     this.lastRuleConversion = { incompatible, warnings }
 
@@ -394,19 +395,6 @@ export class ConfigurationMigrator {
     return { rules: remaining, ignore }
   }
 
-  private convertDependabotSchedule(interval: string): any {
-    switch (interval) {
-      case 'daily':
-        return { preset: 'high-frequency' }
-      case 'weekly':
-        return { preset: 'standard' }
-      case 'monthly':
-        return { preset: 'minimal' }
-      default:
-        return { preset: 'standard' }
-    }
-  }
-
   async generateMigrationReport(results: MigrationResult[]): Promise<string> {
     let report = '📋 Configuration Migration Report\n\n'
 
@@ -420,11 +408,11 @@ export class ConfigurationMigrator {
       }
 
       if (result.warnings.length > 0) {
-        report += `- **Warnings**: ${result.warnings.length}\n`
+        report += `- **Warnings**: ${result.warnings.length}\n${result.warnings.map(warning => `  - ${warning}\n`).join('')}`
       }
 
       if (result.incompatibleFeatures.length > 0) {
-        report += `- **Incompatible Features**: ${result.incompatibleFeatures.length}\n`
+        report += `- **Incompatible Features**: ${result.incompatibleFeatures.length}\n${result.incompatibleFeatures.map(feature => `  - ${feature}\n`).join('')}`
       }
 
       report += '\n'
@@ -1308,39 +1296,117 @@ function presetCustomWorkflows(preset: WorkflowPreset): Array<Record<string, unk
   }))
 }
 
-/**
- * Render the auto-merge block for presets that ask for it.
- *
- * Restricted to patch updates deliberately. The preset carries a bare boolean,
- * and the two presets that set it — Security Focused and High Frequency — both
- * describe auto-merging *patches* rather than everything. Generating an
- * unconditional auto-merge from a `true` would hand a new repository something
- * far more dangerous than it asked for.
- *
- * @param preset - The preset being generated
- * @returns A config fragment, or an empty string when auto-merge is off
- */
-function renderAutoMerge(preset: WorkflowPreset): string {
-  if (!preset.autoMerge)
-    return ''
-
-  return `
-  pullRequest: {
-    autoMerge: {
-      enabled: true,
-      strategy: 'squash',
-      // The preset asks for auto-merge; this keeps it to the updates it
-      // describes. Widen it deliberately rather than by default.
-      conditions: ['patch-only'],
-    },
-  },`
+/** Another tool's settings, as the parts of a Buddy config they map onto. */
+export interface MigratedConfig {
+  /** Preset to use unless one was asked for */
+  preset?: string
+  packages: Pick<NonNullable<BuddyConfig['packages']>, 'ignore' | 'rules'>
+  pullRequest: NonNullable<BuddyConfig['pullRequest']>
 }
 
+/**
+ * Combine what was migrated from every tool into config settings.
+ *
+ * @param results - The migrations, most important first
+ * @returns The settings, or `undefined` when nothing was migrated
+ * @example
+ * ```ts
+ * const migrated = toMigratedConfig([await migrator.migrateFromRenovate('renovate.json')])
+ * await generateConfigFile(repository, false, preset, { migrated })
+ * ```
+ */
+export function toMigratedConfig(results: MigrationResult[]): MigratedConfig | undefined {
+  const settings = results.filter(result => result.configFound).map(result => result.migratedSettings)
+  if (settings.length === 0)
+    return undefined
+
+  const combine = (pick: (from: MigratedSettings) => string[] | undefined): string[] =>
+    [...new Set(settings.flatMap(from => pick(from) ?? []))]
+  const list = <K extends string>(key: K, values: string[]): Partial<Record<K, string[]>> =>
+    values.length > 0 ? { [key]: values } as Record<K, string[]> : {}
+
+  const rules = settings.flatMap(from => from.packages?.rules ?? [])
+  const reviewers = combine(from => from.reviewers)
+  const autoMerge = settings.find(from => from.autoMerge)?.autoMerge
+  const preset = settings.find(from => from.schedule)?.schedule?.preset
+
+  return {
+    ...(preset ? { preset } : {}),
+    packages: {
+      ignore: combine(from => [...(from.ignore ?? []), ...(from.packages?.ignore ?? [])]),
+      ...(rules.length > 0 ? { rules } : {}),
+    },
+    pullRequest: {
+      ...list('labels', combine(from => from.labels)),
+      ...list('assignees', combine(from => from.assignees)),
+      // Both tools name a team by its organisation or with a prefix.
+      ...list('reviewers', reviewers.filter(reviewer => !isTeam(reviewer))),
+      ...list('teamReviewers', reviewers.filter(isTeam).map(reviewer => reviewer.replace(/^.*[:/]/, ''))),
+      ...(autoMerge
+        ? {
+            autoMerge: {
+              enabled: autoMerge.enabled,
+              strategy: autoMerge.strategy === 'rebase' ? 'rebase' : autoMerge.strategy === 'merge-commit' ? 'merge' : 'squash',
+              // Neither tool limits a global setting to some updates; rules do.
+              ...(autoMerge.enabled ? { conditions: ['all'] } : {}),
+            },
+          }
+        : {}),
+    },
+  }
+}
+
+function isTeam(reviewer: string): boolean {
+  return reviewer.startsWith('team:') || reviewer.includes('/')
+}
+
+/**
+ * Settings for the pull requests Buddy opens.
+ *
+ * A preset's auto-merge is restricted to patch updates deliberately. The preset
+ * carries a bare boolean, and the two presets that set it — Security Focused
+ * and High Frequency — both describe auto-merging *patches* rather than
+ * everything. What a migrated configuration said about it wins.
+ */
+function pullRequestSettings(preset: WorkflowPreset, migrated?: MigratedConfig): NonNullable<BuddyConfig['pullRequest']> {
+  return {
+    ...(preset.autoMerge ? { autoMerge: { enabled: true, strategy: 'squash', conditions: ['patch-only'] } } : {}),
+    ...migrated?.pullRequest,
+  }
+}
+
+/** How to write the generated config. */
+export interface GenerateConfigOptions {
+  /** Settings taken over from another tool */
+  migrated?: MigratedConfig
+  /** Replace a config that already exists */
+  overwrite?: boolean
+}
+
+/**
+ * Write a Buddy config for a repository.
+ *
+ * @param repoInfo - The repository it is for
+ * @param hasCustomToken - Whether a `BUDDY_TOKEN` secret is used
+ * @param preset - Workflow preset the defaults come from
+ * @param options - Migrated settings, and whether to replace an existing config
+ * @returns Whether a config was written; an existing one is kept by default
+ */
 export async function generateConfigFile(
   repoInfo: RepositoryInfo,
   hasCustomToken: boolean,
   preset: WorkflowPreset = getWorkflowPreset('standard'),
-): Promise<void> {
+  options: GenerateConfigOptions = {},
+): Promise<boolean> {
+  const existing = findConfigFile()
+  if (existing && !options.overwrite) {
+    getDefaultLogger().info(`✅ Kept your existing ${existing}.`)
+    return false
+  }
+
+  const { migrated } = options
+  const pullRequest = pullRequestSettings(preset, migrated)
+  const ignore = migrated?.packages.ignore ?? []
   const configContent = `import type { BuddyConfig } from '@buddysh/buddy'
 
 const config: BuddyConfig = {
@@ -1360,17 +1426,19 @@ const config: BuddyConfig = {
     outputDir: '.github/workflows',
     templates: ${renderPresetValue(preset.templates, 4)},
     custom: ${renderPresetValue(presetCustomWorkflows(preset), 4)},
-  },${renderAutoMerge(preset)}
+  },${Object.keys(pullRequest).length > 0 ? `\n  pullRequest: ${renderPresetValue(pullRequest, 2)},` : ''}
   packages: {
     strategy: '${preset.strategy}',
-    ignore: [
+    ignore: ${ignore.length > 0
+      ? renderPresetValue(ignore, 4)
+      : `[
       // Add packages to ignore here
       // Example: '@types/node', 'eslint'
-    ],
+    ]`},
     ignorePaths: [
       // Add file/directory paths to ignore using glob patterns
       // Example: 'packages/test-*/**', '**/*test-envs/**', 'apps/legacy/**'
-    ],
+    ],${migrated?.packages.rules ? `\n    rules: ${renderPresetValue(migrated.packages.rules, 4)},` : ''}
   },
   verbose: false,
 }
@@ -1382,13 +1450,15 @@ export default config
   // own configuration schema — write `config/buddy-bot.ts` instead so both tools
   // coexist cleanly. Non-Stacks repos get the standard root `buddy.config.ts`.
   const stacksRepo = isStacksProject()
-  const configPath = stacksRepo ? 'config/buddy-bot.ts' : 'buddy.config.ts'
+  // Replacing means the file that is read, unless setup could not write it.
+  const configPath = existing?.endsWith('.ts') ? existing : stacksRepo ? 'config/buddy-bot.ts' : 'buddy.config.ts'
   if (stacksRepo)
     fs.mkdirSync('config', { recursive: true })
   fs.writeFileSync(configPath, configContent)
   getDefaultLogger().info(`✅ Created ${configPath} with your repository settings.`)
   getDefaultLogger().info(`💡 You can edit this file to customize Buddy's behavior.`)
   getDefaultLogger().info(`🔧 The TypeScript config provides better IntelliSense and type safety.\n`)
+  return true
 }
 
 /**

@@ -200,7 +200,7 @@ describe('the generated config file', () => {
 
   /** Generate for a preset and load the result back as a real module. */
   async function generated(useCase: string): Promise<BuddyConfig> {
-    await generateConfigFile({ owner: 'o', name: 'r' }, false, getWorkflowPreset(useCase))
+    await generateConfigFile({ owner: 'o', name: 'r' }, false, getWorkflowPreset(useCase), { overwrite: true })
 
     // Imported rather than string-matched: this proves the file setup wrote is
     // valid TypeScript that evaluates to a config, not merely that it contains

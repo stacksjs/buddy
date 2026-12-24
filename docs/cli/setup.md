@@ -84,6 +84,7 @@ Found 1 existing dependency management tool(s):
 - **Tool Detection** - Automatically discovers Renovate (`renovate.json`, `.renovaterc`, package.json) and Dependabot (`.github/dependabot.yml`) configurations
 - **Smart Conversion** - Maps Renovate package rules to Buddy groups, converts schedules to workflow presets, and preserves team assignments
 - **Compatibility Analysis** - Identifies unsupported features like `extends` presets and `regexManagers`, provides alternatives and workarounds
+- **Written to your config** - Ignored packages, rules, groups, labels, reviewers, assignees and auto-merge end up in the generated `buddy.config.ts`. If you already have a Buddy config it is kept, and the settings are printed for you to add
 - **Migration Report** - Detailed summary with confidence levels, migrated settings, warnings, and incompatible features
 
 **Supported Migrations:**
@@ -345,8 +346,9 @@ Provides clear next steps with:
 |--------|-------------|---------|
 | `--verbose, -v` | Enable verbose logging and detailed output | `false` |
 | `--non-interactive` | Run setup without prompts using defaults | `false` |
-| `--preset <type>` | Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `testing` | `standard` |
+| `--preset <type>` | Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `testing` | `standard`, or what a migrated schedule is closest to |
 | `--token-setup <type>` | Token setup mode: `existing-secret`, `new-pat`, `default-token` | `default-token` |
+| `--force` | Replace an existing Buddy config; without it, setup keeps the file | `false` |
 
 ## Non-Interactive Mode
 
@@ -361,10 +363,11 @@ buddy setup --non-interactive
 
 This will:
 
-- ✅ Use the `standard` preset for workflow configuration
+- ✅ Migrate an existing Renovate or Dependabot configuration
+- ✅ Use the `standard` preset, or the one closest to the migrated schedule
 - ✅ Use `default-token` mode (GITHUB_TOKEN with limited functionality)
 - ✅ Skip all interactive prompts and confirmations
-- ✅ Still perform migration detection and integration discovery
+- ✅ Keep a Buddy config that already exists
 - ✅ Generate all necessary files with sensible defaults
 
 ### Advanced Non-Interactive Options
@@ -386,7 +389,7 @@ When `--non-interactive` is enabled:
 
 | Component | Interactive Mode | Non-Interactive Mode |
 |-----------|------------------|---------------------|
-| **Configuration Migration** | Shows prompts, asks for confirmation | Detects tools, skips migration, logs findings |
+| **Configuration Migration** | Shows prompts, asks for confirmation | Migrates what it finds |
 | **Integration Discovery** | Shows available plugins, asks to load | Detects plugins, skips loading, logs findings |
 | **Repository Detection** | Interactive validation and confirmation | Automatic detection, no user input required |
 | **Token Setup** | Guided token creation with prompts | Uses specified `--token-setup` mode |
