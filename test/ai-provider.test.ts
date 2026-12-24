@@ -1,6 +1,7 @@
 import type { BuddyConfig } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import process from 'node:process'
+import { dropUnsetOptionals } from '../src/ai/strict-schema'
 import { resolveModelAlias } from '../src/ai/aliases'
 import { createAiClient, resolveAiProvider } from '../src/ai/client'
 import { createGoogleProvider } from '../src/ai/providers/google'
@@ -259,7 +260,7 @@ describe('openAI-compatible provider', () => {
       usage: {},
     })
 
-    await createAiClient(config)!.complete({
+    const response = await createAiClient(config)!.complete({
       messages: [{ role: 'user', content: 'review' }],
       jsonSchema: {
         type: 'object',
@@ -278,6 +279,22 @@ describe('openAI-compatible provider', () => {
     expect(sent.response_format.json_schema.schema.properties.suggestion).toEqual({
       anyOf: [{ type: 'string' }, { type: 'null' }],
     })
+    // The caller's schema said "a string or nothing", so nothing is what it gets.
+    expect(response.json).toEqual({ summary: 'ok' })
+  })
+
+  it('edge case - only drops nulls that stand for an omitted property', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        verdict: { type: ['string', 'null'] },
+        items: { type: 'array', items: { type: 'object', properties: { note: { type: 'string' } } } },
+      },
+      required: ['verdict', 'items'],
+    }
+
+    expect(dropUnsetOptionals({ verdict: null, items: [{ note: null }, { note: 'kept' }], extra: null }, schema))
+      .toEqual({ verdict: null, items: [{}, { note: 'kept' }], extra: null })
   })
 })
 

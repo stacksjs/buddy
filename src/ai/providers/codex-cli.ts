@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { redact, redactError } from '../redact'
+import { dropUnsetOptionals, toStrictSchema } from '../strict-schema'
 
 interface CodexConfig {
   model?: unknown
@@ -51,7 +52,7 @@ async function completeWithCodex(executable: string, home: string, model: string
   const schema = join(directory, 'response-schema.json')
   try {
     if (request.jsonSchema)
-      writeFileSync(schema, JSON.stringify(strictSchema(request.jsonSchema)), { mode: 0o600 })
+      writeFileSync(schema, JSON.stringify(toStrictSchema(request.jsonSchema)), { mode: 0o600 })
 
     const prompt = [
       'Complete the following request from Buddy using only the supplied text. Do not use tools.',
@@ -80,7 +81,7 @@ async function completeWithCodex(executable: string, home: string, model: string
     })
     const [exit, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
     const signalDetail = child.signalCode ? `Codex CLI terminated by signal ${child.signalCode} (possible timeout).` : ''
-    return parseCodexReview(stdout, exit, stderr || signalDetail, model || 'Codex default', !!request.jsonSchema)
+    return parseCodexReview(stdout, exit, stderr || signalDetail, model || 'Codex default', request.jsonSchema)
   }
   finally {
     if (request.jsonSchema) {
@@ -92,20 +93,7 @@ async function completeWithCodex(executable: string, home: string, model: string
   }
 }
 
-/** Structured output requires optional fields to be present with a nullable value. */
-function strictSchema(schema: Record<string, unknown>): Record<string, unknown> {
-  if (schema.type === 'array' && schema.items && typeof schema.items === 'object')
-    return { ...schema, items: strictSchema(schema.items as Record<string, unknown>) }
-  if (schema.type !== 'object' || !schema.properties || typeof schema.properties !== 'object') return schema
-  const required = new Set(Array.isArray(schema.required) ? schema.required : [])
-  const properties = Object.fromEntries(Object.entries(schema.properties).map(([key, value]) => {
-    const child = strictSchema(value as Record<string, unknown>)
-    return [key, required.has(key) ? child : { anyOf: [child, { type: 'null' }] }]
-  }))
-  return { ...schema, properties, required: Object.keys(properties), additionalProperties: false }
-}
-
-export function parseCodexReview(stdout: string, exit: number, stderr: string, model: string, structured: boolean): AiResponse {
+export function parseCodexReview(stdout: string, exit: number, stderr: string, model: string, schema?: Record<string, unknown>): AiResponse {
   let text = ''
   let failure = ''
   let completed = false
@@ -142,14 +130,14 @@ export function parseCodexReview(stdout: string, exit: number, stderr: string, m
   }
 
   let parsedJson: unknown
-  if (structured) {
+  if (schema) {
     try {
-      parsedJson = JSON.parse(text) as unknown
+      parsedJson = dropUnsetOptionals(JSON.parse(text), schema)
     }
     catch {
       throw new Error('Codex returned malformed JSON for a structured Buddy review.')
     }
   }
 
-  return { text, ...(structured ? { json: parsedJson } : {}), toolCalls: [], stopReason: 'end', usage, model }
+  return { text, ...(schema ? { json: parsedJson } : {}), toolCalls: [], stopReason: 'end', usage, model }
 }

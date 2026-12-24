@@ -1,66 +1,13 @@
 import type { AiCompletionRequest, AiProvider, AiProviderName, AiResponse, AiToolCall } from '../types'
 import { fetchWithTimeout } from '../../utils/http'
 import { redact } from '../redact'
+import { dropUnsetOptionals, toStrictSchema } from '../strict-schema'
 import { AiProviderError } from '../types'
 
 const DEFAULT_MAX_TOKENS = 16000
 const AI_REQUEST_TIMEOUT_MS = 180_000
 const OPENAI_BASE_URL = 'https://api.openai.com/v1'
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
-
-/**
- * OpenAI `strict: true` JSON schemas require every object property to appear in
- * `required` (with optional fields typed as nullable) and `additionalProperties: false`,
- * including nested combinators (`anyOf`/`oneOf`/`allOf`) and `$defs`/`definitions`.
- */
-function normalizeOpenAiStrictSchema(schema: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = { ...schema }
-
-  for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
-    if (Array.isArray(result[key])) {
-      result[key] = (result[key] as unknown[]).map(branch =>
-        branch && typeof branch === 'object'
-          ? normalizeOpenAiStrictSchema(branch as Record<string, unknown>)
-          : branch,
-      )
-    }
-  }
-
-  for (const defsKey of ['$defs', 'definitions'] as const) {
-    if (result[defsKey] && typeof result[defsKey] === 'object' && !Array.isArray(result[defsKey])) {
-      result[defsKey] = Object.fromEntries(
-        Object.entries(result[defsKey] as Record<string, unknown>).map(([k, v]) => [
-          k,
-          v && typeof v === 'object' ? normalizeOpenAiStrictSchema(v as Record<string, unknown>) : v,
-        ]),
-      )
-    }
-  }
-
-  if (result.type === 'array' && result.items && typeof result.items === 'object') {
-    result.items = normalizeOpenAiStrictSchema(result.items as Record<string, unknown>)
-  }
-
-  if (result.type === 'object') {
-    const rawProps = result.properties && typeof result.properties === 'object' && !Array.isArray(result.properties)
-      ? result.properties as Record<string, unknown>
-      : {}
-    const required = new Set(Array.isArray(result.required) ? result.required as string[] : [])
-    const properties = Object.fromEntries(
-      Object.entries(rawProps).map(([key, value]) => {
-        const child = value && typeof value === 'object'
-          ? normalizeOpenAiStrictSchema(value as Record<string, unknown>)
-          : value
-        return [key, required.has(key) ? child : { anyOf: [child, { type: 'null' }] }]
-      }),
-    )
-    result.properties = properties
-    result.required = Object.keys(properties)
-    result.additionalProperties = false
-  }
-
-  return result
-}
 
 interface ChatCompletionResponse {
   model?: string
@@ -123,7 +70,7 @@ export function createOpenAiProvider(options: {
           type: 'json_schema',
           json_schema: {
             name: 'response',
-            schema: normalizeOpenAiStrictSchema(request.jsonSchema),
+            schema: toStrictSchema(request.jsonSchema),
             strict: true,
           },
         }
@@ -175,7 +122,7 @@ export function createOpenAiProvider(options: {
       return {
         text,
         toolCalls,
-        json: shouldParseJson ? parseJson(text, name) : undefined,
+        json: shouldParseJson ? dropUnsetOptionals(parseJson(text, name), request.jsonSchema) : undefined,
         stopReason,
         usage: {
           inputTokens: payload.usage?.prompt_tokens ?? 0,

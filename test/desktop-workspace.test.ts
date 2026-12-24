@@ -193,10 +193,10 @@ test('accepts a completed Codex response and rejects a tool action in preview', 
   const message = { type: 'item.completed', item: { type: 'agent_message', text: '{"summary":"Reviewed"}' } }
   const completed = { type: 'turn.completed', usage: { input_tokens: 20, output_tokens: 8 } }
   const events = (...items: object[]) => items.map(item => JSON.stringify(item)).join('\n')
-  const result = parseCodexReview(events(message, completed), 0, '', 'fixture', true)
+  const result = parseCodexReview(events(message, completed), 0, '', 'fixture', {})
   expect(result.json).toEqual({ summary: 'Reviewed' })
   expect(result.usage.outputTokens).toBe(8)
-  expect(() => parseCodexReview(events({ type: 'item.started', item: { type: 'command_execution' } }, message, completed), 0, '', 'fixture', true)).toThrow('unexpected tool action')
+  expect(() => parseCodexReview(events({ type: 'item.started', item: { type: 'command_execution' } }, message, completed), 0, '', 'fixture', {})).toThrow('unexpected tool action')
 })
 
 test('registers and removes non-Stacks checkouts and supports dynamic excluded authors', () => {
