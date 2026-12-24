@@ -1615,7 +1615,7 @@ cli
       }
 
       const { composeInstructions, findingsAboutChange, reviewDiff } = await import('../src/review')
-      const { collectLocalDiff, formatReview, isValidSeverity, repositoryRoot, shouldFail } = await import('../src/review/local')
+      const { collectLocalDiff, emptyReview, formatReview, isValidSeverity, repositoryRoot, shouldFail } = await import('../src/review/local')
       const { analyzeRevision, runAnalyzers } = await import('../src/analysis')
 
       if (options.failOn && !isValidSeverity(options.failOn)) {
@@ -1669,8 +1669,8 @@ cli
         // regardless; these govern what the terminal sees and the exit code.
         // The exit code reflects every finding still open, not only this run's:
         // otherwise running again on the same commit would turn the check green.
-        if (result && format !== 'pretty')
-          process.stdout.write(formatReview(result, format))
+        if (quiet)
+          process.stdout.write(formatReview(result ?? emptyReview(status), format))
 
         if (options.failOn && shouldFail(openFindings, options.failOn as 'critical'))
           process.exit(1)
@@ -1688,7 +1688,9 @@ cli
       const diff = await collectLocalDiff(mode, base)
 
       if (!diff.trim()) {
-        if (!quiet)
+        if (quiet)
+          process.stdout.write(formatReview(emptyReview('No changes to review.'), format))
+        else
           logger.success('✅ No changes to review')
         return
       }

@@ -150,6 +150,12 @@ describe('collecting a local diff', () => {
     expect(await changed()).toEqual(['src/a.ts'])
   })
 
+  it('edge case - a machine-readable review of no changes is still a report', () => {
+    const report = JSON.parse(run([process.execPath, cli, 'review', '--light', '--format', 'json']).stdout)
+
+    expect([report.findings, report.summary]).toEqual([[], 'No changes to review.'])
+  })
+
   it('success case - the command runs the analyzers when there is no API key', async () => {
     await Bun.write(join(root, 'src/new.ts'), SECRET)
 

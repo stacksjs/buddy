@@ -249,6 +249,11 @@ export function countBySeverity(findings: ReviewFinding[]): Record<string, numbe
   return counts
 }
 
+/** A review that had nothing to look at, for consumers that expect a report. */
+export function emptyReview(summary: string): ReviewResult {
+  return { summary, walkthrough: [], findings: [], unplaced: [], effort: 1, omittedFiles: [] }
+}
+
 /**
  * Render a review in the requested format.
  *
