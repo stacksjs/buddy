@@ -612,9 +612,8 @@ function validateAi(issues: ConfigIssue[], config: BuddyConfig): void {
 
       checkEnum(issues, 'ai.review.profile', review.profile, REVIEW_PROFILES)
       checkEnum(issues, 'ai.review.requestChangesOn', review.requestChangesOn, REQUEST_CHANGES_MODES)
-      checkStringArray(issues, 'ai.review.ignoreTitleKeywords', review.ignoreTitleKeywords)
-      checkStringArray(issues, 'ai.review.ignoreUsernames', review.ignoreUsernames)
-      checkStringArray(issues, 'ai.review.pathFilters', review.pathFilters)
+      for (const key of ['ignoreTitleKeywords', 'ignoreUsernames', 'baseBranches', 'labels', 'paths', 'pathFilters'] as const)
+        checkStringArray(issues, `ai.review.${key}`, review[key])
 
       if (review.instructions !== undefined && typeof review.instructions !== 'string')
         issues.push({ path: 'ai.review.instructions', message: `expected a string, got ${quote(review.instructions)}` })

@@ -1658,6 +1658,8 @@ export interface UnifiedWorkflowOptions {
   notifications?: NotificationConfig
   /** Whether `issues.quickLinks` is on, so that a new issue has to start a run */
   issueLinks?: boolean
+  /** Whether `ai.review.labels` decides about reviews, so that adding one has to start a run */
+  reviewLabels?: boolean
 }
 
 /**
@@ -1694,7 +1696,7 @@ on:
   # is that reviews on fork pull requests need a token with more than the
   # default read-only fork permissions.
   pull_request:
-    types: [edited, opened, ready_for_review, synchronize, closed]
+    types: [edited, opened, ready_for_review, synchronize, closed${options.reviewLabels ? ', labeled' : ''}]
 
   # Dashboard checkboxes: same idea, fired when the dashboard issue is edited.
   # The determine-jobs step filters to the dashboard issue and ignores the
@@ -1856,7 +1858,7 @@ jobs:
           echo "run_touch=false" >> \$GITHUB_OUTPUT
           echo "run_issue=false" >> \$GITHUB_OUTPUT
 
-          if [ "\${{ github.event_name }}" = "pull_request" ] && ( [ "\$EVENT_ACTION" = "opened" ] || [ "\$EVENT_ACTION" = "ready_for_review" ] || [ "\$EVENT_ACTION" = "synchronize" ] ); then
+          if [ "\${{ github.event_name }}" = "pull_request" ] && ( [ "\$EVENT_ACTION" = "opened" ] || [ "\$EVENT_ACTION" = "ready_for_review" ] || [ "\$EVENT_ACTION" = "synchronize" ]${options.reviewLabels ? ' || [ "\$EVENT_ACTION" = "labeled" ]' : ''} ); then
             # Opened, marked ready, or pushed to — review it. Draft handling and
             # title/author filters live in config, which \`buddy review --auto\` reads.
             echo "run_review=true" >> \$GITHUB_OUTPUT
@@ -1987,7 +1989,7 @@ ${updateSetupSteps()}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: determine-jobs
-    if: \${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
+    if: \${{ github.event_name == 'pull_request' && github.event.action != 'closed'${options.reviewLabels ? " && github.event.action != 'labeled'" : ''} }}
     concurrency:
       group: buddy-gate-\${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -2613,6 +2615,8 @@ export interface GenerateWorkflowsOptions {
   defaultBranch?: string
   /** Whether `issues.quickLinks` is on */
   issueLinks?: boolean
+  /** Whether `ai.review.labels` is set */
+  reviewLabels?: boolean
   /** Asked before replacing a file somebody edited (default: never replace) */
   shouldReplace?: WriteOptions['shouldReplace']
 }
@@ -2680,6 +2684,7 @@ export async function generateCoreWorkflows(
     isGitHubCom: await isHostedOnGitHubCom(),
     notifications: options.notifications as NotificationConfig | undefined,
     issueLinks: options.issueLinks ?? false,
+    reviewLabels: options.reviewLabels ?? false,
   }))
   for (const { cron, jobs } of schedulePlan(preset))
     logger.info(`  ${cron} — ${jobs.join(', ')}`)

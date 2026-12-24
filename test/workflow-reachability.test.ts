@@ -39,8 +39,8 @@ function evaluate(expression: string, context: Record<string, unknown>): unknown
 }
 
 /** The jobs a run starts, found by running the script that decides. */
-async function startedJobs(run: Run, preset?: WorkflowPreset): Promise<string[]> {
-  const { jobs } = Bun.YAML.parse(generateUnifiedWorkflow(false, preset, { issueLinks: true })) as Workflow
+async function startedJobs(run: Run, preset?: WorkflowPreset, reviewLabels = false): Promise<string[]> {
+  const { jobs } = Bun.YAML.parse(generateUnifiedWorkflow(false, preset, { issueLinks: true, reviewLabels })) as Workflow
   const secrets = { ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '', GOOGLE_API_KEY: '', OPENROUTER_API_KEY: '', ...run.secrets }
   const step = jobs['determine-jobs']!.steps!.find(({ id }) => id === 'determine')!
   const context = { github: run.github, secrets }
@@ -127,6 +127,13 @@ describe('generated workflow reachability', () => {
     const actor = 'github-actions[bot]'
     expect(await startedJobs(run('pull_request', pullRequest('edited', { body: '<!-- buddy:touches -->' }), { actor }))).toEqual(['gate'])
     expect(await startedJobs(run('issues', { action: 'edited', issue: { title: 'Bug', body: '<!-- buddy:quick-links -->' } }, { actor }))).toEqual([])
+  })
+
+  it('success case - a label starts a review where labels decide about them, and nothing else', async () => {
+    expect(await startedJobs(run('pull_request', pullRequest('labeled')), undefined, true)).toEqual(['review'])
+    expect(await startedJobs(run('pull_request', pullRequest('opened')), undefined, true)).toEqual(['gate', 'touch', 'review'])
+    expect(generateUnifiedWorkflow(false, undefined, { reviewLabels: true })).toContain('closed, labeled]')
+    expect(generateUnifiedWorkflow(false)).not.toContain('labeled')
   })
 
   it('success case - a new issue starts nothing while quick-links are off', () => {

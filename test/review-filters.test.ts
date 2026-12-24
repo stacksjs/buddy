@@ -1,6 +1,6 @@
 import type { BuddyConfig } from '../src/types'
 import { describe, expect, it } from 'bun:test'
-import { reviewSkipReason } from '../src/review/filters'
+import { changeSkipReason, reviewSkipReason } from '../src/review/filters'
 
 /**
  * These five settings were typed, validated and documented long before
@@ -8,7 +8,7 @@ import { reviewSkipReason } from '../src/review/filters'
  * still got reviews.
  */
 describe('review filters', () => {
-  const pr = { title: 'Add retry to the fetch helper', author: 'alice', draft: false }
+  const pr = { title: 'Add retry to the fetch helper', author: 'alice', draft: false, base: 'main', labels: [] as string[] }
 
   /** Config carrying only the review settings under test. */
   function withReview(review: NonNullable<NonNullable<BuddyConfig['ai']>['review']>): BuddyConfig {
@@ -92,6 +92,59 @@ describe('review filters', () => {
     it('edge case - a partial match is not a match', () => {
       // Substring matching here would let `bob` ignore `bobby`.
       expect(reviewSkipReason(withReview({ ignoreUsernames: ['ali'] }), pr, 'automatic')).toBeNull()
+    })
+  })
+
+  describe('baseBranches', () => {
+    const config = withReview({ baseBranches: ['main', 'release/*'] })
+
+    it('success case - reviews what merges into a listed branch', () => {
+      expect(reviewSkipReason(config, pr, 'automatic')).toBeNull()
+      expect(reviewSkipReason(config, { ...pr, base: 'release/2' }, 'automatic')).toBeNull()
+    })
+
+    it('failure case - skips the others, unless somebody asks', () => {
+      const stacked = { ...pr, base: 'feature/part-1' }
+      expect(reviewSkipReason(config, stacked, 'automatic')).toContain('feature/part-1')
+      expect(reviewSkipReason(config, stacked, 'requested')).toBeNull()
+      expect(reviewSkipReason(withReview({ baseBranches: ['!feature/**'] }), stacked, 'automatic')).toContain('feature/part-1')
+      expect(reviewSkipReason(withReview({ baseBranches: ['!feature/**'] }), pr, 'automatic')).toBeNull()
+    })
+  })
+
+  describe('labels', () => {
+    const labelled = (...labels: string[]) => ({ ...pr, labels })
+
+    it('success case - one listed label is enough, however it is written', () => {
+      const config = withReview({ labels: ['Needs Review', 'security'] })
+      expect(reviewSkipReason(config, labelled('bug', 'needs review'), 'automatic')).toBeNull()
+      expect(reviewSkipReason(config, labelled('bug'), 'automatic')).toContain('`needs review`, `security`')
+      expect(reviewSkipReason(config, pr, 'automatic')).toContain('none of these labels')
+      expect(reviewSkipReason(config, pr, 'requested')).toBeNull()
+    })
+
+    it('failure case - an excluded label decides, whatever else is there', () => {
+      const config = withReview({ labels: ['!wip', 'needs review'] })
+      expect(reviewSkipReason(config, labelled('needs review', 'WIP'), 'automatic')).toContain('`WIP`')
+      expect(reviewSkipReason(withReview({ labels: ['!wip'] }), pr, 'automatic')).toBeNull()
+    })
+
+    it('edge case - blank entries ask for nothing', () => {
+      expect(reviewSkipReason(withReview({ labels: ['', ' '] }), pr, 'automatic')).toBeNull()
+    })
+  })
+
+  describe('paths', () => {
+    const config = withReview({ paths: ['src/**', '!src/generated/**'] })
+
+    it('success case - one matching file is enough', () => {
+      expect(changeSkipReason(config, ['README.md', 'src/app.ts'], 'automatic')).toBeNull()
+      expect(changeSkipReason(withReview({}), ['README.md'], 'automatic')).toBeNull()
+    })
+
+    it('failure case - skips when nothing matches, unless somebody asks', () => {
+      expect(changeSkipReason(config, ['README.md', 'src/generated/api.ts'], 'automatic')).toContain('ai.review.paths')
+      expect(changeSkipReason(config, ['README.md'], 'requested')).toBeNull()
     })
   })
 

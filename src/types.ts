@@ -363,6 +363,12 @@ export interface BuddyConfig {
       ignoreTitleKeywords?: string[]
       /** Skip pull requests opened by these users */
       ignoreUsernames?: string[]
+      /** Only review pull requests into these branches, e.g. `['main', 'release/*']`; `!` excludes */
+      baseBranches?: string[]
+      /** Only review pull requests with one of these labels; `!` in front rules one out, e.g. `!wip` */
+      labels?: string[]
+      /** Only review pull requests that change something matching these globs; `!` excludes */
+      paths?: string[]
       /** Request changes at this severity, or never (default: never) */
       requestChangesOn?: 'never' | 'critical'
       /**

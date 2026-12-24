@@ -270,3 +270,40 @@ describe('diffs the platform cuts short', () => {
     ])
   })
 })
+
+describe('reviews limited to some paths', () => {
+  const config: BuddyConfig = { ai: { review: { paths: ['src/**'] } } }
+  const attempt = async (path: string, trigger: 'automatic' | 'requested') => {
+    let isAsked = false
+    const outcome = await reviewPullRequest({
+      config,
+      trigger,
+      prNumber: 7,
+      dryRun: true,
+      logger: Logger.silent(),
+      ai: {
+        complete: async () => {
+          isAsked = true
+          return { text: '', stopReason: 'end', json: { summary: 's', effort: 1, walkthrough: [], findings: [] } }
+        },
+      } as unknown as AiClient,
+      provider: {
+        capabilities: () => NO_CAPABILITIES,
+        getPullRequests: async () => [{ number: 7, title: 't', body: '', head: 'feature', base: 'main', state: 'open', labels: [] }],
+        getPullRequestDiff: async () => added(path, ['const a = 1']),
+        getPullRequestHeadSha: async () => 'head',
+        getFileContent: async () => null,
+      } as unknown as GitProvider,
+    })
+    return { isAsked, status: outcome.status, hasFailed: outcome.hasFailed ?? false }
+  }
+
+  it('success case - reviews a change to one of them', async () => {
+    expect((await attempt('src/a.ts', 'automatic')).isAsked).toBe(true)
+  })
+
+  it('failure case - spends nothing on any other, unless somebody asks', async () => {
+    expect(await attempt('docs/a.md', 'automatic')).toEqual({ isAsked: false, status: 'Nothing it changes is in `ai.review.paths`.', hasFailed: false })
+    expect((await attempt('docs/a.md', 'requested')).isAsked).toBe(true)
+  })
+})

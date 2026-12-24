@@ -1,4 +1,5 @@
 import type { BuddyConfig, PullRequest } from '../types'
+import { createPathMatcher } from '../utils/globs'
 
 /**
  * How a review came to be running.
@@ -10,7 +11,7 @@ import type { BuddyConfig, PullRequest } from '../types'
 export type ReviewTrigger = 'automatic' | 'requested'
 
 /** The pull request fields a filter decision needs. */
-export type ReviewCandidate = Pick<PullRequest, 'title' | 'author' | 'draft'>
+export type ReviewCandidate = Pick<PullRequest, 'title' | 'author' | 'draft' | 'base' | 'labels'>
 
 /**
  * Why this pull request should not be reviewed, if it should not be.
@@ -64,6 +65,55 @@ export function reviewSkipReason(
   if (matchesUsername(pr.author, review?.ignoreUsernames))
     return `Pull requests from \`${pr.author}\` are ignored (\`ai.review.ignoreUsernames\`).`
 
+  if (review?.baseBranches?.length && !createPathMatcher(review.baseBranches).matches(pr.base))
+    return `Pull requests into \`${pr.base}\` are not reviewed (\`ai.review.baseBranches\`).`
+
+  return labelSkipReason(pr.labels, review?.labels)
+}
+
+/**
+ * Why a pull request with these changes should not be reviewed on its own.
+ *
+ * Apart from {@link reviewSkipReason}, because what changed takes another
+ * request to find out.
+ *
+ * @param config - Resolved Buddy configuration
+ * @param changedFiles - Paths the pull request touches
+ * @param trigger - Whether Buddy chose to review, or was asked to
+ * @returns A human-readable reason to skip, or `null` to go ahead
+ */
+export function changeSkipReason(
+  config: BuddyConfig,
+  changedFiles: readonly string[],
+  trigger: ReviewTrigger,
+): string | null {
+  const patterns = config.ai?.review?.paths
+  if (trigger === 'requested' || !patterns?.length)
+    return null
+
+  const matcher = createPathMatcher(patterns)
+  return changedFiles.some(path => matcher.matches(path))
+    ? null
+    : 'Nothing it changes is in `ai.review.paths`.'
+}
+
+/**
+ * Why the labels of a pull request rule it out.
+ *
+ * An excluded label decides, whatever else is on the pull request: `!wip` is
+ * put there to stop something.
+ */
+function labelSkipReason(labels: readonly string[], patterns: string[] | undefined): string | null {
+  const wanted = (patterns ?? []).map(pattern => pattern.trim().toLowerCase()).filter(Boolean)
+  const included = wanted.filter(pattern => !pattern.startsWith('!'))
+  const excluded = wanted.filter(pattern => pattern.startsWith('!')).map(pattern => pattern.slice(1).trim())
+  const isAnyOf = (label: string, names: string[]): boolean => names.includes(label.trim().toLowerCase())
+
+  const unwanted = labels.find(label => isAnyOf(label, excluded))
+  if (unwanted !== undefined)
+    return `Pull requests labelled \`${unwanted}\` are not reviewed (\`ai.review.labels\`).`
+  if (included.length > 0 && !labels.some(label => isAnyOf(label, included)))
+    return `It has none of these labels: ${included.map(label => `\`${label}\``).join(', ')} (\`ai.review.labels\`).`
   return null
 }
 

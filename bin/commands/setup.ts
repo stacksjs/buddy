@@ -337,10 +337,11 @@ export function registerSetupCommands(cli: CLI): void {
         }
 
         // Generate the core workflows based on the provided templates
-        const { notifications, issues } = await resolveConfig(options)
+        const { notifications, issues, ai } = await resolveConfig(options)
         const workflows = await generateCoreWorkflows(preset, repoInfo, tokenSetup.hasCustomToken, logger, {
           notifications,
           issueLinks: issues?.quickLinks === true,
+          reviewLabels: Boolean(ai?.review?.labels?.length),
           defaultBranch: await detectDefaultBranch(),
           shouldReplace: async file => options.replaceWorkflows === true || (!options.nonInteractive && await confirm({
             message: `${file} was edited, or comes from an older Buddy. Replace it?`,

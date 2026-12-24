@@ -442,7 +442,7 @@ confidence. That includes macOS and most containers, where commands cannot be
 
 ```typescript
 interface ReviewSettings {
-  /** Enable AI review (default: false until you opt in) */
+  /** Set to `false` to switch AI review off, even when asked for (default: true) */
   enabled?: boolean
 
   /** How thorough to be */
@@ -451,7 +451,7 @@ interface ReviewSettings {
   /** Review draft pull requests too (default: false) */
   drafts?: boolean
 
-  /** Review automatically on open and push (default: true when enabled) */
+  /** Review automatically on open and push (default: true) */
   autoReview?: boolean
 
   /** Skip pull requests whose title contains any of these, e.g. `wip` */
@@ -459,6 +459,15 @@ interface ReviewSettings {
 
   /** Skip pull requests opened by these users */
   ignoreUsernames?: string[]
+
+  /** Only review pull requests into these branches; globs, `!` excludes */
+  baseBranches?: string[]
+
+  /** Only review pull requests with one of these labels; `!wip` rules one out */
+  labels?: string[]
+
+  /** Only review pull requests that change something matching these globs */
+  paths?: string[]
 
   /** Request changes at this severity, or never (default: never) */
   requestChangesOn?: 'never' | 'critical'

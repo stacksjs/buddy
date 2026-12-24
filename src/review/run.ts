@@ -19,7 +19,7 @@ import type { ReviewProfile } from './engine'
 import type { ReviewFinding, ReviewPass, ReviewResult } from './findings'
 import { SEVERITY_ORDER } from './findings'
 import type { ReviewTrigger } from './filters'
-import { reviewSkipReason } from './filters'
+import { changeSkipReason, reviewSkipReason } from './filters'
 import type { ReviewStateInput, TrackedFinding } from './marker'
 import { needsReview } from './marker'
 import type { PreparedReview } from './poster'
@@ -147,6 +147,11 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
 
   const parsed = parseUnifiedDiff(diff)
   const files = new Map(parsed.files.map(file => [file.path, file]))
+  const outOfScope = changeSkipReason(config, parsed.files.flatMap(file => file.previousPath ? [file.path, file.previousPath] : [file.path]), options.trigger ?? 'requested')
+  if (outOfScope) {
+    logger.info(`🔍 Skipping PR #${prNumber}: ${outOfScope}`)
+    return stopWith(outOfScope)
+  }
   const configured = createPathMatcher(config.ai?.review?.pathFilters)
   const inScope = parsed.files.filter(file => defaultIncludePath(file.path) && configured.matches(file.path))
 

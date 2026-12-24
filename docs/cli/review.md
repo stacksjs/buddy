@@ -40,6 +40,13 @@ fetched, costing one API call rather than a full review:
 | `drafts` | The pull request is a draft and this is not `true` |
 | `ignoreTitleKeywords` | The title contains one of them, case-insensitively |
 | `ignoreUsernames` | The author is listed |
+| `baseBranches` | It does not merge into one of these branches. Globs work, and `!` excludes: `['main', 'release/*']` |
+| `labels` | It has none of these labels, or one with `!` in front: `['needs-review', '!wip']` |
+| `paths` | Nothing it changes matches these globs |
+
+`paths` decides whether a pull request is reviewed at all, and `pathFilters`
+which of its files are. With `labels`, the workflow `buddy setup` generates also
+runs when a label is added, so run setup again after setting it.
 
 Without `--auto` none of these apply except `enabled`, because a person at a
 terminal has already decided they want the review.
