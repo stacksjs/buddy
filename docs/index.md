@@ -223,7 +223,7 @@ Commands are permission-checked, so a drive-by comment cannot make Buddy act. Se
 ## Pick your model — or none
 
 ```ts
-ai: { provider: 'anthropic', model: 'claude-opus-5' }
+ai: { provider: 'anthropic', model: 'claude-opus-5-6' }
 ```
 
 Anthropic, OpenAI, Google, OpenRouter and any OpenAI-compatible endpoint are supported. Model aliases (`opus`, `sonnet`, `haiku`) resolve to current Anthropic models; every other provider takes a concrete ID. Nothing is sent anywhere until you configure a provider, and a scan never blocks on the model being available. See [AI providers](/ai/providers) and [headless runs](/ai/headless).

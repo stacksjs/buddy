@@ -53,7 +53,7 @@ hero:
       lang: "ts"
       content: |
         // Anthropic
-        ai: { provider: 'anthropic', model: 'claude-opus-5' }
+        ai: { provider: 'anthropic', model: 'claude-opus-5-6' }
 
         // OpenAI
         ai: { provider: 'openai', model: 'gpt-5' }

@@ -16,7 +16,7 @@ That's the whole setup — Buddy picks up the key and uses a current Claude mode
 
 | Provider | Config value | Key environment variable | Default model |
 |---|---|---|---|
-| Anthropic | `anthropic` | `ANTHROPIC_API_KEY` | `claude-opus-5` |
+| Anthropic | `anthropic` | `ANTHROPIC_API_KEY` | `claude-opus-5-6` |
 | OpenAI | `openai` | `OPENAI_API_KEY` | *(specify one)* |
 | Google | `google` | `GOOGLE_API_KEY` or `GEMINI_API_KEY` | *(specify one)* |
 | OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | *(specify one)* |
@@ -51,6 +51,7 @@ export default config
 | `apiKeyEnv` | `string` | Environment variable holding the key | provider default |
 | `baseUrl` | `string` | Endpoint override for gateways | provider default |
 | `maxTokensPerRun` | `number` | Hard ceiling on output tokens per run | unlimited |
+| `maxInputTokensPerRun` | `number` | Hard ceiling on input tokens per run, without those read from the cache | unlimited |
 
 **`apiKeyEnv` is the *name* of an environment variable, not a key.** Config validation rejects anything key-shaped so a credential can't be committed to the repository by mistake.
 
@@ -60,16 +61,20 @@ Short names resolve to current Anthropic models, so your config doesn't need edi
 
 | Alias | Resolves to |
 |---|---|
-| `claude`, `opus`, `claude-opus` | `claude-opus-5` |
-| `sonnet`, `claude-sonnet` | `claude-sonnet-5` |
-| `haiku`, `claude-haiku` | `claude-haiku-4-5` |
-| `fable`, `claude-fable` | `claude-fable-5` |
+| `claude`, `opus`, `claude-opus` | `claude-opus-5-6` |
+| `sonnet`, `claude-sonnet` | `claude-sonnet-5-6` |
+| `haiku`, `claude-haiku` | `claude-haiku-5-5` |
+| `fable`, `claude-fable` | `claude-fable-5-2` |
 
-Anything that isn't an alias is passed through unchanged, so a model released after this table was written works immediately.
+Anything that isn't an alias is passed through unchanged, so a model released after this table was written works immediately. Aliases are for the Anthropic API only; every other provider, OpenRouter included, needs a concrete ID.
+
+Opus 5.6 and Fable 5.2 are not offered to organizations with zero data retention unless Anthropic has authorized them. Such an organization gets an error from both, and can set `model: 'claude-opus-5-5'` instead.
 
 ## Auto-selection
 
-With no `provider` set, Buddy uses the first provider that has a key available, in the order **anthropic → openai → google → openrouter**. A blank or whitespace-only key counts as absent.
+With no `provider` set, Buddy goes by the model: `claude-…` is Anthropic's, `gpt-…` OpenAI's and `gemini-…` Google's. With any other model, or none, it uses the first provider that has a key available, in the order **anthropic → openai → google → openrouter**. A blank or whitespace-only key counts as absent.
+
+Nothing is guessed when a key could end up with the wrong vendor. `apiKeyEnv` needs a `provider`, unless the model names one, and so does `baseUrl` when there are keys for several providers. With both `apiKeyEnv` and `baseUrl` set, that key is the only one ever sent.
 
 ## Per-run overrides
 
@@ -92,11 +97,19 @@ ai: {
 }
 ```
 
-For Anthropic behind a corporate gateway, set `baseUrl` to the gateway's origin.
+The `openai-compatible` provider never uses `OPENAI_API_KEY`: set `apiKeyEnv` or `OPENAI_COMPATIBLE_API_KEY`.
+
+For Anthropic behind a corporate gateway, set `provider: 'anthropic'` and `baseUrl` to the gateway's origin.
 
 ## Budgets
 
-`maxTokensPerRun` caps output tokens across a whole run. The check happens *before* each request, so an exhausted budget can't spend one more request's worth of tokens on its way out; further calls fail with `AiBudgetExceededError`.
+`maxTokensPerRun` caps output tokens across a whole run, and `maxInputTokensPerRun` the input. Reviews read far more than they write, so set both to keep a bill in check. The check happens *before* each request, so an exhausted budget can't spend one more request's worth of tokens on its way out; further calls fail with `AiBudgetExceededError`.
+
+Every command that used a model ends with a line on stderr that says how many tokens it took:
+
+```
+🧮 AI usage: 4 requests, 81,204 input tokens (52,310 from the cache), 6,118 output tokens
+```
 
 ## Security
 

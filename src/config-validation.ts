@@ -3,6 +3,7 @@ import type { GitProviderName } from './git/provider'
 import { BUILTIN_ANALYZERS } from './analysis/engine'
 import { EVENT_NAMES } from './events'
 import { IMPLEMENTED_PROVIDERS, PROVIDER_TRACKING_ISSUES } from './git/provider'
+import { MODEL_ALIASES, providerOfModel } from './ai/aliases'
 import { parseCron } from './scheduler/cron'
 import { ConfigurationError } from './types'
 import { formatError } from './utils/errors'
@@ -643,6 +644,13 @@ function validateAi(issues: ConfigIssue[], config: BuddyConfig): void {
 
   checkNumber(issues, 'ai.review.maxPasses', ai.review?.maxPasses, { min: 1, integer: true })
   checkNumber(issues, 'ai.maxTokensPerRun', ai.maxTokensPerRun, { min: 1, integer: true })
+  checkNumber(issues, 'ai.maxInputTokensPerRun', ai.maxInputTokensPerRun, { min: 1, integer: true })
+
+  const provider = ai.provider ?? (typeof ai.model === 'string' ? providerOfModel(ai.model) : undefined)
+  if (ai.apiKeyEnv !== undefined && !provider)
+    issues.push({ path: 'ai.apiKeyEnv', message: 'needs `ai.provider`, so that the key is not sent to another vendor' })
+  if (typeof ai.model === 'string' && provider !== 'anthropic' && Object.hasOwn(MODEL_ALIASES, ai.model.toLowerCase().trim()))
+    issues.push({ path: 'ai.model', message: `${quote(ai.model)} is an alias for an Anthropic model; ${provider} needs a concrete model ID` })
 }
 
 function validateRegistries(issues: ConfigIssue[], config: BuddyConfig): void {

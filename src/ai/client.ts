@@ -3,12 +3,13 @@ import type { Logger } from '../utils/logger'
 import type { AiClient, AiCompletionRequest, AiProvider, AiProviderName, AiResponse } from './types'
 import process from 'node:process'
 import { getDefaultLogger } from '../utils/logger'
-import { PROVIDER_DEFAULT_MODEL, PROVIDER_KEY_ENV, PROVIDER_PRIORITY, resolveModelAlias } from './aliases'
+import { MODEL_ALIASES, PROVIDER_DEFAULT_MODEL, PROVIDER_KEY_ENV, PROVIDER_PRIORITY, providerOfModel, resolveModelAlias } from './aliases'
 import { createAnthropicProvider } from './providers/anthropic'
 import { createGoogleProvider } from './providers/google'
 import { createOpenAiProvider } from './providers/openai'
 import { redactError } from './redact'
 import { AiBudgetExceededError, AiProviderError } from './types'
+import { recordAiUsage } from './usage'
 
 /** What provider, model and credentials a run resolved to. */
 export interface AiResolution {
@@ -23,8 +24,10 @@ export interface AiResolution {
 /**
  * Work out which provider and model to use, and find its key.
  *
- * Resolution order is explicit config, then the first provider in priority
- * order with a key present. Returning `null` rather than throwing is
+ * Resolution order is explicit config, then the vendor of the configured model,
+ * then the first provider in priority order with a key present. A key of its
+ * own or an endpoint of its own belongs to one provider, so with either of them
+ * nothing is guessed: a key must never reach somebody it was not meant for. Returning `null` rather than throwing is
  * deliberate: no key configured is the normal state for a dependency bot, and
  * every AI feature is expected to degrade to a no-op rather than fail the run.
  *
@@ -40,16 +43,20 @@ export function resolveAiProvider(
   if (ai?.enabled === false)
     return null
 
-  const candidates: AiProviderName[] = ai?.provider ? [ai.provider] : PROVIDER_PRIORITY
+  const named = env.BUDDY_MODEL || ai?.model
+  const known = ai?.provider ?? (named ? providerOfModel(named) : undefined)
+  const candidates = known ? [known] : PROVIDER_PRIORITY.filter(provider => findApiKey(provider, ai, env))
+  if (!known && (ai?.apiKeyEnv || (ai?.baseUrl && candidates.length > 1)))
+    return null
 
   for (const provider of candidates) {
-    const found = findApiKey(provider, ai?.apiKeyEnv, env)
+    const found = findApiKey(provider, ai, env)
     if (!found)
       continue
 
     const { key: apiKey, source: apiKeyEnv } = found
 
-    const model = resolveModel(provider, ai?.model, env)
+    const model = resolveModel(provider, named)
     if (!model)
       continue
 
@@ -91,9 +98,11 @@ export function createAiClient(config: BuddyConfig, logger: Logger = getDefaultL
 
   const provider = instantiate(resolution)
   const budget = config.ai?.maxTokensPerRun
+  const inputBudget = config.ai?.maxInputTokensPerRun
   const defaultEffort = config.ai?.effort
 
   let tokensUsed = 0
+  let inputTokensUsed = 0
 
   return {
     provider: resolution.provider,
@@ -108,8 +117,10 @@ export function createAiClient(config: BuddyConfig, logger: Logger = getDefaultL
       // cannot spend one more request's worth of tokens on its way out.
       if (budget !== undefined && tokensUsed >= budget)
         throw new AiBudgetExceededError(tokensUsed, budget)
+      if (inputBudget !== undefined && inputTokensUsed >= inputBudget)
+        throw new AiBudgetExceededError(inputTokensUsed, inputBudget, 'input')
 
-      const model = request.model ? resolveModelAlias(request.model) : resolution.model
+      const model = (request.model ? resolveModel(resolution.provider, request.model) : undefined) ?? resolution.model
 
       try {
         const response = await provider.complete(
@@ -118,6 +129,8 @@ export function createAiClient(config: BuddyConfig, logger: Logger = getDefaultL
         )
 
         tokensUsed += response.usage.outputTokens
+        inputTokensUsed += response.usage.inputTokens - (response.usage.cachedInputTokens ?? 0)
+        recordAiUsage(response.usage)
         logger.debug(
           `AI ${resolution.provider}/${response.model}: `
           + `${response.usage.inputTokens} in, ${response.usage.outputTokens} out (${response.stopReason})`,
@@ -159,10 +172,14 @@ function instantiate(resolution: AiResolution): AiProvider {
 
 function findApiKey(
   provider: AiProviderName,
-  overrideEnv: string | undefined,
+  ai: BuddyConfig['ai'],
   env: Record<string, string | undefined>,
 ): { key: string, source: string } | undefined {
-  const names = overrideEnv ? [overrideEnv, ...PROVIDER_KEY_ENV[provider]] : PROVIDER_KEY_ENV[provider]
+  // The vendor's own key is no substitute for one that a gateway was to get.
+  const names = [
+    ...(ai?.apiKeyEnv ? [ai.apiKeyEnv] : []),
+    ...(ai?.apiKeyEnv && ai.baseUrl ? [] : PROVIDER_KEY_ENV[provider]),
+  ]
 
   for (const name of names) {
     const value = env[name]
@@ -176,18 +193,14 @@ function findApiKey(
 /**
  * Pick the model for a provider.
  *
- * Only Anthropic ships a built-in default — for other providers a model must
- * be named, because inventing one would silently route requests to a model the
- * user never chose.
+ * Only Anthropic ships a built-in default and aliases — for other providers a
+ * concrete model must be named, because inventing one would silently route
+ * requests to a model the user never chose.
  */
-function resolveModel(
-  provider: AiProviderName,
-  configured: string | undefined,
-  env: Record<string, string | undefined> = process.env,
-): string | undefined {
-  const override = env.BUDDY_MODEL || configured
-  if (override)
-    return resolveModelAlias(override)
-
-  return PROVIDER_DEFAULT_MODEL[provider]
+function resolveModel(provider: AiProviderName, named: string | undefined): string | undefined {
+  if (!named)
+    return PROVIDER_DEFAULT_MODEL[provider]
+  if (provider === 'anthropic')
+    return resolveModelAlias(named)
+  return Object.hasOwn(MODEL_ALIASES, named.toLowerCase().trim()) ? undefined : named
 }

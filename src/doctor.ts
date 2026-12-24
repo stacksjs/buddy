@@ -189,12 +189,21 @@ export async function diagnose(
     else {
       // Check if an API key is set for a non-Anthropic provider that requires an explicit model name.
       const configuredProvider = config.ai?.provider
+      const isAmbiguous = !configuredProvider && Boolean(config.ai?.baseUrl)
+        && PROVIDER_PRIORITY.filter(name => PROVIDER_KEY_ENV[name].some(key => env[key]?.trim())).length > 1
       const providersToCheck = configuredProvider ? [configuredProvider] : PROVIDER_PRIORITY
       const keyWithoutModel = providersToCheck
         .flatMap(p => (config.ai?.apiKeyEnv ? [config.ai.apiKeyEnv, ...PROVIDER_KEY_ENV[p]] : PROVIDER_KEY_ENV[p]).map(k => ({ provider: p, envVar: k })))
         .find(({ envVar }) => Boolean(env[envVar]?.trim()))
 
-      checks.push(keyWithoutModel
+      checks.push(isAmbiguous
+        ? {
+            name: 'ai provider',
+            status: 'warn',
+            detail: 'ai.baseUrl is set, and there are keys for several providers',
+            remediation: 'Set ai.provider, so that only its key is sent to that endpoint.',
+          }
+        : keyWithoutModel
         ? {
             name: 'ai provider',
             status: 'warn',

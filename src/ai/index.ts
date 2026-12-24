@@ -1,5 +1,6 @@
 export { MODEL_ALIASES, PROVIDER_KEY_ENV, PROVIDER_PRIORITY, resolveModelAlias } from './aliases'
 export { createAiClient, resolveAiProvider } from './client'
+export { describeAiUsage } from './usage'
 export {
   addLearning,
   createLearning,

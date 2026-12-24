@@ -14,6 +14,7 @@ import { CLI, confirm, select } from '@stacksjs/clapp'
 import { version } from '../package.json'
 import { Buddy } from '../src/buddy'
 import { findConfigFile, getConfig } from '../src/config'
+import { describeAiUsage } from '../src/ai/usage'
 import { findIssue, findPullRequest } from '../src/git/lookup'
 import { assertSupports, createProvider, supports } from '../src/git/provider'
 import {
@@ -3695,6 +3696,14 @@ cli.help()
 // Exported for the in-process wiring tests: importing this module must not
 // parse argv or run a command — only direct execution does.
 export { cli }
+
+// Whatever a command does, and however it ends. On stderr, because stdout may
+// be somebody's JSON.
+process.on('exit', () => {
+  const usage = describeAiUsage()
+  if (usage)
+    process.stderr.write(`${usage}\n`)
+})
 
 if (import.meta.main) {
   const args = stacksArgs(process.argv.slice(2))

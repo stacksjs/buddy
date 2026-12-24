@@ -94,7 +94,7 @@ Three independent bounds, so a run that cannot finish stops and says so:
 |---|---|
 | Tool calls | `mode.maxToolCalls` (20–120 depending on mode) |
 | Wall clock | `timeoutMs`, default 15 minutes |
-| Tokens | `ai.maxTokensPerRun` from your config |
+| Tokens | `ai.maxTokensPerRun` and `ai.maxInputTokensPerRun` from your config |
 
 ### Transcripts
 

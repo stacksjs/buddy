@@ -120,7 +120,7 @@ The diff is read by your runner, sent to the provider you configured, and the fi
 export default {
   ai: {
     provider: 'anthropic',
-    model: 'claude-opus-5',
+    model: 'claude-opus-5-6',
     maxTokensPerRun: 200_000,
   },
 } satisfies BuddyConfig

@@ -106,8 +106,9 @@ export class AiBudgetExceededError extends Error {
   constructor(
     public readonly spent: number,
     public readonly budget: number,
+    public readonly kind: 'input' | 'output' = 'output',
   ) {
-    super(`AI token budget exceeded: ${spent} of ${budget} output tokens used`)
+    super(`AI token budget exceeded: ${spent} of ${budget} ${kind} tokens used`)
     this.name = 'AiBudgetExceededError'
   }
 }

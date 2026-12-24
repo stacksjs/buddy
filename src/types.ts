@@ -299,6 +299,11 @@ export interface BuddyConfig {
      */
     maxTokensPerRun?: number
     /**
+     * Hard ceiling on input tokens sent per run, not counting those a provider's
+     * cache served. A review mostly reads, so this is the larger part of its bill.
+     */
+    maxInputTokensPerRun?: number
+    /**
      * Let the agent run commands where they cannot be isolated from Buddy's
      * own credentials (default: false).
      *

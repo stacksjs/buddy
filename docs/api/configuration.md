@@ -385,6 +385,9 @@ interface AiSettings {
   /** Hard ceiling on output tokens generated per run */
   maxTokensPerRun?: number
 
+  /** Hard ceiling on input tokens per run, without those read from a cache */
+  maxInputTokensPerRun?: number
+
   majorUpgrades?: MajorUpgradeSettings
   review?: ReviewSettings
 }
@@ -394,11 +397,13 @@ Every AI-powered feature is off unless a provider key is available, and
 degrades to a no-op rather than failing the run — the dependency bot works
 exactly as before with no AI configured.
 
-With `provider` omitted, the first provider with an available API key is
-chosen, in the order anthropic, openai, google, openrouter. Model aliases
+With `provider` omitted, it follows from the model where its name tells, and is
+otherwise the first with an available API key, in the order anthropic, openai,
+google, openrouter. Model aliases
 (`opus`, `sonnet`, `haiku`) resolve to current Anthropic models; every other
 provider needs a concrete ID. `BUDDY_MODEL` overrides `model` per run. Once
-`maxTokensPerRun` is reached, further requests fail rather than spending more.
+`maxTokensPerRun` or `maxInputTokensPerRun` is reached, further requests fail
+rather than spending more.
 
 ### `ai.majorUpgrades`
 

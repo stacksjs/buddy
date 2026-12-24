@@ -1,3 +1,4 @@
+import type { AiClient } from './ai'
 /* eslint-disable no-cond-assign, ts/no-require-imports */
 import type { GitProvider } from './git/provider'
 import type { Drift } from './scanner/resolution-drift'
@@ -81,6 +82,8 @@ export class Buddy {
   /** Dependencies outside the package registries that could not be looked up. */
   private readonly unchecked = new Set<string>()
 
+  private upgradeAi: AiClient | null | undefined
+
   /** Kept for the run, so that an advisory is read once. */
   private readonly advisories: SecurityAdvisoryService
 
@@ -150,7 +153,8 @@ export class Buddy {
       workspace: root,
       baseBranch: await baseBranchOf(this.config, this.projectPath),
       files: await listTrackedFiles(root),
-      ai: createAiClient(this.config, this.logger),
+      // One client for all groups, so that a token budget covers the whole run.
+      ai: this.upgradeAi ??= createAiClient(this.config, this.logger),
       fetchReleases: (name, from, to) => fetcher.fetchSpanReleases(name, from, to),
       // Installing writes to the directory, so only into a throwaway one.
       ...(isolated

@@ -3,12 +3,13 @@ import type { StubbedMessage } from './fixtures/anthropic-stream'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import process from 'node:process'
 import { dropUnsetOptionals } from '../src/ai/strict-schema'
-import { resolveModelAlias } from '../src/ai/aliases'
+import { resolveModelAlias, supportsEffort } from '../src/ai/aliases'
 import { createAiClient, resolveAiProvider } from '../src/ai/client'
 import { createGoogleProvider } from '../src/ai/providers/google'
 import { createOpenAiProvider } from '../src/ai/providers/openai'
 import { redact, redactDeep, redactError } from '../src/ai/redact'
 import { AiBudgetExceededError, AiProviderError } from '../src/ai/types'
+import { describeAiUsage } from '../src/ai/usage'
 import { anthropicStream } from './fixtures/anthropic-stream'
 
 /** Env vars the resolver reads, cleared between tests so runs are isolated. */
@@ -59,13 +60,13 @@ afterEach(() => {
 
 describe('model aliases', () => {
   it('success case - resolves short aliases to concrete models', () => {
-    expect(resolveModelAlias('opus')).toBe('claude-opus-5')
-    expect(resolveModelAlias('sonnet')).toBe('claude-sonnet-5')
-    expect(resolveModelAlias('haiku')).toBe('claude-haiku-4-5')
+    expect(resolveModelAlias('opus')).toBe('claude-opus-5-6')
+    expect(resolveModelAlias('sonnet')).toBe('claude-sonnet-5-6')
+    expect(resolveModelAlias('haiku')).toBe('claude-haiku-5-5')
   })
 
   it('edge case - is case and whitespace insensitive', () => {
-    expect(resolveModelAlias('  Opus ')).toBe('claude-opus-5')
+    expect(resolveModelAlias('  Opus ')).toBe('claude-opus-5-6')
   })
 
   it('edge case - passes unknown models through unchanged', () => {
@@ -113,7 +114,28 @@ describe('provider resolution', () => {
   it('success case - defaults anthropic to a concrete model', () => {
     process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
 
-    expect(resolveAiProvider({})?.model).toBe('claude-opus-5')
+    expect(resolveAiProvider({})?.model).toBe('claude-opus-5-6')
+  })
+
+  it.each([
+    [{ model: 'gpt-5.2' }, 'openai'],
+    [{ model: 'gemini-3-pro' }, 'google'],
+    [{ model: 'haiku' }, 'anthropic'],
+    [{ model: 'claude-opus-5-5', apiKeyEnv: 'TEAM_KEY' }, 'anthropic'],
+    [{ model: 'llama' }, 'anthropic'],
+  ])('success case - %o goes to %s', (ai, provider) => {
+    const env = { ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', GEMINI_API_KEY: 'g', TEAM_KEY: 't' }
+    expect(resolveAiProvider({ ai }, env)?.provider).toBe(provider as never)
+  })
+
+  it.each([
+    ['a key of nobody in particular', { apiKeyEnv: 'TEAM_KEY', model: 'llama' }],
+    ['an endpoint that several keys could be for', { baseUrl: 'https://gateway.test', model: 'llama' }],
+    ['a gateway whose own key is missing', { provider: 'anthropic', baseUrl: 'https://gateway.test', apiKeyEnv: 'MISSING' }],
+    ['an endpoint that is not OpenAI', { provider: 'openai-compatible', baseUrl: 'https://gateway.test', model: 'llama' }],
+    ['an alias another provider does not know', { provider: 'openai', model: 'opus' }],
+  ] as const)('failure case - sends no key to %s', (_, ai) => {
+    expect(resolveAiProvider({ ai }, { ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', TEAM_KEY: 't' })).toBeNull()
   })
 
   it('failure case - skips a provider with a key but no resolvable model', () => {
@@ -136,7 +158,7 @@ describe('provider resolution', () => {
     process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
     process.env.BUDDY_MODEL = 'haiku'
 
-    expect(resolveAiProvider({ ai: { model: 'opus' } })?.model).toBe('claude-haiku-4-5')
+    expect(resolveAiProvider({ ai: { model: 'opus' } })?.model).toBe('claude-haiku-5-5')
   })
 
   it('edge case - treats a blank key as absent', () => {
@@ -158,7 +180,7 @@ describe('createAiClient', () => {
     const client = createAiClient({})
 
     expect(client?.provider).toBe('anthropic')
-    expect(client?.model).toBe('claude-opus-5')
+    expect(client?.model).toBe('claude-opus-5-6')
   })
 })
 
@@ -445,7 +467,7 @@ describe('anthropic provider', () => {
       id: 'msg_1',
       type: 'message',
       role: 'assistant',
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       content: [{ type: 'text', text: 'looks good' }],
       stop_reason: 'end_turn',
       usage: { input_tokens: 20, output_tokens: 5 },
@@ -466,7 +488,7 @@ describe('anthropic provider', () => {
       id: 'msg_2',
       type: 'message',
       role: 'assistant',
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       content: [
         { type: 'text', text: 'checking' },
         { type: 'tool_use', id: 'toolu_1', name: 'read_file', input: { path: 'a.ts' } },
@@ -493,7 +515,7 @@ describe('anthropic provider', () => {
       id: 'msg_3',
       type: 'message',
       role: 'assistant',
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       content: [],
       stop_reason: 'refusal',
       usage: { input_tokens: 4, output_tokens: 0 },
@@ -513,7 +535,7 @@ describe('anthropic provider', () => {
       id: 'msg_4',
       type: 'message',
       role: 'assistant',
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       content: [{ type: 'text', text: 'ok' }],
       stop_reason: 'end_turn',
       usage: { input_tokens: 3, output_tokens: 1, cache_read_input_tokens: 900 },
@@ -532,7 +554,7 @@ describe('anthropic provider', () => {
       id: 'msg_5',
       type: 'message',
       role: 'assistant',
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       content: [{ type: 'text', text: 'ok' }],
       stop_reason: 'end_turn',
       usage: { input_tokens: 3, output_tokens: 1 },
@@ -567,7 +589,7 @@ describe('anthropic provider', () => {
         id: 'msg',
         type: 'message',
         role: 'assistant',
-        model: 'claude-opus-5',
+        model: 'claude-opus-5-6',
         content: [{ type: 'text', text: 'x' }],
         stop_reason: wire,
         usage: { input_tokens: 1, output_tokens: 1 },
@@ -584,7 +606,7 @@ describe('anthropic provider', () => {
       id: 'msg',
       type: 'message',
       role: 'assistant',
-      model: 'claude-opus-5',
+      model: 'claude-opus-5-6',
       content: [{ type: 'text', text: '{"answer":42}' }],
       stop_reason: 'end_turn',
       usage: { input_tokens: 1, output_tokens: 1 },
@@ -613,7 +635,7 @@ describe('anthropic provider', () => {
         id: 'msg',
         type: 'message',
         role: 'assistant',
-        model: 'claude-opus-5',
+        model: 'claude-opus-5-6',
         content: [{ type: 'text', text: '{}' }],
         stop_reason: 'end_turn',
         usage: { input_tokens: 1, output_tokens: 1 },
@@ -628,11 +650,21 @@ describe('anthropic provider', () => {
       messages: [{ role: 'user', content: 'hi' }],
     })
 
-    expect(body.model).toBe('claude-opus-5')
+    expect(body.model).toBe('claude-opus-5-6')
     expect(body.system).toBe('be brief')
     expect(body).toMatchObject({ stream: true, max_tokens: 64_000 })
     expect(body.tools).toEqual([{ name: 'grep', description: 'search', input_schema: { type: 'object' } }])
     expect(body.output_config).toEqual({ effort: 'low', format: { type: 'json_schema', schema: { type: 'object', additionalProperties: false } } })
+  })
+})
+
+describe('supportsEffort', () => {
+  it.each(['claude-haiku-4-5', 'claude-sonnet-4-5-20250929', 'claude-opus-4-1', 'claude-opus-4-20250514', 'claude-3-7-sonnet-latest'])('failure case - %s refuses it', (model) => {
+    expect(supportsEffort(model)).toBe(false)
+  })
+
+  it.each(['claude-opus-4-5', 'claude-sonnet-4-6', 'claude-haiku-5-5', 'claude-opus-5-6', 'claude-sonnet-5', 'my-gateway-model'])('success case - %s takes it', (model) => {
+    expect(supportsEffort(model)).toBe(true)
   })
 })
 
@@ -654,6 +686,21 @@ describe('token budget', () => {
     // Checked before the call, so an exhausted budget cannot overspend again.
     await expect(client.complete({ messages: [{ role: 'user', content: 'second' }] }))
       .rejects.toThrow(AiBudgetExceededError)
+  })
+
+  it('failure case - refuses further requests once the input budget is spent', async () => {
+    process.env.OPENAI_API_KEY = 'sk-openai-test'
+    stubFetch({
+      choices: [{ finish_reason: 'stop', message: { content: 'ok' } }],
+      usage: { prompt_tokens: 100, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 60 } },
+    })
+    const client = createAiClient({ ai: { provider: 'openai', model: 'test-model', maxInputTokensPerRun: 80 } })!
+    const ask = () => client.complete({ messages: [{ role: 'user', content: 'hi' }] })
+
+    await ask()
+    await ask()
+    await expect(ask()).rejects.toThrow('80 of 80 input tokens used')
+    expect(describeAiUsage()).toMatch(/^🧮 AI usage: \d+ requests, [\d,]+ input tokens \([\d,]+ from the cache\), [\d,]+ output tokens$/)
   })
 
   it('success case - accumulates output tokens across requests', async () => {

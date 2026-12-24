@@ -49,7 +49,7 @@ hero:
         export default {
           ai: {
             provider: 'anthropic',
-            model: 'claude-opus-5',
+            model: 'claude-opus-5-6',
           },
           gates: {
             // start soft; promote to 'error' when
@@ -126,7 +126,7 @@ Buddy is MIT-licensed. There is no seat count and no plan.
 | AI review, gates, CI repair, finishing touches | Model tokens, at your provider's rate |
 | CI | Minutes you are already buying |
 
-Two dials keep the model bill predictable: `ai.maxTokensPerRun` caps a single run, and a cheaper model on `ai.model` costs a fraction for the common case. Many teams run `haiku` on every push and `opus` only on `@buddy full-review`.
+Two dials keep the model bill predictable: `ai.maxTokensPerRun` and `ai.maxInputTokensPerRun` cap a single run, and a cheaper model on `ai.model` costs a fraction for the common case. Many teams run `haiku` on every push and `opus` only on `@buddy full-review`.
 
 ## Keep the humans doing human work
 

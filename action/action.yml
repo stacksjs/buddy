@@ -19,7 +19,7 @@ inputs:
       conform fails the step rather than being emitted in the wrong shape.
     required: false
   model:
-    description: Model override, e.g. claude-opus-5.
+    description: Model override, e.g. claude-opus-5-6.
     required: false
   retries:
     description: How many times to re-ask on a schema violation before failing.

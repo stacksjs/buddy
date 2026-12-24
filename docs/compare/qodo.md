@@ -22,7 +22,7 @@ hero:
       lang: "ts"
       content: |
         export default {
-          ai: { provider: 'anthropic', model: 'claude-opus-5' },
+          ai: { provider: 'anthropic', model: 'claude-opus-5-6' },
 
           // the reviewer
           gates: {

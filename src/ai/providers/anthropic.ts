@@ -1,5 +1,6 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiCompletionRequest, AiProvider, AiResponse, AiToolCall } from '../types'
+import { supportsEffort } from '../aliases'
 import { toAnthropicSchema } from '../anthropic-schema'
 import { parseJsonAnswer } from '../json'
 import { AiProviderError } from '../types'
@@ -64,7 +65,7 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
 
     async complete(request: AiCompletionRequest, model: string): Promise<AiResponse> {
       const outputConfig: Record<string, unknown> = {}
-      if (request.effort)
+      if (request.effort && supportsEffort(model))
         outputConfig.effort = request.effort
       if (request.jsonSchema)
         outputConfig.format = { type: 'json_schema', schema: toAnthropicSchema(request.jsonSchema) }

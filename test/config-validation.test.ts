@@ -232,6 +232,12 @@ describe('config-validation', () => {
       })).toContain('registries.docker.ghcr.io.tokenEnv')
     })
 
+    it('failure case - asks whose a key or an alias is', () => {
+      expect(pathsOf({ ai: { apiKeyEnv: 'TEAM_KEY' } })).toEqual(['ai.apiKeyEnv'])
+      expect(pathsOf({ ai: { provider: 'openrouter', model: 'opus' } })).toEqual(['ai.model'])
+      expect(pathsOf({ ai: { apiKeyEnv: 'TEAM_KEY', model: 'opus' } })).toEqual([])
+    })
+
     it('failure case - validates ai.baseUrl, ai.majorUpgrades, dashboard booleans, and custom workflow schedules', () => {
       expect(pathsOf({ ai: { baseUrl: 'not-a-url', maxTokensPerRun: 1.5 } })).toEqual(
         expect.arrayContaining(['ai.baseUrl', 'ai.maxTokensPerRun']),
