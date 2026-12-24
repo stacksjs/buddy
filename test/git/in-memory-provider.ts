@@ -28,6 +28,9 @@ export class InMemoryProvider implements GitProvider {
   readonly comments: Array<{ number: number, body: string }> = []
   readonly reviews: Array<{ number: number, review: ReviewSubmission }> = []
 
+  /** Comments and reviews together, in the order they were written. */
+  private readonly written: Array<{ number: number, body: string }> = []
+
   constructor(private readonly overrides: Partial<ProviderCapabilities> = {}) {}
 
   capabilities(): ProviderCapabilities {
@@ -162,6 +165,11 @@ export class InMemoryProvider implements GitProvider {
   async createComment(prNumber: number, comment: string): Promise<void> {
     this.requirePullRequest(prNumber)
     this.comments.push({ number: prNumber, body: comment })
+    this.written.push({ number: prNumber, body: comment })
+  }
+
+  async listOwnComments(prNumber: number): Promise<string[]> {
+    return this.written.filter(entry => entry.number === prNumber).map(entry => entry.body)
   }
 
   // -- Issues --------------------------------------------------------------
@@ -232,7 +240,8 @@ export class InMemoryProvider implements GitProvider {
   async createReview(prNumber: number, review: ReviewSubmission): Promise<ReviewSubmissionResult> {
     this.requirePullRequest(prNumber)
     this.reviews.push({ number: prNumber, review })
-    return { posted: true, inlineComments: review.comments?.length ?? 0 }
+    this.written.push({ number: prNumber, body: review.body })
+    return { posted: true, inlineComments: review.comments?.length ?? 0, unplaced: [] }
   }
 
   async createCheckRun(_name: string, _headSha: string, _result: CheckRunResult): Promise<void> {

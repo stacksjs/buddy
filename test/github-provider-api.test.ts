@@ -422,10 +422,12 @@ describe('gitHubProvider API surface', () => {
   })
 
   describe('createReview', () => {
-    it('failure case - reposts the summary alone when inline anchors are rejected', async () => {
+    it('failure case - one rejected comment does not take the others with it', async () => {
+      const good = { path: 'a.ts', line: 1, side: 'RIGHT' as const, body: 'fine' }
+      const bad = { path: 'a.ts', line: 99, side: 'RIGHT' as const, body: 'nowhere' }
       const calls = stubFetch((call) => {
         const body = JSON.parse(call.body ?? '{}')
-        return Array.isArray(body.comments)
+        return Array.isArray(body.comments) || body.line === 99
           ? json({ message: 'Validation Failed' }, 422)
           : json({})
       })
@@ -433,11 +435,32 @@ describe('gitHubProvider API surface', () => {
       const result = await github().createReview(4, {
         body: 'summary',
         event: 'COMMENT',
-        comments: [{ path: 'a.ts', line: 1, side: 'RIGHT', body: 'finding' }],
+        commitId: 'abc123',
+        comments: [good, bad],
       })
 
-      expect(result).toEqual({ posted: true, inlineComments: 0 })
-      expect(calls).toHaveLength(2)
+      expect(result).toEqual({ posted: true, inlineComments: 1, unplaced: [bad] })
+      const placed = calls.find(call => call.url.endsWith('/pulls/4/comments'))
+      expect(JSON.parse(placed?.body ?? '')).toEqual({ ...good, commit_id: 'abc123' })
+    })
+
+    it('success case - anchors the review to the commit that was reviewed', async () => {
+      const calls = stubFetch(() => json({}))
+      await github().createReview(4, { body: 'summary', event: 'COMMENT', commitId: 'abc123' })
+
+      expect(JSON.parse(calls[0]?.body ?? '').commit_id).toBe('abc123')
+    })
+
+    it('failure case - an error that is not about anchors is not worked around', async () => {
+      const calls = stubFetch(() => json({ message: 'Resource not accessible' }, 403))
+      const error = await github().createReview(4, {
+        body: 'summary',
+        event: 'COMMENT',
+        comments: [{ path: 'a.ts', line: 1, side: 'RIGHT', body: 'finding' }],
+      }).catch((e: unknown) => e)
+
+      expect(error).toBeInstanceOf(GitHubApiError)
+      expect(calls).toHaveLength(1)
     })
 
     it('failure case - a rejected review with no comments is not silently retried', async () => {
@@ -448,6 +471,33 @@ describe('gitHubProvider API surface', () => {
 
       expect(error).toBeInstanceOf(GitHubApiError)
       expect(calls).toHaveLength(1)
+    })
+  })
+
+  describe('listOwnComments', () => {
+    const viewer = (login: string | null) => json({ data: { viewer: login ? { login } : null } })
+
+    it('success case - merges own comments and reviews in the order they were written', async () => {
+      const bot = { login: 'github-actions[bot]', type: 'Bot' }
+      stubFetch((call) => {
+        if (call.url.includes('/graphql'))
+          return viewer('github-actions[bot]')
+        if (call.url.includes('/issues/4/comments')) {
+          return json([
+            { body: 'mine, later', user: bot, created_at: '2026-01-03T00:00:00Z' },
+            { body: 'forged', user: { login: 'mallory', type: 'User' }, created_at: '2026-01-04T00:00:00Z' },
+            { body: 'impostor', user: { login: 'github-actions', type: 'Organization' }, created_at: '2026-01-05T00:00:00Z' },
+          ])
+        }
+        return json([{ body: 'my review', user: bot, submitted_at: '2026-01-02T00:00:00Z' }])
+      })
+
+      expect(await github().listOwnComments(4)).toEqual(['my review', 'mine, later'])
+    })
+
+    it('failure case - trusts nothing when the account is unknown', async () => {
+      stubFetch(call => call.url.includes('/graphql') ? viewer(null) : json([{ body: 'x', user: { login: 'a' } }]))
+      expect(await github().listOwnComments(4)).toEqual([])
     })
   })
 
@@ -487,7 +537,8 @@ describe('gitHubProvider API surface', () => {
                     id: 'T1',
                     isResolved: true,
                     path: 'src/a.ts',
-                    comments: { nodes: [{ author: { login: 'alice' } }, { author: null }] },
+                    resolvedBy: { login: 'bob' },
+                    comments: { nodes: [{ body: 'first', author: { login: 'alice' } }, { author: null }] },
                   },
                   null,
                   { id: 'T2', isResolved: false, comments: { nodes: [] } },
@@ -501,7 +552,14 @@ describe('gitHubProvider API surface', () => {
       const threads = await github().listReviewThreads(8)
 
       expect(threads).toHaveLength(2)
-      expect(threads[0]).toEqual({ id: 'T1', isResolved: true, path: 'src/a.ts', authorLogins: ['alice'] })
+      expect(threads[0]).toEqual({
+        id: 'T1',
+        isResolved: true,
+        path: 'src/a.ts',
+        body: 'first',
+        resolvedBy: 'bob',
+        authorLogins: ['alice'],
+      })
       expect(threads[1]).toEqual({ id: 'T2', isResolved: false, authorLogins: [] })
       expect('path' in threads[1]).toBe(false)
     })

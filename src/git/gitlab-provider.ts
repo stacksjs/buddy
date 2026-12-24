@@ -5,6 +5,7 @@ import type {
   ListWorkflowRunsOptions,
   ProviderBranch,
   ProviderCapabilities,
+  ReviewComment,
   ReviewSubmission,
   ReviewSubmissionResult,
   ReviewThread,
@@ -30,8 +31,10 @@ interface GitLabDiscussion {
   id: string
   notes?: Array<{
     author?: { username?: string }
+    body?: string
     resolvable?: boolean
     resolved?: boolean
+    resolved_by?: { username?: string } | null
     position?: { new_path?: string }
   }>
 }
@@ -658,7 +661,7 @@ export class GitLabProvider implements GitProvider {
     })
 
     if (!review.comments?.length)
-      return { posted: true, inlineComments: 0 }
+      return { posted: true, inlineComments: 0, unplaced: [] }
 
     const versions = await this.optional<Array<{
       head_commit_sha: string
@@ -669,10 +672,10 @@ export class GitLabProvider implements GitProvider {
     const version = versions?.[0]
     if (!version) {
       this.logger.warn('⚠️ Could not resolve diff positions; inline comments were not posted')
-      return { posted: true, inlineComments: 0 }
+      return { posted: true, inlineComments: 0, unplaced: review.comments }
     }
 
-    let placed = 0
+    const unplaced: ReviewComment[] = []
 
     for (const comment of review.comments) {
       try {
@@ -688,16 +691,37 @@ export class GitLabProvider implements GitProvider {
             ...(comment.side === 'RIGHT' ? { new_line: comment.line } : { old_line: comment.line }),
           },
         })
-        placed++
       }
       catch (error) {
-        // A position GitLab rejects is one that does not exist in the diff;
-        // dropping that comment is better than failing the whole review.
-        this.logger.debug(`Could not place a comment on ${comment.path}:${comment.line}: ${formatError(error)}`)
+        // A position GitLab rejects is one that does not exist in the diff,
+        // which is no reason to fail the comments that do have one.
+        this.logger.warn(`⚠️ Could not place a comment on ${comment.path}:${comment.line}: ${formatError(error)}`)
+        unplaced.push(comment)
       }
     }
 
-    return { posted: true, inlineComments: placed }
+    return { posted: true, inlineComments: review.comments.length - unplaced.length, unplaced }
+  }
+
+  /**
+   * Bodies of the notes this token's account wrote on a merge request, oldest
+   * first.
+   *
+   * @param prNumber - Merge request iid
+   */
+  async listOwnComments(prNumber: number): Promise<string[]> {
+    const viewer = await this.request<{ id: number }>('GET', '/user').catch(() => null)
+    if (!viewer) {
+      this.logger.warn('⚠️ Could not tell which account this token belongs to, so earlier reviews are not read')
+      return []
+    }
+
+    // Newest first, so a merge request with more notes than are read loses the
+    // oldest rather than the latest.
+    const notes = await this.collect<{ body?: string, author?: { id?: number } }>(
+      `/projects/${this.projectId}/merge_requests/${prNumber}/notes?order_by=created_at&sort=desc`,
+    )
+    return notes.filter(note => note.author?.id === viewer.id).map(note => note.body ?? '').reverse()
   }
 
   async createCheckRun(
@@ -859,6 +883,10 @@ export class GitLabProvider implements GitProvider {
           isResolved: (discussion.notes ?? []).every(note => !note.resolvable || note.resolved),
           ...(discussion.notes?.[0]?.position?.new_path
             ? { path: discussion.notes[0].position!.new_path! }
+            : {}),
+          ...(discussion.notes?.[0]?.body ? { body: discussion.notes[0].body } : {}),
+          ...(discussion.notes?.[0]?.resolved && discussion.notes[0].resolved_by?.username
+            ? { resolvedBy: discussion.notes[0].resolved_by.username }
             : {}),
           authorLogins: (discussion.notes ?? [])
             .map((note, idx) =>

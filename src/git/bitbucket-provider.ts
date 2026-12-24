@@ -4,6 +4,7 @@ import type {
   GitProvider,
   ProviderBranch,
   ProviderCapabilities,
+  ReviewComment,
   ReviewSubmission,
   ReviewSubmissionResult,
 } from './provider'
@@ -545,9 +546,9 @@ export class BitbucketProvider implements GitProvider {
     await this.createComment(prNumber, review.body)
 
     if (!review.comments?.length)
-      return { posted: true, inlineComments: 0 }
+      return { posted: true, inlineComments: 0, unplaced: [] }
 
-    let placed = 0
+    const unplaced: ReviewComment[] = []
 
     for (const comment of review.comments) {
       try {
@@ -559,14 +560,38 @@ export class BitbucketProvider implements GitProvider {
             ...(comment.side === 'RIGHT' ? { to: comment.line } : { from: comment.line }),
           },
         })
-        placed++
       }
       catch (error) {
-        this.logger.debug(`Could not place a comment on ${comment.path}:${comment.line}: ${formatError(error)}`)
+        this.logger.warn(`⚠️ Could not place a comment on ${comment.path}:${comment.line}: ${formatError(error)}`)
+        unplaced.push(comment)
       }
     }
 
-    return { posted: true, inlineComments: placed }
+    return { posted: true, inlineComments: review.comments.length - unplaced.length, unplaced }
+  }
+
+  /**
+   * Bodies of the comments this token's account wrote on a pull request, oldest
+   * first.
+   *
+   * @param prNumber - Pull request to read
+   */
+  async listOwnComments(prNumber: number): Promise<string[]> {
+    const viewer = await this.request<{ uuid?: string }>('GET', '/user').catch(() => null)
+    if (!viewer?.uuid) {
+      this.logger.warn('⚠️ Could not tell which account this token belongs to, so earlier reviews are not read')
+      return []
+    }
+
+    // Newest first, so a pull request with more comments than are read loses
+    // the oldest rather than the latest.
+    const comments = await this.collect<{ content?: { raw?: string }, user?: { uuid?: string } }>(
+      `/repositories/${this.slug}/pullrequests/${prNumber}/comments?sort=-created_on&pagelen=100`,
+    )
+    return comments
+      .filter(comment => comment.user?.uuid === viewer.uuid)
+      .map(comment => comment.content?.raw ?? '')
+      .reverse()
   }
 
   async createCheckRun(

@@ -1,6 +1,15 @@
 import type { FileChange, Issue, IssueOptions, PullRequest, PullRequestOptions } from '../types'
 import type { Logger } from '../utils/logger'
-import type { GitProvider, ListWorkflowRunsOptions, ProviderCapabilities, ReviewThread, WorkflowRun } from './provider'
+import type {
+  GitProvider,
+  ListWorkflowRunsOptions,
+  ProviderCapabilities,
+  ReviewComment,
+  ReviewSubmission,
+  ReviewSubmissionResult,
+  ReviewThread,
+  WorkflowRun,
+} from './provider'
 import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -234,6 +243,9 @@ export class GitHubProvider implements GitProvider {
    * Enterprise Server.
    */
   private readonly apiUrl: string
+
+  /** The token's own account, resolved once. */
+  private viewer?: Promise<string | null>
 
   // In-memory cache for API responses (reduces redundant API calls within a single workflow run)
   private cache: {
@@ -1586,39 +1598,103 @@ export class GitHubProvider implements GitProvider {
    * @param review - Summary body, inline comments and the review event
    * @returns Whether inline comments survived the post
    */
-  async createReview(
-    prNumber: number,
-    review: {
-      body: string
-      event: 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE'
-      comments?: Array<{ path: string, line: number, side: 'RIGHT' | 'LEFT', body: string }>
-    },
-  ): Promise<{ posted: boolean, inlineComments: number }> {
+  async createReview(prNumber: number, review: ReviewSubmission): Promise<ReviewSubmissionResult> {
     const endpoint = `POST /repos/${this.owner}/${this.repo}/pulls/${prNumber}/reviews`
+    const comments = review.comments ?? []
+    const submission = {
+      body: review.body,
+      event: review.event,
+      ...(review.commitId ? { commit_id: review.commitId } : {}),
+    }
 
     try {
-      await this.apiRequest(endpoint, {
-        body: review.body,
-        event: review.event,
-        ...(review.comments?.length ? { comments: review.comments } : {}),
-      })
-
-      this.logger.success(`✅ Posted review on PR #${prNumber} (${review.comments?.length ?? 0} inline comment(s))`)
-      return { posted: true, inlineComments: review.comments?.length ?? 0 }
+      await this.apiRequest(endpoint, { ...submission, ...(comments.length > 0 ? { comments } : {}) })
+      this.logger.success(`✅ Posted review on PR #${prNumber} (${comments.length} inline comment(s))`)
+      return { posted: true, inlineComments: comments.length, unplaced: [] }
     }
     catch (error) {
-      if (!review.comments?.length) {
+      // GitHub validates a review as a unit: one line it cannot anchor rejects
+      // every comment with it. Any other failure is not about the anchors.
+      if (comments.length === 0 || !(error instanceof GitHubApiError) || error.status !== 422) {
         this.logger.error(`❌ Failed to post review on PR #${prNumber}: ${formatError(error)}`)
         throw error
       }
-
-      this.logger.warn(
-        `⚠️ Review with inline comments was rejected (${formatError(error)}); posting the summary alone`,
-      )
-
-      await this.apiRequest(endpoint, { body: review.body, event: review.event })
-      return { posted: true, inlineComments: 0 }
+      this.logger.warn(`⚠️ GitHub rejected the review as a whole (${formatError(error)}); posting its comments one by one`)
     }
+
+    await this.apiRequest(endpoint, submission)
+
+    const commitId = review.commitId ?? await this.getPullRequestHeadSha(prNumber)
+    const unplaced: ReviewComment[] = []
+    for (const comment of comments) {
+      try {
+        await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/pulls/${prNumber}/comments`, {
+          ...comment,
+          commit_id: commitId,
+        })
+      }
+      catch (error) {
+        this.logger.warn(`⚠️ Could not place a comment on ${comment.path}:${comment.line}: ${formatError(error)}`)
+        unplaced.push(comment)
+      }
+    }
+
+    return { posted: true, inlineComments: comments.length - unplaced.length, unplaced }
+  }
+
+  /** Login of the account this token acts as, or null when GitHub will not say. */
+  private viewerLogin(): Promise<string | null> {
+    this.viewer ??= this.graphqlRequest('query { viewer { login } }', {})
+      .then(response => typeof response.data?.viewer?.login === 'string' ? response.data.viewer.login : null)
+      .catch((error) => {
+        this.logger.debug(`Could not resolve the token's account: ${formatError(error)}`)
+        return null
+      })
+    return this.viewer
+  }
+
+  /**
+   * Bodies of the comments and reviews this token's account wrote on a pull
+   * request, oldest first.
+   *
+   * @param prNumber - Pull request to read
+   * @returns The bodies, or none when the account cannot be determined
+   */
+  async listOwnComments(prNumber: number): Promise<string[]> {
+    const viewer = await this.viewerLogin()
+    if (!viewer) {
+      this.logger.warn('⚠️ Could not tell which account this token belongs to, so earlier reviews are not read')
+      return []
+    }
+
+    interface Authored { body?: string | null, user?: { login?: string, type?: string } | null, created_at?: string, submitted_at?: string }
+    const pages = async (path: string): Promise<Authored[]> => {
+      const items: Authored[] = []
+      for (let page = 1; ; page++) {
+        const batch = await this.apiRequestWithRetry(`GET ${path}?per_page=100&page=${page}`) as Authored[]
+        items.push(...batch)
+        if (batch.length < 100)
+          return items
+      }
+    }
+
+    // GraphQL and REST disagree on whether an app's login ends in `[bot]`. The
+    // suffix is only ignored for accounts REST says are apps, so a person who
+    // registered the bare name is not mistaken for one.
+    const bare = (login: string): string => login.toLowerCase().replace(/\[bot\]$/, '')
+    const isOwn = ({ user }: Authored): boolean => Boolean(user?.login)
+      && (user!.login === viewer || (user!.type === 'Bot' && bare(user!.login!) === bare(viewer)))
+
+    const [comments, reviews] = await Promise.all([
+      pages(`/repos/${this.owner}/${this.repo}/issues/${prNumber}/comments`),
+      pages(`/repos/${this.owner}/${this.repo}/pulls/${prNumber}/reviews`),
+    ])
+
+    const writtenAt = (item: Authored): number => Date.parse(item.submitted_at ?? item.created_at ?? '') || 0
+    return [...comments, ...reviews]
+      .filter(isOwn)
+      .sort((x, y) => writtenAt(x) - writtenAt(y))
+      .map(item => item.body ?? '')
   }
 
   /**
@@ -1682,7 +1758,8 @@ export class GitHubProvider implements GitProvider {
               id
               isResolved
               path
-              comments(first: 10) { nodes { author { login } } }
+              resolvedBy { login }
+              comments(first: 10) { nodes { body author { login } } }
             }
           }
         }
@@ -1718,6 +1795,8 @@ export class GitHubProvider implements GitProvider {
             id: String(node.id),
             isResolved: Boolean(node.isResolved),
             ...(node.path ? { path: String(node.path) } : {}),
+            ...(node.comments?.nodes?.[0]?.body ? { body: String(node.comments.nodes[0].body) } : {}),
+            ...(node.isResolved && node.resolvedBy?.login ? { resolvedBy: String(node.resolvedBy.login) } : {}),
             // Preserve a deleted opener at index 0 as '' so a later Buddy reply
             // can never shift into index 0 and close a human-opened thread.
             authorLogins: (node.comments?.nodes ?? [])

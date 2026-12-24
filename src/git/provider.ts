@@ -136,6 +136,10 @@ export interface ReviewThread {
   path?: string
   /** Logins that commented, oldest first */
   authorLogins: string[]
+  /** Text of the comment that opened the thread */
+  body?: string
+  /** Login that resolved the thread, when it is resolved and the platform says */
+  resolvedBy?: string
 }
 
 /**
@@ -177,18 +181,33 @@ export interface ProviderBranch {
   lastCommitDate: Date
 }
 
+/** A comment anchored to a line of the diff. */
+export interface ReviewComment {
+  path: string
+  line: number
+  side: 'RIGHT' | 'LEFT'
+  body: string
+}
+
 /** A review to publish on a pull request. */
 export interface ReviewSubmission {
   body: string
   event: 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE'
   /** Line-anchored comments; requires `inlineReviewComments` */
-  comments?: Array<{ path: string, line: number, side: 'RIGHT' | 'LEFT', body: string }>
+  comments?: ReviewComment[]
+  /**
+   * Commit that was reviewed. Anchors are only meaningful against it, and a
+   * push may have landed while the review ran.
+   */
+  commitId?: string
 }
 
 /** What publishing a review actually achieved. */
 export interface ReviewSubmissionResult {
   posted: boolean
   inlineComments: number
+  /** Comments the platform would not anchor, for the caller to post elsewhere */
+  unplaced?: ReviewComment[]
 }
 
 /** Outcome of a check run. */
@@ -268,6 +287,16 @@ export interface GitProvider {
 
   /** Post a comment on a pull request */
   createComment: (prNumber: number, comment: string) => Promise<void>
+
+  /**
+   * Bodies of the comments and reviews this token's own account wrote on a pull
+   * request, oldest first.
+   *
+   * Authorship is the point: anyone can write a comment that looks like
+   * Buddy's, and state read back from a pull request has to be Buddy's own.
+   * Optional: without it every review starts from scratch.
+   */
+  listOwnComments?: (prNumber: number) => Promise<string[]>
 
   /** Post a comment on an issue (distinct from PRs on GitLab/Bitbucket) */
   createIssueComment?: (issueNumber: number, comment: string) => Promise<void>
