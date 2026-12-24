@@ -58,7 +58,7 @@ type LogLevel = 'silent' | 'error' | 'warn' | 'info' | 'debug'
 
 Use `'silent'` when embedding buddy in another tool that owns its own output.
 `logLevel` can also be set with the `BUDDY_LOG_LEVEL` environment variable.
-The packaged defaults set `verbose: true`.
+The packaged defaults set `verbose: false`.
 
 ## Repository
 

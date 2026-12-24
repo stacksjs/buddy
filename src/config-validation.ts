@@ -1,6 +1,7 @@
 import type { BuddyConfig } from './types'
 import type { GitProviderName } from './git/provider'
 import { BUILTIN_ANALYZERS } from './analysis/engine'
+import { findWrongTypes } from './config-keys'
 import { EVENT_NAMES } from './events'
 import { IMPLEMENTED_PROVIDERS, PROVIDER_TRACKING_ISSUES } from './git/provider'
 import { MODEL_ALIASES, providerOfModel } from './ai/aliases'
@@ -235,6 +236,10 @@ export function validateConfig(config: BuddyConfig): ConfigIssue[] {
   validateGates(issues, config)
   validateReports(issues, config)
   validateIssues(issues, config)
+
+  // The checks above know more about a value than its type and say so better.
+  const reported = issues.map(issue => issue.path)
+  issues.push(...findWrongTypes(config).filter(issue => !reported.some(path => path === issue.path || path.startsWith(`${issue.path}.`) || path.startsWith(`${issue.path}[`))))
 
   return issues
 }

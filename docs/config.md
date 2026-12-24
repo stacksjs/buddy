@@ -355,6 +355,9 @@ paths, does use globs.)
 | `verbose` | `boolean` | Shorthand for `logLevel: 'debug'` | `false` |
 | `logLevel` | `'silent' \| 'error' \| 'warn' \| 'info' \| 'debug'` | How much output to emit. Overrides `verbose` | `'info'` |
 
+A setting Buddy does not have is named when the configuration is loaded, along
+with the one you probably meant. A value of the wrong type stops the run.
+
 Set `logLevel: 'silent'` when embedding Buddy in another tool that owns its
 own output. `BUDDY_LOG_LEVEL` sets the same value from the environment.
 

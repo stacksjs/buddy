@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { applyEnvVarsToConfig, deepMerge, getConfigPaths, getLocalConfigPaths } from 'bunfig'
+import { findUnknownKeys } from './config-keys'
 import { assertValidConfig } from './config-validation'
 import { notificationEnvNames } from './events/sinks'
 import { keepEnvPrivate } from './utils/endpoints'
@@ -124,7 +125,7 @@ function hasOnlyStacksDaemonBuddyJson(cwd: string): boolean {
 }
 
 export const defaultConfig: BuddyConfig = {
-  verbose: true,
+  verbose: false,
   repository: {
     owner: '',
     name: '',
@@ -222,6 +223,25 @@ async function loadPackageConfig(cwd: string): Promise<BuddyConfig> {
 }
 
 /**
+ * Check a configuration before anything acts on it.
+ *
+ * Reconciles the repository with `GITHUB_REPOSITORY` before any consumer reads
+ * it, and fails before any network or git work happens: a malformed strategy or
+ * a group with no patterns otherwise does the wrong thing and reports success.
+ */
+function accept(loaded: BuddyConfig): BuddyConfig {
+  const { warning } = resolveRepositoryConfig(loaded)
+  if (warning)
+    getDefaultLogger().warn(`⚠️ ${warning}`)
+
+  assertValidConfig(loaded)
+  for (const { path, message } of findUnknownKeys(loaded))
+    getDefaultLogger().warn(`⚠️ Configuration: \`${path}\` ${message}`)
+  keepEnvPrivate(notificationEnvNames(loaded.notifications as NotificationConfig | undefined))
+  return loaded
+}
+
+/**
  * Load and validate the buddy configuration.
  *
  * The result is memoized so repeated calls within a run see one config. An
@@ -233,35 +253,12 @@ async function loadPackageConfig(cwd: string): Promise<BuddyConfig> {
  * @throws {Error} When the configuration fails validation
  */
 export async function getConfig(configPath?: string): Promise<BuddyConfig> {
-  if (configPath) {
-    const loaded = await loadConfigFile(configPath)
-
-    const resolution = resolveRepositoryConfig(loaded)
-    if (resolution.warning)
-      getDefaultLogger().warn(`⚠️ ${resolution.warning}`)
-
-    assertValidConfig(loaded)
-    keepEnvPrivate(notificationEnvNames(loaded.notifications as NotificationConfig | undefined))
-    return loaded
-  }
+  if (configPath)
+    return accept(await loadConfigFile(configPath))
 
   if (!_config) {
     const file = findConfigFile() ?? findHomeConfigFile()
-    const loaded = file ? await loadConfigFile(file) : await loadPackageConfig(process.cwd())
-
-    // Reconcile the configured repository with GITHUB_REPOSITORY before any
-    // consumer reads it, so the CLI and Buddy always agree on the target repo.
-    const resolution = resolveRepositoryConfig(loaded)
-    if (resolution.warning)
-      getDefaultLogger().warn(`⚠️ ${resolution.warning}`)
-
-    // Fail before any network or git work happens. A malformed strategy or a
-    // group with no patterns otherwise produces a run that silently does the
-    // wrong thing and reports success.
-    assertValidConfig(loaded)
-    keepEnvPrivate(notificationEnvNames(loaded.notifications as NotificationConfig | undefined))
-
-    _config = loaded
+    _config = accept(file ? await loadConfigFile(file) : await loadPackageConfig(process.cwd()))
   }
   return _config
 }
