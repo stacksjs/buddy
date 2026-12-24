@@ -6,7 +6,7 @@ import type {
   ReviewSubmissionResult,
 } from '../../src/git/provider'
 import type { FileChange, Issue, IssueOptions, PullRequest, PullRequestOptions } from '../../src/types'
-import { NO_CAPABILITIES } from '../../src/git/provider'
+import { BranchMovedError, NO_CAPABILITIES } from '../../src/git/provider'
 
 /**
  * A complete {@link GitProvider} backed by maps.
@@ -70,6 +70,8 @@ export class InMemoryProvider implements GitProvider {
     const tree = new Map(base)
 
     for (const file of files) {
+      if (branchName === baseBranch && file.previous !== undefined && (base.get(file.path) ?? null) !== file.previous)
+        throw new BranchMovedError(branchName)
       if (file.type === 'delete')
         tree.delete(file.path)
       else

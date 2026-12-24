@@ -1,11 +1,17 @@
 import type { GitProvider } from '../git/provider'
 import type { Logger } from '../utils/logger'
 import type { ReportMetrics } from './metrics'
+import { editFileOnBranch } from '../git/edit-file'
+import { isProtectedBranchRefusal } from '../git/provider'
+import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
 import { REPORT_PERIODS } from './metrics'
 
 /** Where report snapshots live in the repository. */
 export const HISTORY_PATH = '.buddy/reports.jsonl'
+
+/** Branch holding the history when the base branch takes no direct commits. */
+export const HISTORY_BRANCH = 'buddy-reports'
 
 /** How many snapshots to keep. */
 export const HISTORY_LIMIT = 52
@@ -109,11 +115,54 @@ export async function loadHistory(
   baseRef: string,
   logger: Logger = getDefaultLogger(),
 ): Promise<ReportMetrics[]> {
-  try {
-    return parseHistory(await provider.getFileContent(HISTORY_PATH, baseRef))
+  for (const branch of [HISTORY_BRANCH, baseRef]) {
+    try {
+      const history = parseHistory(await provider.getFileContent(HISTORY_PATH, branch))
+      if (history.length > 0)
+        return history
+    }
+    catch (error) {
+      logger.debug(`No report history at ${HISTORY_PATH} on ${branch}: ${formatError(error)}`)
+    }
   }
-  catch (error) {
-    logger.debug(`No report history at ${HISTORY_PATH}: ${error}`)
-    return []
+  return []
+}
+
+/**
+ * Add a snapshot to the history.
+ *
+ * It goes to the base branch, or to a branch of its own when the base branch
+ * is protected.
+ *
+ * @param provider - Provider to commit through
+ * @param baseRef - Base branch
+ * @param snapshot - The new snapshot
+ * @param logger - Where to report what was done
+ */
+export async function recordHistory(
+  provider: Pick<GitProvider, 'getFileContent' | 'commitChanges' | 'branchExists' | 'createBranch'>,
+  baseRef: string,
+  snapshot: ReportMetrics,
+  logger: Logger = getDefaultLogger(),
+): Promise<void> {
+  const record = (branch: string, seed: string | null): Promise<boolean> => editFileOnBranch(provider, {
+    branch,
+    path: HISTORY_PATH,
+    message: 'chore(reports): record dependency metrics snapshot',
+    edit: current => appendHistory(parseHistory(current ?? seed), snapshot),
+  })
+
+  if (!await provider.branchExists(HISTORY_BRANCH)) {
+    try {
+      await record(baseRef, null)
+      return
+    }
+    catch (error) {
+      if (!isProtectedBranchRefusal(error))
+        throw error
+      logger.warn(`⚠️ ${baseRef} is protected; keeping the report history on ${HISTORY_BRANCH} instead`)
+      await provider.createBranch(HISTORY_BRANCH, baseRef)
+    }
   }
+  await record(HISTORY_BRANCH, await provider.getFileContent(HISTORY_PATH, baseRef))
 }

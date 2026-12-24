@@ -11,6 +11,7 @@ import type {
   ReviewThread,
   WorkflowRun,
 } from './provider'
+import { BranchMovedError } from './provider'
 import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
@@ -379,7 +380,7 @@ export class GitHubProvider implements GitProvider {
       // Lockfile regeneration failures must NOT fall through to the API path —
       // the API path can't regenerate lockfiles either, so it would just produce
       // a PR with an updated manifest and stale lockfile. Bubble the error up.
-      if (gitError instanceof LockfileRegenerationError || gitError instanceof FileChangeValidationError)
+      if (gitError instanceof LockfileRegenerationError || gitError instanceof FileChangeValidationError || gitError instanceof BranchMovedError)
         throw gitError
 
       // The token cannot write workflow files. Commit what it can write, or
@@ -458,7 +459,11 @@ export class GitHubProvider implements GitProvider {
       // apply the dependency changes fresh, so there is nothing to merge and
       // nothing to conflict with. It happens in a throwaway worktree because
       // the caller's checkout may be one somebody is working in.
-      this.logger.info(`🔄 Recreating ${branchName} from origin/${baseBranch} (Renovate-style)...`)
+      // A commit to the base branch itself goes on top of what is there.
+      const isBase = branchName === baseBranch
+      this.logger.info(isBase
+        ? `📝 Committing to ${branchName}...`
+        : `🔄 Recreating ${branchName} from origin/${baseBranch} (Renovate-style)...`)
       checkout = await openWorktree(
         this.projectPath,
         `origin/${baseBranch}`,
@@ -478,10 +483,16 @@ export class GitHubProvider implements GitProvider {
         }
       })
 
+      const tip = (await this.runCommand('git', ['rev-parse', 'HEAD'], undefined, worktree)).trim()
       const updatedPaths: string[] = []
       // Apply file changes
       for (const file of files) {
         const cleanPath = normalizeRepositoryPath(file.path)
+        if (isBase && file.previous !== undefined) {
+          const current = await this.runCommand('git', ['cat-file', 'blob', `${tip}:${cleanPath}`]).catch(() => null)
+          if (current !== file.previous)
+            throw new BranchMovedError(branchName)
+        }
 
         if (file.type === 'delete') {
           try {
@@ -528,13 +539,25 @@ export class GitHubProvider implements GitProvider {
         // Pushed from the checkout, which holds the credentials
         // actions/checkout scoped to it; the worktree shares its objects.
         try {
-          await this.runCommand('git', ['push', 'origin', `${commit}:${targetRef}`, `--force-with-lease=${targetRef}:${expected}`], pushToken)
+          await this.runCommand('git', [
+            'push',
+            'origin',
+            `${commit}:${targetRef}`,
+            // Never forced onto the base branch: the push is refused when
+            // somebody else's commit would be lost.
+            ...(isBase ? [] : [`--force-with-lease=${targetRef}:${expected}`]),
+          ], pushToken)
         }
         catch (error) {
+          const now = isBase && await this.runCommand('git', ['ls-remote', '--refs', 'origin', targetRef], pushToken).catch(() => '')
+          if (now && !now.startsWith(tip))
+            throw new BranchMovedError(branchName)
           throw new GitBranchUpdateError(`Could not update ${targetRef}. ${formatError(error)}`)
         }
 
-        this.logger.info(`✅ Successfully recreated ${branchName} with fresh changes from ${baseBranch}: ${message}`)
+        this.logger.info(isBase
+          ? `✅ Committed to ${branchName}: ${message}`
+          : `✅ Successfully recreated ${branchName} with fresh changes from ${baseBranch}: ${message}`)
       }
       else {
         // SAFETY: Do NOT push when there are no file changes after resetting to base.
@@ -608,6 +631,11 @@ export class GitHubProvider implements GitProvider {
           throw error
         }
       })
+
+      for (const file of branchName === baseBranch ? files : []) {
+        if (file.previous !== undefined && await this.getFileContent(file.path, baseSha) !== file.previous)
+          throw new BranchMovedError(branchName)
+      }
 
       // The API cannot run the package managers. Check the exact base tree so
       // a failed Git commit cannot discard the regenerated files on fallback.
@@ -692,7 +720,10 @@ export class GitHubProvider implements GitProvider {
         })
       }
       catch (refError) {
-        if (refError instanceof GitHubApiError && (refError.status === 404 || refError.status === 422)) {
+        // Not a fast-forward any more.
+        if (branchName === baseBranch && refError instanceof GitHubApiError && /fast.forward/i.test(`${refError.message} ${refError.responseBody ?? ''}`))
+          throw new BranchMovedError(branchName)
+        if (branchName !== baseBranch && refError instanceof GitHubApiError && (refError.status === 404 || refError.status === 422)) {
           await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/git/refs`, {
             ref: `refs/heads/${branchName}`,
             sha: newCommit.sha,

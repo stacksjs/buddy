@@ -150,7 +150,7 @@ gates: {
 }
 ```
 
-`buddy post-merge <pr>` runs the other end of the lifecycle: append the changelog entry, tell the linked issues their fix has shipped, and refresh the dependency dashboard.
+`buddy post-merge <pr>` runs the other end of the lifecycle: append the changelog entry, tell the linked issues their fix has shipped, and refresh the dependency dashboard. The changelog entry is committed straight to the base branch, so a protected branch has to let Buddy push to it; otherwise the entry is skipped and the command says why.
 
 ## Related
 

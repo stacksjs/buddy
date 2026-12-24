@@ -12,6 +12,7 @@ import type {
   WorkflowRun,
 } from './provider'
 import process from 'node:process'
+import { BranchMovedError } from './provider'
 import { formatError } from '../utils/errors'
 import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
@@ -315,13 +316,19 @@ export class GitLabProvider implements GitProvider {
       if (file.type === 'delete')
         return { action: 'delete', file_path: file.path }
 
-      const present = await this.getFileContent(file.path, baseBranch) !== null
+      const current = await this.readFile(file.path, baseBranch)
+      const present = current !== null
+      const isEdit = branchName === baseBranch && file.previous !== undefined
+      if (isEdit && (current?.content ?? null) !== file.previous)
+        throw new BranchMovedError(branchName)
 
       return {
         action: present ? 'update' : 'create',
         file_path: file.path,
         content: file.content,
         ...(file.encoding ? { encoding: file.encoding } : {}),
+        // GitLab refuses the commit when the file has changed since this one.
+        ...(isEdit && current?.lastCommit ? { last_commit_id: current.lastCommit } : {}),
       }
     }))
 
@@ -337,12 +344,23 @@ export class GitLabProvider implements GitProvider {
       ...(branchName !== baseBranch ? { start_branch: baseBranch, force: true } : {}),
     }
 
-    await this.request('POST', `/projects/${this.projectId}/repository/commits`, payload)
+    try {
+      await this.request('POST', `/projects/${this.projectId}/repository/commits`, payload)
+    }
+    catch (error) {
+      if (actions.some(action => 'last_commit_id' in action) && /changed in the meantime|has changed since/i.test(formatError(error)))
+        throw new BranchMovedError(branchName)
+      throw error
+    }
   }
 
   async getFileContent(path: string, ref: string): Promise<string | null> {
+    return (await this.readFile(path, ref))?.content ?? null
+  }
+
+  private async readFile(path: string, ref: string): Promise<{ content: string, lastCommit?: string } | null> {
     const cleanPath = normalizeRepositoryPath(path)
-    const file = await this.optional<{ content?: string, encoding?: string }>(
+    const file = await this.optional<{ content?: string, encoding?: string, last_commit_id?: string }>(
       'GET',
       `/projects/${this.projectId}/repository/files/${encodeURIComponent(cleanPath)}?ref=${encodeURIComponent(ref)}`,
     )
@@ -350,12 +368,10 @@ export class GitLabProvider implements GitProvider {
     if (!file || typeof file.content !== 'string')
       return null
 
-    if (file.content.length === 0)
-      return ''
-
-    return file.encoding === 'base64'
-      ? Buffer.from(file.content, 'base64').toString('utf-8')
-      : file.content
+    return {
+      content: file.encoding === 'base64' ? Buffer.from(file.content, 'base64').toString('utf-8') : file.content,
+      ...(file.last_commit_id ? { lastCommit: file.last_commit_id } : {}),
+    }
   }
 
   async getMergeBase(base: string, head: string): Promise<string | null> {

@@ -1,6 +1,7 @@
 import type { FileChange, Issue, IssueOptions, PullRequest, PullRequestOptions } from '../types'
 import type { Logger } from '../utils/logger'
 import process from 'node:process'
+import { formatError } from '../utils/errors'
 
 /**
  * Hosting platforms buddy knows about.
@@ -252,6 +253,9 @@ export interface GitProvider {
    *
    * Renovate-style: the branch is reset to `baseBranch` and the files applied
    * fresh, so a re-run produces the same tree rather than stacking fixups.
+   *
+   * Committing to `baseBranch` itself only ever adds a commit. It throws
+   * {@link BranchMovedError} when somebody pushed in between.
    */
   commitChanges: (branchName: string, message: string, files: FileChange[], baseBranch?: string) => Promise<void>
 
@@ -395,6 +399,25 @@ export interface GitProvider {
 
   /** Delete orphaned buddy branches older than a cutoff */
   cleanupStaleBranches?: (olderThanDays?: number, dryRun?: boolean) => Promise<{ deleted: string[], failed: string[] }>
+}
+
+/** A commit was worked out from a branch that has moved on since. */
+export class BranchMovedError extends Error {
+  constructor(branch: string) {
+    super(`Somebody else changed ${branch} in the meantime`)
+    this.name = 'BranchMovedError'
+  }
+}
+
+/**
+ * Whether a commit was refused because the branch takes changes only through
+ * pull requests, or from people Buddy is not one of.
+ *
+ * @param error - What committing threw
+ */
+export function isProtectedBranchRefusal(error: unknown): boolean {
+  return /GH006|GH013|protected branch|rule violations|through a pull request|not allowed to (?:push|commit)|branch restriction|pre-receive hook declined/i
+    .test(`${formatError(error)} ${(error as { responseBody?: string })?.responseBody ?? ''}`)
 }
 
 /** Raised when configuration names a provider buddy cannot use. */

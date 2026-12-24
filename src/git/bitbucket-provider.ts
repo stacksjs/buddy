@@ -11,6 +11,7 @@ import type {
 import { basename } from 'node:path'
 import process from 'node:process'
 import { BUDDY_BRANCH_PREFIXES, isBuddyBranch } from '../utils/branches'
+import { BranchMovedError } from './provider'
 import { formatError } from '../utils/errors'
 import { fileChangeBytes, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
@@ -296,6 +297,12 @@ export class BitbucketProvider implements GitProvider {
     const parentHead = existingHead ?? await this.headOf(baseBranch)
     if (parentHead)
       params.append('parents', parentHead)
+
+    // The commit names its parent, so what is compared here is what it builds on.
+    for (const file of branchName === baseBranch ? normalized : []) {
+      if (file.previous !== undefined && await this.getFileContent(file.path, parentHead ?? baseBranch) !== file.previous)
+        throw new BranchMovedError(branchName)
+    }
 
     await this.request('POST', `/repositories/${this.slug}/src`, undefined, {
       form: params,

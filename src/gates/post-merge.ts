@@ -1,6 +1,8 @@
 import type { GitProvider } from '../git/provider'
 import type { PullRequest } from '../types'
 import type { Logger } from '../utils/logger'
+import { editFileOnBranch } from '../git/edit-file'
+import { isProtectedBranchRefusal } from '../git/provider'
 import { getDefaultLogger } from '../utils/logger'
 import { findLinkedIssues } from './ai-checks'
 
@@ -122,25 +124,21 @@ export async function runPostMerge(
     const path = config.changelog.path ?? 'CHANGELOG.md'
 
     try {
-      const existing = await provider.getFileContent(path, baseBranch)
-      const updated = appendChangelogEntry(existing ?? '', `${pr.title} (#${pr.number})`)
-
-      if (updated === existing) {
-        skipped.push({ action: 'changelog', reason: 'already recorded' })
-      }
-      else {
-        await provider.commitChanges(
-          baseBranch,
-          `docs(changelog): record #${pr.number}`,
-          [{ path, content: updated, type: existing === null ? 'create' : 'update' }],
-          baseBranch,
-        )
+      // Other merges land around the same time, and each has an entry to add.
+      const isRecorded = await editFileOnBranch(provider, {
+        branch: baseBranch,
+        path,
+        message: `docs(changelog): record #${pr.number}`,
+        edit: current => appendChangelogEntry(current ?? '', `${pr.title} (#${pr.number})`),
+      })
+      if (isRecorded)
         performed.push('changelog')
-      }
+      else
+        skipped.push({ action: 'changelog', reason: 'already recorded' })
     }
     catch (error) {
       logger.warn(`⚠️ Could not update the changelog: ${error}`)
-      fail('changelog', 'write failed')
+      fail('changelog', isProtectedBranchRefusal(error) ? `${baseBranch} takes no direct commits` : 'write failed')
     }
   }
 

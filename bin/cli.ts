@@ -3402,12 +3402,11 @@ cli
 
     try {
       const {
-        appendHistory,
         computeDeltas,
         computeMetrics,
         findPrevious,
-        HISTORY_PATH,
         loadHistory,
+        recordHistory,
         REPORT_MARKER,
         REPORT_PERIODS,
         renderReport,
@@ -3514,12 +3513,7 @@ cli
       logger.success(`✅ Report published: ${issue.url}`)
 
       // History is committed so the next run has something to compare against.
-      await provider.commitChanges(
-        baseRef,
-        'chore(reports): record dependency metrics snapshot',
-        [{ path: HISTORY_PATH, content: appendHistory(history, metrics), type: history.length > 0 ? 'update' : 'create' }],
-        baseRef,
-      )
+      await recordHistory(provider, baseRef, metrics, logger)
     }
     catch (error) {
       logger.error('Report failed:', error)

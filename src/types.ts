@@ -693,6 +693,11 @@ export interface FileChange {
   type: 'create' | 'update' | 'delete'
   /** How `content` is written; plain text when absent */
   encoding?: 'base64'
+  /**
+   * Text `content` was worked out from, null when there was no file. A commit
+   * straight to a branch is refused when the file no longer reads like this.
+   */
+  previous?: string | null
 }
 
 export interface PullRequestOptions {

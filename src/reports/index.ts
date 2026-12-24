@@ -2,8 +2,10 @@ export {
   appendHistory,
   findPrevious,
   HISTORY_LIMIT,
+  HISTORY_BRANCH,
   HISTORY_PATH,
   loadHistory,
+  recordHistory,
   parseHistory,
 } from './history'
 export {
