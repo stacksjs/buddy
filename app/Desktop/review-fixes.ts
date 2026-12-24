@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { redact } from '../../src/ai/redact'
-import { parseReviewState } from '../../src/review/marker'
 import { renderProposedFix, type ProposedFix, type ReviewFixPreview } from '../../src/review/preview'
 import { normalizeRepositoryPath } from '../../src/utils/file-changes'
 import { command, desktopEnvironment, type Checkout } from './workspace'
@@ -29,9 +28,12 @@ export function availableFixes(value: unknown): ReviewFixPreview | undefined {
   return { headSha: preview.headSha, fixes: preview.fixes.filter(validFix) }
 }
 
+/** The reviewed commit in the marker those builds printed ahead of the diffs. */
+const savedCommitPattern = /<!-- buddy:review v1\n\{[^\n]*"reviewedSha":"([a-f0-9]+)"/
+
 /** Earlier Buddy builds saved only the rendered single-hunk diffs in Runs. */
 export function recoverReviewFixes(output: string, number?: number): ReviewFixPreview | undefined {
-  const headSha = parseReviewState(output)?.reviewedSha
+  const headSha = output.match(savedCommitPattern)?.[1]
   if (!headSha || !shaPattern.test(headSha) || !number) return undefined
   const heading = `\nFix preview for PR #${number} at ${headSha.slice(0, 12)}\n\n`
   const start = output.lastIndexOf(heading)
