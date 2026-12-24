@@ -21,7 +21,7 @@ import { readLogArchive } from '../ci/log-archive'
 import { mapWithConcurrency } from '../utils/concurrency'
 import { DEFAULT_GITHUB_API_URL, getGitHubApiUrl, gitHubGraphqlOf, gitHubServerOf } from '../utils/endpoints'
 import { formatError, GitHubApiError } from '../utils/errors'
-import { assertUpdateTargetsExist, fileChangeBytes, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
+import { assertUpdateTargetsExist, fileChangeBytes, FileChangeValidationError, normalizeRepositoryPath, writeFileChange } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { isLockfileManifest, missingLockFiles, regenerateLockFiles, workspaceManifestsAbove } from '../utils/lock-file'
 import { LockfileRegenerationError } from './lock-files'
@@ -97,6 +97,12 @@ function encodePathSegments(path: string): string {
 interface GitHubUser { login: string }
 interface GitHubLabel { name: string }
 interface GitHubRef { ref: string, sha?: string, repo?: { id?: number, full_name?: string } | null }
+/** Every file of a commit. */
+interface BaseTree {
+  truncated: boolean
+  tree: Array<{ path: string, type: string, mode?: string }>
+}
+
 /** Take GitHub's word that something does not exist, and pass any other error on. */
 function nullWhenMissing(error: unknown): null {
   if (error instanceof GitHubApiError && (error.status === 404 || error.status === 410))
@@ -470,8 +476,7 @@ export class GitHubProvider implements GitProvider {
           }
         }
         else {
-          // Bun.write creates parent directories automatically and is async
-          await Bun.write(join(worktree, cleanPath), fileChangeBytes(file))
+          await writeFileChange(worktree, file)
           await this.runCommand('git', ['add', '--', cleanPath], undefined, worktree)
           updatedPaths.push(cleanPath)
         }
@@ -605,12 +610,13 @@ export class GitHubProvider implements GitProvider {
 
       // The API cannot run the package managers. Check the exact base tree so
       // a failed Git commit cannot discard the regenerated files on fallback.
+      const readBaseTree = (): Promise<BaseTree> => this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/trees/${baseTreeSha}?recursive=1`)
+      let baseTree: BaseTree | undefined
       const changedPaths = files
         .filter(file => file.type !== 'delete' || isLockfileManifest(normalizeRepositoryPath(file.path)))
         .map(file => normalizeRepositoryPath(file.path))
       if (changedPaths.some(isLockfileManifest)) {
-        const baseTree: { truncated: boolean, tree: { path: string, type: string }[] }
-          = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/git/trees/${baseTreeSha}?recursive=1`)
+        baseTree = await readBaseTree()
         if (baseTree.truncated || !Array.isArray(baseTree.tree))
           throw new LockfileRegenerationError('The base tree is incomplete; use Git to verify and regenerate its lockfiles before publishing.')
 
@@ -631,6 +637,12 @@ export class GitHubProvider implements GitProvider {
         if (missing.length > 0)
           throw new LockfileRegenerationError(`Refusing to publish dependency manifests without updated lockfiles: ${missing.join(', ')}. Use Git to regenerate them and retry.`)
       }
+
+      // A tree says of every file whether it can be run, so what a change
+      // leaves alone has to be looked up.
+      if (files.some(file => file.type !== 'delete' && file.executable === undefined))
+        baseTree ??= await readBaseTree()
+      const executables = new Set(baseTree?.tree?.filter(entry => entry.mode === '100755').map(entry => entry.path))
 
       // Create new tree with file changes
       const tree = []
@@ -654,7 +666,7 @@ export class GitHubProvider implements GitProvider {
 
           tree.push({
             path: cleanPath,
-            mode: '100644',
+            mode: file.executable ?? executables.has(cleanPath) ? '100755' : '100644',
             type: 'blob',
             sha: blob.sha,
           })

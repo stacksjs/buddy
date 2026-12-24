@@ -1,6 +1,7 @@
 import type { FileChange } from '../types'
 import { Buffer } from 'node:buffer'
-import { posix } from 'node:path'
+import { chmod } from 'node:fs/promises'
+import { join, posix } from 'node:path'
 
 export class FileChangeValidationError extends Error {
   constructor(message: string) {
@@ -12,6 +13,14 @@ export class FileChangeValidationError extends Error {
 /** A change's content as the bytes to write. */
 export function fileChangeBytes(file: FileChange): Buffer<ArrayBuffer> {
   return Buffer.from(file.content, file.encoding ?? 'utf8')
+}
+
+/** Write a change into a checkout, leaving the file's mode alone unless the change sets it. */
+export async function writeFileChange(root: string, file: FileChange): Promise<void> {
+  const path = join(root, normalizeRepositoryPath(file.path))
+  await Bun.write(path, fileChangeBytes(file))
+  if (file.executable !== undefined)
+    await chmod(path, file.executable ? 0o755 : 0o644)
 }
 
 /**

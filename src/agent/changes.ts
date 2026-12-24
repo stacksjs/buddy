@@ -89,9 +89,13 @@ export async function readChangedFiles(workspace: string, entries: ChangedEntry[
 
     const bytes = Buffer.from(await Bun.file(absolute).arrayBuffer())
     const text = bytes.toString('utf8')
-    files.push(Buffer.from(text, 'utf8').equals(bytes)
-      ? { path, type, content: text }
-      : { path, type, content: bytes.toString('base64'), encoding: 'base64' })
+    const isExecutable = (info.mode & 0o111) !== 0
+    files.push({
+      path,
+      type,
+      ...(Buffer.from(text, 'utf8').equals(bytes) ? { content: text } : { content: bytes.toString('base64'), encoding: 'base64' }),
+      ...(isExecutable || type === 'update' ? { executable: isExecutable } : {}),
+    })
   }
 
   return files
@@ -136,6 +140,32 @@ export async function setAside(workspace: string, commit: string, entries: Chang
     await runGit(['reset', '--quiet', commit], workspace)
   if (entries.length > 0)
     await runGit(['stash', 'push', '--quiet', '--include-untracked', '--message', label, '--', ...entries.map(entry => `:(top,literal)${entry.path}`)], workspace)
+}
+
+/**
+ * Look at the workspace as it was before the agent changed it.
+ *
+ * @param workspace - Repository directory
+ * @param baseline - Where the workspace started
+ * @param look - What to do meanwhile; whatever it leaves behind is discarded
+ * @returns What `look` returned, or null when there was nothing to take out
+ */
+export async function withoutChanges<T>(workspace: string, baseline: WorkspaceBaseline, look: () => Promise<T>): Promise<T | null> {
+  const entries = await baseline.changes()
+  if (entries.length === 0)
+    return null
+  await setAside(workspace, baseline.commit, entries, 'buddy: set aside to compare')
+  try {
+    return await look()
+  }
+  finally {
+    const leftovers = await baseline.changes()
+    if (leftovers.length > 0) {
+      await setAside(workspace, baseline.commit, leftovers, 'buddy: left behind by a comparison')
+      await runGit(['stash', 'drop', '--quiet'], workspace)
+    }
+    await runGit(['stash', 'pop', '--quiet'], workspace)
+  }
 }
 
 /** Files that tell a package manager what to run or where to fetch from. */

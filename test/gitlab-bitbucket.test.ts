@@ -172,6 +172,16 @@ describe('gitlab specifics', () => {
     expect(await provider.getFileContent('fresh.txt', 'feature')).toBe('hello')
   })
 
+  it('success case - makes a new script executable', async () => {
+    const { provider, repo } = gitlab()
+    await provider.commitChanges('feature', 'msg', [
+      { path: 'run.sh', content: 'x', type: 'create', executable: true },
+      { path: 'a.txt', content: 'x', type: 'create' },
+    ], 'main')
+
+    expect([...repo.executables]).toEqual(['run.sh'])
+  })
+
   it('success case - recommitting resets rather than stacking', async () => {
     const { provider } = gitlab()
 

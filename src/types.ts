@@ -312,6 +312,11 @@ export interface BuddyConfig {
      * and tokens Buddy was started with, so by default none is run.
      */
     allowUnisolatedCommands?: boolean
+    /**
+     * Shell command that runs the tests, for checking whatever an agent wrote
+     * (default: the `test` script in package.json).
+     */
+    testCommand?: string
 
     /** AI-assisted major version upgrades */
     majorUpgrades?: {
@@ -713,6 +718,8 @@ export interface FileChange {
    * straight to a branch is refused when the file no longer reads like this.
    */
   previous?: string | null
+  /** Whether the file can be run; as it was when absent */
+  executable?: boolean
 }
 
 export interface PullRequestOptions {

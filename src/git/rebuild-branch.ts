@@ -1,7 +1,6 @@
 import type { FileChange } from '../types'
 import type { Logger } from '../utils/logger'
-import { join } from 'node:path'
-import { fileChangeBytes } from '../utils/file-changes'
+import { writeFileChange } from '../utils/file-changes'
 import { NO_HOOKS, runGit } from '../utils/git'
 import { openWorktree } from '../utils/worktree'
 
@@ -44,7 +43,7 @@ export async function rebuildBranch(options: RebuildBranchOptions): Promise<bool
         await runGit(['rm', '--quiet', '--ignore-unmatch', '--', file.path], worktree.root)
         continue
       }
-      await Bun.write(join(worktree.root, file.path), fileChangeBytes(file))
+      await writeFileChange(worktree.root, file)
       await runGit(['add', '--force', '--', file.path], worktree.root)
     }
 

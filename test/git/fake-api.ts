@@ -12,6 +12,8 @@ export interface FakeRepo {
   branches: Map<string, Map<string, string>>
   pullRequests: Map<number, FakePullRequest>
   issues: Map<number, FakeIssue>
+  /** Files made executable, on any branch */
+  executables: Set<string>
   comments: Array<{ target: number, body: string }>
   nextNumber: number
 }
@@ -48,6 +50,7 @@ export function createRepo(): FakeRepo {
     branches: new Map([['main', new Map()]]),
     pullRequests: new Map(),
     issues: new Map(),
+    executables: new Set(),
     comments: [],
     nextNumber: 1,
   }
@@ -212,6 +215,8 @@ export function gitlabApi(repo: FakeRepo): typeof fetch {
       for (const action of (body.actions as Array<Record<string, string>>) ?? []) {
         if (action.action === 'delete')
           tree.delete(action.file_path)
+        else if (action.action === 'chmod')
+          repo.executables.add(action.file_path)
         else
           tree.set(action.file_path, action.content)
       }

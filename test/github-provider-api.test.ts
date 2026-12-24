@@ -859,6 +859,29 @@ describe('gitHubProvider API surface', () => {
       expect(calls.filter(call => call.method === 'PATCH')).toHaveLength(1)
     })
 
+    it('keeps a script a script, and makes one of a new file that is', async () => {
+      const prov = github()
+      ;(prov as any).runCommand = async () => { throw new Error('git unavailable') }
+      const calls = stubFetch((call) => {
+        if (call.url.includes('/git/ref/heads/'))
+          return json({ object: { sha: 'base-sha' } })
+        if (call.method === 'GET' && call.url.includes('/git/commits/'))
+          return json({ tree: { sha: 'tree-sha' } })
+        if (call.method === 'GET' && call.url.includes('/git/trees/tree-sha'))
+          return json({ truncated: false, tree: [{ path: 'run.sh', type: 'blob', mode: '100755' }, { path: 'a.txt', type: 'blob', mode: '100644' }] })
+        return json({ sha: 'written-sha' })
+      })
+
+      await prov.commitChanges('buddy/x', 'msg', [
+        { path: 'run.sh', content: 'x', type: 'update' },
+        { path: 'a.txt', content: 'x', type: 'update' },
+        { path: 'new.sh', content: 'x', type: 'create', executable: true },
+      ])
+
+      const tree = calls.find(call => call.method === 'POST' && call.url.endsWith('/git/trees'))!
+      expect(JSON.parse(tree.body ?? '').tree.map((entry: { mode: string }) => entry.mode)).toEqual(['100755', '100644', '100755'])
+    })
+
     it('allows an API manifest update in a repository without lockfiles', async () => {
       const { prov, calls } = writableApiCommit(['package.json'])
 

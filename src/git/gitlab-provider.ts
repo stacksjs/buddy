@@ -330,9 +330,9 @@ export class GitLabProvider implements GitProvider {
     // Each action needs to say whether it creates or updates, and GitLab
     // rejects the whole commit if one is wrong — so existence is resolved
     // against the base rather than assumed from the caller's `type`.
-    const actions = await Promise.all(normalized.map(async (file) => {
+    const actions = (await Promise.all(normalized.map(async (file): Promise<Array<Record<string, unknown>>> => {
       if (file.type === 'delete')
-        return { action: 'delete', file_path: file.path }
+        return [{ action: 'delete', file_path: file.path }]
 
       const current = await this.readFile(file.path, baseBranch)
       const present = current !== null
@@ -340,15 +340,18 @@ export class GitLabProvider implements GitProvider {
       if (isEdit && (current?.content ?? null) !== file.previous)
         throw new BranchMovedError(branchName)
 
-      return {
+      const isExecutable = current?.isExecutable ?? false
+      return [{
         action: present ? 'update' : 'create',
         file_path: file.path,
         content: file.content,
         ...(file.encoding ? { encoding: file.encoding } : {}),
         // GitLab refuses the commit when the file has changed since this one.
         ...(isEdit && current?.lastCommit ? { last_commit_id: current.lastCommit } : {}),
-      }
-    }))
+      }, ...(file.executable !== undefined && file.executable !== isExecutable
+        ? [{ action: 'chmod', file_path: file.path, execute_filemode: file.executable }]
+        : [])]
+    }))).flat()
 
     // Commit atomically without deleting the branch first: deleting a branch
     // destroys open MRs and breaks direct commits onto `baseBranch` (e.g.
@@ -376,9 +379,9 @@ export class GitLabProvider implements GitProvider {
     return (await this.readFile(path, ref))?.content ?? null
   }
 
-  private async readFile(path: string, ref: string): Promise<{ content: string, lastCommit?: string } | null> {
+  private async readFile(path: string, ref: string): Promise<{ content: string, lastCommit?: string, isExecutable: boolean } | null> {
     const cleanPath = normalizeRepositoryPath(path)
-    const file = await this.optional<{ content?: string, encoding?: string, last_commit_id?: string }>(
+    const file = await this.optional<{ content?: string, encoding?: string, last_commit_id?: string, execute_filemode?: boolean }>(
       'GET',
       `/projects/${this.projectId}/repository/files/${encodeURIComponent(cleanPath)}?ref=${encodeURIComponent(ref)}`,
     )
@@ -389,6 +392,7 @@ export class GitLabProvider implements GitProvider {
     return {
       content: file.encoding === 'base64' ? Buffer.from(file.content, 'base64').toString('utf-8') : file.content,
       ...(file.last_commit_id ? { lastCommit: file.last_commit_id } : {}),
+      isExecutable: file.execute_filemode ?? false,
     }
   }
 
