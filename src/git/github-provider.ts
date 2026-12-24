@@ -23,7 +23,7 @@ import { DEFAULT_GITHUB_API_URL, getGitHubApiUrl, gitHubGraphqlOf, gitHubServerO
 import { formatError, GitHubApiError } from '../utils/errors'
 import { assertUpdateTargetsExist, fileChangeBytes, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
-import { isLockfileManifest, missingLockFiles, regenerateLockFiles } from '../utils/lock-file'
+import { isLockfileManifest, missingLockFiles, regenerateLockFiles, workspaceManifestsAbove } from '../utils/lock-file'
 import { LockfileRegenerationError } from './lock-files'
 import { getDefaultLogger } from '../utils/logger'
 import { truncateMarkdown } from '../utils/markdown'
@@ -586,7 +586,19 @@ export class GitHubProvider implements GitProvider {
           throw new LockfileRegenerationError('The base tree is incomplete; use Git to verify and regenerate its lockfiles before publishing.')
 
         const tracked = new Set(baseTree.tree.filter(entry => entry.type === 'blob').map(entry => entry.path))
-        const missing = missingLockFiles(changedPaths, '.', path => tracked.has(normalizeRepositoryPath(path)))
+        // Whether a lockfile covers a package is up to the manifest beside it.
+        const manifests = new Map<string, string | null>()
+        for (const path of new Set(changedPaths.filter(isLockfileManifest).flatMap(workspaceManifestsAbove))) {
+          const written = files.find(file => normalizeRepositoryPath(file.path) === path)
+          if (written)
+            manifests.set(path, written.type === 'delete' ? null : fileChangeBytes(written).toString('utf8'))
+          else if (tracked.has(path))
+            manifests.set(path, await this.getFileContent(path, baseSha))
+        }
+        const missing = missingLockFiles(changedPaths, '.', {
+          exists: path => tracked.has(normalizeRepositoryPath(path)),
+          read: path => manifests.get(normalizeRepositoryPath(path)) ?? null,
+        })
         if (missing.length > 0)
           throw new LockfileRegenerationError(`Refusing to publish dependency manifests without updated lockfiles: ${missing.join(', ')}. Use Git to regenerate them and retry.`)
       }

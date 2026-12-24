@@ -11,7 +11,7 @@ import {
   hasLockFile,
   lockFileFor,
   missingLockFiles,
-  nestedLockProjects,
+  requiredLockFiles,
   regenerateLockFile,
   usesModernYarn,
 } from '../src/utils/lock-file'
@@ -202,7 +202,7 @@ describe('lock-file', () => {
   // A package.json beside its own lock file is a separate install: buddy bumped
   // stacksjs/stacks' bench/routing/package.json, regenerated only the root
   // lock, and CI's frozen install of bench/routing failed.
-  describe('nestedLockProjects', () => {
+  describe('requiredLockFiles', () => {
     function repo(): string {
       const dir = tempDir()
       writeFileSync(join(dir, 'bun.lock'), '')
@@ -213,8 +213,9 @@ describe('lock-file', () => {
     }
 
     it('finds a manifest that has a lock file of its own', () => {
-      expect(nestedLockProjects(['bench/routing/package.json', 'packages/core/package.json', 'package.json'], repo())).toEqual([
+      expect(requiredLockFiles(['bench/routing/package.json', 'packages/core/package.json', 'package.json'], repo())).toEqual([
         { dir: 'bench/routing', manager: 'bun', lockFile: 'bench/routing/bun.lock' },
+        { dir: '', manager: 'bun', lockFile: 'bun.lock' },
       ])
     })
 
@@ -226,8 +227,43 @@ describe('lock-file', () => {
 
     it('leaves workspace members to the root lock file', () => {
       const dir = repo()
-      expect(nestedLockProjects(['packages/core/package.json'], dir)).toEqual([])
+      expect(requiredLockFiles(['packages/core/package.json'], dir)).toEqual([{ dir: '', manager: 'bun', lockFile: 'bun.lock' }])
       expect(missingLockFiles(['packages/core/package.json'], dir)).toEqual(['bun.lock'])
+    })
+
+    // Its lock file never changed, so the pull request was refreshed on every run.
+    it('expects nothing for a package outside the workspace that has no lock file', () => {
+      const dir = repo()
+      writeFileSync(join(dir, 'pantry.lock'), '')
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({
+        workspaces: ['./packages/*/', '!packages/legacy'],
+        dependencies: { shared: 'file:./vendor/shared' },
+      }))
+      const missing = (path: string): string[] => missingLockFiles([path], dir)
+
+      expect(missing('examples/demo/package.json')).toEqual([])
+      expect(missing('packages/legacy/package.json')).toEqual([])
+      expect(missing('packages/core/package.json')).toEqual(['bun.lock', 'pantry.lock'])
+      expect(missing('vendor/shared/package.json')).toEqual(['bun.lock', 'pantry.lock'])
+      expect(missing('examples/demo/deps.yaml')).toEqual([])
+      expect(missing('deps.yaml')).toEqual(['pantry.lock'])
+    })
+
+    it('reads pnpm members from pnpm-workspace.yaml, and looks past a project a member is not part of', () => {
+      const dir = tempDir()
+      for (const [file, content] of Object.entries({
+        'pnpm-lock.yaml': '',
+        'pnpm-workspace.yaml': 'packages:\n  - apps/**\n',
+        'apps/site/package-lock.json': '',
+        'apps/site/package.json': '{}',
+      })) {
+        mkdirSync(join(dir, file, '..'), { recursive: true })
+        writeFileSync(join(dir, file), content)
+      }
+
+      expect(missingLockFiles(['apps/site/package.json'], dir)).toEqual(['apps/site/package-lock.json'])
+      expect(missingLockFiles(['apps/site/plugins/a/package.json'], dir)).toEqual(['pnpm-lock.yaml'])
+      expect(missingLockFiles(['tools/package.json'], dir)).toEqual([])
     })
   })
 
@@ -239,7 +275,7 @@ describe('lock-file', () => {
     }
     const changed = ['apps/site/packages/ui/package.json', 'services/api/composer.json']
 
-    expect(nestedLockProjects(changed, dir)).toEqual([
+    expect(requiredLockFiles(changed, dir)).toEqual([
       { dir: 'apps/site', manager: 'yarn', lockFile: 'apps/site/yarn.lock' },
       { dir: 'services/api', manager: 'composer', lockFile: 'services/api/composer.lock' },
     ])

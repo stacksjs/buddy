@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import process from 'node:process'
 import { redact } from '../ai/redact'
 import { npmrcServiceTokens, PRIVATE_ENV_KEYS } from './endpoints'
@@ -329,9 +329,9 @@ export function detectRequiredPackageManagers(updatedFilePaths: string[], cwd: s
   return Array.from(managers)
 }
 
-/** A project nested inside the repository with a lock file of its own. */
-export interface NestedLockProject {
-  /** Directory relative to the repository root, e.g. `bench/routing` */
+/** A lock file, and the project it belongs to. */
+export interface LockProject {
+  /** Directory relative to the repository root, e.g. `bench/routing`; empty for the root */
   dir: string
   /** Package manager that owns the lock file there */
   manager: PackageManagerType
@@ -339,54 +339,125 @@ export interface NestedLockProject {
   lockFile: string
 }
 
+/** What decides which lock file covers a manifest. The default is the disk. */
+export interface LockFileSource {
+  exists?: FileExists
+  /** Content of a file, or null when there is none */
+  read?: (path: string) => string | null
+}
+
+function readOrNull(path: string): string | null {
+  try {
+    return readFileSync(path, 'utf8')
+  }
+  catch {
+    return null
+  }
+}
+
 function normalizePath(path: string): string {
   return path.replace(/^\.\//, '')
 }
 
 /**
- * The project below the repository root whose lock file covers a manifest.
+ * Manifests that can say whether a changed one is part of their workspace.
  *
- * That is the nearest one above it: a workspace has one lock file at its own
- * root, wherever in the repository that is.
+ * @param manifest - Path of the changed manifest, relative to the repository root
+ * @returns Paths that may or may not exist
  */
-function nestedProjectOf(manifest: string, cwd: string, exists: FileExists): NestedLockProject | null {
-  const [name, ...parents] = normalizePath(manifest).split('/').reverse()
-  const isComposer = name === 'composer.json'
-  if (name !== 'package.json' && !isComposer && !PNPM_WORKSPACE_MANIFESTS.has(name!))
-    return null
+export function workspaceManifestsAbove(manifest: string): string[] {
+  const directories = normalizePath(manifest).split('/').slice(0, -1)
+  return directories.map((_, depth) => directories.slice(0, depth).join('/'))
+    .flatMap(dir => ['package.json', ...PNPM_WORKSPACE_MANIFESTS].map(name => posix.join(dir, name)))
+}
 
-  const managers = isComposer ? ['composer'] as const : JS_PACKAGE_MANAGERS
-  while (parents.length > 0) {
-    const dir = parents.toReversed().join('/')
-    for (const manager of managers) {
-      const lockFile = lockFileFor(manager, join(cwd, dir), exists)
-      if (lockFile)
-        return { dir, manager, lockFile: `${dir}/${lockFile}` }
-    }
-    // Composer has no workspaces: a lock file further up is another project's.
-    if (isComposer)
+/** Globs of the workspace members a project declares, or null when its manifest cannot be read. */
+function workspacePatterns(project: string, read: (path: string) => string | null): string[] | null {
+  const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter(entry => typeof entry === 'string') : []
+  try {
+    const pnpm = read(join(project, 'pnpm-workspace.yaml')) ?? read(join(project, 'pnpm-workspace.yml'))
+    if (pnpm !== null)
+      return strings((Bun.YAML.parse(pnpm) as { packages?: unknown } | null)?.packages)
+
+    const content = read(join(project, 'package.json'))
+    if (content === null)
       return null
-    parents.shift()
+    const manifest = JSON.parse(content) as Record<string, unknown>
+    const { workspaces } = manifest
+    // A local dependency is locked along with the project that uses it.
+    const local = ['dependencies', 'devDependencies', 'optionalDependencies']
+      .flatMap(field => Object.values(manifest[field] ?? {}))
+      .flatMap(value => /^(?:file|link|portal):(.+)$/.exec(String(value))?.[1] ?? [])
+    return [...strings(Array.isArray(workspaces) ? workspaces : (workspaces as { packages?: unknown } | undefined)?.packages), ...local]
   }
-  return null
+  catch {
+    return null
+  }
+}
+
+/** Whether the lock file of a project also covers a directory below it. */
+function isWorkspaceMember(member: string, patterns: string[] | null): boolean {
+  // Without a manifest to say otherwise, a lock file above is taken to cover it.
+  if (!patterns)
+    return true
+  const matches = (pattern: string): boolean => new Bun.Glob(posix.normalize(pattern).replace(/\/+$/, '')).match(member)
+  return patterns.some(pattern => !pattern.startsWith('!') && matches(pattern))
+    && !patterns.some(pattern => pattern.startsWith('!') && matches(pattern.slice(1)))
 }
 
 /**
- * Projects whose own lock file a manifest change requires regenerating.
+ * The lock files that record what one manifest declares.
  *
- * A benchmark, an example app or a docs site with its own lock file is a
- * separate install: regenerating only the root left its lock behind, and a
- * frozen install of that directory failed CI (stacksjs/stacks bench/routing).
- * Members of the root workspace need nothing here.
+ * For JavaScript that is the nearest project at or above it which the manifest
+ * is part of: a workspace has one lock file at its own root. A lock file above
+ * a package outside the workspace knows nothing of it, and waiting for it to
+ * change would refresh the same pull request forever.
+ */
+function lockProjectsOf(manifest: string, cwd: string, source: LockFileSource): LockProject[] {
+  const exists = source.exists ?? existsSync
+  const read = source.read ?? readOrNull
+  const [name = '', ...parents] = normalizePath(manifest).split('/').reverse()
+  const own = parents.toReversed().join('/')
+  const at = (dir: string, manager: PackageManagerType): LockProject[] => {
+    const lockFile = lockFileFor(manager, join(cwd, dir), exists)
+    return lockFile ? [{ dir, manager, lockFile: dir ? `${dir}/${lockFile}` : lockFile }] : []
+  }
+
+  // Neither has workspaces: a lock file further up is another project's.
+  if (name === 'composer.json')
+    return at(own, 'composer')
+  if (PANTRY_MANIFESTS.has(name))
+    return at(own, 'pantry')
+  if (name !== 'package.json' && !PNPM_WORKSPACE_MANIFESTS.has(name))
+    return []
+
+  const managers = name === 'package.json' ? JS_PACKAGE_MANAGERS : ['pnpm'] as const
+  for (; ; parents.shift()) {
+    const dir = parents.toReversed().join('/')
+    const javascript = managers.flatMap(manager => at(dir, manager)).slice(0, 1)
+    const locks = [...javascript, ...at(dir, 'pantry')]
+    if (locks.length > 0 && (dir === own || isWorkspaceMember(posix.relative(dir, own), workspacePatterns(join(cwd, dir), read))))
+      return locks
+    if (parents.length === 0)
+      return []
+  }
+}
+
+/**
+ * The lock files a set of manifest changes requires regenerating.
+ *
+ * Only ones the repository already has: a project that commits none has chosen
+ * that, and a dependency update is no place to add one.
  *
  * @param updatedFilePaths - Paths a change touches, relative to the root
  * @param cwd - Repository root
+ * @param source - Where to look files up, the disk by default
+ * @returns Each lock file once, Pantry's last: it reconciles against the JavaScript one beside it
  */
-export function nestedLockProjects(updatedFilePaths: string[], cwd: string = process.cwd(), exists: FileExists = existsSync): NestedLockProject[] {
-  const projects = updatedFilePaths
-    .map(path => nestedProjectOf(path, cwd, exists))
-    .filter(project => project !== null)
-  return [...new Map(projects.map(project => [project.lockFile, project])).values()]
+export function requiredLockFiles(updatedFilePaths: string[], cwd: string = process.cwd(), source: LockFileSource = {}): LockProject[] {
+  const projects = updatedFilePaths.flatMap(path => lockProjectsOf(path, cwd, source))
+  const unique = [...new Map(projects.map(project => [project.lockFile, project])).values()]
+  return [...unique.filter(({ manager }) => manager !== 'pantry'), ...unique.filter(({ manager }) => manager === 'pantry')]
 }
 
 /**
@@ -425,32 +496,14 @@ export interface LockFilesResult {
 export async function regenerateLockFiles(updatedFilePaths: string[], root: string): Promise<LockFilesResult> {
   const lockFiles: string[] = []
   const failures: string[] = []
-  const nested = nestedLockProjects(updatedFilePaths, root)
-  const jobs = [
-    ...detectRequiredPackageManagers(updatedFilePaths.filter(path => !nestedProjectOf(path, root, existsSync)), root).map(manager => ({
-      manager,
-      dir: root,
-      label: manager as string,
-      lockFile: lockFileFor(manager, root),
-    })),
-    // Separate installs, which the root one does not touch.
-    ...nested.map(project => ({
-      manager: project.manager,
-      dir: join(root, project.dir),
-      label: `${project.dir} (${project.manager})`,
-      lockFile: project.lockFile,
-    })),
-  ]
 
   // In order: pantry reconciles against the JS lock file regenerated before it.
-  for (const job of jobs) {
-    if (!job.lockFile)
-      continue
-    const result = await regenerateLockFile(job.manager, job.dir)
+  for (const { manager, dir, lockFile } of requiredLockFiles(updatedFilePaths, root)) {
+    const result = await regenerateLockFile(manager, join(root, dir))
     if (result.success)
-      lockFiles.push(job.lockFile)
+      lockFiles.push(lockFile)
     else
-      failures.push(`${job.label}: ${result.message}`)
+      failures.push(`${dir ? `${dir} (${manager})` : manager}: ${result.message}`)
   }
 
   return { lockFiles, failures }
@@ -466,16 +519,13 @@ export async function regenerateLockFiles(updatedFilePaths: string[], root: stri
  *
  * @param changedPaths - Paths the pull request changes
  * @param cwd - Project root whose lock files decide what is expected
+ * @param source - Where to look files up, the disk by default
  */
-export function missingLockFiles(changedPaths: string[], cwd: string = process.cwd(), exists: FileExists = existsSync): string[] {
+export function missingLockFiles(changedPaths: string[], cwd: string = process.cwd(), source: LockFileSource = {}): string[] {
   const changed = new Set(changedPaths.map(normalizePath))
-  const nested = nestedLockProjects(changedPaths, cwd, exists)
-  // A manifest inside a nested project needs only that project's lock file.
-  const rootLocks = detectRequiredPackageManagers(changedPaths.filter(path => !nestedProjectOf(path, cwd, exists)), cwd, exists)
-    .map(manager => lockFileFor(manager, cwd, exists))
-  const nestedLocks = nested.map(project => project.lockFile)
-  return [...rootLocks, ...nestedLocks]
-    .filter((lockFile): lockFile is string => lockFile !== null && !changed.has(lockFile))
+  return requiredLockFiles(changedPaths, cwd, source)
+    .map(({ lockFile }) => lockFile)
+    .filter(lockFile => !changed.has(lockFile))
 }
 
 /**
