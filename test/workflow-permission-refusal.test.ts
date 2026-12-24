@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { gitAuthConfigArgs, GitHubProvider, isWorkflowPermissionRefusal, WorkflowPermissionError } from '../src/git/github-provider'
 import { Logger } from '../src/utils/logger'
+import { createGitFixture } from './fixtures/git-repo'
 
 /**
  * A token can exist and still be refused for `.github/workflows/`: a GitHub
@@ -92,7 +93,7 @@ describe('git authentication for an override token', () => {
       const calls: Array<{ args: string[], token?: string }> = []
       github.runCommand = async (_command: string, args: string[], token?: string) => {
         calls.push({ args, token })
-        return args[0] === 'status' ? ' M package.json\n' : ''
+        return args[0] === 'diff' ? 'package.json\n' : ''
       }
       await github.commitChangesWithGit('buddy/update', 'chore', [manifest], 'main').catch(() => {})
 
@@ -106,39 +107,32 @@ describe('git authentication for an override token', () => {
   })
 })
 
-it('regenerates locks for real manifest writes in a test-labelled process', async () => {
-  const cwd = process.cwd()
-  const dir = mkdtempSync(join(tmpdir(), 'buddy-lock-write-'))
-  const previous = process.env.NODE_ENV
-  process.env.NODE_ENV = 'test'
+it('regenerates the lock file a manifest change invalidates', async () => {
+  const manifest = (folder: string): string => JSON.stringify({ name: 'lock-test', dependencies: { fixture: `file:./${folder}` } })
+  const fixture = createGitFixture({
+    'before/package.json': '{"name":"fixture","version":"1.0.0"}',
+    'after/package.json': '{"name":"fixture","version":"2.0.0"}',
+    'package.json': manifest('before'),
+    'bun.lock': '{}',
+  })
+  const bun = (...args: string[]): number => Bun.spawnSync([process.execPath, 'install', '--ignore-scripts', ...args], { cwd: fixture.checkout }).exitCode
   try {
-    for (const [folder, version] of [['before', '1.0.0'], ['after', '2.0.0']]) {
-      mkdirSync(join(dir, folder))
-      writeFileSync(join(dir, folder, 'package.json'), JSON.stringify({ name: 'fixture', version }))
-    }
-    const manifest = (folder: string): string => JSON.stringify({ name: 'lock-test', dependencies: { fixture: `file:./${folder}` } })
-    writeFileSync(join(dir, 'package.json'), manifest('before'))
-    const bun = (...args: string[]) => Bun.spawnSync([process.execPath, 'install', '--ignore-scripts', ...args], { cwd: dir })
-    expect(bun().exitCode).toBe(0)
-    process.chdir(dir)
+    rmSync(join(fixture.checkout, 'bun.lock'))
+    expect(bun('--lockfile-only')).toBe(0)
+    fixture.git(fixture.checkout, 'commit', '--quiet', '-am', 'Lock')
+    fixture.git(fixture.checkout, 'push', '--quiet', 'origin', 'HEAD:main')
 
-    const provider = new GitHubProvider('token', 'owner', 'repo', false, undefined, 'https://api.github.test', Logger.silent())
-    const staged: string[] = []
-    provider.runCommand = async (_command, args) => {
-      if (args[0] === 'add') staged.push(args[1]!)
-      return ''
-    }
+    const provider = new GitHubProvider('token', 'owner', 'repo', false, undefined, 'https://api.github.test', Logger.silent(), fixture.checkout)
     await provider.commitChanges('buddy/update', 'chore(deps): update fixture', [
       { path: 'package.json', type: 'update', content: manifest('after') },
     ])
 
-    expect(bun('--frozen-lockfile').exitCode).toBe(0)
-    expect(staged).toContain('bun.lock')
+    expect(fixture.git(fixture.remote, 'diff', '--name-only', 'main', 'buddy/update')).toBe('bun.lock\npackage.json')
+    fixture.git(fixture.checkout, 'fetch', '--quiet', 'origin', 'buddy/update')
+    fixture.git(fixture.checkout, 'checkout', '--quiet', 'FETCH_HEAD')
+    expect(bun('--frozen-lockfile')).toBe(0)
   }
   finally {
-    process.chdir(cwd)
-    if (previous === undefined) delete process.env.NODE_ENV
-    else process.env.NODE_ENV = previous
-    rmSync(dir, { recursive: true, force: true })
+    fixture.dispose()
   }
 })

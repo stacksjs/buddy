@@ -447,7 +447,7 @@ export interface ProviderConfig {
  * Build the provider for a repository configuration.
  *
  * @param config - Repository configuration
- * @param options - Logger and environment overrides
+ * @param options - Logger, environment and checkout-directory overrides
  * @returns A provider bound to the repository
  * @throws {UnsupportedProviderError} When the provider is unknown or unbuilt
  * @throws {Error} When no token can be resolved
@@ -459,7 +459,7 @@ export interface ProviderConfig {
  */
 export async function createProvider(
   config: ProviderConfig,
-  options: { logger?: Logger, env?: Record<string, string | undefined> } = {},
+  options: { logger?: Logger, env?: Record<string, string | undefined>, projectPath?: string } = {},
 ): Promise<GitProvider> {
   const name = config.provider ?? 'github'
   assertProviderSupported(name)
@@ -497,6 +497,7 @@ export async function createProvider(
         workflowToken,
         config.apiUrl,
         options.logger,
+        options.projectPath,
       )
     }
   }

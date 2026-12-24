@@ -3,6 +3,9 @@ import type { Logger } from '../utils/logger'
 import type { GitProvider, ListWorkflowRunsOptions, ProviderCapabilities, ReviewThread, WorkflowRun } from './provider'
 import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import process from 'node:process'
 import { inflateRawSync } from 'node:zlib'
 import { mapWithConcurrency } from '../utils/concurrency'
@@ -10,9 +13,18 @@ import { getGitHubApiUrl } from '../utils/endpoints'
 import { formatError, GitHubApiError } from '../utils/errors'
 import { assertUpdateTargetsExist, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
-import { detectRequiredPackageManagers, getAllLockFilePaths, isLockfileManifest, missingLockFiles, nestedLockProjects, regenerateLockFile } from '../utils/lock-file'
+import { isLockfileManifest, missingLockFiles, regenerateLockFiles } from '../utils/lock-file'
 import { getDefaultLogger } from '../utils/logger'
 import { isBuddyBranch } from '../utils/branches'
+import { copyRegistryCredentials, NO_HOOKS } from '../utils/worktree'
+
+/** Attributes a commit to the Actions bot without touching any git config. */
+const BOT_IDENTITY = [
+  '-c',
+  'user.name=github-actions[bot]',
+  '-c',
+  'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+]
 
 // Match GitHub token formats (ghp_*, gho_*, ghs_*, ghu_*, ghr_*, github_pat_*)
 // plus any 40+ char alphanumeric blob that looks like a credential.
@@ -257,6 +269,8 @@ export class GitHubProvider implements GitProvider {
     apiUrl?: string,
     /** Logger to use; defaults to the process-wide default. */
     logger?: Logger,
+    /** Checkout git runs in; defaults to the current directory. */
+    private readonly projectPath: string = process.cwd(),
   ) {
     this.apiUrl = apiUrl ? apiUrl.replace(/\/+$/, '') : getGitHubApiUrl()
     this.logger = logger ?? getDefaultLogger()
@@ -391,6 +405,7 @@ export class GitHubProvider implements GitProvider {
     if (!branchName || branchName.startsWith('-') || !baseBranch || baseBranch.startsWith('-'))
       throw new Error(`Refusing to commit with invalid branch name: ${branchName} (base: ${baseBranch})`)
 
+    const worktree = await mkdtemp(join(tmpdir(), 'buddy-commit-'))
     try {
       // Handle workflow files based on token permissions
       const isWorkflowPath = (p: string) => p.replaceAll('\\', '/').replace(/^\.\//, '').startsWith('.github/workflows/')
@@ -418,17 +433,6 @@ export class GitHubProvider implements GitProvider {
         this.logger.info(`✅ Including ${workflowFiles.length} workflow file(s) with elevated permissions`)
       }
 
-      // Configure Git identity to ensure github-actions[bot] attribution
-      try {
-        await this.runCommand('git', ['config', 'user.name', 'github-actions[bot]'])
-        await this.runCommand('git', ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'])
-        this.logger.info('✅ Git identity configured for github-actions[bot]')
-      }
-      catch (error) {
-        this.logger.warn('⚠️ Failed to configure Git identity:', error)
-        // Continue anyway as it might already be configured
-      }
-
       // Fetch latest changes
       await this.runCommand('git', ['fetch', 'origin'])
 
@@ -443,31 +447,13 @@ export class GitHubProvider implements GitProvider {
       if (advertised && (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expected) || remoteRef !== targetRef))
         throw new GitBranchUpdateError(`Invalid Git lease for ${targetRef}`)
 
-      // Renovate-style branch recreation: reset the PR branch to the base branch tip,
-      // then apply dependency file changes fresh on top. This completely eliminates
-      // merge conflicts because there's nothing to merge — we start from a clean base
-      // and just write the dependency file changes on top.
+      // Renovate-style branch recreation: start from the base branch tip and
+      // apply the dependency changes fresh, so there is nothing to merge and
+      // nothing to conflict with. It happens in a throwaway worktree because
+      // the caller's checkout may be one somebody is working in.
       this.logger.info(`🔄 Recreating ${branchName} from origin/${baseBranch} (Renovate-style)...`)
-
-      // Ensure we're on the PR branch (create if it doesn't exist)
-      try {
-        await this.runCommand('git', ['checkout', branchName])
-      }
-      catch {
-        try {
-          await this.runCommand('git', ['checkout', '-b', branchName, `origin/${branchName}`])
-        }
-        catch {
-          await this.runCommand('git', ['checkout', '-b', branchName])
-        }
-      }
-
-      // Reset the PR branch to the base branch tip — this is the key Renovate-style move.
-      // Instead of merging main into the PR branch (which causes conflicts),
-      // we simply point the branch at main's HEAD and apply our changes fresh.
-      await this.runCommand('git', ['reset', '--hard', `origin/${baseBranch}`])
-      await this.runCommand('git', ['clean', '-fd'])
-      this.logger.info(`✅ Reset ${branchName} to origin/${baseBranch}`)
+      await this.runCommand('git', [...NO_HOOKS, 'worktree', 'add', '--quiet', '--detach', '--force', worktree, `origin/${baseBranch}`])
+      await copyRegistryCredentials(this.projectPath, worktree)
 
       await assertUpdateTargetsExist(files, async (cleanPath) => {
         try {
@@ -480,23 +466,13 @@ export class GitHubProvider implements GitProvider {
       })
 
       const updatedPaths: string[] = []
-      const isTestEnv = process.env.NODE_ENV === 'test' || process.env.BUN_ENV === 'test'
       // Apply file changes
       for (const file of files) {
         const cleanPath = normalizeRepositoryPath(file.path)
 
-        // Safety check: prevent writing to sensitive files during tests
-        if (isTestEnv) {
-          const sensitiveFiles = ['package.json', 'bun.lock', 'bun.lockb', 'package-lock.json', 'yarn.lock']
-          if (sensitiveFiles.includes(cleanPath) && file.content === '{"name":"x"}') {
-            this.logger.warn(`⚠️ Skipping test file write to ${cleanPath} to prevent overwriting project files`)
-            continue
-          }
-        }
-
         if (file.type === 'delete') {
           try {
-            await this.runCommand('git', ['rm', '--', cleanPath])
+            await this.runCommand('git', ['rm', '--', cleanPath], undefined, worktree)
             updatedPaths.push(cleanPath)
           }
           catch {
@@ -505,71 +481,29 @@ export class GitHubProvider implements GitProvider {
         }
         else {
           // Bun.write creates parent directories automatically and is async
-          await Bun.write(cleanPath, file.content)
-          await this.runCommand('git', ['add', '--', cleanPath])
+          await Bun.write(join(worktree, cleanPath), file.content)
+          await this.runCommand('git', ['add', '--', cleanPath], undefined, worktree)
           updatedPaths.push(cleanPath)
         }
       }
 
-      // Real writes require matching locks even when the process uses a test environment.
-      const requiredManagers = detectRequiredPackageManagers(updatedPaths)
-
-      if (requiredManagers.length > 0) {
-        this.logger.info(`🔒 Regenerating lock files for: ${requiredManagers.join(', ')}`)
-        const cwd = process.cwd()
-        const failures: string[] = []
-
-        for (const manager of requiredManagers) {
-          try {
-            const result = await regenerateLockFile(manager, cwd)
-            if (result.success) {
-              // Stage any regenerated lock files
-              for (const lockFile of getAllLockFilePaths()) {
-                try {
-                  await this.runCommand('git', ['add', lockFile])
-                }
-                catch {
-                  // Lock file may not exist for this manager, that's fine
-                }
-              }
-            }
-            else {
-              failures.push(`${manager}: ${result.message}`)
-            }
-          }
-          catch (lockError) {
-            failures.push(`${manager}: ${lockError instanceof Error ? lockError.message : String(lockError)}`)
-          }
-        }
-
-        // Projects with a lock file of their own beside a changed manifest
-        // are separate installs; the root install does not touch them.
-        for (const project of nestedLockProjects(updatedPaths, cwd)) {
-          try {
-            const result = await regenerateLockFile(project.manager, `${cwd}/${project.dir}`)
-            if (result.success)
-              await this.runCommand('git', ['add', project.lockFile])
-            else
-              failures.push(`${project.dir} (${project.manager}): ${result.message}`)
-          }
-          catch (lockError) {
-            failures.push(`${project.dir} (${project.manager}): ${lockError instanceof Error ? lockError.message : String(lockError)}`)
-          }
-        }
-
-        if (failures.length > 0) {
-          const detail = failures.map(f => `  - ${f}`).join('\n')
-          throw new LockfileRegenerationError(
-            `Lock file regeneration failed; refusing to open PR with stale lockfiles.\n${detail}`,
-          )
-        }
+      const { lockFiles, failures } = await regenerateLockFiles(updatedPaths, worktree)
+      if (failures.length > 0) {
+        throw new LockfileRegenerationError(
+          `Lock file regeneration failed; refusing to open PR with stale lockfiles.\n${failures.map(failure => `  - ${failure}`).join('\n')}`,
+        )
       }
+      if (lockFiles.length > 0)
+        await this.runCommand('git', ['add', '--', ...lockFiles], undefined, worktree)
 
       // Check if there are changes to commit against the current branch tip
-      const status = await this.runCommand('git', ['status', '--porcelain'])
-      if (status.trim()) {
-        // Commit changes
-        await this.runCommand('git', ['commit', '-m', message])
+      // (staged ones only: installing may leave untracked files in the worktree).
+      const staged = await this.runCommand('git', ['diff', '--cached', '--name-only'], undefined, worktree)
+      if (staged.trim()) {
+        // The identity travels with this one commit. Writing it to the
+        // repository's config attributed every later commit made there to the bot.
+        await this.runCommand('git', [...NO_HOOKS, ...BOT_IDENTITY, 'commit', '-m', message], undefined, worktree)
+        const commit = (await this.runCommand('git', ['rev-parse', 'HEAD'], undefined, worktree)).trim()
 
         // Force-push is required because we recreated the branch from base (Renovate-style).
         // Use --force-with-lease for safety — it will fail if someone else pushed to the
@@ -578,8 +512,10 @@ export class GitHubProvider implements GitProvider {
         // files: GitHub runs no workflows for a push made with GITHUB_TOKEN, so
         // a branch buddy refreshed with it never had its CI re-run and kept
         // the old result, or none at all.
+        // Pushed from the checkout, which holds the credentials
+        // actions/checkout scoped to it; the worktree shares its objects.
         try {
-          await this.runCommand('git', ['push', 'origin', `${branchName}:${targetRef}`, `--force-with-lease=${targetRef}:${expected}`], pushToken)
+          await this.runCommand('git', ['push', 'origin', `${commit}:${targetRef}`, `--force-with-lease=${targetRef}:${expected}`], pushToken)
         }
         catch (error) {
           throw new GitBranchUpdateError(`Could not update ${targetRef}. ${formatError(error)}`)
@@ -601,6 +537,11 @@ export class GitHubProvider implements GitProvider {
     catch (error) {
       this.logger.error(`❌ Failed to commit changes to ${branchName} with Git CLI: ${formatError(error)}`)
       throw error
+    }
+    finally {
+      await this.runCommand('git', ['worktree', 'remove', '--force', worktree])
+        .catch(error => this.logger.debug(`Could not remove the worktree at ${worktree}: ${formatError(error)}`))
+      await rm(worktree, { recursive: true, force: true })
     }
   }
 
@@ -1004,8 +945,13 @@ export class GitHubProvider implements GitProvider {
 
   /**
    * Run a command and return its output
+   *
+   * @param command - Executable to run
+   * @param args - Arguments, passed without a shell
+   * @param tokenOverride - Token to authenticate with instead of the primary one
+   * @param cwd - Directory to run in; defaults to the project checkout
    */
-  async runCommand(command: string, args: string[], tokenOverride?: string): Promise<string> {
+  async runCommand(command: string, args: string[], tokenOverride?: string, cwd: string = this.projectPath): Promise<string> {
     const effectiveToken = tokenOverride || this.token
     // git authenticates with the header actions/checkout persisted, not with
     // GITHUB_TOKEN in its environment, so an override only reaches git as its
@@ -1016,6 +962,7 @@ export class GitHubProvider implements GitProvider {
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         stdio: 'pipe',
+        cwd,
         env: {
           ...process.env,
           GITHUB_TOKEN: effectiveToken,

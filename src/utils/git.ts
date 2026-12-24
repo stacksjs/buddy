@@ -16,7 +16,15 @@ function isValidBranchRef(branch: string): boolean {
   return true
 }
 
-async function runGit(args: string[], cwd?: string, timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
+/**
+ * Run git without ever prompting, and return its stdout.
+ *
+ * @param args - Arguments, passed without a shell
+ * @param cwd - Directory to run in
+ * @param timeoutMs - When to give up
+ * @throws When git exits non-zero, with its stderr redacted
+ */
+export async function runGit(args: string[], cwd?: string, timeoutMs: number = GIT_TIMEOUT_MS): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn('git', args, {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -60,6 +68,17 @@ async function runGit(args: string[], cwd?: string, timeoutMs = GIT_TIMEOUT_MS):
       reject(error)
     })
   })
+}
+
+/**
+ * List the files git tracks, relative to `cwd`.
+ *
+ * @param cwd - Directory inside the repository
+ * @returns Tracked paths, or an empty list outside a repository
+ */
+export async function listTrackedFiles(cwd: string): Promise<string[]> {
+  const output = await runGit(['ls-files', '-z'], cwd).catch(() => '')
+  return output.split('\0').filter(Boolean)
 }
 
 async function resolveAuthoritativeBranchRef(branchName: string, cwd?: string): Promise<string | null> {

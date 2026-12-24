@@ -66,10 +66,10 @@ for (const competingUpdate of [false, true]) {
       let fallback = false
       Object.assign(provider, { commitChangesWithAPI: async () => { fallback = true } })
       const runCommand = provider.runCommand.bind(provider)
-      provider.runCommand = async (command, args, token) => {
+      provider.runCommand = async (command, args, token, cwd) => {
         if (competingUpdate && command === 'git' && args[0] === 'push')
           git(writer, 'push', 'origin', branch)
-        return runCommand(command, args, token)
+        return runCommand(command, args, token, cwd)
       }
 
       const refresh = provider.commitChanges(branch, 'Refresh dependency files', [...files])

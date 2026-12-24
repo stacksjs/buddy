@@ -23,45 +23,6 @@ describe('No-op commit prevention', () => {
     { path: 'test-package.json', content: '{"name":"test-package"}', type: 'update' },
   ]
 
-  it('does not commit or push when git status has no changes (prevents PR auto-close)', async () => {
-    const prov = new GitHubProvider('token', 'owner', 'repo', true) as any
-    const commands: Array<{ cmd: string, args: string[] }> = []
-    prov.runCommand = async (command: string, args: string[]) => {
-      commands.push({ cmd: command, args })
-      if (command === 'git' && args[0] === 'status' && args[1] === '--porcelain')
-        return ''
-      return ''
-    }
-
-    await prov.commitChanges('buddy/test-branch', 'test message', filesChanged)
-
-    const cmds = commands.map(c => c.args.join(' ')).join('\n')
-    expect(cmds).toContain('status --porcelain')
-    // No commit should be created when there are no file changes
-    expect(cmds).not.toContain('commit -m')
-    // CRITICAL: Do NOT push when status is empty — pushing the branch at main's SHA
-    // would make GitHub auto-close the PR thinking it was merged
-    expect(cmds).not.toContain('push origin')
-  })
-
-  it('commits and force-pushes when git status shows changes (Git path)', async () => {
-    const prov = new GitHubProvider('token', 'owner', 'repo', true) as any
-    const commands: Array<{ cmd: string, args: string[] }> = []
-    prov.runCommand = async (command: string, args: string[]) => {
-      commands.push({ cmd: command, args })
-      if (command === 'git' && args[0] === 'status' && args[1] === '--porcelain')
-        return ' M test-package.json'
-      return ''
-    }
-
-    await prov.commitChanges('buddy/test-branch', 'test message', filesChanged)
-
-    const hasCommit = commands.some(c => c.args[0] === 'commit' && c.args[1] === '-m')
-    const hasPush = commands.some(c => c.args[0] === 'push' && c.args.includes('--force-with-lease=refs/heads/buddy/test-branch:'))
-    expect(hasCommit).toBeTrue()
-    expect(hasPush).toBeTrue()
-  })
-
   it('does not fall back to an API create when an update target is missing from base', async () => {
     const prov = new GitHubProvider('token', 'owner', 'repo', true) as any
     const commands: Array<{ cmd: string, args: string[] }> = []

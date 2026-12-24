@@ -76,7 +76,7 @@ export function buildLockFileEnv(source: NodeJS.ProcessEnv = process.env): Recor
 export function getInstallCommand(packageManager: PackageManagerType): { command: string, args: string[] } {
   switch (packageManager) {
     case 'bun':
-      return { command: 'bun', args: ['install', '--ignore-scripts'] }
+      return { command: 'bun', args: ['install', '--lockfile-only', '--ignore-scripts'] }
     case 'npm':
       return { command: 'npm', args: ['install', '--package-lock-only', '--ignore-scripts'] }
     case 'yarn':
@@ -322,6 +322,59 @@ export function lockFileFor(packageManager: PackageManagerType, cwd: string, exi
     pantry: ['pantry.lock'],
   }
   return candidates[packageManager].find(name => exists(join(cwd, name))) ?? null
+}
+
+/** What regenerating every affected lock file produced. */
+export interface LockFilesResult {
+  /** Lock files that were regenerated, relative to the project root */
+  lockFiles: string[]
+  /** One line per package manager that could not regenerate its lock file */
+  failures: string[]
+}
+
+/**
+ * Regenerate every lock file a set of manifest changes invalidates.
+ *
+ * Only lock files the project already has are touched. A project that commits
+ * none has chosen that, and a dependency update is no place to add one.
+ *
+ * @param updatedFilePaths - Changed paths, relative to `root`, already written there
+ * @param root - Project root; package managers write to it, so not a checkout
+ * somebody is working in
+ */
+export async function regenerateLockFiles(updatedFilePaths: string[], root: string): Promise<LockFilesResult> {
+  const lockFiles: string[] = []
+  const failures: string[] = []
+  const nested = nestedLockProjects(updatedFilePaths, root)
+  const jobs = [
+    ...detectRequiredPackageManagers(updatedFilePaths, root).map(manager => ({
+      manager,
+      dir: root,
+      label: manager as string,
+      lockFile: lockFileFor(manager, root),
+    })),
+    // Projects with a lock file of their own beside a changed manifest are
+    // separate installs; the root install does not touch them.
+    ...nested.map(project => ({
+      manager: project.manager,
+      dir: join(root, project.dir),
+      label: `${project.dir} (${project.manager})`,
+      lockFile: project.lockFile,
+    })),
+  ]
+
+  // In order: pantry reconciles against the JS lock file regenerated before it.
+  for (const job of jobs) {
+    if (!job.lockFile)
+      continue
+    const result = await regenerateLockFile(job.manager, job.dir)
+    if (result.success)
+      lockFiles.push(job.lockFile)
+    else
+      failures.push(`${job.label}: ${result.message}`)
+  }
+
+  return { lockFiles, failures }
 }
 
 /**
