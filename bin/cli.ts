@@ -44,7 +44,7 @@ import {
   updateProgress,
   toMigratedConfig,
   validateRepositoryAccess,
-  validateWorkflowGeneration,
+  validatePipelineFile,
   WORKFLOW_PRESETS,
 } from '../src/setup'
 import { headLineText } from '../src/review/diff'
@@ -678,34 +678,13 @@ cli
 
       console.log('\n🔍 Validating Generated Workflows')
 
-      // Validate each generated workflow
-      const workflowFiles = [
-        { name: 'buddy.yml', content: '' },
-        { name: 'buddy-security.yml', content: '' },
-        { name: 'buddy-cleanup.yml', content: '' },
-        { name: 'buddy-review.yml', content: '' },
-      ]
-
       let validationPassed = true
-      for (const workflowFile of workflowFiles) {
-        try {
-          const workflowPath = `.github/workflows/${workflowFile.name}`
-          if (fs.existsSync(workflowPath)) {
-            const content = fs.readFileSync(workflowPath, 'utf8')
-            const validation = await validateWorkflowGeneration(content)
-
-            if (!validation.success) {
-              console.log(`❌ ${workflowFile.name} validation failed`)
-              displayValidationResults(validation, `${workflowFile.name} Issues`)
-              validationPassed = false
-            }
-            else {
-              console.log(`✅ ${workflowFile.name} validated successfully`)
-            }
-          }
-        }
-        catch {
-          console.log(`⚠️  Could not validate ${workflowFile.name}`)
+      for (const file of workflows.written) {
+        const validation = await validatePipelineFile(file, await Bun.file(file).text())
+        console.log(validation.success ? `✅ ${file} validated successfully` : `❌ ${file} validation failed`)
+        if (!validation.success) {
+          displayValidationResults(validation, `${file} Issues`)
+          validationPassed = false
         }
       }
 

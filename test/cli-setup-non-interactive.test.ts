@@ -155,7 +155,7 @@ describe('CLI Setup - Non-Interactive Mode', () => {
 
       const testing = getWorkflowPreset('testing')
       expect(testing.name).toBe('Development/Testing')
-      expect(testing.description).toContain('Manual trigger')
+      expect(testing.description).toContain('dry run every 20 minutes')
     })
   })
 
@@ -320,6 +320,18 @@ steps:
       const result = await validateWorkflowGeneration(invalidWorkflow)
       expect(result.success).toBe(false)
       expect(result.errors.length).toBeGreaterThan(0)
+    })
+
+    it('failure case - reads the workflow rather than looking for words in it', async () => {
+      const { validatePipelineFile } = await import('../src/setup')
+      const check = (content: string, file = '.github/workflows/buddy.yml') => validatePipelineFile(file, content).then(({ errors }) => errors.join('\n'))
+      const job = '\n    runs-on: x\n    steps:\n      - run: bunx @buddysh/buddy scan'
+
+      expect(await check(`name: a: b\non: push\njobs:\n  a:${job}`)).toContain('not valid YAML')
+      expect(await check(`# name: on: jobs:\nname: x\non: push\n# bunx @buddysh/buddy`)).toContain('"jobs"')
+      expect(await check(`name: x\non: push\njobs:\n  a:\n    needs: setup${job}`)).toContain('needs "setup"')
+      expect(await check('a: [', '.gitlab/buddy.yml')).toContain('.gitlab/buddy.yml is not valid YAML')
+      expect(await check('include:\n  - local: .gitlab/buddy.yml', '.gitlab-ci.yml')).toBe('')
     })
 
     it('should validate repository access', async () => {

@@ -2918,8 +2918,29 @@ export function getWorkflowPreset(useCase: string): WorkflowPreset {
 /** What `--preset` accepts. */
 export const WORKFLOW_PRESETS: string[] = ['standard', 'high-frequency', 'security', 'minimal', 'docker', 'monorepo', 'testing', 'custom']
 
+  result.success = result.errors.length === 0
 /** Every preset by key, with the name it goes by in generated files. */
 const PRESET_NAMES = Object.fromEntries(WORKFLOW_PRESETS.map(key => [key, getWorkflowPreset(key).name]))
+
+/**
+ * Check a file setup wrote, whichever platform it is for.
+ *
+ * @param file - Path of the file
+ * @param content - What was written
+ */
+export async function validatePipelineFile(file: string, content: string): Promise<ValidationResult> {
+  if (file.startsWith('.github/'))
+    return validateWorkflowGeneration(content)
+
+  const errors: string[] = []
+  try {
+    Bun.YAML.parse(content)
+  }
+  catch (error) {
+    errors.push(`${file} is not valid YAML: ${formatError(error)}`)
+  }
+  return { success: errors.length === 0, errors, warnings: [], suggestions: [] }
+}
 
 /**
  * The preset an earlier setup generated this repository's workflows with.
@@ -2939,20 +2960,25 @@ export async function validateWorkflowGeneration(workflowContent: string): Promi
     suggestions: [],
   }
 
-  // Basic YAML syntax validation
-  if (!workflowContent.includes('name:')) {
-    result.errors.push('Workflow missing required "name" field')
+  let workflow: { name?: unknown, on?: unknown, permissions?: unknown, jobs?: Record<string, { needs?: string | string[], permissions?: unknown }> } | null
+  try {
+    workflow = Bun.YAML.parse(workflowContent) as typeof workflow
+  }
+  catch (error) {
+    result.errors.push(`Workflow is not valid YAML: ${formatError(error)}`)
     result.success = false
   }
 
-  if (!workflowContent.includes('on:')) {
-    result.errors.push('Workflow missing required "on" trigger field')
-    result.success = false
+  for (const [field, kind] of [['name', 'field'], ['on', 'trigger field'], ['jobs', 'field']] as const) {
+    if (!workflow?.[field])
+      result.errors.push(`Workflow missing required "${field}" ${kind}`)
   }
 
-  if (!workflowContent.includes('jobs:')) {
-    result.errors.push('Workflow missing required "jobs" field')
-    result.success = false
+  const jobs = Object.entries(workflow?.jobs ?? {})
+  for (const [name, job] of jobs) {
+    // GitHub refuses the whole file over one of these.
+    for (const needed of [job?.needs ?? []].flat().filter(needed => !workflow?.jobs?.[needed]))
+      result.errors.push(`Job "${name}" needs "${needed}", which does not exist`)
   }
 
   // Check for security best practices
@@ -2961,7 +2987,7 @@ export async function validateWorkflowGeneration(workflowContent: string): Promi
     result.suggestions.push('Using default GITHUB_TOKEN. Consider using a Personal Access Token for full functionality.')
   }
 
-  if (!workflowContent.includes('permissions:')) {
+  if (!workflow?.permissions && jobs.some(([, job]) => !job?.permissions)) {
     result.warnings.push('Workflow permissions not explicitly defined. This may cause issues.')
   }
 
