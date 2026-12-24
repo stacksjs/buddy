@@ -46,6 +46,9 @@ describe('CLI Setup - Extended Tests', () => {
       expect(workflow).toContain('bunx @buddysh/buddy update')
       expect(workflow).toContain('bunx @buddysh/buddy update-check')
       expect(workflow).toContain('bunx @buddysh/buddy dashboard')
+      // Without an input the configuration decides whether it is pinned.
+      expect(workflow).toContain('PIN: ${{ github.event.inputs.pin }}\n')
+      expect(workflow).toContain('elif [ "$PIN" = "false" ]; then')
       expect(workflow).toContain('permissions:')
       expect(workflow).toContain('contents: write')
       expect(workflow).toContain('pull-requests: write')

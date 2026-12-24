@@ -2408,7 +2408,7 @@ ${updateSetupSteps()}
 ${bunSetupSteps()}
       - name: Display dashboard configuration
         env:
-          PIN: \${{ github.event.inputs.pin || 'true' }}
+          PIN: \${{ github.event.inputs.pin || 'as configured' }}
           TITLE: \${{ github.event.inputs.title || 'default' }}
           ISSUE_NUMBER: \${{ github.event.inputs.issue_number || 'auto-detect' }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
@@ -2474,9 +2474,10 @@ ${bunSetupSteps()}
             CMD+=(--issue-number "\$ISSUE_NUMBER")
           fi
 
+          # Nobody is asked on a schedule, so dashboard.pin decides.
           if [ "\$PIN" = "true" ]; then
             CMD+=(--pin)
-          else
+          elif [ "\$PIN" = "false" ]; then
             CMD+=(--no-pin)
           fi
 
@@ -2507,7 +2508,7 @@ ${bunSetupSteps()}
           fi
 
         env:
-          PIN: \${{ github.event.inputs.pin || 'true' }}
+          PIN: \${{ github.event.inputs.pin }}
           TITLE: \${{ github.event.inputs.title }}
           ISSUE_NUMBER: \${{ github.event.inputs.issue_number }}
           VERBOSE: \${{ github.event.inputs.verbose || 'true' }}
@@ -2547,7 +2548,7 @@ ${bunSetupSteps()}
       - name: Create dashboard summary
         if: always()
         env:
-          PIN: \${{ github.event.inputs.pin || 'true' }}
+          PIN: \${{ github.event.inputs.pin || 'as configured' }}
           TITLE: \${{ github.event.inputs.title || 'default' }}
           ISSUE_NUMBER: \${{ github.event.inputs.issue_number || 'auto-detect' }}
           DRY_RUN: \${{ ${dryRun} }}
