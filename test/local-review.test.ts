@@ -1,7 +1,12 @@
 import type { ReviewFinding, ReviewResult } from '../src/review/findings'
-import { describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseUnifiedDiff } from '../src/review/diff'
 import {
   applySuggestion,
+  collectLocalDiff,
   countBySeverity,
   diffArgsFor,
   formatAgent,
@@ -49,6 +54,82 @@ describe('diff modes', () => {
     // very changes you are about to commit.
     expect(diffArgsFor('working', 'main')).toContain('HEAD')
     expect(diffArgsFor('working', 'main')).not.toContain('--cached')
+  })
+})
+
+describe('collecting a local diff', () => {
+  const cli = resolve(import.meta.dir, '../bin/cli.ts')
+  const SECRET = `const token = 'ghp_${'0123456789abcdefghijklmnopqrstuvwxyzAB'}'\n`
+  let root: string
+
+  /** Run a command in the repository, without any AI key or CI context. */
+  const run = (cmd: string[], cwd = root) => {
+    const keep = ['PATH', 'HOME', 'TMPDIR']
+    const child = Bun.spawnSync({
+      cmd,
+      cwd,
+      env: { ...Object.fromEntries(keep.map(name => [name, process.env[name]])), GIT_CONFIG_GLOBAL: '/dev/null' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    return { code: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString() }
+  }
+  const git = (...args: string[]) => run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args])
+  const changed = async () => parseUnifiedDiff(await collectLocalDiff('working', 'main', root)).files.map(file => file.path)
+
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'buddy-local-')))
+    git('init', '-q', '-b', 'main')
+    await Bun.write(join(root, 'src/a.ts'), 'export const a = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'first')
+  })
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('success case - includes untracked files without staging them', async () => {
+    await Bun.write(join(root, 'src/a.ts'), 'export const a = 2\n')
+    await Bun.write(join(root, 'src/new.ts'), SECRET)
+    await Bun.write(join(root, '.gitignore'), 'ignored.ts\n')
+    await Bun.write(join(root, 'ignored.ts'), SECRET)
+
+    expect((await changed()).sort()).toEqual(['.gitignore', 'src/a.ts', 'src/new.ts'])
+    expect(git('status', '--porcelain').stdout).toContain('?? src/new.ts')
+  })
+
+  it.each(['diff.noprefix', 'diff.mnemonicPrefix', 'diff.relative'])('edge case - reads the same with %s set', async (setting) => {
+    git('config', setting, 'true')
+    await Bun.write(join(root, 'src/a.ts'), 'export const a = 2\n')
+
+    expect(await changed()).toEqual(['src/a.ts'])
+    expect(parseUnifiedDiff(await collectLocalDiff('working', 'main', join(root, 'src'))).files).toHaveLength(1)
+  })
+
+  it('edge case - works before the first commit', async () => {
+    await rm(join(root, '.git'), { recursive: true })
+    git('init', '-q')
+
+    expect(await changed()).toEqual(['src/a.ts'])
+  })
+
+  it('success case - the command runs the analyzers when there is no API key', async () => {
+    await Bun.write(join(root, 'src/new.ts'), SECRET)
+
+    const { code, stdout } = run([process.execPath, cli, 'review', '--format', 'json', '--fail-on', 'major'], join(root, 'src'))
+
+    expect(JSON.parse(stdout).findings).toEqual([expect.objectContaining({ path: 'src/new.ts', tool: 'secret-scan' })])
+    expect(code).toBe(1)
+  })
+
+  it('failure case - the command refuses when a provider was chosen but has no key', async () => {
+    await Bun.write(join(root, 'buddy.config.json'), JSON.stringify({ ai: { provider: 'anthropic' } }))
+
+    const { code, stdout, stderr } = run([process.execPath, cli, 'review'])
+
+    expect(code).toBe(1)
+    expect(stdout + stderr).toContain('No API key for the configured provider, anthropic')
   })
 })
 

@@ -1518,13 +1518,23 @@ cli
         if (ai) log.info('Using the signed-in Codex CLI for this review.')
       }
 
+      // Without a model the analyzers still find secrets, broken workflows and
+      // syntax errors, so a missing key narrows the review rather than ending
+      // it. Only a request that cannot be met without one is an error.
       if (!ai && !options.light) {
-        logger.error('❌ AI review needs an API key, or use --light for analyzers only. See https://buddy.sh/ai/providers')
-        process.exit(1)
+        if (options.previewFixes) {
+          logger.error('❌ --preview-fixes needs an AI provider. See https://buddy.sh/ai/providers')
+          process.exit(1)
+        }
+        if (config.ai?.provider && config.ai.enabled !== false && !options.auto) {
+          logger.error(`❌ No API key for the configured provider, ${config.ai.provider}. Set one, or use --light for analyzers only. See https://buddy.sh/ai/providers`)
+          process.exit(1)
+        }
+        log.warn('⚠️ No AI provider is available, so only the analyzers run. See https://buddy.sh/ai/providers')
       }
 
       const { composeInstructions, reviewDiff } = await import('../src/review')
-      const { collectLocalDiff, formatReview, isValidSeverity, shouldFail } = await import('../src/review/local')
+      const { collectLocalDiff, formatReview, isValidSeverity, repositoryRoot, shouldFail } = await import('../src/review/local')
       const { runAnalyzers } = await import('../src/analysis')
 
       if (options.failOn && !isValidSeverity(options.failOn)) {
@@ -1587,14 +1597,14 @@ cli
         return
       }
 
-      let diff: string
+      // Paths in a diff are relative to the repository's root, so everything
+      // that opens them has to run there too.
+      process.chdir(await repositoryRoot())
 
-      {
-        const base = options.base || config.repository?.baseBranch || 'main'
-        const mode = options.staged ? 'staged' : options.branch ? 'branch' : 'working'
-        log.info(`🔍 Reviewing ${mode} changes${mode === 'branch' ? ` against ${base}` : ''}...`)
-        diff = await collectLocalDiff(mode, base)
-      }
+      const base = options.base || config.repository?.baseBranch || 'main'
+      const mode = options.staged ? 'staged' : options.branch ? 'branch' : 'working'
+      log.info(`🔍 Reviewing ${mode} changes${mode === 'branch' ? ` against ${base}` : ''}...`)
+      const diff = await collectLocalDiff(mode, base)
 
       if (!diff.trim()) {
         if (!quiet)
@@ -1608,6 +1618,8 @@ cli
       // a pull request review got none of it.
       const { parseUnifiedDiff } = await import('../src/review/diff')
       const changedFiles = parseUnifiedDiff(diff).files.map(file => file.path)
+      if (changedFiles.length === 0)
+        throw new Error('git reported changes in a format this version cannot read')
       const analysis = config.analysis?.enabled === false
         ? { findings: [], ran: [], skipped: [] }
         : await runAnalyzers({
@@ -1617,7 +1629,7 @@ cli
             logger: log,
           })
 
-      if (options.light) {
+      if (!ai) {
         const result = {
           summary: `Static analysis of ${changedFiles.length} changed file(s).`,
           walkthrough: [],
@@ -1645,7 +1657,7 @@ cli
       // runs without repository guidelines. Reading them from the working tree
       // would be a different thing: guidelines are trusted context, and the
       // working tree is whatever the person running this has edited.
-      const reviewed = await reviewDiff(ai!, {
+      const reviewed = await reviewDiff(ai, {
         diff,
         profile: options.profile ?? config.ai?.review?.profile,
         summaryOnly: options.summaryOnly ?? config.ai?.review?.summaryOnly,

@@ -46,8 +46,20 @@ terminal has already decided they want the review.
 
 `--format` and `--fail-on` apply here too. The review is posted to the pull
 request regardless; they govern what the terminal sees and the exit code, so
-`buddy review 123 --fail-on major` can gate a pipeline on the review it just
-left.
+`buddy review 123 --fail-on major` can gate a pipeline.
+
+The exit code reflects every finding still open on the pull request, not only
+those of the latest run, so running it again on the same commit does not turn it
+green. A finding is closed when a later push fixes it, or when somebody with
+write access resolves its thread. The author of a pull request resolving a thread
+does not close it.
+
+Buddy remembers this in the reviews and comments it writes itself. Each push
+sends the model only the files that changed since the last review.
+
+Analyzers read the files of the pull request, wherever the command runs. Linters
+that execute repository code, such as ESLint with its config, only run when the
+pull request is checked out.
 
 A pull request review runs the same path as [`@buddy review`](/features/pr-conversations),
 so both assemble the same context: the analyzers, the guidelines and the
@@ -57,7 +69,11 @@ reviewed against.
 
 ## Without an API key
 
-`--light` runs the analyzers and skips the model entirely — secret scanning,
+With no provider configured, `buddy review` runs the analyzers and says so. That
+goes for the generated workflow too: pull requests still get secret scanning and
+workflow auditing.
+
+`--light` asks for that explicitly. It runs the analyzers and skips the model entirely — secret scanning,
 workflow auditing, YAML/JSON validation, and whatever linters the machine has
 installed. It needs no key and no network, which makes it usable in a
 pre-commit hook:
