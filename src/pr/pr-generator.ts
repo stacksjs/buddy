@@ -897,7 +897,7 @@ export class PullRequestGenerator {
 
       if (releaseNotes.length > 0) {
         for (const release of releaseNotes.slice(0, notesSettings.maxReleases)) {
-          body += `### [\`${release.version}\`](${release.htmlUrl})\n\n`
+          body += `### [\`${release.version.replace(/[`<>\r\n]/g, '')}\`](${release.htmlUrl})\n\n`
 
           if (compareUrl && notesSettings.includeCompareLinks) {
             body += `[Compare Source](${compareUrl})\n\n`
@@ -922,7 +922,7 @@ export class PullRequestGenerator {
         }
 
         if (info.description) {
-          body += `${info.description}\n\n`
+          body += `${this.cleanReleaseBody(info.description.replace(/\s+/g, ' '))}\n\n`
         }
 
         // Generate release notes links based on repository
@@ -1330,7 +1330,9 @@ export class PullRequestGenerator {
     let cleaned = body
       .replace(/\r\n/g, '\n')
       .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<!--|-->/g, '')
+      // Escaped rather than removed: removing one opener can join the text
+      // around it into another.
+      .replace(/<!/g, '&lt;!')
       .replace(/<\/details\s*>/gi, '&lt;/details&gt;')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
