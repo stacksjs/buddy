@@ -181,7 +181,7 @@ describe('several findings in one place', () => {
 
 describe('when the model cannot be reached', () => {
   const down = (): AiClient => ({ complete: async () => { throw new Error('529 overloaded') } }) as unknown as AiClient
-  const secret = `const key = 'AKIA${'Q7RT'.repeat(4)}'`
+  const secret = `const key = '${['AKIA', 'Q7RTZ2MXV9KBW4HD'].join('')}'`
   const reviewSecret = (ai: AiClient, options = {}) => reviewPullRequest({
     config: { analysis: { enabled: true } },
     provider,
@@ -217,7 +217,7 @@ describe('when the model cannot be reached', () => {
 })
 
 describe('without an AI provider', () => {
-  const SECRET = `const key = 'AKIA${'Q7RT'.repeat(4)}'`
+  const SECRET = `const key = '${['AKIA', 'Q7RTZ2MXV9KBW4HD'].join('')}'`
   const analyze = () => reviewPullRequest({
     config: { analysis: { enabled: true } },
     provider,

@@ -220,6 +220,8 @@ describe('platform-neutrality', () => {
     'src/services/release-notes-fetcher.ts',
     'src/registry/registry-client.ts',
     'src/utils/zig-registry.ts',
+    // What GitHub itself would turn into a mention or a reference.
+    'src/utils/markdown.ts',
     // Workflow generation emits GitHub Actions YAML by definition.
     'src/setup.ts',
     // Reporters and helpers that build links into the host repository.
