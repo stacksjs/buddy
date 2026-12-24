@@ -556,6 +556,41 @@ describe('gitHubProvider API surface', () => {
     })
   })
 
+  describe('conversations', () => {
+    it('success case - reads one thread of the diff, or the main conversation', async () => {
+      const paths: string[] = []
+      stubFetch(({ url }) => {
+        paths.push(new URL(url).pathname)
+        return json([
+          { id: 1, user: { login: 'buddy[bot]' }, body: 'Racy.' },
+          { id: 2, user: { login: 'eve' }, body: 'Elsewhere.' },
+          { id: 3, in_reply_to_id: 1, user: null, body: null },
+        ])
+      })
+
+      expect(await github().listConversation(8, 1)).toEqual([
+        { id: 1, author: 'buddy[bot]', body: 'Racy.' },
+        { id: 3, author: 'unknown', body: '' },
+      ])
+      expect(await github().listConversation(8)).toHaveLength(3)
+      expect(paths.map(path => path.split('/').slice(-3).join('/'))).toEqual(['pulls/8/comments', 'issues/8/comments'])
+    })
+
+    it('success case - replies and reacts where the comment is', async () => {
+      const paths: string[] = []
+      stubFetch(({ url }) => {
+        paths.push(new URL(url).pathname)
+        return json({})
+      })
+
+      await github().replyToThread(8, 1, 'Because.')
+      await github().reactToComment(3, 'eyes', true)
+      await github().reactToComment(4, 'eyes')
+
+      expect(paths.map(path => path.split('/').slice(4).join('/'))).toEqual(['pulls/8/comments/1/replies', 'pulls/comments/3/reactions', 'issues/comments/4/reactions'])
+    })
+  })
+
   describe('listReviewThreads', () => {
     it('success case - maps thread nodes and drops the unusable ones', async () => {
       stubFetch(() => json({

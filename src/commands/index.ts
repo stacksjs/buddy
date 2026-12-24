@@ -8,6 +8,7 @@ export type {
   CommandContext,
   CommandHandler,
   CommandOutcome,
+  ReviewThreadContext,
 } from './dispatcher'
 export { createHandlers } from './handlers'
 export type { HandlerDeps } from './handlers'

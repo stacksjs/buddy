@@ -144,6 +144,13 @@ export interface ReviewThread {
   resolvedBy?: string
 }
 
+/** A comment, as part of a conversation. */
+export interface ConversationComment {
+  id: number
+  author: string
+  body: string
+}
+
 /**
  * A CI run as the provider reports it.
  *
@@ -306,6 +313,16 @@ export interface GitProvider {
    */
   listOwnComments?: (prNumber: number) => Promise<string[]>
 
+  /**
+   * Comments on an issue or pull request, oldest first.
+   *
+   * With `threadId`, the comments of that thread in the diff instead.
+   */
+  listConversation?: (number: number, threadId?: number) => Promise<ConversationComment[]>
+
+  /** Reply in a thread of the diff, addressed by the comment that opened it */
+  replyToThread?: (prNumber: number, threadId: number, comment: string) => Promise<void>
+
   /** Post a comment on an issue (distinct from PRs on GitLab/Bitbucket) */
   createIssueComment?: (issueNumber: number, comment: string) => Promise<void>
 
@@ -354,7 +371,7 @@ export interface GitProvider {
   createCheckRun?: (name: string, headSha: string, result: CheckRunResult) => Promise<void>
 
   /** Requires `commentReactions` */
-  reactToComment?: (commentId: number, reaction: 'eyes' | '+1' | '-1' | 'rocket' | 'confused') => Promise<void>
+  reactToComment?: (commentId: number, reaction: 'eyes' | '+1' | '-1' | 'rocket' | 'confused', isInDiff?: boolean) => Promise<void>
 
   /** Requires `permissionLookup` */
   hasWriteAccess?: (username: string) => Promise<boolean>

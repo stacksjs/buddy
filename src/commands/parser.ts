@@ -28,6 +28,27 @@ export const COMMAND_ALIASES: Record<string, string> = {
   'help': 'help',
 }
 
+/** Commands whose text matters. The others are only commands when nothing else is asked. */
+const COMMANDS_WITH_TEXT = new Set(['plan', 'remember'])
+
+/** Words that add nothing to a command, as in "review this again please". */
+const FILLER = new Set([
+  'a', 'again', 'all', 'and', 'branch', 'can', 'changes', 'could', 'for', 'fully', 'get', 'have', 'if', 'it', 'just', 'latest',
+  'me', 'moment', 'now', 'ok', 'once', 'please', 'pls', 'pr', 'pull', 'quickly', 'request', 'thank', 'thanks', 'the', 'then',
+  'these', 'this', 'time', 'to', 'us', 'when', 'you', 'your',
+])
+
+/** What else a command may name without becoming a sentence, as in "fix the build". */
+const OBJECTS: Record<string, string[]> = {
+  'review': ['code', 'diff'],
+  'full-review': ['code', 'diff', 'review'],
+  'summary': ['review'],
+  'resolve': ['comments', 'conversations', 'open', 'threads'],
+  'pause': ['review', 'reviewing', 'reviews'],
+  'resume': ['review', 'reviewing', 'reviews'],
+  'fix-ci': ['build', 'checks', 'ci', 'failing', 'tests'],
+}
+
 /** Commands anyone may run; the rest require write access. */
 export const READ_ONLY_COMMANDS: string[] = ['help']
 
@@ -40,12 +61,14 @@ export const READ_ONLY_COMMANDS: string[] = ['help']
  * bot into a command from it.
  */
 export function stripNonCommandContext(body: string): string {
+  // Blanked rather than removed, so that positions match the original.
+  const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
   return body
-    .replace(/(`{3,}|~{3,})[\s\S]*?\1/g, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/(`+)[^`\n]*?\1/g, ' ')
+    .replace(/(`{3,}|~{3,})[\s\S]*?\1/g, blank)
+    .replace(/<!--[\s\S]*?-->/g, blank)
+    .replace(/(`+)[^`\n]*?\1/g, blank)
     .split('\n')
-    .filter(line => !line.trimStart().startsWith('>'))
+    .map(line => line.trimStart().startsWith('>') ? blank(line) : line)
     .join('\n')
 }
 
@@ -58,6 +81,7 @@ export function stripNonCommandContext(body: string): string {
  * @example
  * ```ts
  * parseCommand('@buddy review please') // => { name: 'review', args: 'please' }
+ * parseCommand('@buddy merge conflicts again, why?') // => { name: 'chat', … }
  * parseCommand('use `@buddy review`')  // => null (documentation, not a command)
  * ```
  */
@@ -70,27 +94,49 @@ export function parseCommand(body: string | null | undefined, mention = '@buddy'
   // Require end-of-input, whitespace, or punctuation after the mention so
   // handles like `@buddy-bot` or `@buddy.sh` are not mistaken for `@buddy`.
   // Consume immediate trailing punctuation (`@buddy, review`, `@buddy: rebase`).
-  const pattern = new RegExp(`(?:^|\\s)${escaped}(?=$|[\\s,:;!?])[,:;!?]*[ \\t]*(.*)`, 'i')
+  const pattern = new RegExp(`(?:^|\\s)${escaped}(?=$|[\\s,:;!?])[,:;!?]*(.*)`, 'i')
 
-  const match = cleaned.match(pattern)
+  const match = pattern.exec(cleaned)
   if (!match)
     return null
 
-  const rest = (match[1] ?? '').trim()
-  if (!rest)
-    return { name: 'help', args: '', raw: match[0].trim() }
-
-  const [first, ...remainder] = rest.split(/\s+/)
-  const key = first.toLowerCase()
+  const raw = match[0].trim()
+  const start = match.index + match[0].length - match[1]!.length
+  // A question can continue on the lines below, and be about quoted code.
+  const text = body.slice(start).trim()
+  const [first = '', ...remainder] = match[1]!.trim().split(/\s+/).filter(Boolean)
+  const key = first.toLowerCase().replace(/[.,:;!]+$/, '')
   const canonical = Object.hasOwn(COMMAND_ALIASES, key) ? COMMAND_ALIASES[key] : undefined
+
+  if (!text)
+    return { name: 'help', args: '', raw }
+
+  // Quoted code before the word makes it part of a sentence.
+  const isCommand = canonical !== undefined && text.startsWith(first)
+  if (isCommand && COMMANDS_WITH_TEXT.has(canonical))
+    return { name: canonical, args: text.slice(first.length).trim(), raw }
+
+  if (isCommand && isBareCommand(canonical, remainder))
+    return { name: canonical, args: remainder.join(' '), raw }
 
   // Anything that is not a known command is a question for the bot, not a typo
   // to reject — refusing free-form text would make the mention useless for the
   // conversational half of the feature.
-  if (!canonical)
-    return { name: 'chat', args: rest, raw: match[0].trim() }
+  return { name: 'chat', args: text, raw }
+}
 
-  return { name: canonical, args: remainder.join(' '), raw: match[0].trim() }
+/**
+ * Whether the words after a command leave it a command.
+ *
+ * "merge conflicts keep coming back, why?" starts with one and must not merge.
+ */
+function isBareCommand(name: string, words: string[]): boolean {
+  if (words.some(word => word.includes('?')))
+    return false
+  const allowed = new Set([...FILLER, ...OBJECTS[name] ?? []])
+  return words
+    .map(word => word.toLowerCase().replace(/^\W+|\W+$/g, ''))
+    .every(word => !word || allowed.has(word))
 }
 
 /**

@@ -12,6 +12,16 @@ export interface CommandActor {
   isBot: boolean
 }
 
+/** The place in a diff a comment was made. */
+export interface ReviewThreadContext {
+  /** Comment that opened the thread, which replies are addressed to */
+  rootId: number
+  path: string
+  line?: number
+  /** The lines the thread is attached to */
+  diffHunk?: string
+}
+
 /** Everything a handler needs to act. */
 export interface CommandContext {
   command: ParsedCommand
@@ -22,6 +32,10 @@ export interface CommandContext {
   isPullRequest: boolean
   /** Comment that carried the command, for reactions */
   commentId?: number
+  /** What the issue or pull request says */
+  subject?: { title: string, body: string }
+  /** Where in the diff the comment was made, when it was made there */
+  thread?: ReviewThreadContext
   logger: Logger
 }
 

@@ -45,6 +45,7 @@ import {
 import { headLineText } from '../src/review/diff'
 import { applySuggestion, REVIEW_FORMATS } from '../src/review/local'
 import { getGitHubServerUrl } from '../src/utils/endpoints'
+import { redact } from '../src/ai/redact'
 import { formatError } from '../src/utils/errors'
 import { Logger } from '../src/utils/logger'
 import { isBuddyBranch } from '../src/utils/branches'
@@ -1400,8 +1401,26 @@ cli
         return
       }
 
-      if (supports(provider, 'commentReactions', 'reactToComment'))
-        await provider.reactToComment(comment.id, 'eyes')
+      // Only a comment on a line of the diff has a path.
+      const isInDiff = Boolean(event.pull_request && comment.path)
+      const threadId: number = comment.in_reply_to_id ?? comment.id
+      const react = async (reaction: 'eyes' | 'rocket' | 'confused'): Promise<void> => {
+        if (supports(provider, 'commentReactions', 'reactToComment'))
+          await provider.reactToComment(comment.id, reaction, isInDiff)
+      }
+      const reply = async (text: string): Promise<void> => {
+        // Reviews read their state from the main conversation, so a command
+        // that changes it is answered there.
+        const changesState = ['pause', 'resume', 'ignore'].includes(command.name)
+        if (isInDiff && !changesState && provider.replyToThread)
+          await provider.replyToThread(target.number, threadId, text)
+        else if (!isPullRequest && provider.createIssueComment)
+          await provider.createIssueComment(target.number, text)
+        else
+          await provider.createComment(target.number, text)
+      }
+
+      await react('eyes')
 
       const { createHandlers, dispatchCommand } = await import('../src/commands')
       const { runReviewForPR } = await import('../src/review/run')
@@ -1413,6 +1432,10 @@ cli
           number: target.number,
           isPullRequest,
           commentId: comment.id,
+          subject: { title: target.title ?? '', body: target.body ?? '' },
+          ...(isInDiff
+            ? { thread: { rootId: threadId, path: comment.path, line: comment.line ?? undefined, diffHunk: comment.diff_hunk } }
+            : {}),
           logger,
         },
         createHandlers({
@@ -1493,17 +1516,16 @@ cli
             return `Noted. I opened a pull request adding it to \`${DEFAULT_LEARNINGS_FILE}\` so it gets reviewed like any other change.`
           },
         }),
-      )
+      ).catch(async (error) => {
+        // Without this, all the person sees is a 👀 that nothing came of.
+        await react('confused')
+        await reply(`I could not do that: ${redact(formatError(error)).split('\n')[0]}`)
+        throw error
+      })
 
-      if (outcome.reply) {
-        if (!isPullRequest && provider.createIssueComment)
-          await provider.createIssueComment(target.number, outcome.reply)
-        else
-          await provider.createComment(target.number, outcome.reply)
-      }
-
-      if (supports(provider, 'commentReactions', 'reactToComment'))
-        await provider.reactToComment(comment.id, outcome.handled ? 'rocket' : 'confused')
+      if (outcome.reply)
+        await reply(outcome.reply)
+      await react(outcome.handled ? 'rocket' : 'confused')
 
       logger.success(outcome.handled ? `✅ Handled \`${command.name}\`` : `ℹ️ Did not run: ${outcome.refusal}`)
     }

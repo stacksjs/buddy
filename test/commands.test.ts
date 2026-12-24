@@ -49,6 +49,33 @@ describe('command parsing', () => {
     })
   })
 
+  it('success case - polite words do not change a command', () => {
+    expect(parseCommand('@buddy review this again please')?.name).toBe('review')
+    expect(parseCommand('@buddy merge.')?.name).toBe('merge')
+    expect(parseCommand('@buddy fix the failing tests, thanks!')?.name).toBe('fix-ci')
+  })
+
+  it('failure case - a sentence that starts with a command word runs nothing', () => {
+    for (const body of [
+      '@buddy merge conflicts keep coming back',
+      '@buddy merge?',
+      '@buddy resolve the race in queue.ts before we ship',
+      '@buddy review comments say this is unsafe, is it?',
+      '@buddy ignore is not a valid key here',
+    ])
+      expect(parseCommand(body)?.name).toBe('chat')
+  })
+
+  it('success case - text on the following lines belongs to the request', () => {
+    expect(parseCommand('@buddy plan\n\n- keep the API\n- add tests')).toMatchObject({ name: 'plan', args: '- keep the API\n- add tests' })
+    expect(parseCommand('@buddy why does this fail?\n\n```ts\nflush()\n```')?.args).toBe('why does this fail?\n\n```ts\nflush()\n```')
+  })
+
+  it('success case - a question keeps the code it quotes', () => {
+    expect(parseCommand('@buddy is `flush()` safe?')?.args).toBe('is `flush()` safe?')
+    expect(parseCommand('@buddy `flush` review says it races')).toMatchObject({ name: 'chat', args: '`flush` review says it races' })
+  })
+
   it('success case - a bare mention asks for help', () => {
     expect(parseCommand('@buddy')?.name).toBe('help')
   })

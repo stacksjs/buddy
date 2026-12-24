@@ -1,3 +1,4 @@
+import type { AiClient } from '../ai/types'
 import type { GitProvider } from '../git/provider'
 import type { BuddyConfig } from '../types'
 import type { CommandContext, CommandHandler, CommandOutcome } from './dispatcher'
@@ -19,6 +20,8 @@ export interface HandlerDeps {
   plan: (number: number, isPullRequest: boolean, request: string) => Promise<string>
   /** Close the review threads Buddy opened on a pull request */
   resolve: (prNumber: number) => Promise<string>
+  /** Client that answers questions; omitted means build one from config */
+  ai?: AiClient | null
   /** Record a durable note */
   remember: (text: string, context: CommandContext) => Promise<string>
 }
@@ -132,7 +135,8 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
     },
 
     async remember(context): Promise<CommandOutcome> {
-      const text = context.command.args.trim()
+      // A note is one paragraph, however the comment was wrapped.
+      const text = context.command.args.split(/\n\s*\n/)[0]!.replace(/\s+/g, ' ').trim()
       if (!text)
         return { handled: false, reply: 'Tell me what to remember, e.g. `@buddy remember we pin react to 17`.' }
 
@@ -161,7 +165,7 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
     },
 
     async chat(context): Promise<CommandOutcome> {
-      const ai = createAiClient(deps.config, context.logger)
+      const ai = deps.ai === undefined ? createAiClient(deps.config, context.logger) : deps.ai
       if (!ai) {
         return {
           handled: false,
@@ -169,13 +173,8 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
         }
       }
 
-      const response = await ai.complete({
-        system: 'You are Buddy, answering a question in a pull request or issue thread. '
-          + 'Be brief and concrete. If you do not know, say so rather than guessing.',
-        messages: [{ role: 'user', content: context.command.args }],
-      })
-
-      const reply = response.text.trim()
+      const { answerQuestion } = await import('./chat')
+      const reply = await answerQuestion({ ai, provider: deps.provider, context, logger: context.logger })
       if (!reply) {
         return {
           handled: false,

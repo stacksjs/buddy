@@ -2,6 +2,7 @@ import type { FileChange, Issue, IssueOptions, PullRequest, PullRequestOptions }
 import type { Logger } from '../utils/logger'
 import type { Worktree } from '../utils/worktree'
 import type {
+  ConversationComment,
   GitProvider,
   ListWorkflowRunsOptions,
   ProviderCapabilities,
@@ -1376,16 +1377,43 @@ export class GitHubProvider implements GitProvider {
    *
    * @param commentId - Comment to react to
    * @param reaction - Reaction content
+   * @param isInDiff - Whether the comment is on a line of the diff
    */
-  async reactToComment(commentId: number, reaction: 'eyes' | '+1' | '-1' | 'rocket' | 'confused'): Promise<void> {
+  async reactToComment(commentId: number, reaction: 'eyes' | '+1' | '-1' | 'rocket' | 'confused', isInDiff = false): Promise<void> {
     try {
       await this.apiRequest(
-        `POST /repos/${this.owner}/${this.repo}/issues/comments/${commentId}/reactions`,
+        `POST /repos/${this.owner}/${this.repo}/${isInDiff ? 'pulls' : 'issues'}/comments/${commentId}/reactions`,
         { content: reaction },
       )
     }
     catch (error) {
       this.logger.debug(`Could not react to comment ${commentId}: ${formatError(error)}`)
+    }
+  }
+
+  async listConversation(number: number, threadId?: number): Promise<ConversationComment[]> {
+    interface Comment { id: number, in_reply_to_id?: number, user?: { login?: string } | null, body?: string | null }
+    const path = threadId === undefined
+      ? `/repos/${this.owner}/${this.repo}/issues/${number}/comments`
+      : `/repos/${this.owner}/${this.repo}/pulls/${number}/comments`
+
+    return (await this.allPages<Comment>(path))
+      .filter(comment => threadId === undefined || comment.id === threadId || comment.in_reply_to_id === threadId)
+      .map(({ id, user, body }) => ({ id, author: user?.login ?? 'unknown', body: body ?? '' }))
+  }
+
+  async replyToThread(prNumber: number, threadId: number, comment: string): Promise<void> {
+    await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/pulls/${prNumber}/comments/${threadId}/replies`, { body: comment })
+  }
+
+  /** Every item of a paginated list. */
+  private async allPages<T>(path: string): Promise<T[]> {
+    const items: T[] = []
+    for (let page = 1; ; page++) {
+      const batch = await this.apiRequestWithRetry(`GET ${path}?per_page=100&page=${page}`) as T[]
+      items.push(...batch)
+      if (batch.length < 100)
+        return items
     }
   }
 
@@ -1743,16 +1771,6 @@ export class GitHubProvider implements GitProvider {
     }
 
     interface Authored { body?: string | null, user?: { login?: string, type?: string } | null, created_at?: string, submitted_at?: string }
-    const pages = async (path: string): Promise<Authored[]> => {
-      const items: Authored[] = []
-      for (let page = 1; ; page++) {
-        const batch = await this.apiRequestWithRetry(`GET ${path}?per_page=100&page=${page}`) as Authored[]
-        items.push(...batch)
-        if (batch.length < 100)
-          return items
-      }
-    }
-
     // GraphQL and REST disagree on whether an app's login ends in `[bot]`. The
     // suffix is only ignored for accounts REST says are apps, so a person who
     // registered the bare name is not mistaken for one.
@@ -1761,8 +1779,8 @@ export class GitHubProvider implements GitProvider {
       && (user!.login === viewer || (user!.type === 'Bot' && bare(user!.login!) === bare(viewer)))
 
     const [comments, reviews] = await Promise.all([
-      pages(`/repos/${this.owner}/${this.repo}/issues/${prNumber}/comments`),
-      pages(`/repos/${this.owner}/${this.repo}/pulls/${prNumber}/reviews`),
+      this.allPages<Authored>(`/repos/${this.owner}/${this.repo}/issues/${prNumber}/comments`),
+      this.allPages<Authored>(`/repos/${this.owner}/${this.repo}/pulls/${prNumber}/reviews`),
     ])
 
     const writtenAt = (item: Authored): number => Date.parse(item.submitted_at ?? item.created_at ?? '') || 0
