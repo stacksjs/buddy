@@ -66,10 +66,10 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
         response = await (await getClient()).messages.create({
           model,
           max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
-          ...(request.system ? { system: request.system } : {}),
-          messages: request.messages.map(message => ({
+          ...(request.system ? { system: cacheable(request.system, request.willContinue) } : {}),
+          messages: request.messages.map((message, index) => ({
             role: message.role,
-            content: message.content,
+            content: cacheable(message.content, request.willContinue && index === request.messages.length - 1),
           })),
           ...(request.tools?.length
             ? {
@@ -117,7 +117,11 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
         json: parseJson(text, shouldParseJson, stopReason),
         stopReason,
         usage: {
-          inputTokens: response.usage.input_tokens,
+          // Reported apart from the tokens that were read from the cache or
+          // written to it.
+          inputTokens: response.usage.input_tokens
+            + (response.usage.cache_read_input_tokens ?? 0)
+            + (response.usage.cache_creation_input_tokens ?? 0),
           outputTokens: response.usage.output_tokens,
           ...(response.usage.cache_read_input_tokens != null
             ? { cachedInputTokens: response.usage.cache_read_input_tokens }
@@ -127,6 +131,19 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
       }
     },
   }
+}
+
+/**
+ * Mark text as the end of a prefix to keep in the prompt cache.
+ *
+ * The next request finds the longest prefix it shares with an earlier one, so
+ * marking the instructions and the newest message covers a whole conversation.
+ * The API rejects the marker on an empty block.
+ */
+function cacheable(text: string, isMarked: boolean | undefined): string | Anthropic.TextBlockParam[] {
+  return isMarked && text.trim()
+    ? [{ type: 'text', text, cache_control: { type: 'ephemeral' } }]
+    : text
 }
 
 /**

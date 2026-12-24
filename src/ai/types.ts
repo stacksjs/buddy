@@ -33,6 +33,7 @@ export interface AiToolCall {
 
 /** Normalized token accounting, in the shape every provider is mapped onto. */
 export interface AiUsage {
+  /** Tokens sent, whether or not a cache served them */
   inputTokens: number
   outputTokens: number
   /** Tokens served from a provider-side cache, when reported */
@@ -71,6 +72,14 @@ export interface AiCompletionRequest {
   jsonSchema?: Record<string, unknown>
   /** Model override for this request only */
   model?: string
+  /**
+   * Set when a later request will continue this conversation.
+   *
+   * Providers that need to be told keep what was sent in their prompt cache, so
+   * the next turn does not pay for all of it again. Writing the cache costs a
+   * little more than not using it, hence not for one-off requests.
+   */
+  willContinue?: boolean
 }
 
 /** A configured connection to one provider. */

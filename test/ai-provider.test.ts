@@ -448,7 +448,35 @@ describe('anthropic provider', () => {
       messages: [{ role: 'user', content: 'hi' }],
     })
 
-    expect(response.usage.cachedInputTokens).toBe(900)
+    expect(response.usage).toEqual({ inputTokens: 903, outputTokens: 1, cachedInputTokens: 900 })
+  })
+
+  it('success case - caches a conversation that goes on, and nothing else', async () => {
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
+    const calls = stubFetch({
+      id: 'msg_5',
+      type: 'message',
+      role: 'assistant',
+      model: 'claude-opus-5',
+      content: [{ type: 'text', text: 'ok' }],
+      stop_reason: 'end_turn',
+      usage: { input_tokens: 3, output_tokens: 1 },
+    })
+    const request = {
+      system: 'rules',
+      messages: [{ role: 'user' as const, content: 'first' }, { role: 'user' as const, content: 'second' }],
+    }
+    const client = createAiClient({})!
+
+    await client.complete({ ...request, willContinue: true })
+    await client.complete(request)
+
+    const marked = (text: string) => [{ type: 'text', text, cache_control: { type: 'ephemeral' } }]
+    expect(calls[0]!.body).toMatchObject({
+      system: marked('rules'),
+      messages: [{ role: 'user', content: 'first' }, { role: 'user', content: marked('second') }],
+    })
+    expect(calls[1]!.body).toMatchObject(request)
   })
 
   it('edge case - the remaining stop reasons land in the normalized set', async () => {

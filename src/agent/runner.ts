@@ -114,6 +114,7 @@ export async function runAgent(ai: AiClient, options: AgentRunOptions): Promise<
         system: options.mode.playbook,
         messages,
         tools: belt.definitions(),
+        willContinue: true,
       })
     }
     catch (error) {
