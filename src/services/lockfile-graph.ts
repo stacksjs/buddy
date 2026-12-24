@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { createPathMatcher } from '../utils/globs'
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -1237,10 +1238,16 @@ function readOptional(path: string): string | undefined {
  * Discover and parse all supported lockfiles in `rootDir` (including nested
  * projects like `bench/routing/bun.lock`) so vulnerability audits cover direct
  * and transitive dependencies across the entire repository just like Dependabot.
+ *
+ * @param rootDir - Repository to search
+ * @param directNamesByEcosystem - What manifests declare, for formats that do not record it
+ * @param ignorePaths - Globs of lockfiles to leave out
+ * @returns The packages every lockfile pins, and which lockfiles could not be read
  */
 export function scanLockfilePackages(
   rootDir: string,
   directNamesByEcosystem?: Map<string, Set<string>>,
+  ignorePaths: string[] = [],
 ): LockfileScanResult {
   const lockfiles: string[] = []
   const packages: LockfilePackage[] = []
@@ -1249,7 +1256,9 @@ export function scanLockfilePackages(
   if (!existsSync(rootDir))
     return { lockfiles, packages, unreadable }
 
-  const discovered = discoverLockfiles(rootDir)
+  // A matcher without patterns matches everything.
+  const ignored = ignorePaths.length > 0 ? createPathMatcher(ignorePaths) : null
+  const discovered = discoverLockfiles(rootDir).filter(path => !ignored?.matches(path))
   for (const path of discovered) {
     // Bun reads the text lockfile when both are there.
     if (path.endsWith('bun.lockb') && discovered.includes(path.slice(0, -1)))

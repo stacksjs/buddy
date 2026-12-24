@@ -118,11 +118,8 @@ export const rubyAdapter: EcosystemAdapter = {
       if (!match?.[1])
         continue
 
-      // A gem with no constraint floats to whatever bundler resolves; there is
-      // no version in the file to update.
-      const constraints = joinConstraints(match[2])
-      if (!constraints)
-        continue
+      // A gem with no constraint floats to whatever bundler resolves.
+      const constraints = joinConstraints(match[2]) || '*'
 
       // Path and git gems are not from RubyGems.
       if (CHECKOUT_OPTION.test(withoutComment) || blockStack.some(block => block.isCheckout))

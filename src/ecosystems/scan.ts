@@ -34,6 +34,53 @@ export interface AdapterScanOptions {
   logger?: Logger
 }
 
+/** A manifest an adapter found, with what it declares. */
+export interface EcosystemManifest {
+  /** Repository-relative path */
+  file: string
+  content: string
+  dependencies: EcosystemDependency[]
+}
+
+/**
+ * Read one ecosystem's manifests.
+ *
+ * @param adapter - The ecosystem
+ * @param dir - Repository root
+ * @param options - Which manifests to leave out, and where to report the unreadable
+ * @returns Every manifest. One that cannot be parsed is logged, and has no dependencies
+ */
+export async function readManifests(
+  adapter: EcosystemAdapter,
+  dir: string,
+  options: { isIgnored?: (file: string) => boolean, logger?: Pick<Logger, 'warn'> } = {},
+): Promise<EcosystemManifest[]> {
+  const { isIgnored = () => false, logger = getDefaultLogger() } = options
+
+  let files: string[]
+  try {
+    files = (await adapter.detect(dir)).filter(file => !isIgnored(file))
+  }
+  catch (error) {
+    logger.warn(`⚠️ ${adapter.name}: could not look for manifests: ${error}`)
+    return []
+  }
+
+  const manifests: EcosystemManifest[] = []
+  for (const file of files) {
+    const manifest: EcosystemManifest = { file, content: '', dependencies: [] }
+    try {
+      manifest.content = await Bun.file(join(dir, file)).text()
+      manifest.dependencies = await adapter.parse(file, manifest.content)
+    }
+    catch (error) {
+      logger.warn(`⚠️ ${adapter.name}: could not parse ${file}: ${error}`)
+    }
+    manifests.push(manifest)
+  }
+  return manifests
+}
+
 /**
  * Scan every registered ecosystem for updates.
  *
@@ -62,33 +109,14 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
   const unchecked: string[] = []
 
   await Promise.all(adapters.map(async (adapter) => {
-    let files: string[]
-
-    try {
-      files = (await adapter.detect(options.dir)).filter(file => !ignoredPaths?.matches(file))
-    }
-    catch (error) {
-      logger.warn(`⚠️ ${adapter.name}: could not look for manifests: ${error}`)
-      return
-    }
-
-    if (files.length === 0)
+    const found = await readManifests(adapter, options.dir, { isIgnored: file => ignoredPaths?.matches(file) ?? false, logger })
+    if (found.length === 0)
       return
 
-    manifests.push({ ecosystem: adapter.name, files })
-    logger.debug(`📦 ${adapter.name}: ${files.length} manifest(s)`)
+    manifests.push({ ecosystem: adapter.name, files: found.map(({ file }) => file) })
+    logger.debug(`📦 ${adapter.name}: ${found.length} manifest(s)`)
 
-    for (const file of files) {
-      let dependencies
-
-      try {
-        dependencies = await adapter.parse(file, await Bun.file(join(options.dir, file)).text())
-      }
-      catch (error) {
-        logger.warn(`⚠️ ${adapter.name}: could not parse ${file}: ${error}`)
-        continue
-      }
-
+    for (const { file, dependencies } of found) {
       dependenciesByEcosystem[adapter.name] = (dependenciesByEcosystem[adapter.name] ?? 0) + dependencies.length
 
       const resolved = await mapWithConcurrency(dependencies, async (dependency): Promise<UpdateCandidate | null> => {

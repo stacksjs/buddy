@@ -3840,6 +3840,7 @@ export class Buddy {
         packageFiles,
         minimumSeverity: this.config.security?.minimumSeverity ?? 'low',
         includeLockfiles: true,
+        ignorePaths: this.config.packages?.ignorePaths ?? [],
         logger: this.logger,
       })
       return report.vulnerabilities

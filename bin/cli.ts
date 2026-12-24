@@ -2884,6 +2884,7 @@ cli
       minimumSeverity: rawSeverity,
       directOnly: options.directOnly ?? false,
       includeLockfiles: true,
+      ignorePaths: config.packages?.ignorePaths ?? [],
       logger,
     }).catch((error: unknown) => {
       process.stderr.write(`Audit incomplete: ${formatError(error)}\n`)

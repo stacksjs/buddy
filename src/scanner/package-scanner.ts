@@ -6,6 +6,8 @@ import type {
 import { Glob } from 'bun'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, posix, relative, sep } from 'node:path'
+import { BUILTIN_ADAPTERS } from '../ecosystems'
+import { readManifests } from '../ecosystems/scan'
 import { BuddyError } from '../types'
 import { isDependencyFile, parseDependencyFile as parseDepFile } from '../utils/dependency-file-parser'
 import { isDockerfile, parseDockerfile as parseDockerfileUtil } from '../utils/dockerfile-parser'
@@ -75,6 +77,8 @@ export class PackageScanner {
       await parseAll(zigManifests, this.parseZigManifestFile, 'Zig manifest')
 
       await parseAll(named('pantry.lock'), this.parsePantryLockFile, 'pantry.lock')
+
+      packageFiles.push(...await this.readEcosystemManifests())
 
       const duration = Date.now() - startTime
       this.logger.success(`Found ${packageFiles.length} package files in ${duration}ms`)
@@ -168,6 +172,30 @@ export class PackageScanner {
       this.logger.warn(`Failed to parse dependency file ${filePath}:`, _error)
       return null
     }
+  }
+
+  /** Python, Rust, Go and Ruby manifests. */
+  private async readEcosystemManifests(): Promise<PackageFile[]> {
+    const found = await Promise.all(BUILTIN_ADAPTERS.map(async (adapter) => {
+      const type = adapter.name as PackageFile['type'] & Dependency['type']
+      const manifests = await readManifests(adapter, this.projectPath, {
+        isIgnored: file => this.shouldIgnorePath(file),
+        logger: this.logger,
+      })
+      return manifests.map(({ file, content, dependencies }): PackageFile => ({
+        path: file,
+        type,
+        content,
+        dependencies: dependencies.map(({ name, currentVersion, registry, metadata }) => ({
+          name,
+          currentVersion,
+          type,
+          file,
+          ...(registry || metadata ? { metadata: { ...metadata, ...(registry ? { registry } : {}) } } : {}),
+        })),
+      }))
+    }))
+    return found.flat()
   }
 
   /** Every file in the project that is not ignored, from a single walk. */

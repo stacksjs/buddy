@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { EcosystemAdapter } from '../src/ecosystems'
 import { adapterFor, adapterNamed, BUILTIN_ADAPTERS } from '../src/ecosystems'
 import { scanEcosystems, stripOperators } from '../src/ecosystems/scan'
+import { floorOf } from '../src/ecosystems/constraints'
 import { goAdapter } from '../src/ecosystems/go'
 import { comparePep440, parsePep440, pep440UpdateType, splitConstraint } from '../src/ecosystems/pep440'
 import { pythonAdapter } from '../src/ecosystems/python'
@@ -120,7 +121,9 @@ describe('python adapter', () => {
   })
 
   it('failure case - a requirement with no constraint has nothing to update', async () => {
-    expect(await pythonAdapter.parse('requirements.txt', 'requests\n')).toEqual([])
+    const found = await pythonAdapter.parse('requirements.txt', 'requests\nflask[async] ; python_version > "3.8"\npkg @ https://example.test/pkg.whl\n')
+    expect(found.map(({ name, currentVersion }) => [name, currentVersion])).toEqual([['requests', '*'], ['flask', '*']])
+    expect(floorOf('*')).toBeNull()
   })
 
   it('success case - parses a PEP 621 pyproject', async () => {
@@ -328,7 +331,7 @@ describe('ruby adapter', () => {
   it('success case - parses gems with constraints', async () => {
     const deps = await rubyAdapter.parse('Gemfile', GEMFILE)
 
-    expect(deps.map(d => d.name)).toEqual(['rails', 'puma', 'rspec'])
+    expect(deps.map(d => d.name)).toEqual(['rails', 'puma', 'floating', 'rspec'])
   })
 
   it('failure case - a commented gem is not a dependency', async () => {
@@ -346,7 +349,7 @@ describe('ruby adapter', () => {
   it('failure case - a gem with no constraint has nothing to update', async () => {
     const deps = await rubyAdapter.parse('Gemfile', GEMFILE)
 
-    expect(deps.some(d => d.name === 'floating')).toBe(false)
+    expect(deps.find(d => d.name === 'floating')?.currentVersion).toBe('*')
   })
 
   it('success case - records the group a gem sits in', async () => {

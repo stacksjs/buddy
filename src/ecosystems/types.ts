@@ -4,7 +4,7 @@ import type { Logger } from '../utils/logger'
 /** A dependency an adapter found in a manifest. */
 export interface EcosystemDependency {
   name: string
-  /** Version constraint exactly as written, operators included */
+  /** Version constraint exactly as written, operators included, or `*` without one */
   currentVersion: string
   /** Which section of the manifest it came from */
   section: string

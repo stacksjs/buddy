@@ -552,7 +552,7 @@ export interface PackageFile {
   /** File path relative to repository root */
   path: string
   /** Type of package file */
-  type: 'package.json' | 'bun.lock' | 'bun.lockb' | 'package-lock.json' | 'yarn.lock' | 'pnpm-lock.yaml' | 'deps.yaml' | 'deps.yml' | 'dependencies.yaml' | 'dependencies.yml' | 'pkgx.yaml' | 'pkgx.yml' | '.deps.yaml' | '.deps.yml' | 'composer.json' | 'composer.lock' | 'github-actions' | 'Dockerfile' | 'build.zig.zon' | 'pantry.lock'
+  type: 'package.json' | 'bun.lock' | 'bun.lockb' | 'package-lock.json' | 'yarn.lock' | 'pnpm-lock.yaml' | 'deps.yaml' | 'deps.yml' | 'dependencies.yaml' | 'dependencies.yml' | 'pkgx.yaml' | 'pkgx.yml' | '.deps.yaml' | '.deps.yml' | 'composer.json' | 'composer.lock' | 'github-actions' | 'Dockerfile' | 'build.zig.zon' | 'pantry.lock' | 'python' | 'rust' | 'go' | 'ruby'
   /** Raw file content */
   content: string
   /** Parsed dependencies */
@@ -981,6 +981,11 @@ export interface VulnerabilityAuditSummary {
   unfixableVulnerabilities: number
   scannedPackages: number
   scannedLockfiles: string[]
+  /**
+   * Declared packages nothing could be said about: no lockfile or version says
+   * which release is used, or they come from a private registry
+   */
+  uncheckedPackages?: string[]
 }
 
 /** Full result of a repository-wide dependency security audit. */

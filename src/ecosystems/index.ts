@@ -80,8 +80,8 @@ export type { Pep440Version } from './pep440'
 export { pythonAdapter } from './python'
 export { rubyAdapter } from './ruby'
 export { rustAdapter } from './rust'
-export { regenerateLockfiles, scanEcosystems, stripOperators } from './scan'
-export type { AdapterScanOptions, AdapterScanResult } from './scan'
+export { readManifests, regenerateLockfiles, scanEcosystems, stripOperators } from './scan'
+export type { AdapterScanOptions, AdapterScanResult, EcosystemManifest } from './scan'
 export {
   commandAvailable,
   compareNumeric,

@@ -94,6 +94,13 @@ export function formatSecurityAdvisorySection(updates: readonly PackageUpdate[])
   return `${section}\n`
 }
 
+/** Say which packages an audit had no answer for, so that it does not read as a clean one. */
+function uncheckedNote(names: string[]): string {
+  const shown = names.slice(0, 20).join(', ')
+  const rest = names.length > 20 ? ` and ${names.length - 20} more` : ''
+  return `⚠️ Not checked, because no lockfile or version says which release is used, or they are private: ${shown}${rest}`
+}
+
 /**
  * Render a Dependabot-grade+ terminal audit report with severity summary,
  * direct vs. transitive paths, CVSS scores, CWEs, affected ranges, patched
@@ -107,6 +114,8 @@ export function formatAuditPretty(report: VulnerabilityAuditReport): string {
     lines.push(`✅ No known vulnerabilities found across ${summary.scannedPackages} scanned package(s).`)
     if (summary.scannedLockfiles.length > 0)
       lines.push(`   Lockfiles checked: ${summary.scannedLockfiles.join(', ')}`)
+    if (summary.uncheckedPackages?.length)
+      lines.push(`   ${uncheckedNote(summary.uncheckedPackages)}`)
     return `${lines.join('\n')}\n`
   }
 
@@ -123,6 +132,8 @@ export function formatAuditPretty(report: VulnerabilityAuditReport): string {
   lines.push(
     `   Scanned ${summary.scannedPackages} packages${summary.scannedLockfiles.length > 0 ? ` (${summary.scannedLockfiles.join(', ')})` : ''} | ${summary.fixableVulnerabilities} fixable, ${summary.unfixableVulnerabilities} unfixable`,
   )
+  if (summary.uncheckedPackages?.length)
+    lines.push(`   ${uncheckedNote(summary.uncheckedPackages)}`)
   lines.push('')
 
   for (const vuln of vulnerabilities) {
@@ -169,12 +180,15 @@ export function formatAuditPretty(report: VulnerabilityAuditReport): string {
  */
 export function formatAuditMarkdown(report: VulnerabilityAuditReport): string {
   const { summary, vulnerabilities } = report
+  const unchecked = summary.uncheckedPackages?.length
+    ? `\n${uncheckedNote(summary.uncheckedPackages.map(name => `\`${name}\``))}\n`
+    : ''
 
   if (summary.totalVulnerabilities === 0) {
     const lockNote = summary.scannedLockfiles.length > 0
       ? ` (lockfiles: ${summary.scannedLockfiles.map(f => `\`${f}\``).join(', ')})`
       : ''
-    return `## ✅ Dependency Security Audit\n\nNo known vulnerabilities found across **${summary.scannedPackages}** scanned packages${lockNote}.\n`
+    return `## ✅ Dependency Security Audit\n\nNo known vulnerabilities found across **${summary.scannedPackages}** scanned packages${lockNote}.\n${unchecked}`
   }
 
   const breakdown = [
@@ -197,7 +211,7 @@ export function formatAuditMarkdown(report: VulnerabilityAuditReport): string {
     md += `</details>\n\n`
   }
 
-  return md
+  return `${md}${unchecked}`
 }
 
 /**

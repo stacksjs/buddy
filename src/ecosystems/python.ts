@@ -9,7 +9,7 @@ import type {
 import type { TomlTable } from './toml'
 import { rewriteConstraint } from './constraints'
 import { comparePep440, isPep440Prerelease, pep440UpdateType, splitConstraint } from './pep440'
-import { latestOnIndex, NOT_INDEXED, pyprojectSources, requirementsIndex } from './python-index'
+import { latestOnIndex, NOT_INDEXED, normalizeName, pyprojectSources, requirementsIndex } from './python-index'
 import { detectFiles, escapeRegex, fetchRegistryJson, regenerateWith } from './shared'
 import { replaceTableVersion, tomlString, tomlTables } from './toml'
 
@@ -42,7 +42,7 @@ function parseRequirements(file: string, content: string): EcosystemDependency[]
 
     const [requirement, ...options] = withoutComment.split(/\s--/)
     const match = REQUIREMENT.exec(requirement!)
-    if (!match?.[1] || !match[3])
+    if (!match?.[1])
       continue
 
     const metadata = {
@@ -51,7 +51,7 @@ function parseRequirements(file: string, content: string): EcosystemDependency[]
     }
     dependencies.push({
       name: match[1],
-      currentVersion: match[3].trim(),
+      currentVersion: match[3]?.trim() || '*',
       section: 'dependencies',
       file,
       ...(registry ? { registry } : {}),
@@ -152,11 +152,15 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
   const dependencies: EcosystemDependency[] = []
   const seen = new Set<string>()
   const sourceOf = pyprojectSources(content)
+  const project = tomlTables(content).find(({ path }) => path.join('.') === 'project')
+  const self = project && tomlString(content.slice(project.start, project.end), 'name')
 
   const add = (name: string, version: string, section: string): void => {
     const key = `${section}:${name}:${version.trim()}`
     const registry = sourceOf(name)
-    if (!version.trim() || version.trim() === '*' || seen.has(key) || registry === NOT_INDEXED)
+    // `all = ["app[test]"]` is how a project refers to its own extras.
+    const isSelf = self !== undefined && normalizeName(name) === normalizeName(self)
+    if (!version.trim() || isSelf || seen.has(key) || registry === NOT_INDEXED)
       return
     seen.add(key)
     dependencies.push({ name, currentVersion: version.trim(), section, file, ...(registry ? { registry } : {}) })
@@ -176,14 +180,15 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
       const slice = content.slice(start, end)
       // Match paired double- or single-quoted strings while skipping `#` comments outside quotes,
       // so PEP 508 markers with nested quotes (`"tomli>=2.0.1; python_version < '3.11'"`) parse intact.
-      const entryRegex = /#[^\n]*|\u0022([^\u0022\\]*(?:\\.[^\u0022\\]*)*)\u0022|\u0027([^\u0027]*)\u0027/g
+      // An inline table such as `{ include-group = "test" }` names no package.
+      const entryRegex = /#[^\n]*|\{[^{}]*\}|\u0022([^\u0022\\]*(?:\\.[^\u0022\\]*)*)\u0022|\u0027([^\u0027]*)\u0027/g
       for (const entry of slice.matchAll(entryRegex)) {
         const raw = entry[1] ?? entry[2]
         if (!raw)
           continue
         const requirement = REQUIREMENT.exec(raw)
-        if (requirement?.[1] && requirement[3])
-          add(requirement[1], requirement[3], section)
+        if (requirement?.[1])
+          add(requirement[1], requirement[3]?.trim() || '*', section)
       }
     }
   }
