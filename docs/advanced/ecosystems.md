@@ -22,15 +22,22 @@ Each adapter declines to touch things that look like dependencies but are not
 a version bump:
 
 - **Python** — `-r`, `-e` and `--index-url` directives; requirements with no
-  constraint; Poetry's `python` interpreter marker; yanked releases.
+  constraint; Poetry's `python` interpreter marker; yanked releases; packages
+  that uv or Poetry takes from git, a path, a URL or the workspace.
+- **Python** and **Ruby** packages from an index or gem source of your own are
+  looked up there, never on PyPI or RubyGems, where somebody else may have
+  published the same name. That works for sources that need no login; the
+  packages of others are reported as "could not be checked".
 - **Rust** — `path` and `git` dependencies, which have no registry version;
-  yanked crates.
+  yanked crates. Crates from another `registry` are reported as "could not be
+  checked".
 - **Go** — `// indirect` requirements, which are `go mod tidy`'s job;
   pseudo-versions like `v0.0.0-20230101120000-abcdef12`, which name an
   untagged commit rather than a release. A v1→v2 upgrade changes the module
   *path*, which is a source change rather than a dependency bump, so it is not
   proposed.
-- **Ruby** — commented-out gems; gems with `path:`, `git:` or `github:`; gems
+- **Ruby** — commented-out gems; gems with `path:`, `git:` or `github:`, or in
+  a block of those; gems
   with no constraint, which bundler already resolves freely.
 
 ### Version comparison

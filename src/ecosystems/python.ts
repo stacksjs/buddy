@@ -9,6 +9,7 @@ import type {
 import type { TomlTable } from './toml'
 import { rewriteConstraint } from './constraints'
 import { comparePep440, isPep440Prerelease, pep440UpdateType, splitConstraint } from './pep440'
+import { latestOnIndex, NOT_INDEXED, pyprojectSources, requirementsIndex } from './python-index'
 import { detectFiles, escapeRegex, fetchRegistryJson, regenerateWith } from './shared'
 import { replaceTableVersion, tomlString, tomlTables } from './toml'
 
@@ -30,6 +31,7 @@ const DIRECTIVE = /^\s*(?:-|#|$)/
  */
 function parseRequirements(file: string, content: string): EcosystemDependency[] {
   const dependencies: EcosystemDependency[] = []
+  const registry = requirementsIndex(content)
 
   // A backslash continues a requirement onto the next line, which is how
   // `pip-compile --generate-hashes` lays out the hashes that belong to it.
@@ -52,6 +54,7 @@ function parseRequirements(file: string, content: string): EcosystemDependency[]
       currentVersion: match[3].trim(),
       section: 'dependencies',
       file,
+      ...(registry ? { registry } : {}),
       ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
     })
   }
@@ -148,13 +151,15 @@ function findClosingBracket(content: string, start: number): number {
 function parsePyproject(file: string, content: string): EcosystemDependency[] {
   const dependencies: EcosystemDependency[] = []
   const seen = new Set<string>()
+  const sourceOf = pyprojectSources(content)
 
   const add = (name: string, version: string, section: string): void => {
     const key = `${section}:${name}:${version.trim()}`
-    if (!version.trim() || version.trim() === '*' || seen.has(key))
+    const registry = sourceOf(name)
+    if (!version.trim() || version.trim() === '*' || seen.has(key) || registry === NOT_INDEXED)
       return
     seen.add(key)
-    dependencies.push({ name, currentVersion: version.trim(), section, file })
+    dependencies.push({ name, currentVersion: version.trim(), section, file, ...(registry ? { registry } : {}) })
   }
 
   // PEP 621, PEP 735 and uv: string arrays of requirement specifiers.
@@ -250,8 +255,10 @@ export const pythonAdapter: EcosystemAdapter = {
   },
 
   async latest(dependency: EcosystemDependency, options: LatestOptions = {}): Promise<VersionInfo | null> {
-    const base = options.registryUrl ?? 'https://pypi.org'
-    const body = await fetchRegistryJson<PypiResponse>(`${base}/pypi/${encodeURIComponent(dependency.name)}/json`)
+    if (options.registryUrl)
+      return latestOnIndex(options.registryUrl, dependency.name, options)
+
+    const body = await fetchRegistryJson<PypiResponse>(`https://pypi.org/pypi/${encodeURIComponent(dependency.name)}/json`)
     if (!body?.info?.version)
       return null
 

@@ -80,7 +80,8 @@ export const rustAdapter: EcosystemAdapter = {
         if (!version || /^\s*(?:path|git)\s*=/m.test(body))
           continue
         const name = tomlString(body, 'package')
-        dependencies.push({ name: name ?? crate, currentVersion: version, section, file, ...(name ? { metadata: { alias: crate } } : {}) })
+        const registry = tomlString(body, 'registry') ?? tomlString(body, 'registry-index')
+        dependencies.push({ name: name ?? crate, currentVersion: version, section, file, ...(registry ? { registry: `registry ${registry}` } : {}), ...(name ? { metadata: { alias: crate } } : {}) })
         continue
       }
 
@@ -102,12 +103,15 @@ export const rustAdapter: EcosystemAdapter = {
         // Query crates.io under `serde` while keeping `my_serde` for edits.
         const pkgMatch = /\bpackage\s*=\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027]/.exec(value)
         const name = pkgMatch?.[1] ?? alias
+        // Cargo names its registries, and they have no API of crates.io's kind.
+        const registry = /\bregistry(?:-index)?\s*=\s*["']([^"']+)["']/.exec(value)?.[1]
 
         dependencies.push({
           name,
           currentVersion: version,
           section,
           file,
+          ...(registry ? { registry: `registry ${registry}` } : {}),
           ...(pkgMatch ? { metadata: { alias } } : {}),
         })
       }

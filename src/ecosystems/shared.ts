@@ -75,12 +75,13 @@ export async function detectFiles(dir: string, patterns: string[], maxDepth = 4)
  * Ask a package registry for a JSON document.
  *
  * @param url - Endpoint to query
+ * @param accept - Content types to ask for
  * @returns The document, or `null` when the registry has no such package
  * @throws When the registry could not answer. Reading an outage as an unknown
  * package would report every dependency as up to date
  */
-export async function fetchRegistryJson<T>(url: string): Promise<T | null> {
-  const response = await fetchRegistry(url)
+export async function fetchRegistryJson<T>(url: string, accept?: string): Promise<T | null> {
+  const response = await fetchRegistry(url, accept)
   return response ? await response.json() as T : null
 }
 
@@ -90,8 +91,21 @@ export async function fetchRegistryText(url: string): Promise<string | null> {
   return response ? await response.text() : null
 }
 
-async function fetchRegistry(url: string): Promise<Response | null> {
-  const response = await fetchWithTimeout(url, { headers: { 'User-Agent': 'buddy (https://buddy.sh)', 'Accept': 'application/json, text/plain' } })
+/**
+ * Whether a registry a manifest names can be asked as it is.
+ *
+ * One with credentials in its URL, or a placeholder for them, cannot: they are
+ * the package manager's to use.
+ */
+export function isQueryableUrl(url: string): boolean {
+  if (/[${}]/.test(url) || !URL.canParse(url))
+    return false
+  const { protocol, username, password } = new URL(url)
+  return (protocol === 'https:' || protocol === 'http:') && !username && !password
+}
+
+async function fetchRegistry(url: string, accept = 'application/json, text/plain'): Promise<Response | null> {
+  const response = await fetchWithTimeout(url, { headers: { 'User-Agent': 'buddy (https://buddy.sh)', 'Accept': accept } })
   if (response.status === 404 || response.status === 410)
     return null
   if (!response.ok)

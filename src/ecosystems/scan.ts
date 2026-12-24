@@ -4,6 +4,7 @@ import type { UpdateCandidate, VersionCandidate } from '../rules/version-policy'
 import type { EcosystemAdapter, EcosystemDependency, PublishedVersion } from './types'
 import { dirname, join } from 'node:path'
 import { mapWithConcurrency } from '../utils/concurrency'
+import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
 import { createPathMatcher } from '../utils/globs'
 import { floorOf } from './constraints'
@@ -100,11 +101,18 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
           return null
 
         try {
+          const { registry } = dependency
+          if (registry && !URL.canParse(registry))
+            throw new Error('it comes from a registry Buddy cannot ask')
+
           const info = await adapter.latest(dependency, {
             ...(options.includePrerelease !== undefined ? { includePrerelease: options.includePrerelease } : {}),
+            ...(registry ? { registryUrl: registry } : {}),
             logger,
           })
 
+          if (!info && registry)
+            throw new Error(`${new URL(registry).host} did not list it`)
           if (!info)
             return null
 
@@ -134,7 +142,7 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
           } satisfies UpdateCandidate
         }
         catch (error) {
-          logger.warn(`⚠️ ${adapter.name}: could not check ${dependency.name}: ${error}`)
+          logger.warn(`⚠️ ${adapter.name}: could not check ${dependency.name}: ${formatError(error)}`)
           unchecked.push(dependency.name)
           return null
         }

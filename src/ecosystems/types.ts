@@ -10,6 +10,12 @@ export interface EcosystemDependency {
   section: string
   /** Repository-relative manifest path */
   file: string
+  /**
+   * Where it is installed from when that is not the ecosystem's public
+   * registry: a URL, or whatever the manifest calls it. Somebody else may have
+   * published a package of the same name on the public one.
+   */
+  registry?: string
   /** Whatever the adapter needs to write the update back */
   metadata?: Record<string, string>
 }

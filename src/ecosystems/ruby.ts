@@ -6,7 +6,7 @@ import type {
   VersionInfo,
 } from './types'
 import { floorOf, rewriteConstraint } from './constraints'
-import { compareNumeric, detectFiles, escapeRegex, fetchRegistryJson, numericUpdateType, regenerateWith } from './shared'
+import { compareNumeric, detectFiles, escapeRegex, fetchRegistryJson, isQueryableUrl, numericUpdateType, regenerateWith } from './shared'
 
 /** `gem 'rails', '~> 7.0'` — the name (including dotted gems like `aws-sdk-s3` or `net.http`) and its version constraints. */
 const GEM_LINE = /^\s*gem\s+[\u0022\u0027]([\w.-]+)[\u0022\u0027]\s*((?:,\s*[\u0022\u0027][^\u0022\u0027]+[\u0022\u0027](?!\s*=>)\s*)*)/
@@ -30,6 +30,26 @@ const GROUP_OPEN = /^\s*group\s+(.+?)\s+do\s*$/
 const OTHER_BLOCK_OPEN = /^\s*(?:(?:if|unless|case|begin|while|until|for)\b|\S.*\bdo\s*(?:\|[^|]*\|\s*)?$)/
 const BLOCK_END = /^\s*end\s*$/
 
+/** `source 'https://gems.example.com'`, for the whole file or, with `do`, for a block. */
+const SOURCE_LINE = /^\s*source[\s(]+[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027]/
+/** `git '…' do`, `github '…' do` and `path '…' do`: gems that no registry has. */
+const CHECKOUT_OPEN = /^\s*(?:git|github|path)\b.*\bdo\s*(?:\|[^|]*\|\s*)?$/
+/** The same for one gem, in either way of writing an option. */
+const CHECKOUT_OPTION = /(?:\b(?:path|git|github|gist|bitbucket|branch):|:(?:path|git|github|gist|bitbucket|branch)\s*=>)/
+const SOURCE_OPTION = /(?:\bsource:|:source\s*=>)\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027]/
+
+/** Leave out RubyGems itself, which needs no mention. */
+function otherThanRubyGems(source: string | undefined): string | undefined {
+  return source && URL.canParse(source) && /^(?:www\.)?rubygems\.org$/.test(new URL(source).hostname) ? undefined : source
+}
+
+/** A block of a Gemfile, with what it says about the gems in it. */
+interface GemfileBlock {
+  group?: string
+  source?: string
+  isCheckout?: boolean
+}
+
 /**
  * Ruby gems, from a `Gemfile`.
  *
@@ -50,19 +70,13 @@ export const rubyAdapter: EcosystemAdapter = {
     const isGemspec = file.endsWith('.gemspec')
     // Track nested blocks (`group` vs non-group `if`/`unless`/`platforms`/`source`...`end`)
     // so an inner `end` does not prematurely pop an outer `group`.
-    const blockStack: Array<string | null> = []
+    const blockStack: GemfileBlock[] = []
+    let defaultSource: string | undefined
 
-    const currentGroup = (): string => {
-      for (let i = blockStack.length - 1; i >= 0; i--) {
-        if (blockStack[i])
-          return blockStack[i]!
-      }
-      return 'dependencies'
-    }
-
-    for (const line of content.split('\n')) {
-      // Comments first: a commented-out gem line is not a dependency.
-      const withoutComment = line.replace(/#.*$/, '')
+    // Comments first: a commented-out gem line is not a dependency. A trailing
+    // comma then goes on with the options on the next line.
+    const lines = content.split('\n').map(line => line.replace(/#.*$/, '')).join('\n').replace(/,[ \t]*\r?\n\s*/g, ', ')
+    for (const withoutComment of lines.split('\n')) {
 
       if (isGemspec) {
         const specMatch = GEMSPEC_LINE.exec(withoutComment)
@@ -80,7 +94,13 @@ export const rubyAdapter: EcosystemAdapter = {
 
       const groupOpen = GROUP_OPEN.exec(withoutComment)
       if (groupOpen) {
-        blockStack.push(groupOpen[1].replace(/[:\u0027\u0022,\s]/g, '') || 'default')
+        blockStack.push({ group: groupOpen[1].replace(/[:\u0027\u0022,\s]/g, '') || 'default' })
+        continue
+      }
+
+      const source = SOURCE_LINE.exec(withoutComment)?.[1]
+      if (source && !/\bdo\s*$/.test(withoutComment)) {
+        defaultSource = source
         continue
       }
 
@@ -90,7 +110,7 @@ export const rubyAdapter: EcosystemAdapter = {
       }
 
       if (OTHER_BLOCK_OPEN.test(withoutComment) && !/\bend\s*$/.test(withoutComment)) {
-        blockStack.push(null)
+        blockStack.push({ source, isCheckout: CHECKOUT_OPEN.test(withoutComment) })
         continue
       }
 
@@ -105,14 +125,18 @@ export const rubyAdapter: EcosystemAdapter = {
         continue
 
       // Path and git gems are not from RubyGems.
-      if (/\b(?:path|git|github|branch):/.test(withoutComment))
+      if (CHECKOUT_OPTION.test(withoutComment) || blockStack.some(block => block.isCheckout))
         continue
 
+      const registry = otherThanRubyGems(
+        SOURCE_OPTION.exec(withoutComment)?.[1] ?? blockStack.findLast(block => block.source)?.source ?? defaultSource,
+      )
       dependencies.push({
         name: match[1],
         currentVersion: constraints,
-        section: currentGroup(),
+        section: blockStack.findLast(block => block.group)?.group ?? 'dependencies',
         file,
+        ...(registry ? { registry } : {}),
       })
     }
 
@@ -120,7 +144,9 @@ export const rubyAdapter: EcosystemAdapter = {
   },
 
   async latest(dependency: EcosystemDependency, options: LatestOptions = {}): Promise<VersionInfo | null> {
-    const base = options.registryUrl ?? 'https://rubygems.org'
+    const base = (options.registryUrl ?? 'https://rubygems.org').replace(/\/+$/, '')
+    if (!isQueryableUrl(base))
+      throw new Error('its source needs a login')
     const versions = await fetchRegistryJson<Array<{
       number?: string
       created_at?: string
