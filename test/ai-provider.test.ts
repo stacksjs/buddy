@@ -239,16 +239,43 @@ describe('openAI-compatible provider', () => {
     }
   })
 
-  it('failure case - reports malformed structured output', async () => {
+  it('failure case - hands back an answer that is not JSON, so the caller can ask again', async () => {
     process.env.OPENAI_API_KEY = 'sk-openai-test'
-    stubFetch({ choices: [{ finish_reason: 'stop', message: { content: 'not json' } }], usage: {} })
-
-    const promise = createAiClient(config)!.complete({
-      messages: [{ role: 'user', content: 'classify' }],
-      jsonSchema: { type: 'object' },
+    process.env.GEMINI_API_KEY = 'g'
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
+    const wire = (text: string) => ({
+      openai: { choices: [{ finish_reason: 'stop', message: { content: text } }] },
+      google: { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] },
+      anthropic: { id: 'm', type: 'message', role: 'assistant', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: 1 } },
     })
 
-    await expect(promise).rejects.toThrow(AiProviderError)
+    for (const provider of ['openai', 'google', 'anthropic'] as const) {
+      for (const [text, json] of [['not json', undefined], ['Here it is:\n```json\n{"a":1}\n```', { a: 1 }]] as const) {
+        stubFetch(wire(text)[provider])
+        const response = await createAiClient({ ai: { provider, model: 'm' } } as BuddyConfig)!.complete({
+          messages: [{ role: 'user', content: 'classify' }],
+          jsonSchema: { type: 'object' },
+        })
+        expect([provider, response.text, response.json]).toEqual([provider, text, json])
+      }
+    }
+  })
+
+  it('success case - asks again after a server error', async () => {
+    process.env.OPENAI_API_KEY = 'sk-openai-test'
+    process.env.GEMINI_API_KEY = 'g'
+    for (const [provider, payload] of [
+      ['openai', { choices: [{ finish_reason: 'stop', message: { content: 'hi' } }] }],
+      ['google', { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'hi' }] } }] }],
+    ] as const) {
+      let requests = 0
+      globalThis.fetch = (async () => ++requests === 1
+        ? new Response('overloaded', { status: 503, headers: { 'retry-after': '0' } })
+        : Response.json(payload)) as unknown as typeof fetch
+
+      const response = await createAiClient({ ai: { provider, model: 'm' } } as BuddyConfig)!.complete({ messages: [{ role: 'user', content: 'hi' }] })
+      expect([provider, response.text, requests]).toEqual([provider, 'hi', 2])
+    }
   })
 
   it('failure case - surfaces an HTTP error without leaking the key', async () => {
@@ -548,24 +575,6 @@ describe('anthropic provider', () => {
     expect(constrained.json).toEqual({ answer: 42 })
   })
 
-  it('failure case - malformed json for a schema-constrained request throws', async () => {
-    process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
-    stubFetch({
-      id: 'msg',
-      type: 'message',
-      role: 'assistant',
-      model: 'claude-opus-5',
-      content: [{ type: 'text', text: 'not json' }],
-      stop_reason: 'end_turn',
-      usage: { input_tokens: 1, output_tokens: 1 },
-    })
-
-    await expect(createAiClient({})!.complete({
-      messages: [{ role: 'user', content: 'hi' }],
-      jsonSchema: { type: 'object' },
-    })).rejects.toBeInstanceOf(AiProviderError)
-  })
-
   it('success case - sends system, tools and the output config on the wire', async () => {
     // Asserted at the fetch layer, through the real SDK — a second
     // `mock.module('@anthropic-ai/sdk')` owner would clobber this suite's
@@ -599,7 +608,7 @@ describe('anthropic provider', () => {
     // The default ceiling is sized to stay under the SDK's HTTP timeout.
     expect(body.max_tokens).toBe(16000)
     expect(body.tools).toEqual([{ name: 'grep', description: 'search', input_schema: { type: 'object' } }])
-    expect(body.output_config).toEqual({ effort: 'low', format: { type: 'json_schema', schema: { type: 'object' } } })
+    expect(body.output_config).toEqual({ effort: 'low', format: { type: 'json_schema', schema: { type: 'object', additionalProperties: false } } })
   })
 })
 
@@ -667,7 +676,21 @@ describe('secret redaction', () => {
   })
 
   it('edge case - leaves ordinary text alone', () => {
-    expect(redact('updated typescript from 5.8.2 to 5.8.3')).toBe('updated typescript from 5.8.2 to 5.8.3')
+    for (const text of [
+      'updated typescript from 5.8.2 to 5.8.3',
+      '`const token = getToken(request)` is never awaited',
+      'const apiKey = process.env.OPENAI_API_KEY',
+      'token: refreshToken is null when the network fails',
+      'password = config.database.password;',
+      'GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
+      'run with API_KEY=$OPENAI_KEY',
+    ])
+      expect(redact(text)).toBe(text)
+  })
+
+  it('failure case - still masks values that only resemble code', () => {
+    for (const text of ['password=correcthorse', 'password: correcthorse', 'TOKEN=abc.def.ghi', 'secret: "refreshToken"', 'api_key = a1b2c3d4e5f6', `token: ${'token'.repeat(30)}`])
+      expect(redact(text)).toContain('[redacted]')
   })
 
   it('success case - walks nested structures', () => {

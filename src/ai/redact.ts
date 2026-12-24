@@ -29,11 +29,33 @@ const SECRET_PATTERNS: RegExp[] = [
   /\b((?:bearer|basic)\s+)[\w.\-~+/=]{16,}/gi,
   // Basic auth embedded in URLs (https://user:pass@host)
   /(https?:\/\/[^/\s:@]+:)[^/\s@]+@/gi,
-  // Anything shaped like an assignment to a secret-named variable
-  // Quotes are written as escapes so the pattern reads the same under any
-  // quote-style lint rule.
-  /\b([\w-]*(?:token|secret|password|api[_-]?key|credential)[\w-]*\s*[=:]\s*)([\u0022\u0027]?)(?!\[redacted\])[^\s\u0022\u0027,}]{8,}\2/gi,
 ]
+
+/**
+ * Anything shaped like an assignment to a secret-named variable.
+ *
+ * Quotes are written as escapes so the pattern reads the same under any
+ * quote-style lint rule.
+ */
+const SECRET_ASSIGNMENT = /\b([\w-]*(?:token|secret|password|api[_-]?key|credential)[\w-]*\s*[=:]\s*)([\u0022\u0027]?)(?!\[redacted\])([^\s\u0022\u0027,}]{8,})\2/gi
+
+/** Longer than any name worth keeping. */
+const MAX_REFERENCE_LENGTH = 80
+
+/** Values that point at a secret however they are written: `$TOKEN`, `process.env.TOKEN`, `getToken()`. */
+const REFERENCE = /^(?:\$[a-z_{(]|process\.env\b|(?:secrets|env)\.\w+[;)\]`.]*$|[a-z_$][\w$.]*\([^)]*\))/i
+
+/**
+ * Values that do so in code or prose, where a space follows the separator: a
+ * call, a member of an object, or another variable named after a secret.
+ */
+const SPACED_REFERENCE = /^(?:[a-z_$][\w$.]*\(|[a-z_$]+(?:\??\.[a-z_$]+)+[;)\]`.]*$|[a-z_$]*(?:token|secret|password|api_?key|credential)[a-z_$]*[;)\]`.]*$|(?:undefined|required|optional)\b)/i
+
+/** Whether an assignment names where a secret comes from, rather than giving it. */
+function isReference(name: string, value: string): boolean {
+  return value.length <= MAX_REFERENCE_LENGTH
+    && (REFERENCE.test(value) || (/\s$/.test(name) && SPACED_REFERENCE.test(value)))
+}
 
 /** Replacement written in place of a detected secret. */
 export const REDACTED = '[redacted]'
@@ -72,7 +94,8 @@ export function redact(value: string): string {
     })
   }
 
-  return masked
+  return masked.replace(SECRET_ASSIGNMENT, (match: string, name: string, quote: string, secret: string) =>
+    !quote && isReference(name, secret) ? match : `${name}${quote}${REDACTED}${quote}`)
 }
 
 /**
