@@ -32,6 +32,11 @@ const detailKey = state('')
 const detailError = state('')
 const detailLoading = state(false)
 const runs = state([])
+const runsLoaded = state(false)
+const runsError = state('')
+const runsProblem = state('')
+const stoppingRun = state('')
+const picking = state(false)
 const runId = state(initial.run)
 const shownFix = state('')
 const shownTestOutput = state('')
@@ -280,12 +285,47 @@ async function loadRuns() {
   runsPending = true
   try {
     const next = await request('/api/runs')
-    if (sequence === runsSequence) runs.set(next)
+    if (sequence !== runsSequence) return
+    runs.set(next.runs)
+    runsProblem.set(next.problem || '')
+    runsError.set('')
+    runsLoaded.set(true)
+    if (!next.runs.some(run => run.id === stoppingRun() && run.status === 'running')) stoppingRun.set('')
   }
-  catch {}
+  catch (failure) { if (sequence === runsSequence) runsError.set(failure?.message || 'Could not load the runs.') }
   finally {
     if (sequence === runsSequence) runsPending = false
   }
+}
+async function stopRun(run) {
+  if (stoppingRun()) return
+  stoppingRun.set(run.id)
+  try { await request('/api/runs/cancel', { runId: run.id }) }
+  catch (failure) {
+    stoppingRun.set('')
+    error.set(failure?.message || 'Buddy could not stop this run.')
+  }
+  await loadRuns()
+}
+async function addFolder() {
+  if (picking()) return
+  picking.set(true)
+  error.set('')
+  try { await request('/api/projects/choose', {}) }
+  catch (failure) {
+    picking.set(false)
+    error.set(failure?.message || 'Buddy could not open the folder picker.')
+  }
+}
+async function checkPicker() {
+  const picked = await request('/api/projects/choose').catch(() => null)
+  if (!picked || picked.status === 'open') return
+  picking.set(false)
+  if (picked.status === 'failed') error.set(picked.message)
+  if (picked.status !== 'added') return
+  projectQuery.set('')
+  chooseProject(picked.project.id)
+  loadFeed(true)
 }
 async function manageFix(fix, action) {
   if (applyingFix() || (action === 'apply' && shownFix() !== fix.key)) return
@@ -354,6 +394,7 @@ onMount(() => {
   const timer = setInterval(() => {
     if ((refreshing() || feed()?.loading) && !pending()) loadFeed()
     if ((tab() === 'runs' || busyRuns()) && !runsPending) loadRuns()
+    if (picking()) checkPicker()
   }, 1800)
   onDestroy(() => { stop?.(); clearInterval(timer); if (saveTimer !== undefined) save() })
   craft().desktop?.setMenus([{ label: 'View', items: [
@@ -409,6 +450,7 @@ onMount(() => {
         </View>
       </ScrollView>
       <View class="px-[16px] py-[12px] gap-[8px] border-t shrink-0" :style="{borderColor: colors().line}">
+        <Button :title="picking() ? 'Choosing…' : 'Add folder…'" appearance="mac" accessibilityLabel="Add a local checkout" :disabled="picking()" testID="add-folder" @click="addFolder()" />
         <View class="flex-row items-center gap-[6px]">
           <Icon :symbol="feed()?.authenticated ? 'checkmark.circle.fill' : 'circle'" class="w-[12px] h-[12px] shrink-0" :style="{color: feed()?.authenticated ? colors().success : colors().muted}" />
           <Text class="text-[11px] font-medium" :style="{color: colors().muted}" :text="!feed() ? 'Reading local projects…' : feed().authenticated ? 'GitHub connected' : 'GitHub sign-in needed'" />
@@ -579,8 +621,9 @@ onMount(() => {
       <View class="w-[244px] shrink-0 flex-col border-r" :style="{backgroundColor: colors().sidebar, borderColor: colors().line}">
         <View class="px-[16px] pt-[20px] pb-[12px] gap-[4px]">
           <Text class="text-[25px] font-bold" :style="{color: colors().text, letterSpacing: -0.5}" :text="'Runs'" />
-          <Text class="text-[12px]" :style="{color: colors().muted}" :text="runs().length === 1 ? '1 recent run' : runs().length + ' recent runs'" />
+          <Text class="text-[12px]" :style="{color: colors().muted}" :text="!runsLoaded() ? (runsError() ? 'Not loaded' : 'Loading…') : runs().length === 1 ? '1 recent run' : runs().length + ' recent runs'" />
         </View>
+        <Text :if="runsError() || runsProblem()" class="px-[16px] pb-[12px] text-[11px]" :style="{color: colors().warning}" :text="runsError() || runsProblem()" selectable="true" testID="runs-error" />
         <ScrollView class="flex-1">
           <View class="px-[12px] pb-[12px] gap-[2px]">
             <Pressable :for="run in runs()" :key="run.id" class="min-h-[50px] px-[8px] py-[8px] rounded-[6px] flex-row items-center gap-[8px]" :class="run.id === pickedRun()?.id ? '' : 'hover:bg-[' + colors().subtle + ']'" :style="{backgroundColor: run.id === pickedRun()?.id ? colors().select : 'transparent'}" accessibilityRole="button" :accessibilityState="{selected: run.id === pickedRun()?.id}" :accessibilityLabel="actions[run.action]?.title + ', ' + run.repository + (run.number ? ' #' + run.number : '') + ', ' + run.status" @click="pickRun(run.id)">
@@ -596,8 +639,8 @@ onMount(() => {
 
       <View :if="!pickedRun()" class="flex-1 items-center justify-center p-[24px] gap-[8px]">
         <Icon symbol="clock" class="w-[24px] h-[24px] shrink-0" :style="{color: colors().muted}" />
-        <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="'No runs yet'" />
-        <Text class="text-[12px] text-center" :style="{color: colors().muted}" :text="'Start a review, triage an issue, or run a project tool to see the result here.'" />
+        <Text class="text-[15px] font-semibold" :style="{color: colors().text}" :text="runsLoaded() ? 'No runs yet' : runsError() ? 'Runs could not be loaded' : 'Loading runs…'" />
+        <Text :if="runsLoaded()" class="text-[12px] text-center" :style="{color: colors().muted}" :text="'Start a review, triage an issue, or run a project tool to see the result here.'" />
       </View>
       <ScrollView :if="pickedRun()" :key="pickedRun().id" class="flex-1" testID="run-output">
         <View class="px-[24px] pt-[24px] pb-[32px] flex-row justify-center">
@@ -609,6 +652,7 @@ onMount(() => {
                   <Icon :symbol="runStyle().icon" class="w-[13px] h-[13px]" :style="{color: colors()[runStyle().text]}" />
                   <Text class="text-[11px] font-semibold" :style="{color: colors()[runStyle().text]}" :text="statusLabel(pickedRun().status)" />
                 </View>
+                <Button :if="pickedRun().status === 'running'" :title="stoppingRun() === pickedRun().id ? 'Stopping…' : 'Stop'" appearance="mac" accessibilityLabel="Stop this run" :disabled="!!stoppingRun()" testID="stop-run" @click="stopRun(pickedRun())" />
               </View>
               <Text class="text-[26px] font-bold" :style="{color: colors().text, letterSpacing: -0.5}" :text="actions[pickedRun().action]?.title" testID="run-title" />
               <Text class="text-[12px]" :style="{color: colors().muted}" :text="shortDate(pickedRun().startedAt)" />

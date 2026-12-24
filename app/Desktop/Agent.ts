@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import process from 'node:process'
@@ -10,7 +10,8 @@ import { redact } from '../../src/ai/redact'
 import type { ReviewFixPreview } from '../../src/review/preview'
 import { commitAppliedFix, removeFixWorktree, testAppliedFix, type FixCheck, type FixCommit } from './fix-verification'
 import { applyReviewFix, availableFixes, recoverReviewFixes } from './review-fixes'
-import { command, createWorkspace, desktopEnvironment, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from './workspace'
+import { loadSaved, writeSaved } from './storage'
+import { addCheckout, chooseFolder, command, createWorkspace, desktopEnvironment, loadBuddyProjects, unregisterBuddyProject, type BuddyProjectEntry } from './workspace'
 
 const workspace = createWorkspace()
 interface Run {
@@ -21,7 +22,7 @@ interface Run {
   repository: string
   number?: number
   startedAt: string
-  status: 'running' | 'complete' | 'failed'
+  status: 'running' | 'complete' | 'failed' | 'cancelled'
   output: string
   fixPreview?: ReviewFixPreview
   appliedFixes?: Record<number, string>
@@ -34,35 +35,31 @@ const historyFile = join(dataDir, 'runs.json')
 const runs: Run[] = []
 const activeFixes = new Set<string>()
 const worktreeRoot = join(dataDir, 'worktrees')
-try {
-  if (historyFile) {
-    const saved = JSON.parse(readFileSync(historyFile, 'utf8')) as Run[]
-    if (Array.isArray(saved)) {
-      runs.push(...saved.filter(run => run && Object.hasOwn(actions, run.action)).slice(0, 50).map(run => run.status === 'running'
-        ? { ...run, status: 'failed' as const, output: 'Buddy closed before the command reported a result. Check the checkout or GitHub for its current state.' }
-        : {
-            ...run,
-            output: typeof run.output === 'string' ? stripVTControlCharacters(run.output) : '',
-            ...(run.fixChecks ? { fixChecks: Object.fromEntries(Object.entries(run.fixChecks).map(([index, check]) => [index, check.status === 'running'
-              ? { ...check, status: 'failed' as const, output: 'Buddy closed before the tests finished. Run them again.' }
-              : check])) } : {}),
-            fixPreview: run.action === 'preview-pr-fixes' && run.status === 'complete'
-              ? availableFixes(run.fixPreview) ?? recoverReviewFixes(typeof run.output === 'string' ? stripVTControlCharacters(run.output) : '', run.number)
-              : undefined,
-          }))
-    }
-  }
-}
-catch {}
+/** What to say about the history itself, such as that it could not be read or saved. */
+let historyProblem: string | undefined
+
+const saved = loadSaved(historyFile)
+if (saved.keptAt)
+  historyProblem = `Buddy could not read its earlier runs. The file was kept as ${saved.keptAt}.`
+runs.push(...(saved.entries as Run[]).filter(run => run && Object.hasOwn(actions, run.action)).slice(0, 50).map(run => run.status === 'running'
+  ? { ...run, status: 'failed' as const, output: 'Buddy closed before the command reported a result. Check the checkout or GitHub for its current state.' }
+  : {
+      ...run,
+      output: typeof run.output === 'string' ? stripVTControlCharacters(run.output) : '',
+      ...(run.fixChecks ? { fixChecks: Object.fromEntries(Object.entries(run.fixChecks).map(([index, check]) => [index, check.status === 'running'
+        ? { ...check, status: 'failed' as const, output: 'Buddy closed before the tests finished. Run them again.' }
+        : check])) } : {}),
+      fixPreview: run.action === 'preview-pr-fixes' && run.status === 'complete'
+        ? availableFixes(run.fixPreview) ?? recoverReviewFixes(typeof run.output === 'string' ? stripVTControlCharacters(run.output) : '', run.number)
+        : undefined,
+    }))
+
+/** How to stop each command that is running, by run. */
+const running = new Map<string, AbortController>()
 
 function saveRuns() {
-  try {
-    mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-    const staged = `${historyFile}.tmp`
-    writeFileSync(staged, JSON.stringify(runs), { mode: 0o600 })
-    renameSync(staged, historyFile)
-  }
-  catch {}
+  try { writeSaved(historyFile, runs) }
+  catch (failure) { historyProblem = `Buddy could not save its runs: ${failure instanceof Error ? failure.message : String(failure)}` }
 }
 
 function argsFor(action: ActionId, number: string): string[] {
@@ -147,6 +144,8 @@ async function startRun(request: Request) {
     if (index >= 0) void removeWorktreesOf(runs.splice(index, 1)[0])
   }
   saveRuns()
+  const stopping = new AbortController()
+  running.set(run.id, stopping)
   const token = workspace.token()
   void (async () => {
     let previewDir: string | undefined
@@ -154,7 +153,7 @@ async function startRun(request: Request) {
       if (action === 'preview-pr-fixes') previewDir = mkdtempSync(join(tmpdir(), 'buddy-review-'))
       const previewFile = previewDir ? join(previewDir, 'preview.json') : undefined
       const result = await command([executable, ...argsFor(action, String(body.number ?? ''))], {
-        cwd: checkout.path, timeout: 15 * 60_000,
+        cwd: checkout.path, timeout: 15 * 60_000, signal: stopping.signal,
         env: {
           ...desktopEnvironment,
           GITHUB_REPOSITORY: checkout.repository,
@@ -164,7 +163,7 @@ async function startRun(request: Request) {
         },
       })
       run.output = redact(stripVTControlCharacters([result.output, result.error].filter(Boolean).join('\n'))).slice(-70_000).trim()
-      run.status = result.code === 0 ? 'complete' : 'failed'
+      run.status = stopping.signal.aborted ? 'cancelled' : result.code === 0 ? 'complete' : 'failed'
       if (previewFile && run.status === 'complete') {
         try { run.fixPreview = availableFixes(JSON.parse(readFileSync(previewFile, 'utf8'))) }
         catch {}
@@ -176,11 +175,48 @@ async function startRun(request: Request) {
       run.output = redact(failure instanceof Error ? failure.message : String(failure))
     }
     finally {
+      running.delete(run.id)
       if (previewDir) try { rmSync(previewDir, { recursive: true, force: true }) } catch {}
       saveRuns()
     }
   })()
   return respond(run, 202)
+}
+
+interface Picker {
+  status: 'idle' | 'open' | 'added' | 'failed'
+  project?: BuddyProjectEntry
+  message?: string
+}
+
+let picker: Picker = { status: 'idle' }
+
+/**
+ * Let somebody choose a folder to add. The window asks how it went, since a
+ * request does not stay open for as long as a person may take.
+ */
+function pickFolder() {
+  if (picker.status === 'open') return respond(picker, 202)
+  picker = { status: 'open' }
+  void (async () => {
+    try {
+      const folder = await chooseFolder()
+      const project = folder ? await addCheckout(folder) : undefined
+      if (project) workspace.invalidate()
+      picker = project ? { status: 'added', project } : { status: 'idle' }
+    }
+    catch (failure) { picker = { status: 'failed', message: redact(failure instanceof Error ? failure.message : String(failure)) } }
+  })()
+  return respond(picker, 202)
+}
+
+/** Stop a command somebody no longer wants. What it already did stays done. */
+async function cancelRun(request: Request) {
+  const body = await request.json().catch(() => null) as { runId?: unknown } | null
+  const stopping = typeof body?.runId === 'string' ? running.get(body.runId) : undefined
+  if (!stopping) return respond({ message: 'This run has already finished.' }, 409)
+  stopping.abort()
+  return respond({ stopping: true }, 202)
 }
 
 async function manageFix(request: Request, action: 'apply' | 'test' | 'commit' | 'remove') {
@@ -294,7 +330,7 @@ export default async function handleNativeRequest(request: Request): Promise<Res
         }
         if (!isDir)
           return respond({ message: 'Select an existing absolute local repository directory.' }, 400)
-        const registered = registerBuddyProject(target)
+        const registered = await addCheckout(target)
         workspace.invalidate()
         return respond(registered, 201)
       }
@@ -308,12 +344,18 @@ export default async function handleNativeRequest(request: Request): Promise<Res
       }
       return respond({ message: 'Method unavailable.' }, 405)
     }
+    if (url.pathname === '/api/projects/choose') {
+      if (request.method === 'GET') return respond(picker)
+      if (request.method === 'POST') return pickFolder()
+      return respond({ message: 'Method unavailable.' }, 405)
+    }
     if (url.pathname === '/api/runs') {
-      if (request.method === 'GET') return respond(runs)
+      if (request.method === 'GET') return respond({ runs, ...(historyProblem ? { problem: historyProblem } : {}) })
       if (request.method === 'POST') return await startRun(request)
       return respond({ message: 'Method unavailable.' }, 405)
     }
     if (request.method === 'POST') {
+      if (url.pathname === '/api/runs/cancel') return await cancelRun(request)
       if (url.pathname === '/api/runs/apply-fix') return await manageFix(request, 'apply')
       if (url.pathname === '/api/runs/test-fix') return await manageFix(request, 'test')
       if (url.pathname === '/api/runs/commit-fix') return await manageFix(request, 'commit')

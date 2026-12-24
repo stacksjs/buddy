@@ -861,7 +861,8 @@ native AppKit controls and runs its own local agent.
 
 - **Issues** and **Pull Requests** show GitHub activity across registered local
   Stacks checkouts. Use `buddy stacks projects:scan` if a checkout is
-  missing. Buddy uses your GitHub CLI login or `GH_TOKEN`/`GITHUB_TOKEN`.
+  missing, or **Add folder…** for any other checkout of a GitHub repository.
+  Buddy uses your GitHub CLI login or `GH_TOKEN`/`GITHUB_TOKEN`.
   Your search, filters, selected item, and scroll position are saved between launches.
 - Select an issue or PR to see its description, linked work, and the Buddy
   actions available for it. Review, CI diagnosis, merge gates, and issue triage
@@ -880,7 +881,8 @@ native AppKit controls and runs its own local agent.
   without a configured provider can use your existing Codex sign-in and model.
 - **Tools** runs Buddy’s existing local review, dependency, report, audit, and
   diagnostics commands in the selected checkout. **Runs** keeps recent output
-  from those commands, including the repository and issue or PR.
+  from those commands, including the repository and issue or PR. **Stop** ends a
+  command that is still running; what it already changed stays changed.
 
 ## Quick Start
 

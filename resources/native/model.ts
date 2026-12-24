@@ -51,6 +51,7 @@ export interface StatusAppearance { text: string, fill: string, icon: string }
 export function statusAppearance(status: string): StatusAppearance {
   if (status === 'complete' || status === 'passed' || status === 'open') return { text: 'success', fill: 'successFill', icon: status === 'open' ? 'smallcircle.filled.circle' : 'checkmark.circle.fill' }
   if (status === 'failed') return { text: 'error', fill: 'errorFill', icon: 'xmark.circle.fill' }
+  if (status === 'cancelled') return { text: 'muted', fill: 'subtle', icon: 'stop.circle.fill' }
   if (status === 'running') return { text: 'warning', fill: 'warningFill', icon: 'clock' }
   if (status === 'merged') return { text: 'merged', fill: 'mergedFill', icon: 'arrow.triangle.merge' }
   return { text: 'muted', fill: 'subtle', icon: 'circle' }

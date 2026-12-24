@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import handleNativeRequest from '../app/Desktop/Agent'
 import { commitAppliedFix, removeFixWorktree, testAppliedFix } from '../app/Desktop/fix-verification'
 import { applyReviewFix, recoverReviewFixes } from '../app/Desktop/review-fixes'
-import { command, createWorkspace, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
+import { loadSaved, writeSaved } from '../app/Desktop/storage'
+import { addCheckout, chooseFolder, command, createWorkspace, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
 import { parseCodexReview } from '../src/ai/providers/codex-cli'
 import { diffLines, fixPlace, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
 import { reviewReport, testResultLabel } from '../resources/native/report'
@@ -335,3 +336,93 @@ test('finds newly registered projects when syncing', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 }, 20_000)
+
+test('stops a command and what it started when asked to', async () => {
+  const stopping = new AbortController()
+  const result = command(['sh', '-c', 'echo begun; sleep 30 & wait'], { signal: stopping.signal })
+  setTimeout(() => stopping.abort(), 100)
+  const started = Date.now()
+
+  expect(await result).toMatchObject({ output: 'begun\n', error: expect.stringContaining('Stopped before it finished') })
+  expect(Date.now() - started).toBeLessThan(5_000)
+  expect((await command(['sh', '-c', 'sleep 30'], { signal: stopping.signal })).code).not.toBe(0)
+
+  const cancel = await handleNativeRequest(new Request('http://localhost/api/runs/cancel', { method: 'POST', body: JSON.stringify({ runId: 'finished' }) }))
+  expect(cancel.status).toBe(409)
+})
+
+test('keeps a damaged list before the next save replaces it', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'buddy-storage-'))
+  const file = join(directory, 'nested', 'runs.json')
+  expect(loadSaved(file)).toEqual({ entries: [] })
+
+  writeSaved(file, [{ id: 'a' }])
+  expect(loadSaved(file)).toEqual({ entries: [{ id: 'a' }] })
+
+  writeFileSync(file, '[{"id":"a"')
+  expect(loadSaved(file)).toEqual({ entries: [], keptAt: `${file}.bak` })
+  writeSaved(file, [])
+  expect(readFileSync(`${file}.bak`, 'utf8')).toBe('[{"id":"a"')
+  rmSync(directory, { recursive: true, force: true })
+})
+
+test('adds the checkout a chosen folder is in, and only one that is on GitHub', async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'buddy-add-')))
+  const previous = process.env.BUDDY_PROJECTS_FILE
+  process.env.BUDDY_PROJECTS_FILE = join(directory, 'projects.json')
+  try {
+    const checkout = join(directory, 'app')
+    mkdirSync(join(checkout, 'src'), { recursive: true })
+    await expect(addCheckout(checkout)).rejects.toThrow('is not in a Git checkout')
+    await command(['git', 'init', '-q'], { cwd: checkout })
+    await expect(addCheckout(checkout)).rejects.toThrow('has no remote on GitHub')
+    await command(['git', 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], { cwd: checkout })
+
+    expect(await addCheckout(join(checkout, 'src'))).toMatchObject({ name: 'app', path: checkout })
+    expect(loadBuddyProjects().map(({ path }) => path)).toEqual([checkout])
+  }
+  finally {
+    if (previous === undefined) delete process.env.BUDDY_PROJECTS_FILE
+    else process.env.BUDDY_PROJECTS_FILE = previous
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('tells closing the folder picker from a picker that did not open', async () => {
+  const answer = (code: number, output: string, error = '') => async () => ({ code, output, error })
+  expect(await chooseFolder(answer(0, '/Users/me/app/\n'))).toBe('/Users/me/app/')
+  expect(await chooseFolder(answer(1, '', 'execution error: User canceled. (-128)'))).toBeUndefined()
+  await expect(chooseFolder(answer(1, '', 'Not allowed'))).rejects.toThrow('could not open the folder picker. Not allowed')
+})
+
+test('stops a run from the window, and says when the history was damaged', async () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'buddy-agent-')))
+  const checkout = join(directory, 'app')
+  mkdirSync(checkout)
+  await command(['git', 'init', '-q'], { cwd: checkout })
+  await command(['git', 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], { cwd: checkout })
+  writeFileSync(join(directory, 'projects.json'), JSON.stringify([{ id: 'app', name: 'app', path: checkout }]))
+  writeFileSync(join(directory, 'buddy-cli'), '#!/bin/sh\necho scanning\nsleep 30\n', { mode: 0o755 })
+  writeFileSync(join(directory, 'runs.json'), '[{')
+
+  // The agent keeps its state per process, as it does in the app.
+  const script = `
+    const { default: handle } = await import(${JSON.stringify(join(import.meta.dir, '../app/Desktop/Agent.ts'))})
+    const call = async (path, body) => await (await handle(new Request('http://localhost' + path, body ? { method: 'POST', body: JSON.stringify(body) } : {}))).json()
+    const run = await call('/api/runs', { action: 'scan', project: 'app' })
+    await Bun.sleep(300)
+    await call('/api/runs/cancel', { runId: run.id })
+    let state
+    do { await Bun.sleep(50); state = await call('/api/runs') } while (state.runs[0].status === 'running')
+    console.log(JSON.stringify(state))
+    process.exit(0)`
+  const { output, error } = await command([process.execPath, '-e', script], {
+    env: { ...process.env, HOME: directory, STACKS_DESKTOP_DATA_DIR: directory, STACKS_DESKTOP_RESOURCES: JSON.stringify({ 'buddy-cli': join(directory, 'buddy-cli') }), BUDDY_PROJECTS_FILE: join(directory, 'projects.json'), GITHUB_TOKEN: 'none' },
+  })
+  expect(error).toBe('')
+  const state = JSON.parse(output) as { problem: string, runs: Array<{ status: string, output: string }> }
+
+  expect(state.problem).toContain('runs.json.bak')
+  expect(state.runs).toEqual([expect.objectContaining({ status: 'cancelled', output: expect.stringContaining('scanning') })])
+  rmSync(directory, { recursive: true, force: true })
+})

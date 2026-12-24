@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, delimiter, dirname, join, resolve } from 'node:path'
+import { basename, delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { listProjects } from '@stacksjs/path'
 import { redact } from '../../src/ai/redact'
 import type { ItemKind, ItemState, WorkItem } from '../../resources/native/model'
+import { loadSaved, writeSaved } from './storage'
 
 /** Upper bound on paginated GitHub issue fetches per repo so Closed/All never exhaust API rate limits. */
 const MAX_PAGES_PER_REPO = 5
@@ -35,13 +36,6 @@ function trackChild(child: ReturnType<typeof Bun.spawn>): void {
   }
 }
 
-function writeProjectsAtomically(file: string, entries: BuddyProjectEntry[]): void {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-  const staged = `${file}.tmp.${process.pid}`
-  writeFileSync(staged, JSON.stringify(entries, null, 2), { mode: 0o600 })
-  renameSync(staged, file)
-}
-
 export interface BuddyProjectEntry {
   id: string
   name: string
@@ -54,20 +48,10 @@ function buddyProjectsFile(): string {
 
 /** Load non-Stacks (and custom) checkouts registered directly with Buddy. */
 export function loadBuddyProjects(): BuddyProjectEntry[] {
-  const file = buddyProjectsFile()
-  if (!existsSync(file))
-    return []
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown
-    if (!Array.isArray(parsed))
-      return []
-    return parsed.filter((entry): entry is BuddyProjectEntry =>
-      Boolean(entry && typeof entry.id === 'string' && typeof entry.name === 'string' && typeof entry.path === 'string'),
-    )
-  }
-  catch {
-    return []
-  }
+  return loadSaved(buddyProjectsFile()).entries.filter((entry): entry is BuddyProjectEntry => {
+    const { id, name, path } = (entry ?? {}) as Partial<BuddyProjectEntry>
+    return typeof id === 'string' && typeof name === 'string' && typeof path === 'string'
+  })
 }
 
 /** Register any local Git checkout with Buddy Desktop (works for non-Stacks and Stacks repos alike). */
@@ -89,7 +73,7 @@ export function registerBuddyProject(directory: string): BuddyProjectEntry {
     name,
     path: absolute,
   }
-  writeProjectsAtomically(buddyProjectsFile(), [...existing, entry])
+  writeSaved(buddyProjectsFile(), [...existing, entry])
   return entry
 }
 
@@ -99,7 +83,7 @@ export function unregisterBuddyProject(id: string): boolean {
   const next = existing.filter(entry => entry.id !== id)
   if (next.length === existing.length)
     return false
-  writeProjectsAtomically(buddyProjectsFile(), next)
+  writeSaved(buddyProjectsFile(), next)
   return true
 }
 
@@ -127,7 +111,14 @@ export interface Checkout {
   repository: string
 }
 
-export async function command(args: string[], options: { cwd?: string, env?: Record<string, string | undefined>, timeout?: number, input?: string } = {}): Promise<{ code: number, output: string, error: string }> {
+/**
+ * Run a command to its end, its time limit, or until `signal` says to stop.
+ *
+ * @param args - The command and its arguments
+ * @param options - Where and how to run it
+ * @returns Its exit code and what it printed
+ */
+export async function command(args: string[], options: { cwd?: string, env?: Record<string, string | undefined>, timeout?: number, input?: string, signal?: AbortSignal } = {}): Promise<{ code: number, output: string, error: string }> {
   const timeout = options.timeout ?? 20_000
   const child = Bun.spawn(args, {
     cwd: options.cwd,
@@ -138,23 +129,28 @@ export async function command(args: string[], options: { cwd?: string, env?: Rec
     detached: true,
   })
   trackChild(child)
-  let isTimedOut = false
+  let stopped: string | undefined
   let killing: ReturnType<typeof setTimeout> | undefined
-  const stopping = setTimeout(() => {
-    isTimedOut = true
+  const stop = (reason: string): void => {
+    if (stopped) return
+    stopped = reason
     stopGroup(child.pid, 'SIGTERM')
     killing = setTimeout(() => stopGroup(child.pid, 'SIGKILL'), STOP_GRACE_MS)
-  }, timeout)
+  }
+  const cancel = (): void => stop('Stopped before it finished.')
+  const stopping = setTimeout(() => stop(`Stopped after ${Math.round(timeout / 1000)} seconds.`), timeout)
+  options.signal?.addEventListener('abort', cancel, { once: true })
+  if (options.signal?.aborted) cancel()
   // Nothing a command left in the background outlives it, or holds its output open.
   const exited = child.exited.finally(() => {
     clearTimeout(stopping)
     clearTimeout(killing)
+    options.signal?.removeEventListener('abort', cancel)
     stopGroup(child.pid, 'SIGKILL')
   })
   try {
     const [code, output, error] = await Promise.all([exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
-    if (!isTimedOut) return { code, output, error }
-    return { code: code || 124, output, error: `${error}\nStopped after ${Math.round(timeout / 1000)} seconds.`.trimStart() }
+    return stopped ? { code: code || 124, output, error: `${error}\n${stopped}`.trimStart() } : { code, output, error }
   }
   finally {
     activeChildren.delete(child)
@@ -167,6 +163,50 @@ export function githubRepository(remote: string): string | null {
   const [, owner, name] = match
   const repo = name.replace(/\.git$/i, '')
   return [owner, repo].every(part => part && part !== '.' && part !== '..') ? `${owner}/${repo}`.toLowerCase() : null
+}
+
+/** The GitHub repository a folder is a checkout of, if it is one. */
+export async function repositoryOf(directory: string): Promise<string | undefined> {
+  const { code, output } = await command(['git', 'remote', '-v'], { cwd: directory, timeout: 3_000 })
+  if (code !== 0) return undefined
+  const remotes = new Map<string, string>()
+  for (const [, name, url] of output.matchAll(/^(\S+)\s+(\S+)\s+\(fetch\)$/gm)) {
+    const repository = githubRepository(url)
+    if (repository) remotes.set(name, repository)
+  }
+  return remotes.get('origin') ?? remotes.get('upstream') ?? remotes.values().next().value
+}
+
+/** How long a folder picker stays open for somebody to choose. */
+const PICKER_TIMEOUT_MS = 10 * 60_000
+
+/**
+ * Ask for a folder with the picker of macOS.
+ *
+ * @returns The folder, or nothing when it was closed without choosing
+ * @throws {Error} When the picker could not be shown
+ */
+export async function chooseFolder(run: typeof command = command): Promise<string | undefined> {
+  const { code, output, error } = await run(['osascript', '-e', 'activate', '-e', 'POSIX path of (choose folder with prompt "Choose the checkout of a GitHub repository")'], { timeout: PICKER_TIMEOUT_MS })
+  if (code === 0) return output.trim() || undefined
+  // -128 is what macOS answers when somebody presses Cancel.
+  if (error.includes('(-128)')) return undefined
+  throw new Error(`Buddy could not open the folder picker. ${error.trim()}`)
+}
+
+/**
+ * Add the checkout somebody chose, which may be any folder inside it.
+ *
+ * @param directory - Absolute path of the folder
+ * @returns The project it was added as
+ * @throws {Error} When there is no GitHub repository there
+ */
+export async function addCheckout(directory: string): Promise<BuddyProjectEntry> {
+  const { code, output } = await command(['git', 'rev-parse', '--show-toplevel'], { cwd: directory, timeout: 3_000 })
+  if (code !== 0) throw new Error(`${directory} is not in a Git checkout.`)
+  const root = output.trim()
+  if (!await repositoryOf(root)) throw new Error(`${root} has no remote on GitHub, so there are no issues or pull requests to show for it.`)
+  return registerBuddyProject(root)
 }
 
 export async function discoverCheckouts(): Promise<{ projects: Checkout[], registered: number }> {
@@ -194,14 +234,7 @@ export async function discoverCheckouts(): Promise<{ projects: Checkout[], regis
   for (let index = 0; index < candidates.length; index += 12) {
     const group = await Promise.all(candidates.slice(index, index + 12).map(async (project) => {
       try {
-        const { code, output } = await command(['git', 'remote', '-v'], { cwd: project.path, timeout: 3_000 })
-        if (code !== 0) return null
-        const remotes = new Map<string, string>()
-        for (const [, name, url] of output.matchAll(/^(\S+)\s+(\S+)\s+\(fetch\)$/gm)) {
-          const repository = githubRepository(url)
-          if (repository) remotes.set(name, repository)
-        }
-        const repository = remotes.get('origin') ?? remotes.get('upstream') ?? remotes.values().next().value
+        const repository = await repositoryOf(project.path)
         return repository ? { id: project.id, name: project.name, path: realpathSync(project.path), repository } : null
       }
       catch { return null }
