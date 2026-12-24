@@ -1,8 +1,9 @@
 import type { Dependency, PackageUpdate } from '../types'
 
 /** Runtimes buddy knows how to resolve a version for. */
-export const KNOWN_ENGINES: Record<string, { registry: 'npm' | 'github', source: string }> = {
-  node: { registry: 'github', source: 'nodejs/node' },
+export const KNOWN_ENGINES: Record<string, { registry: 'npm' | 'github' | 'lts', source: string }> = {
+  // Only the releases that are kept up: an odd one is dropped after half a year.
+  node: { registry: 'lts', source: 'nodejs' },
   bun: { registry: 'npm', source: 'bun' },
   npm: { registry: 'npm', source: 'npm' },
   pnpm: { registry: 'npm', source: 'pnpm' },
@@ -193,9 +194,9 @@ export function pinBlocksUpdate(pin: ResolutionPin, newVersion: string): boolean
 /**
  * Resolve the newest version of a known engine.
  *
- * npm-published runtimes are looked up on the registry; Node and Deno publish
- * releases on GitHub instead. Both are behind injected lookups so the caller
- * reuses whatever clients and caching it already has.
+ * npm-published runtimes are looked up on the registry, Deno on GitHub, and Node
+ * among its long-term support releases. All are behind injected lookups so the
+ * caller reuses whatever clients and caching it already has.
  *
  * @param engine - Engine name, as it appears under `engines`
  * @param lookups - Registry and release lookups
@@ -206,15 +207,14 @@ export async function resolveEngineVersion(
   lookups: {
     npm: (name: string) => Promise<string | null>
     github: (repo: string) => Promise<string | null>
+    lts: (product: string) => Promise<string | null>
   },
 ): Promise<string | null> {
   const known = KNOWN_ENGINES[engine]
   if (!known)
     return null
 
-  const version = known.registry === 'npm'
-    ? await lookups.npm(known.source)
-    : await lookups.github(known.source)
+  const version = await lookups[known.registry](known.source)
 
   return version ? version.replace(/^v/, '') : null
 }
@@ -242,6 +242,9 @@ export function bumpEngineConstraint(constraint: string, latest: string): string
     return null
 
   const [, operator = '', declared] = match
+  // `>20` admits whatever comes, and `>22` would shut 22 itself out.
+  if (operator === '>')
+    return null
   const latestMatch = /^\s*v?(\d+(?:\.\d+)*)/.exec(latest)
   if (!latestMatch)
     return null

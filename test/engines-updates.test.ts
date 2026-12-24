@@ -131,26 +131,30 @@ describe('checking engines for updates', () => {
     ])
   })
 
-  it('success case - node is resolved through its GitHub releases', async () => {
+  const cycles = [
+    { cycle: '25', lts: false, eol: '2026-06-01', latest: '25.9.0' },
+    { cycle: '24', lts: '2025-10-28', eol: '2028-04-30', latest: '24.3.0' },
+    { cycle: '22', lts: '2024-10-29', eol: '2027-04-30', latest: '22.24.0' },
+  ]
+
+  it('success case - node moves to the newest long-term support release', async () => {
     globalThis.fetch = (async (input: string) => {
-      expect(String(input)).toContain('/repos/nodejs/node/releases/latest')
-      return new Response(JSON.stringify({ tag_name: 'v22.3.0' }), { status: 200 })
+      expect(String(input)).toContain('/api/nodejs.json')
+      return Response.json(cycles)
     }) as unknown as typeof fetch
 
-    const updates = await check(buddyWithRegistry({}), [manifestWith({ node: '>=20' })])
-
-    expect(updates[0]).toMatchObject({ name: 'node', newVersion: '>=22' })
+    // The constraint keeps its shape: a floor stays a floor at the author's
+    // precision, never `24.3.0`, which would break everyone on another patch.
+    const updates = await check(buddyWithRegistry({}), [manifestWith({ node: '>=20' }), manifestWith({ node: '>=20.5' })])
+    expect(updates.map(({ newVersion }) => newVersion)).toEqual(['>=24', '>=24.3'])
   })
 
-  it('success case - the constraint keeps its shape', async () => {
-    // A floor stays a floor at the author's precision: `>=20` becomes `>=22`,
-    // never `22.3.0`, which would break every contributor on another patch.
-    globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ tag_name: 'v22.3.0' }), { status: 200 })) as unknown as typeof fetch
+  it('failure case - a runtime nobody could look up is reported as unchecked', async () => {
+    globalThis.fetch = (async () => new Response('', { status: 503 })) as unknown as typeof fetch
+    const buddy = buddyWithRegistry({})
 
-    const updates = await check(buddyWithRegistry({}), [manifestWith({ node: '>=20.5' })])
-
-    expect(updates[0]?.newVersion).toBe('>=22.3')
+    expect(await check(buddy, [manifestWith({ node: '>=20' })])).toEqual([])
+    expect([...(buddy as never as { unchecked: Set<string> }).unchecked]).toEqual(['node'])
   })
 
   it('edge case - a constraint already at the latest yields nothing', async () => {

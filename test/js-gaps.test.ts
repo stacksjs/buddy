@@ -215,12 +215,16 @@ describe('engines', () => {
       },
       github: async (repo) => {
         calls.push(`github:${repo}`)
-        return 'v22.3.0'
+        return null
+      },
+      lts: async (product) => {
+        calls.push(`lts:${product}`)
+        return '22.3.0'
       },
     })
 
-    // Node publishes releases on GitHub, not to the npm registry.
-    expect(calls).toEqual(['github:nodejs/node'])
+    // The newest release of Node is one to stay on only half of the time.
+    expect(calls).toEqual(['lts:nodejs'])
     expect(version).toBe('22.3.0')
   })
 
@@ -228,6 +232,7 @@ describe('engines', () => {
     const version = await resolveEngineVersion('pnpm', {
       npm: async () => '9.1.0',
       github: async () => null,
+      lts: async () => null,
     })
 
     expect(version).toBe('9.1.0')
@@ -251,12 +256,14 @@ describe('engines', () => {
     // `>=18 <21` is a deliberate window; widening it is a decision.
     expect(bumpEngineConstraint('>=18 <21', '22.0.0')).toBeNull()
     expect(bumpEngineConstraint('*', '22.0.0')).toBeNull()
+    // Raised to `>22`, it would shut out the very version it was raised to.
+    expect(bumpEngineConstraint('>20', '22.3.0')).toBeNull()
   })
 
   it('success case - every known engine names a source', () => {
     for (const [name, spec] of Object.entries(KNOWN_ENGINES)) {
       expect(spec.source).toBeTruthy()
-      expect(['npm', 'github']).toContain(spec.registry)
+      expect(['npm', 'github', 'lts']).toContain(spec.registry)
       expect(name).toBeTruthy()
     }
   })

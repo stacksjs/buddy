@@ -8,6 +8,8 @@ export interface EolCycle {
   /** ISO date, `true` when already ended, `false` when it never ends */
   eol: string | boolean
   latest?: string
+  /** ISO date the cycle becomes long-term support, or whether it is */
+  lts?: string | boolean
   /** ISO date support ended, when the product distinguishes it */
   support?: string | boolean
 }
@@ -87,6 +89,69 @@ export function cycleFor(tag: string, cycles: EolCycle[]): EolCycle | null {
   return null
 }
 
+/** The release cycles of a product, null when endoflife.date does not answer. */
+async function fetchCycles(product: string, options: { logger?: Logger, baseUrl?: string } = {}): Promise<EolCycle[] | null> {
+  const base = options.baseUrl ?? 'https://endoflife.date'
+  const response = await fetchWithTimeout(`${base}/api/${product}.json`, {
+    headers: { 'User-Agent': 'buddy', 'Accept': 'application/json' },
+  }).catch(() => null)
+  const cycles = response?.ok ? await response.json().catch(() => null) as unknown : null
+  if (Array.isArray(cycles))
+    return cycles as EolCycle[]
+
+  const logger = options.logger ?? getDefaultLogger()
+  logger.debug(`Could not read the release cycles of ${product}`)
+  return null
+}
+
+/** Products that release versions nobody is meant to stay on between the long-term ones. */
+const LTS_PRODUCTS = new Set(['nodejs', 'ubuntu'])
+
+function isLongTermSupport(cycle: EolCycle | null, now: Date): boolean {
+  return typeof cycle?.lts === 'string' ? new Date(cycle.lts) <= now : cycle?.lts === true
+}
+
+/**
+ * Leave out tags that would take an image off long-term support.
+ *
+ * `node:22` moves to 24, not to 25, which is dropped after half a year. An
+ * image already on such a release may go to any newer one.
+ *
+ * @param image - Image name
+ * @param tag - Tag in use
+ * @param candidates - Newer tags
+ * @param now - Injected so results are reproducible
+ * @returns The candidates to offer, or null when it cannot be told which qualify
+ */
+export async function keepLongTermSupport(image: string, tag: string, candidates: string[], now: Date = new Date()): Promise<string[] | null> {
+  const product = productFor(image)
+  if (!product || !LTS_PRODUCTS.has(product) || candidates.length === 0)
+    return candidates
+
+  const cycles = await fetchCycles(product)
+  if (!cycles)
+    return null
+  const current = cycleFor(tag, cycles)
+  if (!isLongTermSupport(current, now))
+    return candidates
+  return candidates.filter((candidate) => {
+    const cycle = cycleFor(candidate, cycles)
+    return cycle === current || isLongTermSupport(cycle, now)
+  })
+}
+
+/**
+ * The newest release of a product that is long-term support now.
+ *
+ * @param product - Product as endoflife.date names it
+ * @param now - Injected so results are reproducible
+ * @returns The version, or null when it cannot be told
+ */
+export async function latestLongTermSupport(product: string, now: Date = new Date()): Promise<string | null> {
+  const cycles = await fetchCycles(product)
+  return cycles?.find(cycle => isLongTermSupport(cycle, now))?.latest ?? null
+}
+
 /**
  * Look up whether a base image's release cycle is past end of life.
  *
@@ -116,19 +181,8 @@ export async function checkEol(
   if (!product)
     return null
 
-  const base = options.baseUrl ?? 'https://endoflife.date'
-
-  const response = await fetchWithTimeout(`${base}/api/${product}.json`, {
-    headers: { 'User-Agent': 'buddy', 'Accept': 'application/json' },
-  }).catch(() => null)
-
-  if (!response?.ok) {
-    logger.debug(`Could not read the support window for ${product}`)
-    return null
-  }
-
-  const cycles = await response.json().catch(() => null) as EolCycle[] | null
-  if (!Array.isArray(cycles))
+  const cycles = await fetchCycles(product, { ...options, logger })
+  if (!cycles)
     return null
 
   const cycle = cycleFor(tag, cycles)
