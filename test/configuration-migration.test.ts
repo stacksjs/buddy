@@ -202,6 +202,28 @@ updates:
       expect(result.migratedSettings.packages!.ignore).toEqual(['typescript', '@types/node'])
     })
 
+    it('keeps a pattern as a rule, since the ignore list holds exact names', async () => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), JSON.stringify({
+        packageRules: [
+          { matchPackageNames: ['*'], enabled: false },
+          { matchPackageNames: ['left-pad'], enabled: false },
+          { matchPackageNames: ['react'], enabled: true },
+          { matchPackageNames: ['vue'], enabled: false },
+        ],
+      }))
+      const { migratedSettings } = await migrator.migrateFromRenovate('renovate.json')
+
+      // `left-pad` stays in line too: a later rule turns something back on.
+      expect(migratedSettings.packages).toEqual({
+        rules: [
+          { matchPackages: ['*'], enabled: false },
+          { matchPackages: ['left-pad'], enabled: false },
+          { matchPackages: ['react'], enabled: true },
+        ],
+        ignore: ['vue'],
+      })
+    })
+
     it('should detect incompatible features', async () => {
       const renovateConfig = {
         extends: ['config:base'],
@@ -374,6 +396,7 @@ updates:
       - dependency-name: express
     ignore:
       - dependency-name: left-pad
+      - dependency-name: "@types/*"
       - dependency-name: react
         update-types: ["version-update:semver-major"]
       - dependency-name: lodash
@@ -399,6 +422,7 @@ updates:
         packages: {
           ignore: [],
           rules: [
+            { matchEcosystems: ['npm'], matchPackages: ['@types/*'], enabled: false },
             { matchEcosystems: ['npm'], matchPackages: ['react'], matchUpdateTypes: ['major'], enabled: false },
             { matchEcosystems: ['npm'], matchPackages: ['eslint*', '!eslint-plugin-x'], matchDepTypes: ['devDependencies'], groupName: 'tooling' },
           ],
@@ -410,6 +434,33 @@ updates:
         'ignore: the versions of lodash to skip',
         'allow: Buddy updates every dependency that is not ignored',
       ])
+    })
+
+    it('keeps the order of groups, and leaves unsupported ecosystems out', async () => {
+      fs.mkdirSync(join(testDir, '.github'), { recursive: true })
+      fs.writeFileSync(join(testDir, '.github/dependabot.yml'), `
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    groups:
+      react: { patterns: ["react*"] }
+      everything: { patterns: ["*"] }
+  - package-ecosystem: terraform
+    directory: /
+    ignore:
+      - dependency-name: "*"
+    groups:
+      infra: { patterns: ["*"] }
+`)
+      const { migratedSettings, incompatibleFeatures } = await migrator.migrateFromDependabot('.github/dependabot.yml')
+
+      // The last matching rule wins, so the first group has to come last.
+      expect(migratedSettings.packages!.rules).toEqual([
+        { matchEcosystems: ['npm'], matchPackages: ['*'], groupName: 'everything' },
+        { matchEcosystems: ['npm'], matchPackages: ['react*'], groupName: 'react' },
+      ])
+      expect(incompatibleFeatures).toEqual(['package-ecosystem: terraform is not supported'])
     })
 
     it('should convert different schedule intervals', async () => {

@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { confirm, multiselect, select, text as askText } from '@stacksjs/clapp'
 import { findConfigFile, isStacksProject } from './config'
 import { convertDependabotConfig } from './rules/dependabot'
+import { isExactName } from './rules/engine'
 import { convertRenovateRules } from './rules/renovate'
 import { composerSetupSteps, pantrySetupStep } from './templates/steps'
 import { ciTemplateFor } from './templates/gitlab-ci'
@@ -373,13 +374,17 @@ export class ConfigurationMigrator {
     this.lastRuleConversion = { incompatible, warnings }
 
     // `enabled: false` on a name-only rule is how Renovate spells "ignore",
-    // and buddy's `packages.ignore` is the more legible home for it.
+    // and buddy's `packages.ignore` is the more legible home for it. That list
+    // holds exact names, and it wins over every rule. So a pattern stays a rule,
+    // as does a name that a later rule might enable again.
     const ignore: string[] = []
     const remaining: PackageRule[] = []
 
-    for (const rule of rules) {
+    for (const [index, rule] of rules.entries()) {
       const isPlainIgnore = rule.enabled === false
         && rule.matchPackages?.length
+        && rule.matchPackages.every(isExactName)
+        && !rules.slice(index + 1).some(later => later.enabled === true)
         && Object.keys(rule).every(key => key === 'enabled' || key === 'matchPackages')
 
       if (isPlainIgnore)

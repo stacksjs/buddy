@@ -1,4 +1,5 @@
 import type { PackageRule, RuleEcosystem } from './engine'
+import { isExactName } from './engine'
 
 /** Dependabot's ecosystem names that map onto one of Buddy's. */
 const ECOSYSTEMS: Record<string, RuleEcosystem> = {
@@ -77,6 +78,11 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
   for (const update of updates) {
     const name = String(update['package-ecosystem'] ?? '')
     const ecosystem = ECOSYSTEMS[name]
+    if (name && !ecosystem) {
+      // Its rules would otherwise apply to everything Buddy does support.
+      incompatible.add(`package-ecosystem: ${name} is not supported`)
+      continue
+    }
     const scope = ecosystem ? { matchEcosystems: [ecosystem] } : {}
 
     for (const entry of entries(update.ignore)) {
@@ -86,11 +92,16 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
         incompatible.add(`ignore: the versions of ${String(dependency ?? 'every package')} to skip`)
       else if (types.length > 0)
         rules.push({ ...scope, ...(typeof dependency === 'string' ? { matchPackages: [dependency] } : {}), matchUpdateTypes: types, enabled: false })
-      else if (typeof dependency === 'string')
+      else if (typeof dependency === 'string' && isExactName(dependency))
         ignore.add(dependency)
+      else if (typeof dependency === 'string')
+        rules.push({ ...scope, matchPackages: [dependency], enabled: false })
     }
 
-    for (const [groupName, group] of Object.entries(isEntry(update.groups) ? update.groups : {}).filter((item): item is [string, Entry] => isEntry(item[1]))) {
+    // Dependabot puts a dependency in the first group that matches, while the
+    // last matching rule wins here.
+    const groups = Object.entries(isEntry(update.groups) ? update.groups : {}).filter((item): item is [string, Entry] => isEntry(item[1]))
+    for (const [groupName, group] of groups.reverse()) {
       const patterns = strings(group.patterns)
       const excluded = strings(group['exclude-patterns']).map(pattern => `!${pattern}`)
       const types = updateTypes(group['update-types'])
@@ -108,8 +119,6 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
       incompatible.add('allow: Buddy updates every dependency that is not ignored')
     if (update['target-branch'] !== undefined)
       incompatible.add('target-branch: set repository.baseBranch instead')
-    if (name && !ecosystem)
-      incompatible.add(`package-ecosystem: ${name} is not supported`)
   }
 
   const combined = (key: string): string[] => [...new Set(updates.flatMap(update => strings(update[key])))]

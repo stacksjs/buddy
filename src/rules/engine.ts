@@ -133,6 +133,15 @@ function matchesPackagePatterns(patterns: string[], name: string): boolean {
   return positives.length > 0 || negatives.length > 0
 }
 
+/**
+ * Whether a package pattern can only ever match one name.
+ *
+ * @param pattern - Entry of a rule's `matchPackages`
+ */
+export function isExactName(pattern: string): boolean {
+  return !/[*?!{}[\]]/.test(pattern)
+}
+
 /** Which ecosystem an update belongs to, inferred from its file and type. */
 export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
   if (update.dependencyType === 'github-actions')
