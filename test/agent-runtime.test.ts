@@ -26,6 +26,7 @@ function makeContext(overrides: Partial<AgentContext> = {}): AgentContext {
     workspace,
     baseBranch: 'main',
     branch: 'buddy/update-x',
+    allowUnisolatedCommands: true,
     log: () => {},
     ...overrides,
   }

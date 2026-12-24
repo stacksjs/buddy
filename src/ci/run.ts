@@ -142,6 +142,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     // The agent edits files. Where there is no branch to edit, it must not run
     // at all rather than run against whatever happens to be checked out.
     ai: analysisOnly ? null : createAiClient(config, logger),
+    ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
     logger,
     dryRun: Boolean(options.dryRun),
     analysisOnly,

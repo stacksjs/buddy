@@ -1,10 +1,11 @@
 import type { AiClient, AiResponse } from '../src/ai/types'
 import type { GitProvider } from '../src/git/provider'
-import type { PullRequest } from '../src/types'
+import type { BuddyConfig, PullRequest } from '../src/types'
 import type { GitFixture } from './fixtures/git-repo'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { chmodSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import process from 'node:process'
 import * as ai from '../src/ai'
 import { runBuild } from '../src/agent/build'
 import { readChangedFiles, takeBaseline } from '../src/agent/changes'
@@ -43,6 +44,9 @@ function worker(work: () => void, stopReason: AiResponse['stopReason'] = 'end'):
   }
 }
 
+/** Real isolation where it exists, so these cover both ways of running tests. */
+const allowUnisolatedCommands = process.platform !== 'linux'
+
 describe('tracking what an agent changed', () => {
   it('sees every kind of change, committed or not', async () => {
     writeFileSync(path('mine.txt'), 'already here')
@@ -75,7 +79,7 @@ describe('tracking what an agent changed', () => {
 describe('fix-ci', () => {
   let comments: string[]
 
-  function repair(client: AiClient, overrides: { headSha?: string, branch?: string } = {}): Promise<string> {
+  function repair(client: AiClient, overrides: { headSha?: string, branch?: string, config?: BuddyConfig } = {}): Promise<string> {
     comments = []
     const pr = { number: 7, title: 'x', body: '', head: 'feature', base: 'main', state: 'open' } as PullRequest
     const provider = {
@@ -88,7 +92,7 @@ describe('fix-ci', () => {
     } as unknown as GitProvider
 
     const create = spyOn(ai, 'createAiClient').mockReturnValue(client)
-    return runFixCi({ config: {}, provider, prNumber: 7, runId: 1, workspace: fixture.checkout, logger })
+    return runFixCi({ config: overrides.config ?? { ai: { allowUnisolatedCommands } }, provider, prNumber: 7, runId: 1, workspace: fixture.checkout, logger })
       .finally(() => create.mockRestore())
   }
 
@@ -120,6 +124,13 @@ describe('fix-ci', () => {
     expect(status).toBe('agent-fix')
     expect(remote('app.txt')).toBe('broken')
     expect(comments[0]).toContain('tests still fail')
+  })
+
+  it.if(process.platform !== 'linux')('does not push one whose tests could not be run', async () => {
+    await repair(worker(() => writeFileSync(path('app.txt'), 'fixed\n')), { config: {} })
+
+    expect(remote('app.txt')).toBe('broken')
+    expect(comments[0]).toContain('but did not push it. Commands cannot be isolated')
   })
 
   it('does not call an explanation or an interrupted run a fix', async () => {
@@ -158,6 +169,7 @@ describe('building an issue', () => {
     ai: client,
     workspace: fixture.checkout,
     baseBranch: 'main',
+    allowUnisolatedCommands,
     logger,
   })
 

@@ -10,7 +10,7 @@ import { getDefaultLogger } from '../utils/logger'
 import { readChangedFiles, takeBaseline } from './changes'
 import { implementMode } from './modes'
 import { runAgent } from './runner'
-import { verifyChanges } from './stacked'
+import { unverifiedReason, verifyChanges } from './stacked'
 import { BUILTIN_TOOLS } from './toolbelt'
 import { createReadIssueTool } from './tools/issue'
 
@@ -25,6 +25,8 @@ export interface BuildOptions {
   baseBranch: string
   /** Explicit test command, else detected */
   testCommand?: string[]
+  /** Let commands run where they cannot be isolated from Buddy's credentials */
+  allowUnisolatedCommands?: boolean
   logger?: Logger
 }
 
@@ -77,7 +79,7 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
       'change nothing and say what you would need to know.',
     ].join('\n'),
     tools: [...BUILTIN_TOOLS, createReadIssueTool(provider, issue.number, false)],
-    context: { workspace, baseBranch },
+    context: { workspace, baseBranch, ...(options.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}) },
     logger,
   })
 
@@ -106,7 +108,7 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
     }
   }
 
-  const verification = await verifyChanges(workspace, options.testCommand)
+  const verification = await verifyChanges(workspace, options.testCommand, options)
   const branch = buildBranchName(issue.number)
   const title = `${issue.title} (#${issue.number})`
   const body = [
@@ -138,7 +140,7 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
 /** Say what the tests did, without letting "not run" read as "passed". */
 function describeVerification(verification: Verification): string {
   if (!verification.ran)
-    return 'ℹ️ No test script was found, so this is unverified.'
+    return `ℹ️ ${unverifiedReason(verification)}, so this is unverified.`
   return verification.passed
     ? '✅ The repository\'s tests pass with these changes.'
     : '⚠️ The repository\'s tests do **not** pass with these changes.'

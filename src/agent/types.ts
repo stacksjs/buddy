@@ -48,6 +48,8 @@ export interface AgentContext {
   branch?: string
   /** Repository owner/name, for provider calls */
   repository?: { owner: string, name: string }
+  /** Let commands run where they cannot be isolated from Buddy's credentials */
+  allowUnisolatedCommands?: boolean
   /** Log a diagnostic line; already redaction-filtered by the runner */
   log: (message: string) => void
 }

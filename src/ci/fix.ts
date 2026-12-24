@@ -4,7 +4,7 @@ import type { ClassifiedFailure, FailureKind } from './classify'
 import type { ChangedEntry } from '../agent/changes'
 import { takeBaseline } from '../agent/changes'
 import { runAgent, wrapUntrusted } from '../agent/runner'
-import { verifyChanges } from '../agent/stacked'
+import { unverifiedReason, verifyChanges } from '../agent/stacked'
 import { fixCiMode } from '../agent/modes'
 import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
@@ -62,6 +62,8 @@ export interface FixOptions {
   publish?: (changes: { entries: ChangedEntry[], commit: string }) => Promise<boolean>
   /** Command that verifies an agent's repair, else the project's test script */
   testCommand?: string[]
+  /** Let commands run where they cannot be isolated from Buddy's credentials */
+  allowUnisolatedCommands?: boolean
   /**
    * Re-run the failing jobs.
    *
@@ -303,6 +305,7 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
       workspace: options.workspace,
       baseBranch: options.baseBranch,
       ...(options.branch ? { branch: options.branch } : {}),
+      ...(options.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
     },
     logger,
   })
@@ -321,7 +324,9 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
   if (entries.length === 0)
     return conclude(false, 'No files were changed.')
 
-  const verification = await verifyChanges(options.workspace, options.testCommand)
+  const verification = await verifyChanges(options.workspace, options.testCommand, options)
+  if (verification.blocked)
+    return conclude(false, `Changed ${entries.map(entry => `\`${entry.path}\``).join(', ')}, but did not push it. ${verification.blocked}`)
   if (verification.ran && !verification.passed) {
     const fence = safeFence(verification.output)
     return conclude(
@@ -336,7 +341,7 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
   if (!pushed)
     return conclude(false, `Changed ${files}, but could not push it to the branch. The change is in the workspace only.`)
 
-  return conclude(true, `Pushed a commit changing ${files}.${verification.ran ? ' The project\'s tests pass with it.' : ' No test script was found, so it is unverified.'}`)
+  return conclude(true, `Pushed a commit changing ${files}.${verification.ran ? ' The project\'s tests pass with it.' : ` ${unverifiedReason(verification)}, so it is unverified.`}`)
 }
 
 /** Choose a backtick fence longer than any run of backticks inside `content`. */

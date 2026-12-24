@@ -26,7 +26,7 @@ An unknown mode name raises an error rather than falling back to a default — s
 | `read_file` | read | Read a text file, capped at 100,000 characters |
 | `list_dir` | read | List a directory |
 | `write_file` | write | Create or replace a file |
-| `run_command` | shell | Run a command with a stripped environment |
+| `run_command` | shell | Run a command, isolated from Buddy and its credentials |
 
 ## Security model
 
@@ -56,6 +56,25 @@ NODE_ENV  CI  BUN_INSTALL  XDG_CACHE_HOME
 A blocklist would leak any secret-bearing variable added to your CI until someone remembered to write a new rule. With an allowlist, tomorrow's variable is invisible by default. A second check drops anything whose *name* looks like a credential, even if it were explicitly allowed.
 
 The practical effect: a command the agent runs cannot authenticate to your registry, your cloud, or GitHub, because the credentials simply are not in its environment.
+
+### Command isolation
+
+An empty environment is not enough on its own: a process can read the environment that another process of the same user was started with, and Buddy's holds its keys. Commands, and the tests that verify what the agent wrote, therefore run in their own Linux namespaces:
+
+- no process outside the command is visible to it;
+- credential files such as `~/.npmrc` and `~/.ssh`, container sockets and the token `actions/checkout` leaves in git's config are hidden;
+- only the workspace can be changed, except for `.git`. The home and temporary directories are throwaway copies, so nothing left there is picked up by a later step;
+- when the command ends or runs out of time, everything it started is killed.
+
+The network stays available, because installing dependencies needs it.
+
+This works on GitHub-hosted Linux runners, and on other Linux machines with passwordless `sudo` or unprivileged user namespaces. It does not work on macOS, or in containers without `CAP_SYS_ADMIN`. There, `run_command` returns an error and changes are reported as unverified. To run commands anyway, knowing they can read Buddy's credentials:
+
+```ts
+const config: BuddyConfig = {
+  ai: { allowUnisolatedCommands: true },
+}
+```
 
 ### Filesystem confinement
 

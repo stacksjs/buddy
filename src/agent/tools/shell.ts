@@ -1,6 +1,7 @@
 import type { AgentTool, AgentToolOutput } from '../types'
 import process from 'node:process'
 import { redact } from '../../ai/redact'
+import { runIsolated } from '../sandbox'
 
 /** Wall-clock ceiling for a single command. */
 const DEFAULT_TIMEOUT_MS = 120_000
@@ -13,39 +14,6 @@ const MAX_OUTPUT_CHARS = 30_000
 
 /** Cap on bytes buffered per stream to prevent OOM on runaway commands. */
 const MAX_STREAM_BYTES = MAX_OUTPUT_CHARS * 4
-
-/** Read a subprocess stream up to `maxBytes`, draining/cancelling any remainder. */
-async function readBoundedStream(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<{ text: string, truncated: boolean }> {
-  const reader = stream.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  let truncated = false
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done)
-        break
-      if (!value)
-        continue
-      if (total < maxBytes) {
-        const remaining = maxBytes - total
-        chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value)
-        total += Math.min(value.byteLength, remaining)
-      }
-      if (total >= maxBytes) {
-        truncated = true
-        await reader.cancel().catch(() => {})
-        break
-      }
-    }
-  }
-  finally {
-    reader.releaseLock()
-  }
-
-  return { text: Buffer.concat(chunks).toString('utf8'), truncated }
-}
 
 /**
  * Environment variables the sandboxed shell may see.
@@ -114,11 +82,11 @@ export function buildShellEnv(
 }
 
 /**
- * Run a shell command inside the workspace with a stripped environment.
+ * Run a shell command inside the workspace, isolated from Buddy itself.
  *
  * The command itself is model-supplied and is not parsed or allowlisted — the
- * containment boundary is the environment, the working directory, and the
- * timeout, not the command text. Only modes that grant the `shell` tier get
+ * containment boundary is what {@link runIsolated} lets it see and change, and
+ * the timeout, not the command text. Only modes that grant the `shell` tier get
  * this tool at all.
  */
 export const shellTool: AgentTool = {
@@ -126,7 +94,8 @@ export const shellTool: AgentTool = {
   tier: 'shell',
   description:
     'Run a shell command in the repository. The environment is stripped of credentials, '
-    + 'so commands cannot authenticate to external services.',
+    + 'so commands cannot authenticate to external services. Only files in the repository '
+    + 'can be changed, and .git is read-only.',
   parameters: {
     type: 'object',
     properties: {
@@ -147,59 +116,30 @@ export const shellTool: AgentTool = {
       : DEFAULT_TIMEOUT_MS
     context.log(`running: ${command}`)
 
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let killTimer: ReturnType<typeof setTimeout> | undefined
-    let timedOut = false
-
     try {
-      const proc = Bun.spawn(['sh', '-c', command], {
-        cwd: context.workspace,
-        env: { ...buildShellEnv(), PWD: context.workspace },
-        stdout: 'pipe',
-        stderr: 'pipe',
+      const result = await runIsolated(['sh', '-c', command], {
+        workspace: context.workspace,
+        timeoutMs: timeout,
+        env: buildShellEnv(),
+        maxOutputBytes: MAX_STREAM_BYTES,
+        ...(context.allowUnisolatedCommands ? { allowUnisolated: true } : {}),
       })
 
-      timer = setTimeout(() => {
-        timedOut = true
-        proc.kill('SIGTERM')
-        killTimer = setTimeout(() => {
-          try {
-            proc.kill('SIGKILL')
-          }
-          catch {
-            // Process already exited.
-          }
-        }, 2_000)
-      }, timeout)
-
-      const [stdoutResult, stderrResult, exitCode] = await Promise.all([
-        readBoundedStream(proc.stdout, MAX_STREAM_BYTES),
-        readBoundedStream(proc.stderr, MAX_STREAM_BYTES),
-        proc.exited,
-      ])
-
-      const combined = [stdoutResult.text, stderrResult.text].filter(Boolean).join('\n').trim()
-      const truncated = stdoutResult.truncated || stderrResult.truncated || combined.length > MAX_OUTPUT_CHARS
-      const output = truncated
+      const combined = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
+      const output = result.truncated || combined.length > MAX_OUTPUT_CHARS
         ? `${combined.slice(0, MAX_OUTPUT_CHARS)}\n\n[output truncated]`
         : combined
-      const timeoutNote = timedOut ? `\n\n[command timed out after ${timeout}ms]` : ''
+      const timeoutNote = result.timedOut ? `\n\n[command timed out after ${timeout}ms]` : ''
 
       return {
         // Command output can contain anything the command printed, including a
         // credential the command itself echoed.
-        content: `exit code ${exitCode}\n\n${redact(output) || '(no output)'}${timeoutNote}`,
-        isError: timedOut || exitCode !== 0,
+        content: `exit code ${result.exitCode}\n\n${redact(output) || '(no output)'}${timeoutNote}`,
+        isError: result.timedOut || result.exitCode !== 0,
       }
     }
     catch (error) {
-      return { content: `Command failed: ${redact(String(error))}`, isError: true }
-    }
-    finally {
-      if (timer)
-        clearTimeout(timer)
-      if (killTimer)
-        clearTimeout(killTimer)
+      return { content: `Command failed: ${redact(error instanceof Error ? error.message : String(error))}`, isError: true }
     }
   },
 }

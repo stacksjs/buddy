@@ -3,11 +3,15 @@ import type { GitProvider } from '../git/provider'
 import type { PullRequest } from '../types'
 import type { Logger } from '../utils/logger'
 import type { FinishingTouch } from './tasks'
-import process from 'node:process'
 import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
 import { changedSince, readChangedFiles, takeBaseline } from './changes'
 import { runAgent, wrapUntrusted } from './runner'
+import { IsolationUnavailableError, runIsolated } from './sandbox'
+import { buildShellEnv } from './tools/shell'
+
+/** How long a repository's tests may take. */
+const VERIFY_TIMEOUT_MS = 15 * 60 * 1000
 
 /** How a finishing touch was delivered. */
 export type DeliveryMode = 'stacked-pr' | 'suggestions' | 'none'
@@ -36,6 +40,15 @@ export interface Verification {
   ran: boolean
   passed: boolean
   output: string
+  /** Why the tests did not run although there are some */
+  blocked?: string
+}
+
+/** Say why a change is unverified, as a sentence without its full stop. */
+export function unverifiedReason(verification: Verification): string {
+  return verification.blocked
+    ? 'The tests could not be run isolated from Buddy\'s credentials'
+    : 'No test script was found'
 }
 
 /**
@@ -48,39 +61,45 @@ export interface Verification {
  *
  * @param dir - Repository root
  * @param command - Explicit command, else the first that applies
+ * @param options - Limits, and whether the tests may run without isolation
+ * @param options.allowUnisolatedCommands - Run them even where they could reach
+ * Buddy's credentials. They execute what the agent wrote.
+ * @param options.timeoutMs - Time the tests get; running out of it is a failure
  * @returns Whether tests ran and whether they passed
  */
 export async function verifyChanges(
   dir: string,
   command?: string[],
+  options: { allowUnisolatedCommands?: boolean, timeoutMs?: number } = {},
 ): Promise<Verification> {
+  const timeoutMs = options.timeoutMs ?? VERIFY_TIMEOUT_MS
   const candidates = command ? [command] : await applicableCommands(dir)
 
   for (const candidate of candidates) {
-    let proc: ReturnType<typeof Bun.spawn>
-    try {
-      proc = Bun.spawn(candidate, {
-        cwd: dir,
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', CI: '1' },
-      })
-    }
-    catch {
-      // Binary not installed (e.g. bun unavailable on a Node runner); try next candidate.
+    // Not installed, e.g. bun on a Node runner; the next one may be.
+    if (!Bun.which(candidate[0]!))
       continue
+
+    try {
+      const result = await runIsolated(candidate, {
+        workspace: dir,
+        timeoutMs,
+        env: { ...buildShellEnv(), CI: '1' },
+        maxOutputBytes: 4_000_000,
+        ...(options.allowUnisolatedCommands ? { allowUnisolated: true } : {}),
+      })
+      const note = result.timedOut ? `\n[stopped after ${Math.round(timeoutMs / 1000)}s]` : ''
+
+      return {
+        ran: true,
+        passed: result.exitCode === 0 && !result.timedOut,
+        output: `${`${result.stdout}\n${result.stderr}`.trim().slice(-4000)}${note}`,
+      }
     }
-
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout as ReadableStream).text(),
-      new Response(proc.stderr as ReadableStream).text(),
-      proc.exited,
-    ])
-
-    return {
-      ran: true,
-      passed: exitCode === 0,
-      output: `${stdout}\n${stderr}`.trim().slice(-4000),
+    catch (error) {
+      if (!(error instanceof IsolationUnavailableError))
+        throw error
+      return { ran: false, passed: false, output: '', blocked: error.message }
     }
   }
 
@@ -115,6 +134,8 @@ export interface StackedOptions {
   workspace: string
   /** Explicit test command, else detected */
   testCommand?: string[]
+  /** Let commands run where they cannot be isolated from Buddy's credentials */
+  allowUnisolatedCommands?: boolean
   /** Files the agent may consider, for context */
   files?: string[]
   logger?: Logger
@@ -170,6 +191,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
       workspace: options.workspace,
       baseBranch: pullRequest.base,
       branch: pullRequest.head,
+      ...(options.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
     },
     logger,
   })
@@ -195,7 +217,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
   // a considered one, so it degrades to suggestions regardless of the tests.
   const completed = agentResult.stopReason === 'completed'
 
-  const verification = await verifyChanges(options.workspace, options.testCommand)
+  const verification = await verifyChanges(options.workspace, options.testCommand, options)
 
   // A touch that declares itself suggestion-only never opens a branch, and an
   // unverified change never does either.
@@ -239,7 +261,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
       changedFiles,
       verified: verification.passed,
       comment: `**${touch.description}** — opened [#${stacked.number}](${stacked.url}) targeting this branch.`
-        + (verification.ran ? '' : ' No test script was found, so this is unverified.'),
+        + (verification.ran ? '' : ` ${unverifiedReason(verification)}, so this is unverified.`),
     }
   }
   catch (error) {
@@ -284,7 +306,7 @@ function renderStackedBody(
       ? verification.passed
         ? '✅ The repository\'s tests pass with these changes.'
         : '⚠️ The repository\'s tests do **not** pass with these changes.'
-      : 'ℹ️ No test script was found, so these changes are unverified.',
+      : `ℹ️ ${unverifiedReason(verification)}, so these changes are unverified.`,
     '',
     '### Files changed',
     '',

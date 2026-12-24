@@ -31,6 +31,7 @@ export type { FinishingTouch, TouchOutput } from './tasks'
 export type { AgentRunOptions } from './runner'
 export { BUILTIN_TOOLS, Toolbelt } from './toolbelt'
 export { fsTools, listDirTool, readFileTool, resolveWorkspacePath, writeFileTool } from './tools/fs'
+export { IsolationUnavailableError, runIsolated } from './sandbox'
 export { buildShellEnv, SHELL_ENV_ALLOWLIST, shellTool } from './tools/shell'
 export { ToolPermissionError } from './types'
 export type {

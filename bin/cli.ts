@@ -2976,6 +2976,7 @@ cli
           ai,
           workspace: process.cwd(),
           ...(testCommandArgs?.length ? { testCommand: testCommandArgs } : {}),
+          ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
           logger,
         })
 
@@ -3125,6 +3126,7 @@ cli
             ai,
             workspace: process.cwd(),
             baseBranch: config.repository?.baseBranch ?? 'main',
+            ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
             logger,
           })
           await commentOnIssue(issueNumber, comment)

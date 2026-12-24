@@ -298,6 +298,15 @@ export interface BuddyConfig {
      * requests fail rather than spending more.
      */
     maxTokensPerRun?: number
+    /**
+     * Let the agent run commands where they cannot be isolated from Buddy's
+     * own credentials (default: false).
+     *
+     * Isolation needs Linux namespaces: GitHub-hosted runners have them, macOS
+     * and most containers do not. Without it a command can read the API keys
+     * and tokens Buddy was started with, so by default none is run.
+     */
+    allowUnisolatedCommands?: boolean
 
     /** AI-assisted major version upgrades */
     majorUpgrades?: {

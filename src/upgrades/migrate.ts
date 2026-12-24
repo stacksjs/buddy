@@ -46,6 +46,8 @@ export interface UpgradeOptions {
    * so it continues rather than starting over.
    */
   maxAttempts?: number
+  /** Let commands run where they cannot be isolated from Buddy's credentials */
+  allowUnisolatedCommands?: boolean
   /** The agent runner; injectable so attempts can be tested without a model */
   agent?: typeof runAgent
   logger?: Logger
@@ -140,6 +142,7 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
       workspace: options.workspace,
       baseBranch: options.baseBranch,
       ...(options.branch ? { branch: options.branch } : {}),
+      ...(options.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
     },
     logger,
   })
@@ -163,6 +166,7 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
         workspace: options.workspace,
         baseBranch: options.baseBranch,
         ...(options.branch ? { branch: options.branch } : {}),
+        ...(options.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
       },
       logger,
     })

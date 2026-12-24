@@ -164,6 +164,7 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
         baseBranch: options.baseBranch,
         ...(options.branch ? { branch: options.branch } : {}),
         ai: options.ai,
+        ...(options.config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
         ...(autoMigrate !== undefined ? { autoMigrate } : {}),
         ...(settings.maxAttempts !== undefined ? { maxAttempts: settings.maxAttempts } : {}),
         ...(settings.draftBelowConfidence ? { draftBelowConfidence: settings.draftBelowConfidence } : {}),

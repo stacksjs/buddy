@@ -121,19 +121,19 @@ describe('verification', () => {
   })
 
   it('success case - a passing command verifies', async () => {
-    const result = await verifyChanges(root, ['true'])
+    const result = await verifyChanges(root, ['true'], { allowUnisolatedCommands: true })
 
     expect(result).toMatchObject({ ran: true, passed: true })
   })
 
   it('failure case - a failing command does not verify', async () => {
-    const result = await verifyChanges(root, ['false'])
+    const result = await verifyChanges(root, ['false'], { allowUnisolatedCommands: true })
 
     expect(result).toMatchObject({ ran: true, passed: false })
   })
 
   it('success case - captures output for the comment', async () => {
-    const result = await verifyChanges(root, ['sh', '-c', 'echo "1 test failed"; exit 1'])
+    const result = await verifyChanges(root, ['sh', '-c', 'echo "1 test failed"; exit 1'], { allowUnisolatedCommands: true })
 
     expect(result.output).toContain('1 test failed')
   })
@@ -155,6 +155,7 @@ describe('stacked delivery', () => {
       ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
+      allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
 
@@ -191,6 +192,7 @@ describe('stacked delivery', () => {
       ai: stubClient('end', 'edited by the agent\n'),
       workspace: root,
       testCommand: ['true'],
+      allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
 
@@ -213,6 +215,7 @@ describe('stacked delivery', () => {
       ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['false'],
+      allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
 
@@ -246,6 +249,7 @@ describe('stacked delivery', () => {
       ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
+      allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
 
@@ -268,6 +272,7 @@ describe('stacked delivery', () => {
       ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
+      allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
 
@@ -285,6 +290,7 @@ describe('stacked delivery', () => {
       ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
+      allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
 
@@ -307,6 +313,7 @@ describe('stacked delivery', () => {
       ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
+      allowUnisolatedCommands: true,
       logger: Logger.silent(),
     })
 
