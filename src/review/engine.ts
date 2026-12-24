@@ -151,6 +151,14 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
     jsonSchema: REVIEW_SCHEMA,
   })
 
+  // A refusal arrives as a successful response with empty content. Reading it
+  // as an answer posted "nothing to report" on a change nobody had looked at,
+  // and marked the commit reviewed so no later run would look either.
+  if (response.stopReason === 'refusal')
+    throw new Error('The model declined to review this change')
+  if (response.stopReason === 'max_tokens')
+    throw new Error('The review was cut off before it finished; set ai.review.pathFilters to review less at once')
+
   let parsedPayload: Partial<ReviewResult> | undefined = response.json as Partial<ReviewResult> | undefined
   if (parsedPayload === undefined && typeof response.text === 'string' && response.text.trim()) {
     try {
@@ -167,12 +175,15 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
       throw new Error('AI review returned non-object JSON output')
   }
 
-  const payload = parsedPayload ?? {}
+  if (!parsedPayload || (!options.summaryOnly && !Array.isArray(parsedPayload.findings)))
+    throw new Error('AI review returned no findings list, so there is no review to report')
+
+  const payload = parsedPayload
   // Anchor only against files that survived path filtering, so excluded/lock/generated
   // files cannot receive analyzer or hallucinated findings.
   const anchors = new Map(rendered.files.map(file => [file.path, file.commentableLines]))
 
-  const raw = Array.isArray(payload.findings) ? payload.findings as ReviewFinding[] : []
+  const raw = Array.isArray(payload.findings) ? payload.findings : []
   const { valid, dropped } = validateFindings(raw, anchors)
 
   if (dropped.length > 0)

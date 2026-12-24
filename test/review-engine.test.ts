@@ -61,6 +61,37 @@ function scriptedClient(json: unknown): AiClient & { requests: AiCompletionReque
   }
 }
 
+describe('incomplete reviews', () => {
+  const client = (response: Partial<AiResponse>): AiClient => ({
+    ...scriptedClient(undefined),
+    complete: async () => ({
+      text: '',
+      toolCalls: [],
+      stopReason: 'end',
+      usage: { inputTokens: 1, outputTokens: 1 },
+      model: 'test-model',
+      ...response,
+    }),
+  })
+
+  // Each of these used to come back as an empty review: posted as clean, and
+  // recorded so the commit was never looked at again.
+  it.each([
+    ['a refusal', { stopReason: 'refusal' as const }, 'declined'],
+    ['a truncated answer', { stopReason: 'max_tokens' as const, json: { summary: 'a', findings: [] } }, 'cut off'],
+    ['an empty answer', {}, 'no findings list'],
+    ['an answer without findings', { json: { summary: 'Looks fine' } }, 'no findings list'],
+  ])('failure case - %s is not a clean review', async (_name, response, message) => {
+    await expect(reviewDiff(client(response), { diff: SAMPLE_DIFF })).rejects.toThrow(message)
+  })
+
+  it('edge case - a summary-only review needs no findings', async () => {
+    const result = await reviewDiff(client({ json: { summary: 'Adds logging' } }), { diff: SAMPLE_DIFF, summaryOnly: true })
+
+    expect(result.summary).toBe('Adds logging')
+  })
+})
+
 describe('diff parsing', () => {
   it('success case - finds changed files and their status', () => {
     const parsed = parseUnifiedDiff(SAMPLE_DIFF)
