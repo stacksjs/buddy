@@ -1,3 +1,4 @@
+import type { GitProvider } from '../src/git/provider'
 import type { BuddyConfig } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { evaluateGates, introducedDependencies, isLicenseAllowed, summarizeGates } from '../src/gates'
@@ -79,6 +80,12 @@ async function gate(
     gates: { dependencyGate: { mode: 'error', ...policy } },
   }, Logger.silent())
   return result!
+}
+
+/** Evaluate with a provider that can say where a pull request started. */
+async function evaluateWith<T>(provider: GitProvider, getMergeBase: GitProvider['getMergeBase'], evaluate: () => Promise<T>): Promise<T> {
+  provider.getMergeBase = getMergeBase
+  return evaluate()
 }
 
 beforeEach(() => {
@@ -220,6 +227,43 @@ describe('dependency gate', () => {
 
     expect(result).toMatchObject({ neutral: true })
     expect(summarizeGates([result]).conclusion).toBe('neutral')
+  })
+
+  it('failure case - a package nobody can look up does not hide a vulnerable one', async () => {
+    routes.vulnerable = ['lodash@4.17.15']
+    routes['https://registry.npmjs.org/@acme%2Fui/1.0.0'] = 401
+    routes['https://registry.npmjs.org/@acme%2fui/1.0.0'] = 401
+    const base = { 'package.json': manifest({}) }
+
+    const both = await gate(base, { 'package.json': manifest({ 'lodash': '4.17.15', '@acme/ui': '1.0.0' }) })
+    expect(both).toMatchObject({ passed: false, mode: 'error' })
+    expect(both.detail).toContain('`lodash@4.17.15` has a known vulnerability')
+    expect(both.detail).toContain('`@acme/ui@1.0.0` could not be checked')
+    expect(summarizeGates([both]).conclusion).toBe('failure')
+
+    const alone = await gate(base, { 'package.json': manifest({ '@acme/ui': '1.0.0' }) })
+    const title = { name: 'title', mode: 'error', passed: true, summary: 'ok' } as const
+    expect(alone).toMatchObject({ neutral: true })
+    expect(summarizeGates([title, alone]).conclusion).toBe('neutral')
+  })
+
+  it('success case - does not blame an old pull request for what its base fixed since', async () => {
+    routes.vulnerable = ['lodash@4.17.15']
+    const old = { 'package.json': manifest({ lodash: '4.17.15' }) }
+    const { provider, refs } = await change(old, { 'package.json': manifest({ lodash: '4.17.15', zod: '3.23.0' }) })
+    await provider.commitChanges('start', 'where it began', [{ path: 'package.json', content: old['package.json'], type: 'update' }])
+    await provider.commitChanges('main', 'fix', [{ path: 'package.json', content: manifest({ lodash: '4.17.21' }), type: 'update' }])
+    const evaluate = async () => (await evaluateGates(provider, PR, refs, { gates: { dependencyGate: { mode: 'error' } } }, Logger.silent()))[0]!
+
+    expect((await evaluate()).passed).toBe(false)
+    expect(await evaluateWith(provider, async () => 'start', evaluate)).toMatchObject({ passed: true })
+    // Not knowing where it began must not switch the gate off.
+    expect((await evaluateWith(provider, async () => { throw new Error('down') }, evaluate)).passed).toBe(false)
+  })
+
+  it('failure case - does not take a lockfile it cannot read for an empty one', async () => {
+    const result = await gate({ 'bun.lock': bunLock({}, {}) }, { 'bun.lock': '<<<<<<< HEAD\n{}' })
+    expect(result).toMatchObject({ neutral: true, mode: 'error' })
   })
 
   it('edge case - skips peers, local paths and deleted files', async () => {

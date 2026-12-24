@@ -1015,6 +1015,13 @@ export class GitHubProvider implements GitProvider {
     return (comparison.behind_by ?? 0) > 0
   }
 
+  async getMergeBase(base: string, head: string): Promise<string | null> {
+    const comparison = await this.apiRequestWithRetry(
+      `GET /repos/${this.owner}/${this.repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+    ) as { merge_base_commit?: { sha?: string } }
+    return comparison.merge_base_commit?.sha ?? null
+  }
+
   async getPullRequestFiles(number: number): Promise<string[]> {
     const paths: string[] = []
     // 100 per page, and GitHub caps the list at 3000 files.

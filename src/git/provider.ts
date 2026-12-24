@@ -258,6 +258,9 @@ export interface GitProvider {
   /** File content at a ref, or null when the path does not exist there */
   getFileContent: (path: string, ref: string) => Promise<string | null>
 
+  /** The commit two branches or commits last had in common, or null when there is none */
+  getMergeBase?: (base: string, head: string) => Promise<string | null>
+
   /**
    * Paths a pull request changes. Optional: a provider without it cannot tell
    * whether an existing pull request is missing a lockfile, so it is trusted.

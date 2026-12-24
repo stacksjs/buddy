@@ -50,6 +50,8 @@ export interface GateInput {
      * getting patches entirely rather than carrying one known hole.
      */
     eol?: string
+    /** Why nothing is known about it, when its registry gave no answer */
+    unchecked?: string
   }>
 }
 
@@ -149,6 +151,7 @@ export function checkDependencies(
   options: NonNullable<GateConfig['dependencyGate']>,
 ): GateResult {
   const problems: string[] = []
+  const unchecked = (dependencies ?? []).filter(dependency => dependency.unchecked)
 
   for (const dependency of dependencies ?? []) {
     if (options.blockVulnerable !== false && dependency.vulnerable)
@@ -160,7 +163,7 @@ export function checkDependencies(
     if (options.blockEol !== false && dependency.eol)
       problems.push(dependency.eol)
 
-    if (options.licenseAllowlist?.length && (dependency.kind ?? 'package') === 'package') {
+    if (options.licenseAllowlist?.length && !dependency.unchecked && (dependency.kind ?? 'package') === 'package') {
       // An unknown license is reported rather than assumed acceptable: the
       // point of an allowlist is that anything not on it needs a decision.
       const license = dependency.license?.trim()
@@ -171,14 +174,23 @@ export function checkDependencies(
     }
   }
 
+  const details = [
+    ...problems,
+    ...unchecked.map(dependency => `\`${dependency.name}@${dependency.version}\` could not be checked: ${dependency.unchecked}`),
+  ]
   return {
     name: 'dependency-gate',
     mode: options.mode,
     passed: problems.length === 0,
-    summary: problems.length === 0
-      ? 'Dependencies satisfy the configured policy'
-      : `${problems.length} dependency policy violation(s)`,
-    ...(problems.length > 0 ? { detail: problems.map(problem => `- ${problem}`).join('\n') } : {}),
+    // A violation stands whatever else could not be looked up. Without one,
+    // nobody knows whether the policy is met.
+    ...(problems.length === 0 && unchecked.length > 0 ? { neutral: true } : {}),
+    summary: problems.length > 0
+      ? `${problems.length} dependency policy violation(s)`
+      : unchecked.length > 0
+        ? `${unchecked.length} dependencies could not be checked`
+        : 'Dependencies satisfy the configured policy',
+    ...(details.length > 0 ? { detail: details.map(detail => `- ${detail}`).join('\n') } : {}),
   }
 }
 
@@ -249,8 +261,11 @@ export function summarizeGates(results: GateResult[]): {
         ? `${ran} check(s) passed, ${skipped.length} did not run`
         : 'All checks passed'
 
+  // A check that is meant to block and could not run is not a pass.
+  const isInconclusive = skipped.some(result => result.mode === 'error')
+
   return {
-    conclusion: blocking.length > 0 ? 'failure' : 'success',
+    conclusion: blocking.length > 0 ? 'failure' : isInconclusive ? 'neutral' : 'success',
     title,
     summary: lines.join('\n\n'),
   }

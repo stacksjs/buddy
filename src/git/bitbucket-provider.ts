@@ -333,6 +333,14 @@ export class BitbucketProvider implements GitProvider {
     }
   }
 
+  async getMergeBase(base: string, head: string): Promise<string | null> {
+    const commit = await this.request<{ hash?: string }>(
+      'GET',
+      `/repositories/${this.slug}/merge-base/${encodeURIComponent(`${base}..${head}`)}`,
+    )
+    return commit?.hash ?? null
+  }
+
   // -- Pull requests -------------------------------------------------------
 
   async createPullRequest(options: PullRequestOptions): Promise<PullRequest> {

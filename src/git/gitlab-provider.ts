@@ -358,6 +358,12 @@ export class GitLabProvider implements GitProvider {
       : file.content
   }
 
+  async getMergeBase(base: string, head: string): Promise<string | null> {
+    const refs = [base, head].map(ref => `refs[]=${encodeURIComponent(ref)}`).join('&')
+    const commit = await this.optional<{ id?: string }>('GET', `/projects/${this.projectId}/repository/merge_base?${refs}`)
+    return commit?.id ?? null
+  }
+
   // -- Merge requests ------------------------------------------------------
 
   async createPullRequest(options: PullRequestOptions): Promise<PullRequest> {

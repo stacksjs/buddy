@@ -6,10 +6,11 @@ import type { GateConfig, GateInput, GateResult } from './checks'
 import { posix } from 'node:path'
 import { adapterFor } from '../ecosystems'
 import { checkEol, describeEol } from '../registry/eol'
+import type { PackageFacts } from '../registry/package-facts'
 import { PackageFactsService } from '../registry/package-facts'
 import { parseUnifiedDiff } from '../review/diff'
 import { packageJsonDependencies } from '../scanner/package-json'
-import { LOCKFILES_BY_ECOSYSTEM, lockfileEcosystem, parseLockfile } from '../services/lockfile-graph'
+import { LOCKFILES_BY_ECOSYSTEM, lockfileEcosystem, lockfileProblem, parseLockfile } from '../services/lockfile-graph'
 import { advisoryKey, advisoryVersion, SecurityAdvisoryService, toOsvEcosystem } from '../services/security-advisories'
 import { parseComposerJson } from '../utils/composer-parser'
 import { AsyncMemo, mapWithConcurrency } from '../utils/concurrency'
@@ -45,7 +46,7 @@ export interface IntroducedDependency {
 export interface PullRequestRefs {
   /** Commit under review */
   head: string
-  /** Branch it merges into */
+  /** Branch it merges into, or the commit it was started from */
   base: string
 }
 
@@ -73,13 +74,19 @@ export interface CollectOptions extends PullRequestRefs {
  *
  * @param options - Pull request, policy and configuration
  * @returns The dependencies, ready for `checkDependencies`
- * @throws When advisories or registry data could not be read. A gate that could
- * not look must not report that it found nothing
+ * @throws When the pull request or the advisories could not be read. A package
+ * whose registry gave no answer is returned as `unchecked` instead, so it does
+ * not hide what is known about the others
  */
 export async function collectGateDependencies(options: CollectOptions): Promise<GateDependency[]> {
   const logger = options.logger ?? getDefaultLogger()
-  const { policy } = options
-  const introduced = await introducedDependencies(options.provider, options.diff, options)
+  const { policy, provider, head } = options
+  // Compared with where the pull request started: next to the branch as it is
+  // now, an old pull request appears to add what was fixed there since.
+  const base = await provider.getMergeBase?.(options.base, head)
+    .catch(error => logger.warn(`⚠️ Could not find where the pull request started; comparing with ${options.base}: ${formatError(error)}`))
+    ?? options.base
+  const introduced = await introducedDependencies(provider, options.diff, { head, base })
   if (introduced.length === 0)
     return []
 
@@ -104,7 +111,14 @@ export async function collectGateDependencies(options: CollectOptions): Promise<
     if (kind !== 'package' || !ecosystem || !(needsLicense || needsDeprecation))
       return described
 
-    const known = await facts.lookup({ name, version, ecosystem })
+    let known: PackageFacts | null
+    try {
+      known = await facts.lookup({ name, version, ecosystem })
+    }
+    catch (error) {
+      logger.warn(`⚠️ Could not look up ${name}@${version}: ${formatError(error)}`)
+      return { ...described, unchecked: formatError(error) }
+    }
     return {
       ...described,
       ...(known?.license ? { license: known.license } : {}),
@@ -276,6 +290,9 @@ async function lockedPackages(
   const content = await read(path, ref)
   if (content === null)
     return []
+  const problem = lockfileProblem(path, content)
+  if (problem)
+    throw new Error(`Could not read ${path} at ${ref}: ${problem}`)
 
   const goMod = lockfileEcosystem(path) === 'Go'
     ? await read(posix.join(posix.dirname(path), 'go.mod'), ref) ?? undefined
@@ -336,7 +353,7 @@ export async function evaluateGates(
     logger.warn(`⚠️ The dependency gate could not run: ${formatError(error)}`)
     return [...results, {
       name: 'dependency-gate',
-      mode: 'warning',
+      mode: dependencyGate.mode,
       // `neutral` is what callers read; `passed` keeps it from blocking.
       passed: true,
       neutral: true,
