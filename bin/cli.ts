@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import type { RepositoryInfo } from '../src/setup'
 import type { MigrationResult } from '../src/setup'
 import type { FailureKind } from '../src/ci/classify'
 import type { GitProvider } from '../src/git/provider'
@@ -31,6 +32,7 @@ import {
   displayValidationResults,
   generateConfigFile,
   generateCoreWorkflows,
+  PROVIDERS,
   getWorkflowPreset,
   guideRepositorySettings,
   guideTokenCreation,
@@ -367,19 +369,21 @@ cli
   .option('--non-interactive', 'Run setup without prompts (use defaults)')
   .option('--preset <type>', 'Workflow preset: standard|high-frequency|security|minimal|docker|monorepo|testing|custom (default: the one in use, what the migrated schedule is closest to, or standard)')
   .option('--token-setup <type>', 'Token setup: existing-secret|new-pat|default-token', { default: 'default-token' })
+  .option('--provider <type>', 'Platform of a server whose name does not say: github|gitlab|bitbucket')
   .option('--force', 'Replace an existing Buddy config')
   .option('--replace-workflows', 'Replace workflow files somebody edited, too')
   .example('buddy setup')
   .example('buddy setup --verbose')
   .example('buddy setup --non-interactive')
   .example('buddy setup --non-interactive --preset testing --verbose')
-  .action(async (options: CLIOptions & { nonInteractive?: boolean, preset?: string, tokenSetup?: string, force?: boolean, replaceWorkflows?: boolean }) => {
+  .action(async (options: CLIOptions & { nonInteractive?: boolean, preset?: string, tokenSetup?: string, provider?: RepositoryInfo['provider'], force?: boolean, replaceWorkflows?: boolean }) => {
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
     // A mistyped preset would set up a schedule nobody asked for.
     const mistakes = [
       ['--preset', options.preset, WORKFLOW_PRESETS],
       ['--token-setup', options.tokenSetup, Object.keys(TOKEN_SETUPS)],
+      ['--provider', options.provider, [...PROVIDERS]],
     ].filter((option): option is [string, string, string[]] => option[1] !== undefined && !option[2]!.includes(option[1] as string))
     if (mistakes.length > 0) {
       for (const [flag, value, allowed] of mistakes)
@@ -510,16 +514,17 @@ cli
       displayProgress(progress)
 
       console.log('\n📍 Repository Detection')
-      const repoInfo = await detectRepository()
+      const repoInfo = await detectRepository(options.provider)
       if (!repoInfo) {
-        console.log('❌ Could not detect repository. Please ensure you\'re in a Git repository.')
+        console.log('❌ Could not detect the repository from the `origin` remote.')
+        console.log('   On a server of your own, name its platform: buddy setup --provider github|gitlab')
         process.exit(1)
       }
 
       console.log(`✅ Detected repository: ${repoInfo.owner}/${repoInfo.name}`)
       const isGitHub = (repoInfo.provider ?? 'github') === 'github'
       if (isGitHub)
-        console.log(`🔗 GitHub URL: ${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}`)
+        console.log(`🔗 GitHub URL: ${getGitHubServerUrl({ repository: { ...repoInfo, provider: 'github' } })}/${repoInfo.owner}/${repoInfo.name}`)
 
       // Validate repository access
       const repoValidation = await validateRepositoryAccess(repoInfo)

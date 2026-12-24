@@ -1,16 +1,17 @@
 import type { GitProvider } from '../src/git/provider'
 import type { FakeRepo } from './git/fake-api'
 import { afterAll, afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { BitbucketProvider } from '../src/git/bitbucket-provider'
 import { GitLabProvider } from '../src/git/gitlab-provider'
 import {
   generateBitbucketPipeline,
   generateGitLabPipeline,
 } from '../src/templates/gitlab-ci'
-import { parseRemote } from '../src/setup'
+import { detectRepository, parseRemote } from '../src/setup'
 import { REPOSITORY_ENV_VARS, resolveRepositoryConfig } from '../src/utils/repository'
 import { Logger } from '../src/utils/logger'
 import { createGitFixture } from './fixtures/git-repo'
@@ -408,7 +409,7 @@ describe('CI templates', () => {
 
   it('success case - every job has the tools lock files need', () => {
     const gl = Bun.YAML.parse(generateGitLabPipeline({ review: true })) as Record<string, { extends?: string, before_script?: string[] }>
-    expect(gl['.buddy']!.before_script).toContain('npm install --global bun')
+    expect(gl['.buddy']!.before_script).toEqual(['npm install --global --force bun corepack', 'corepack enable'])
     expect(Object.entries(gl).filter(([name]) => name !== '.buddy').every(([, job]) => job.extends === '.buddy')).toBe(true)
 
     const bb = Bun.YAML.parse(generateBitbucketPipeline({ review: true })) as {
@@ -416,7 +417,7 @@ describe('CI templates', () => {
     }
     const steps = Object.values(bb.pipelines).flatMap(pipelines => Object.values(pipelines).flat())
     expect(steps).toHaveLength(3)
-    expect(steps.every(({ step }) => step.script[0] === 'npm install --global bun')).toBe(true)
+    expect(steps.every(({ step }) => step.script.slice(0, 2).join() === 'npm install --global --force bun corepack,corepack enable')).toBe(true)
   })
 })
 
@@ -438,7 +439,45 @@ describe('remote detection', () => {
 
   it('failure case - an unknown host is not guessed at', () => {
     expect(parseRemote('git@git.acme.com:team/repo.git')).toBeNull()
-    expect(parseRemote('')).toBeNull()
+    // Contains `github.com`, and is somebody else's.
+    expect(parseRemote('https://notgithub.com/team/repo')).toBeNull()
+    expect(parseRemote('https://evil.example/github.com/team/repo')).toBeNull()
+    for (const remote of ['', '/srv/git/repo.git', 'https://github.com/only-owner', 'file:///srv/github.com/a/b'])
+      expect(parseRemote(remote)).toBeNull()
+  })
+
+  it.each([
+    'https://github.com/acme/app/',
+    'https://user:token@github.com/acme/app.git',
+    'ssh://git@github.com/acme/app.git',
+    'ssh://git@ssh.github.com:443/acme/app.git',
+    'git@GitHub.com:/acme/app',
+  ])('success case - reads %s', (remote) => {
+    expect(parseRemote(remote)).toEqual({ owner: 'acme', name: 'app', provider: 'github' })
+  })
+
+  it('success case - finds the API of a server of one\'s own', () => {
+    expect(parseRemote('git@github.acme.com:team/app.git')).toEqual({ owner: 'team', name: 'app', provider: 'github', apiUrl: 'https://github.acme.com/api/v3' })
+    expect(parseRemote('https://acme.ghe.com/team/app')).toMatchObject({ provider: 'github', apiUrl: 'https://api.acme.ghe.com' })
+    expect(parseRemote('https://gitlab.acme.com:8443/a/b/app')).toMatchObject({ owner: 'a/b', provider: 'gitlab', apiUrl: 'https://gitlab.acme.com:8443/api/v4' })
+    // An SSH port says nothing about the website, and the name says nothing at all.
+    expect(parseRemote('ssh://git@code.acme.com:7999/team/app', 'gitlab')).toMatchObject({ provider: 'gitlab', apiUrl: 'https://code.acme.com/api/v4' })
+  })
+
+  it('success case - follows an alias from the ssh config', async () => {
+    const { checkout, git, dispose } = createGitFixture({ 'a.txt': 'a' })
+    const { PATH } = process.env
+    await Bun.write(join(checkout, 'bin/ssh'), '#!/bin/sh\n[ "$1 $2" = "-G work" ] && printf "user git\\nhostname github.com\\n"\n')
+    chmodSync(join(checkout, 'bin/ssh'), 0o755)
+    process.env.PATH = `${join(checkout, 'bin')}:${PATH}`
+    try {
+      git(checkout, 'remote', 'set-url', 'origin', 'git@work:acme/app.git')
+      expect(await detectRepository(undefined, checkout)).toEqual({ owner: 'acme', name: 'app', provider: 'github' })
+    }
+    finally {
+      process.env.PATH = PATH
+      dispose()
+    }
   })
 })
 

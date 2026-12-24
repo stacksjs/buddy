@@ -19,6 +19,8 @@ import { presetOf, writeGeneratedFile } from './templates/generated-file'
 import { GitHubActionsTemplate } from './templates/github-actions'
 import { DEFAULT_SCHEDULE, generateBitbucketPipeline, generateGitLabPipeline } from './templates/gitlab-ci'
 import { getGitHubApiUrl, getGitHubServerUrl } from './utils/endpoints'
+import { formatError } from './utils/errors'
+import { runGit } from './utils/git'
 import { fetchWithTimeout } from './utils/http'
 import { getDefaultLogger } from './utils/logger'
 
@@ -29,6 +31,8 @@ export interface RepositoryInfo {
   name: string
   /** Which platform the remote points at (default: `github`) */
   provider?: 'github' | 'gitlab' | 'bitbucket'
+  /** REST API of a server of one's own; left out for the public ones */
+  apiUrl?: string
 }
 
 export interface WorkflowPreset {
@@ -1040,6 +1044,61 @@ export function displayProgress(progress: SetupProgress): void {
 
 /**
  * Work out the repository and platform from a git remote.
+/** Platforms Buddy works with, by the name `--provider` takes. */
+export const PROVIDERS = ['github', 'gitlab', 'bitbucket'] as const
+
+type Provider = NonNullable<RepositoryInfo['provider']>
+
+/** The public servers, and the names they take SSH on port 443 under. */
+const PUBLIC_HOSTS: Record<string, Provider> = {
+  'github.com': 'github',
+  'ssh.github.com': 'github',
+  'gitlab.com': 'gitlab',
+  'altssh.gitlab.com': 'gitlab',
+  'bitbucket.org': 'bitbucket',
+  'altssh.bitbucket.org': 'bitbucket',
+}
+
+interface RemoteAddress { host: string, path: string, isSsh: boolean, webHost: string }
+
+/** Split `https://host/path`, `ssh://git@host:22/path` or `git@host:path`. */
+function remoteAddress(remoteUrl: string): RemoteAddress | null {
+  const url = remoteUrl.trim()
+  if (!url.includes('://')) {
+    const scp = /^(?:[^@/]+@)?([\w.-]+):(?!\/\/)\/?(.+)$/.exec(url)
+    return scp ? { host: scp[1]!.toLowerCase(), path: scp[2]!, isSsh: true, webHost: `https://${scp[1]!.toLowerCase()}` } : null
+  }
+
+  if (!URL.canParse(url))
+    return null
+  const { protocol, hostname, host, pathname } = new URL(url)
+  const isWeb = /^https?:$/.test(protocol)
+  if (!hostname || (!isWeb && !/ssh|git/.test(protocol)))
+    return null
+  // The port of an SSH remote is not the one the website is on.
+  return { host: hostname.toLowerCase(), path: pathname, isSsh: !isWeb, webHost: isWeb ? `${protocol}//${host}` : `https://${hostname}` }
+}
+
+/** The platform behind a host, when its name or the CI job says. */
+function providerOf(host: string): Provider | undefined {
+  const isServerOf = (url?: string): boolean => url !== undefined && URL.canParse(url) && new URL(url).hostname === host
+  if (PUBLIC_HOSTS[host])
+    return PUBLIC_HOSTS[host]
+  if (isServerOf(process.env.GITHUB_SERVER_URL) || host.endsWith('.ghe.com') || host.startsWith('github.'))
+    return 'github'
+  if (isServerOf(process.env.CI_SERVER_URL) || host.startsWith('gitlab.'))
+    return 'gitlab'
+  return undefined
+}
+
+function apiUrlOf(provider: Provider, { host, webHost }: RemoteAddress): string | undefined {
+  if (PUBLIC_HOSTS[host] || provider === 'bitbucket')
+    return undefined
+  if (provider === 'gitlab')
+    return `${webHost}/api/v4`
+  return host.endsWith('.ghe.com') ? `https://api.${host}` : `${webHost}/api/v3`
+}
+
  *
  * The owner capture allows slashes so a GitLab subgroup path survives — those
  * are part of the project's name, and truncating them would configure a
@@ -1053,6 +1112,8 @@ export function displayProgress(progress: SetupProgress): void {
  * // { owner: 'group/sub', name: 'repo', provider: 'gitlab' }
  * ```
  */
+ * parseRemote('https://git.acme.com/team/app', 'gitlab')
+ * // { owner: 'team', name: 'app', provider: 'gitlab', apiUrl: 'https://git.acme.com/api/v4' }
 export function parseRemote(remoteUrl: string): RepositoryInfo | null {
   const hosts: Array<[RegExp, RepositoryInfo['provider']]> = [
     [/github\.com[/:](.+?)\/([^/]+?)(?:\.git)?$/, 'github'],
@@ -1066,31 +1127,54 @@ export function parseRemote(remoteUrl: string): RepositoryInfo | null {
       return { owner: match[1], name: match[2], provider }
   }
 
-  return null
+  const apiUrl = apiUrlOf(platform, address)
+  return { owner: segments.join('/'), name, provider: platform, ...(apiUrl ? { apiUrl } : {}) }
 }
 
-export async function detectRepository(): Promise<RepositoryInfo | null> {
-  try {
-    const { stdout } = await execAsync('git remote get-url origin')
-    return parseRemote(stdout.trim())
-  }
-  catch {
-    return null
-  }
+/** What ssh would do to connect to a host, without connecting. */
+async function sshConfig(host: string): Promise<string> {
+  const ssh = Bun.spawn(['ssh', '-G', host], { env: process.env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: 5000 })
+  return new Response(ssh.stdout).text()
+}
+
+/** `origin`, with an alias from `~/.ssh/config` replaced by the host it stands for. */
+async function originUrl(cwd: string): Promise<string | null> {
+  const remote = (await runGit(['remote', 'get-url', 'origin'], cwd).catch(() => '')).trim()
+  const address = remoteAddress(remote)
+  if (!address?.isSsh || providerOf(address.host) || address.host.startsWith('-'))
+    return remote || null
+
+  const config = await sshConfig(address.host).catch(() => '')
+  const host = /^hostname (\S+)$/m.exec(config)?.[1]
+  return host ? `ssh://git@${host}/${address.path.replace(/^\/+/, '')}` : remote
+}
+
+/**
+ * The repository the current directory is a checkout of.
+ *
+ * @param provider - Platform of a server whose name does not say
+ * @param cwd - Directory inside the checkout
+ */
+export async function detectRepository(provider?: Provider, cwd: string = process.cwd()): Promise<RepositoryInfo | null> {
+  const remote = await originUrl(cwd)
+  return remote ? parseRemote(remote, provider) : null
 }
 
 /** Whether `origin` is on github.com; without a remote to tell, it probably will be. */
 async function isHostedOnGitHubCom(): Promise<boolean> {
-  return execAsync('git remote get-url origin').then(
-    ({ stdout }) => /^(?:[a-z+]+:\/\/)?(?:[^@/]*@)?(?:ssh\.)?github\.com[:/]/i.test(stdout.trim()),
-    () => true,
-  )
+  const remote = await originUrl(process.cwd())
+  return remote === null || /^(?:ssh\.)?github\.com$/.test(remoteAddress(remote)?.host ?? '')
+}
+
+/** The web address of the GitHub a repository is on. */
+function gitHubServerFor({ owner, name, apiUrl }: RepositoryInfo): string {
+  return getGitHubServerUrl({ repository: { provider: 'github', owner, name, apiUrl } })
 }
 
 export async function guideTokenCreation(repoInfo: RepositoryInfo): Promise<void> {
   getDefaultLogger().info(`\n🔑 Personal Access Token Setup Guide:`)
   getDefaultLogger().info(`\n📋 Step 1: Create the Token`)
-  getDefaultLogger().info(`1. Go to ${getGitHubServerUrl()}/settings/tokens`)
+  getDefaultLogger().info(`1. Go to ${gitHubServerFor(repoInfo)}/settings/tokens`)
   getDefaultLogger().info(`2. Click "Generate new token (classic)"`)
   getDefaultLogger().info(`3. Give it a descriptive name (e.g., "buddy-${repoInfo.name}")`)
   getDefaultLogger().info(`4. Set expiration (recommended: 90 days or custom)`)
@@ -1103,14 +1187,14 @@ export async function guideTokenCreation(repoInfo: RepositoryInfo): Promise<void
   getDefaultLogger().info(`\n📋 Step 2: Configure the Secret`)
   getDefaultLogger().info(`Choose one of these options:`)
   getDefaultLogger().info(`\n🏢 Option A: Organization Secret (Recommended for multiple repos)`)
-  getDefaultLogger().info(`   - Go to: ${getGitHubServerUrl()}/organizations/${repoInfo.owner}/settings/secrets/actions`)
+  getDefaultLogger().info(`   - Go to: ${gitHubServerFor(repoInfo)}/organizations/${repoInfo.owner}/settings/secrets/actions`)
   getDefaultLogger().info(`   - Click "New organization secret"`)
   getDefaultLogger().info(`   - Name: BUDDY_TOKEN`)
   getDefaultLogger().info(`   - Value: your_generated_token`)
   getDefaultLogger().info(`   - Repository access: Selected repositories or All repositories`)
 
   getDefaultLogger().info(`\n📦 Option B: Repository Secret (For this repository only)`)
-  getDefaultLogger().info(`   - Go to: ${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}/settings/secrets/actions`)
+  getDefaultLogger().info(`   - Go to: ${gitHubServerFor(repoInfo)}/${repoInfo.owner}/${repoInfo.name}/settings/secrets/actions`)
   getDefaultLogger().info(`   - Click "New repository secret"`)
   getDefaultLogger().info(`   - Name: BUDDY_TOKEN`)
   getDefaultLogger().info(`   - Value: your_generated_token`)
@@ -1168,7 +1252,7 @@ export async function confirmTokenSetup(): Promise<{ hasCustomToken: boolean, ne
 
 export async function guideRepositorySettings(repoInfo: RepositoryInfo): Promise<void> {
   getDefaultLogger().info(`\n🔧 To configure GitHub Actions permissions:`)
-  getDefaultLogger().info(`1. Go to your repository settings (${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}/settings/actions)`)
+  getDefaultLogger().info(`1. Go to your repository settings (${gitHubServerFor(repoInfo)}/${repoInfo.owner}/${repoInfo.name}/settings/actions)`)
   getDefaultLogger().info(`2. Under "Workflow permissions":`)
   getDefaultLogger().info(`   ✅ Select "Read and write permissions"`)
   getDefaultLogger().info(`   ✅ Check "Allow GitHub Actions to create and approve pull requests"`)
@@ -1383,7 +1467,7 @@ const config: BuddyConfig = {
   repository: {
     owner: '${escapeTsString(repoInfo.owner)}',
     name: '${escapeTsString(repoInfo.name)}',
-    provider: '${escapeTsString(repoInfo.provider ?? 'github')}',${migrated?.baseBranch ? `\n    baseBranch: '${escapeTsString(migrated.baseBranch)}',` : ''}
+    provider: '${escapeTsString(repoInfo.provider ?? 'github')}',${repoInfo.apiUrl ? `\n    apiUrl: '${escapeTsString(repoInfo.apiUrl)}',` : ''}${migrated?.baseBranch ? `\n    baseBranch: '${escapeTsString(migrated.baseBranch)}',` : ''}
     ${hasCustomToken ? '// token: process.env.BUDDY_TOKEN,' : '// Uses GITHUB_TOKEN by default'}
   },
   dashboard: {
@@ -2917,7 +3001,7 @@ export async function validateRepositoryAccess(repoInfo: RepositoryInfo): Promis
       headers.Authorization = `Bearer ${token}`
 
     const response = await fetchWithTimeout(
-      `${getGitHubApiUrl()}/repos/${repoInfo.owner}/${repoInfo.name}`,
+      `${getGitHubApiUrl({ repository: { provider, owner: repoInfo.owner, name: repoInfo.name, apiUrl: repoInfo.apiUrl } })}/repos/${repoInfo.owner}/${repoInfo.name}`,
       { headers },
     )
 
@@ -3140,7 +3224,7 @@ export async function showFinalInstructions(
     }
 
     say(`\n3. 🔧 Configure repository permissions:`)
-    say(`   - Go to: ${getGitHubServerUrl()}/${repoInfo.owner}/${repoInfo.name}/settings/actions`)
+    say(`   - Go to: ${gitHubServerFor(repoInfo)}/${repoInfo.owner}/${repoInfo.name}/settings/actions`)
     say(`   - Under "Workflow permissions":`)
     say(`     ✅ Select "Read and write permissions"`)
     say(`     ✅ Check "Allow GitHub Actions to create and approve pull requests"`)
