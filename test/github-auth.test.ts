@@ -27,6 +27,13 @@ describe('getGitHubReadToken', () => {
     expect(getGitHubReadToken(on('gitlab'), { BUDDY_TOKEN: 'gitlab', GITHUB_TOKEN: 'github' })).toBe('github')
   })
 
+  it('success case - a github.com token serves every project but one on Enterprise', () => {
+    const env = { GITHUB_COM_TOKEN: 'public' }
+    for (const provider of ['github', 'gitlab', 'bitbucket'])
+      expect(getGitHubReadToken(on(provider), env)).toBe('public')
+    expect(getGitHubReadToken(on('github', { apiUrl: 'https://ghe.acme.com/api/v3' }), env)).toBeUndefined()
+  })
+
   it('edge case - without configuration the CI job says which host it is', () => {
     expect(getGitHubReadToken(undefined, { BUDDY_TOKEN: 'buddy', CI_PROJECT_PATH: 'acme/app' })).toBeUndefined()
     expect(getGitHubReadToken(undefined, { BUDDY_TOKEN: 'buddy', BITBUCKET_REPO_FULL_NAME: 'acme/app' })).toBeUndefined()

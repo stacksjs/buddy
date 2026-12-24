@@ -547,7 +547,9 @@ from `apiUrl` when you leave it out.
 Release notes and Zig packages on github.com are read from github.com, and so is
 any action your server does not have. Your Enterprise token is never sent there.
 Those requests are anonymous, which GitHub limits to 60 an hour; set
-`GITHUB_COM_TOKEN` to a github.com token without any scopes to raise that.
+`GITHUB_COM_TOKEN` to a github.com token without any scopes to raise that. The
+same goes for a project on GitLab or Bitbucket, whose own token is not one
+GitHub knows.
 
 ## Configuration Validation
 

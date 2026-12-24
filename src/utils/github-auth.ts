@@ -1,6 +1,6 @@
 import type { BuddyConfig } from '../types'
 import process from 'node:process'
-import { DEFAULT_GITHUB_SERVER_URL, getGitHubServerUrl } from './endpoints'
+import { DEFAULT_GITHUB_API_URL, DEFAULT_GITHUB_SERVER_URL, getGitHubApiUrl, getGitHubServerUrl } from './endpoints'
 import { detectProvider } from './repository'
 
 /**
@@ -8,7 +8,8 @@ import { detectProvider } from './repository'
  *
  * `BUDDY_TOKEN` and `repository.token` belong to whichever host the repository
  * is on. For a GitLab or Bitbucket project that is not GitHub, so only a token
- * named after GitHub is sent there.
+ * named after GitHub is sent there. `GITHUB_COM_TOKEN` is always one of
+ * github.com, so an Enterprise server never gets it.
  *
  * @param config - Loaded configuration, which names the host
  * @param env - Environment to read tokens from
@@ -27,7 +28,9 @@ export function getGitHubReadToken(
     ? [config?.repository?.token, env.BUDDY_TOKEN]
     : []
 
-  return [...own, env.GITHUB_TOKEN, env.GH_TOKEN].map(token => token?.trim()).find(Boolean)
+  const isEnterprise = getGitHubApiUrl(config) !== DEFAULT_GITHUB_API_URL
+  const forPublic = isEnterprise ? undefined : env.GITHUB_COM_TOKEN
+  return [...own, env.GITHUB_TOKEN, env.GH_TOKEN, forPublic].map(token => token?.trim()).find(Boolean)
 }
 
 /**
