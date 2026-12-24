@@ -39,6 +39,7 @@ const HANDLED_KEYS = new Set([
   'groups',
   'ignore',
   'labels',
+  'open-pull-requests-limit',
   'package-ecosystem',
   'reviewers',
   'schedule',
@@ -158,6 +159,15 @@ export function convertDependabotConfig(config: unknown): DependabotConversion {
     }
 
     rules.push(...cooldownRules(update.cooldown, scope))
+
+    // Zero is how Dependabot is told to open security updates only.
+    if (update['open-pull-requests-limit'] === 0 && ecosystem) {
+      rules.push({ ...scope, enabled: false })
+      incompatible.add(`open-pull-requests-limit: 0 turned ${name} updates off, security fixes included; \`buddy audit\` still reports those`)
+    }
+    else if (update['open-pull-requests-limit'] !== undefined) {
+      report('open-pull-requests-limit')
+    }
 
     for (const key of Object.keys(update)) {
       if (!HANDLED_KEYS.has(key))

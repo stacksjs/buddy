@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { validateConfig } from '../src/config-validation'
+import { evaluateAutoMergeForUpdates } from '../src/pr/auto-merge'
 import { ConfigurationMigrator, generateConfigFile, getWorkflowPreset, toMigratedConfig } from '../src/setup'
 
 describe('Configuration Migration & Import System', () => {
@@ -397,6 +398,18 @@ updates:
       expect(migrated?.pullRequest.autoMerge?.enabled).toBe(false)
     })
 
+    it('success case - a rule that merges on its own still does', async () => {
+      fs.writeFileSync(join(testDir, 'renovate.json'), '{ "automerge": false, "packageRules": [{ "matchPackageNames": ["left-pad"], "automerge": true }] }')
+      const migrated = toMigratedConfig([await migrator.migrateFromRenovate('renovate.json')])!
+      const { pullRequest } = migrated
+      const packages = { strategy: 'all' as const, ...migrated.packages }
+      const update = { currentVersion: '1.0.0', newVersion: '1.0.1', updateType: 'patch', dependencyType: 'dependencies', file: 'package.json' } as const
+
+      expect(validateConfig({ pullRequest, packages })).toEqual([])
+      expect(evaluateAutoMergeForUpdates([{ ...update, name: 'left-pad' }], [], { pullRequest, packages }).eligible).toBe(true)
+      expect(evaluateAutoMergeForUpdates([{ ...update, name: 'react' }], [], { pullRequest, packages }).eligible).toBe(false)
+    })
+
     it('failure case - nothing is migrated from a file that cannot be read', async () => {
       fs.writeFileSync(join(testDir, 'renovate.json'), '{ nope')
 
@@ -536,6 +549,20 @@ updates:
         'schedule: yearly is less often than any preset; edit the cron lines in the generated workflow',
         'open-pull-requests-limit: maxPRsPerRun limits how many are opened per run instead',
       ])
+    })
+
+    it('success case - a limit of zero keeps an ecosystem turned off', async () => {
+      fs.mkdirSync(join(testDir, '.github'), { recursive: true })
+      fs.writeFileSync(join(testDir, '.github/dependabot.yml'), `
+version: 2
+updates:
+  - { package-ecosystem: docker, directory: /, open-pull-requests-limit: 0 }
+  - { package-ecosystem: npm, directory: / }
+`)
+      const { migratedSettings, incompatibleFeatures } = await migrator.migrateFromDependabot('.github/dependabot.yml')
+
+      expect(migratedSettings.packages?.rules).toEqual([{ matchEcosystems: ['docker'], enabled: false }])
+      expect(incompatibleFeatures.join()).toContain('turned docker updates off, security fixes included')
     })
 
     it('keeps the order of groups, and leaves unsupported ecosystems out', async () => {

@@ -1130,11 +1130,13 @@ export class PullRequestGenerator {
   /** What the configuration says about merging this without anybody asking. */
   private autoMergeText(): string {
     const autoMerge = this.config?.pullRequest?.autoMerge
-    if (autoMerge?.enabled && autoMerge.conditions?.length)
+    if (!autoMerge?.enabled)
+      return 'Disabled by config. Please merge this manually once you are satisfied.'
+    if (autoMerge.conditions?.length)
       return `Enabled (${autoMerge.strategy ?? 'squash'}) for updates that are ${autoMerge.conditions.map(condition => `\`${condition}\``).join(' or ')}, once their checks pass.`
     if (this.config?.packages?.rules?.some(rule => rule.autoMerge))
-      return 'Decided by your package rules.'
-    return 'Disabled by config. Please merge this manually once you are satisfied.'
+      return 'Decided by your package rules, once the checks pass.'
+    return 'On, but without `conditions` nothing qualifies. Please merge this manually once you are satisfied.'
   }
 
   /**

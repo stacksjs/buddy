@@ -25,7 +25,7 @@ The migration process will:
 |-----------------|---------------------|-------|
 | `extends` | None | Reported; write out the settings you rely on |
 | `schedule` | Workflow preset | The closest one; edit the workflow's cron lines for exact times |
-| `automerge`, `automergeStrategy` | `pullRequest.autoMerge` | |
+| `automerge`, `automergeStrategy` | `pullRequest.autoMerge` | When only package rules merge, `conditions` is empty so that nothing else does |
 | `ignoreDeps` | `packages.ignore` | |
 | `ignorePaths` | `packages.ignorePaths` | |
 | `minimumReleaseAge` | `packages.minimumReleaseAge` | `"3 days"` becomes minutes |

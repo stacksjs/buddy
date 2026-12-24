@@ -1373,7 +1373,11 @@ export function toMigratedConfig(results: MigrationResult[]): MigratedConfig | u
 
   const rules = settings.flatMap(from => from.packages?.rules ?? [])
   const reviewers = combine(from => from.reviewers)
-  const autoMerge = settings.find(from => from.autoMerge)?.autoMerge
+  const global = settings.find(from => from.autoMerge)?.autoMerge
+  // Renovate lets a rule merge what the global setting does not, and here the
+  // global setting has to be on for a rule to count. No conditions: the rules decide.
+  const isLeftToRules = !global?.enabled && rules.some(rule => rule.autoMerge)
+  const autoMerge = isLeftToRules ? { strategy: 'squash', ...global, enabled: true } : global
   const preset = settings.find(from => from.schedule)?.schedule?.preset
   const first = <K extends 'baseBranch' | 'maxPRsPerRun' | 'minimumReleaseAge'>(key: K): Partial<Pick<MigratedSettings, K>> => {
     const value = settings.find(from => from[key] !== undefined)?.[key]
@@ -1402,7 +1406,7 @@ export function toMigratedConfig(results: MigrationResult[]): MigratedConfig | u
               enabled: autoMerge.enabled,
               strategy: autoMerge.strategy === 'rebase' ? 'rebase' : autoMerge.strategy === 'merge-commit' ? 'merge' : 'squash',
               // Neither tool limits a global setting to some updates; rules do.
-              ...(autoMerge.enabled ? { conditions: ['all'] } : {}),
+              ...(autoMerge.enabled ? { conditions: isLeftToRules ? [] : ['all'] } : {}),
             },
           }
         : {}),

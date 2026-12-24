@@ -96,7 +96,10 @@ describe('links in a pull request', () => {
   it('success case - says whether it will merge by itself', async () => {
     const bodyFor = (config: BuddyConfig): Promise<string> => generatorFor({ repository, ...config }).generateBody(groupOf(update()))
     expect(await bodyFor({ pullRequest: { autoMerge: { enabled: true, strategy: 'rebase', conditions: ['patch-only'] } } })).toContain('**Automerge**: Enabled (rebase) for updates that are `patch-only`')
-    expect(await bodyFor({ packages: { strategy: 'all', rules: [{ autoMerge: true }] } })).toContain('**Automerge**: Decided by your package rules.')
+    const packages: BuddyConfig['packages'] = { strategy: 'all', rules: [{ autoMerge: true }] }
+    expect(await bodyFor({ packages, pullRequest: { autoMerge: { enabled: true, strategy: 'squash' } } })).toContain('**Automerge**: Decided by your package rules')
+    // The rule counts for nothing while auto-merge is off.
+    expect(await bodyFor({ packages })).toContain('**Automerge**: Disabled by config.')
     expect(await bodyFor({})).toContain('**Automerge**: Disabled by config.')
   })
 
