@@ -97,18 +97,21 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   // anything else that might spend one.
   let pullRequest: PullRequest | undefined
   if (options.prNumber) {
-    pullRequest = await findPullRequest(provider, options.prNumber)
+    pullRequest = await findPullRequest(provider, options.prNumber, 'all')
     if (!pullRequest)
-      return `Could not find open pull request #${options.prNumber}.`
+      throw new Error(`Pull request #${options.prNumber} was not found`)
+    // It can be merged while its checks are still running, which is no failure.
+    if (pullRequest.state !== 'open')
+      return `Pull request #${options.prNumber} is ${pullRequest.state}, so there is nothing to repair.`
   }
 
   const runId = options.runId
     ?? (pullRequest ? await resolveFailingRun(provider, pullRequest, logger) : null)
 
   if (!runId) {
-    return pullRequest
-      ? 'Nothing is failing at the head of this pull request, so there is nothing to diagnose.'
-      : 'No run to diagnose. Pass --run-id, or --pr so I can find the failing run myself.'
+    if (!pullRequest)
+      throw new Error('No run to diagnose. Pass --run-id, or --pr to look for the failing run of a pull request')
+    return 'Nothing is failing at the head of this pull request, so there is nothing to diagnose.'
   }
 
   const log = await provider.getWorkflowRunLogs(runId)

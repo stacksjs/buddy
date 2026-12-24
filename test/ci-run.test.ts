@@ -25,6 +25,7 @@ interface StubOptions {
   prBody?: string
   ciRuns?: boolean
   openPrs?: boolean
+  state?: PullRequest['state']
 }
 
 /** A provider with just enough surface for a repair run, and a record of it. */
@@ -38,7 +39,7 @@ function stub(options: StubOptions = {}): { provider: GitProvider, recorded: Rec
     body: options.prBody ?? 'description',
     head: 'buddy/update-x',
     base: 'main',
-    state: 'open',
+    state: options.state ?? 'open',
   } as PullRequest
 
   const provider = {
@@ -152,16 +153,23 @@ describe('runFixCi', () => {
         .toContain('Nothing is failing')
     })
 
-    it('failure case - a missing pull request is reported, not thrown', async () => {
+    it('failure case - a pull request that does not exist fails the run', async () => {
       const { provider } = stub({ openPrs: false })
 
-      expect(await runFixCi({ ...base, provider, prNumber: 7 })).toContain('Could not find')
+      await expect(runFixCi({ ...base, provider, prNumber: 7 })).rejects.toThrow('#7 was not found')
+    })
+
+    it('edge case - one merged while its checks ran is left alone', async () => {
+      const { provider, recorded } = stub({ state: 'merged', runs: [run({ id: 55 })], logs: { 55: FLAKE_LOG } })
+
+      expect(await runFixCi({ ...base, provider, prNumber: 7 })).toContain('is merged')
+      expect(recorded).toEqual({ comments: [], updates: [], rerun: [], logsRead: [] })
     })
 
     it('failure case - no run and no pull request explains both ways in', async () => {
       const { provider } = stub()
 
-      expect(await runFixCi({ ...base, provider })).toContain('--run-id')
+      await expect(runFixCi({ ...base, provider })).rejects.toThrow('--run-id')
     })
 
     it('edge case - expired logs are reported rather than diagnosed blank', async () => {
