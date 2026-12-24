@@ -239,6 +239,20 @@ describe('tag selection', () => {
     expect(selectLatestTag('20-alpine', ['22-alpine3.21', '21-alpine'])).toBe('21-alpine')
   })
 
+  it('success case - of builds of one version, takes the one on the same distribution', () => {
+    const tags = ['20.11.1-alpine3.20', '20.11.1-alpine3.19', '20.10.0-alpine3.19']
+    expect(selectLatestTag('20.10.0-alpine3.19', tags)).toBe('20.11.1-alpine3.19')
+    // Its next release is an update of its own, once the version is there.
+    expect(selectLatestTag('20.11.1-alpine3.19', tags)).toBe('20.11.1-alpine3.20')
+  })
+
+  it('success case - a new distribution release is as big as it is', () => {
+    expect(tagUpdateType('3.12.1-debian11', '3.12.1-debian12')).toBe('major')
+    expect(tagUpdateType('3.12.1-alpine3.19', '3.12.2-alpine3.20')).toBe('minor')
+    expect(tagUpdateType('3.12.1-alpine3.19', '3.12.2-alpine3.19')).toBe('patch')
+    expect(tagUpdateType('3.12-alpine3.19', '3.13-alpine3.20')).toBe('minor')
+  })
+
   it('success case - preserves the author\'s precision', () => {
     // Someone who pinned `18` chose that; rewriting it to 18.20.4 is a
     // different decision than updating it.
@@ -312,14 +326,14 @@ describe('OCI client', () => {
     expect(seen.some(url => url.includes('auth.test/token'))).toBe(true)
   })
 
-  it('failure case - an unreachable registry yields no tags rather than throwing', async () => {
+  it('failure case - an unreachable registry is not one with nothing newer', async () => {
     // A registry outage must not fail the whole dependency scan.
     globalThis.fetch = (async () => {
       throw new Error('network down')
     }) as unknown as typeof fetch
 
     expect(await new OciClient({ logger: Logger.silent() }).listTags(parseImageRef('quay.io/a/b:1')))
-      .toEqual([])
+      .toBeNull()
   })
 
   it('failure case - a 401 with no usable challenge stops rather than looping', async () => {
@@ -330,7 +344,7 @@ describe('OCI client', () => {
     }) as unknown as typeof fetch
 
     expect(await new OciClient({ logger: Logger.silent() }).listTags(parseImageRef('quay.io/a/b:1')))
-      .toEqual([])
+      .toBeNull()
     expect(calls).toBe(1)
   })
 

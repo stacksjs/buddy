@@ -76,6 +76,12 @@ export function compareVersions(a: number[], b: number[]): number {
  * trailing distro version numbers (so `alpine3.18` and `alpine3.19` match,
  * while `fpm-alpine` vs `fpm-bookworm` and `bookworm-slim` vs `bookworm` do not).
  */
+/** The distribution release in a variant: `alpine3.19` → `[3, 19]`, `alpine` → `[]`. */
+function distroRelease(suffix: string): number[] {
+  const release = suffix.split(/[-_]+/).map(token => ROLLING_DISTRO_PREFIXES.exec(token)?.[2]).find(Boolean)
+  return release ? release.split('.').map(Number) : []
+}
+
 const ROLLING_DISTRO_PREFIXES = /^(alpine|debian|ubuntu|centos|fedora|ubi|rockylinux|almalinux|amazonlinux)(\d+(?:\.\d+)*)$/
 
 export function sameVariant(a: string, b: string): boolean {
@@ -137,15 +143,11 @@ export function selectUpgradeTags(
   if (!current)
     return []
 
-  const extractDistroNumbers = (suffix: string): number[] => {
-    const release = suffix.split(/[-_]+/).map(token => ROLLING_DISTRO_PREFIXES.exec(token)?.[2]).find(Boolean)
-    return release ? release.split('.').map(Number) : []
-  }
-  const currentDistro = extractDistroNumbers(current.suffix)
+  const currentDistro = distroRelease(current.suffix)
   // `20-alpine3.19` pins its distribution and `20-alpine` follows it. An update
   // moves the pin forward, and never adds or removes one.
   const keepsDistroPin = (tag: ParsedTag): boolean => {
-    const distro = extractDistroNumbers(tag.suffix)
+    const distro = distroRelease(tag.suffix)
     return distro.length === currentDistro.length && compareVersions(distro, currentDistro) >= 0
   }
 
@@ -163,8 +165,8 @@ export function selectUpgradeTags(
         return preDiff
     }
     // Tie-break rolling distro versions (`alpine3.19` > `alpine3.18`).
-    const aDistro = extractDistroNumbers(a.suffix)
-    const bDistro = extractDistroNumbers(b.suffix)
+    const aDistro = distroRelease(a.suffix)
+    const bDistro = distroRelease(b.suffix)
     if (aDistro.length > 0 && bDistro.length > 0) {
       const distroDiff = compareVersions(aDistro, bDistro)
       if (distroDiff !== 0)
@@ -190,7 +192,12 @@ export function selectUpgradeTags(
     .filter(tag => tag.version.length === current.version.length)
     .filter(tag => compareTags(tag, current) > 0)
 
-  return candidates.sort((a, b) => compareTags(b, a)).map(tag => tag.raw)
+  // Of builds of one version, the one on the distribution already used comes
+  // first. The next release of that arrives as an update of its own.
+  const isOnCurrentDistro = (tag: ParsedTag): number => Number(compareVersions(distroRelease(tag.suffix), currentDistro) === 0)
+  return candidates
+    .sort((a, b) => (compareVersions(b.version, a.version) || isOnCurrentDistro(b) - isOnCurrentDistro(a) || compareTags(b, a)))
+    .map(tag => tag.raw)
 }
 
 /**
@@ -206,9 +213,13 @@ export function tagUpdateType(from: string, to: string): 'major' | 'minor' | 'pa
   if (!a || !b)
     return 'patch'
 
-  if ((b.version[0] ?? 0) !== (a.version[0] ?? 0))
+  // Moving `alpine3.19` or `debian11` changes every package the image installs.
+  const changes = [sizeOfChange(a.version, b.version), sizeOfChange(distroRelease(a.suffix), distroRelease(b.suffix))]
+  return changes.includes('major') ? 'major' : changes.includes('minor') ? 'minor' : 'patch'
+}
+
+function sizeOfChange(from: number[], to: number[]): 'major' | 'minor' | 'patch' {
+  if ((from[0] ?? 0) !== (to[0] ?? 0))
     return 'major'
-  if ((b.version[1] ?? 0) !== (a.version[1] ?? 0))
-    return 'minor'
-  return 'patch'
+  return (from[1] ?? 0) !== (to[1] ?? 0) ? 'minor' : 'patch'
 }

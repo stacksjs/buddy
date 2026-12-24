@@ -99,6 +99,21 @@ export function parseImageRef(image: string): ImageRef {
   return { registry, repository, tag, ...(digest ? { digest } : {}) }
 }
 
+/**
+ * An image's page on Docker Hub.
+ *
+ * @param name - Image name, without a tag
+ * @returns The page, or null for an image from another registry
+ */
+export function imageHomepage(name: string): string | null {
+  const { registry, repository } = parseImageRef(name)
+  if (registry !== 'docker.io')
+    return null
+  return repository.startsWith('library/')
+    ? `https://hub.docker.com/_/${encodeURIComponent(repository.slice('library/'.length))}`
+    : `https://hub.docker.com/r/${repository}`
+}
+
 /** Render a reference back to the string a Dockerfile would contain. */
 export function formatImageRef(ref: ImageRef): string {
   const path = ref.registry === 'docker.io'
@@ -300,10 +315,10 @@ export class OciClient {
    * List a repository's tags.
    *
    * @param ref - The image whose repository to list
-   * @returns Every tag found, or an empty array when the repository is
-   * unreachable — a registry outage must not fail the whole scan
+   * @returns Every tag found, or null when the repository could not be read,
+   * which is not the same as having nothing newer
    */
-  async listTags(ref: ImageRef): Promise<string[]> {
+  async listTags(ref: ImageRef): Promise<string[] | null> {
     const host = apiHostFor(ref.registry)
     const maxPages = this.options.maxPages ?? 20
     const tags: string[] = []
@@ -318,8 +333,9 @@ export class OciClient {
 
       const response = await this.authorizedFetch(url, ref)
       if (!response?.ok) {
+        this.logger.debug(`Could not list tags for ${ref.repository} on ${ref.registry}: ${response?.status ?? 'no response'}`)
         if (page === 0)
-          this.logger.debug(`Could not list tags for ${ref.repository} on ${ref.registry}: ${response?.status ?? 'no response'}`)
+          return null
         break
       }
 
