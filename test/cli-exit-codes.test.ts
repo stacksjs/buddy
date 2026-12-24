@@ -85,7 +85,7 @@ describe('exit codes', () => {
   describe('with a registry that does not answer', () => {
     it.each(['scan', 'check left-pad', 'scan --packages left-pad', 'update --dry-run'])('failure case - %s fails', async (command) => {
       declare({ 'left-pad': '^2.0.0' })
-      registry['left-pad'] = 403
+      registry['left-pad'] = 503
 
       const { code, output } = await buddy(command.split(' '))
 

@@ -233,6 +233,38 @@ describe('RegistryClient HTTP behavior', () => {
     })
   })
 
+  describe('packages nobody could look up', () => {
+    const outdated = (answers: Record<string, number>): RegistryClient => {
+      fs.writeFileSync(path.join(testDir, 'package.json'), JSON.stringify({
+        name: 'app',
+        dependencies: Object.fromEntries(Object.keys(answers).map(name => [name, '^1.0.0'])),
+      }))
+      fetchSpy = stubFetch(async (input) => {
+        const url = decodeURIComponent(String(input))
+        const name = Object.keys(answers).find(candidate => url.endsWith(`/${candidate}`))
+        const status = name ? answers[name]! : 404
+        return status === 200
+          ? Response.json({ 'name': name, 'dist-tags': { latest: '1.0.0' }, 'versions': { '1.0.0': {} } })
+          : new Response('{}', { status })
+      })
+      return makeClient()
+    }
+
+    it('edge case - being refused does not end the scan of everything else', async () => {
+      const client = outdated({ '@acme/private': 401 })
+
+      expect(await client.getOutdatedPackages()).toEqual([])
+      expect(client.unavailablePackages).toEqual(['@acme/private'])
+    })
+
+    it('success case - a package the registry does not have is not among them', async () => {
+      const client = outdated({ unknown: 404, known: 200 })
+
+      expect(await client.getOutdatedPackages()).toEqual([])
+      expect(client.unavailablePackages).toEqual([])
+    })
+  })
+
   describe('getLatestVersion', () => {
     it('prefers the latest dist-tag and honours includePrerelease', async () => {
       const packument = {

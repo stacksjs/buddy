@@ -228,6 +228,19 @@ export class RegistryClient {
       this.unavailable.set(packageName, failure)
   }
 
+  /**
+   * Remember a response without package data.
+   *
+   * Being refused says nothing about the package, but it does say the registry
+   * is up: one private package must not end the scan of everything else.
+   */
+  private recordRefusal(packageName: string, response: Response): void {
+    if (response.status < 500)
+      this.hasRegistryAnswered = true
+    if (!isUnknownPackage(response))
+      this.recordLookup(packageName, `HTTP ${response.status}`)
+  }
+
   /** @throws {PackageRegistryError} When every lookup failed, which says nothing about the packages */
   private assertRegistryAnswered(): void {
     if (this.hasRegistryAnswered || this.unavailable.size === 0)
@@ -260,7 +273,7 @@ export class RegistryClient {
           // worth surfacing because it silently degrades the scan.
           const log = response.status === 404 ? this.logger.debug : this.logger.warn
           log.call(this.logger, `No registry data for ${packageName}: HTTP ${response.status}`)
-          this.recordLookup(packageName, isUnknownPackage(response) ? undefined : `HTTP ${response.status}`)
+          this.recordRefusal(packageName, response)
           return null
         }
 
@@ -292,7 +305,7 @@ export class RegistryClient {
         })
 
         if (!response.ok) {
-          this.recordLookup(packageName, isUnknownPackage(response) ? undefined : `HTTP ${response.status}`)
+          this.recordRefusal(packageName, response)
           return null
         }
 
@@ -1369,8 +1382,9 @@ export class RegistryClient {
               }
             }
           }
-          catch {
-            // Continue if version check fails for this package
+          catch (error) {
+            this.recordLookup(packageName, formatError(error))
+            this.logger.warn(`Could not check ${packageName}: ${formatError(error)}`)
           }
           return null
         },
