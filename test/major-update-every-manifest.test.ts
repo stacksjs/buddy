@@ -34,8 +34,12 @@ describe('a dependency declared in several manifests', () => {
     expect(groups.find(group => group.name === 'Non-Major Updates')!.updates).toHaveLength(2)
   })
 
-  it('still prefers a manifest over a dependency file naming the same package', () => {
-    const groups = groupUpdates([update('deps.yaml', 'minor'), update('package.json', 'minor')], { prioritizeSecurity: false })
-    expect(groups.find(group => group.name === 'Non-Major Updates')!.updates.map(u => u.file)).toEqual(['package.json'])
+  it('bumps a dependency file that names the same package, but never a lock file on its own', () => {
+    const groups = groupUpdates([
+      update('deps.yaml', 'minor'),
+      update('package.json', 'minor'),
+      update('pantry.lock', 'minor'),
+    ], { prioritizeSecurity: false })
+    expect(groups.find(group => group.name === 'Non-Major Updates')!.updates.map(u => u.file)).toEqual(['deps.yaml', 'package.json'])
   })
 })
