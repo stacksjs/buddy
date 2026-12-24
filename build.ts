@@ -1,10 +1,19 @@
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import process from 'node:process'
 import { dts } from 'bun-plugin-dtsx'
+
+const OUT_DIR = join(import.meta.dir, 'dist')
 
 console.log('Building...')
 
-await Bun.build({
+// Chunk names are content hashes, so a rebuild adds files rather than replacing
+// them, and `files: ["dist"]` would publish every chunk ever built here.
+await rm(OUT_DIR, { recursive: true, force: true })
+
+const result = await Bun.build({
   entrypoints: ['./src/index.ts', './src/setup.ts', './bin/cli.ts', './bin/entry.ts', './bin/stacks.ts'],
-  outdir: './dist',
+  outdir: OUT_DIR,
   format: 'esm',
   target: 'bun',
   minify: true,
@@ -12,5 +21,11 @@ await Bun.build({
   sourcemap: 'none',
   plugins: [dts()],
 })
+
+if (!result.success) {
+  for (const log of result.logs)
+    console.error(log)
+  process.exit(1)
+}
 
 console.log('Built')
