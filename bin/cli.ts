@@ -3170,7 +3170,7 @@ cli
       }
 
       const provider = await providerFor(config, 'running gates', logger)
-      const { findLinkedIssues, runAiGates, runGates, gateIcon, summarizeGates } = await import('../src/gates')
+      const { evaluateGates, findLinkedIssues, runAiGates, gateIcon, summarizeGates } = await import('../src/gates')
       const { parseManifest } = await import('../src/pr/pr-manifest')
 
       const prs = await provider.getPullRequests('open')
@@ -3182,38 +3182,17 @@ cli
 
       const gates = config.gates ?? {}
       const manifest = parseManifest(pr.body)
+      const [diff, headSha] = await Promise.all([
+        provider.getPullRequestDiff(number),
+        provider.getPullRequestHeadSha(number),
+      ])
 
-      // The manifest is what the dependency gate reads: without it the gate
-      // evaluates an empty list and passes every pull request.
-      const { manifestUpdates: readManifest } = await import('../src/pr/pr-manifest')
-      const dependencies = manifest
-        ? await Promise.all(readManifest(manifest).map(async (update) => {
-            const base = { name: update.name, version: update.newVersion }
-
-            // Only base images have a support window to check, and only when
-            // the gate would act on it.
-            if (gates.dependencyGate?.blockEol === false)
-              return base
-
-            const entry = manifest.updates.find(candidate => candidate.name === update.name)
-            if (entry?.dependencyType !== 'docker-image')
-              return base
-
-            const { checkEol, describeEol } = await import('../src/registry/eol')
-            const status = await checkEol(update.name, update.newVersion, { logger })
-            const note = describeEol(status)
-
-            return status?.eol && note ? { ...base, eol: note } : base
-          }))
-        : []
-
-      const deterministic = runGates(
-        { title: pr.title, body: pr.body, manifest, dependencies },
-        {
-          ...(gates.titleFormat ? { titleFormat: gates.titleFormat } : {}),
-          ...(gates.description ? { description: gates.description } : {}),
-          ...(gates.dependencyGate ? { dependencyGate: gates.dependencyGate } : {}),
-        },
+      const deterministic = await evaluateGates(
+        provider,
+        { title: pr.title, body: pr.body, manifest },
+        { head: headSha, base: pr.base, diff },
+        config,
+        logger,
       )
 
       // The linked issues are fetched so the assessment reads what the issue
@@ -3232,7 +3211,7 @@ cli
         {
           title: pr.title,
           body: pr.body,
-          diff: await provider.getPullRequestDiff(number),
+          diff,
           linkedIssues,
         },
         {
@@ -3264,7 +3243,7 @@ cli
         return
       }
 
-      await provider.createCheckRun('buddy/gates', await provider.getPullRequestHeadSha(number), summary)
+      await provider.createCheckRun('buddy/gates', headSha, summary)
 
       if (blocking)
         process.exit(1)

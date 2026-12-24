@@ -117,7 +117,16 @@ Then mark `buddy/gates` as a required check in your branch protection rules. Tha
 
 ## Deterministic first {#deterministic}
 
-The title, description and dependency gates need no AI provider at all. They are computed from the pull request and from data Buddy already collects while scanning dependencies, which makes them the gates a repository gets for free.
+The title, description and dependency gates need no AI provider at all. They are computed from the pull request and from public registries, which makes them the gates a repository gets for free.
+
+The dependency gate compares the manifests and lockfiles on the pull request with the base branch, so a dependency added by hand is held to the same policy as one Buddy updates. It judges the version the lockfile pins, and looks at:
+
+- **Vulnerabilities**: every package the pull request adds, transitive ones included, against [OSV.dev](https://osv.dev)
+- **Licenses**: every package it adds, when `licenseAllowlist` is set. SPDX expressions are understood: `MIT OR GPL-3.0-only` satisfies an allowlist containing `MIT`, `MIT AND GPL-3.0-only` does not. A package with no known license fails
+- **Deprecation**: the packages your manifests name
+- **End of life**: base images in Dockerfiles
+
+npm and Composer facts come from the registry your project is configured to use; Python, Rust, Go and Ruby facts come from [deps.dev](https://deps.dev). If a lookup fails, the gate reports that it did not run.
 
 The assertion gates — linked issue, and your own `custom` rules — need a provider. With none configured they return a **neutral** result rather than a pass, because a check that could not run must never read as one that succeeded. The same applies when a provider errors mid-run.
 

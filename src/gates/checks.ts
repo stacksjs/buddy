@@ -1,4 +1,5 @@
 import type { PRManifest } from '../types'
+import { isLicenseAllowed } from './licenses'
 
 /** How a failing check behaves. */
 export type GateMode = 'off' | 'warning' | 'error'
@@ -33,6 +34,13 @@ export interface GateInput {
   dependencies?: Array<{
     name: string
     version: string
+    /**
+     * What the dependency is (default: `package`). The license policy applies
+     * to packages: an action or a base image has no license to look up, and
+     * calling it "unknown" would fail every pull request that bumps one.
+     */
+    kind?: 'package' | 'action' | 'image'
+    /** SPDX expression, or whatever the registry reports */
     license?: string
     vulnerable?: boolean
     deprecated?: boolean
@@ -152,18 +160,14 @@ export function checkDependencies(
     if (options.blockEol !== false && dependency.eol)
       problems.push(dependency.eol)
 
-    if (options.licenseAllowlist?.length) {
+    if (options.licenseAllowlist?.length && (dependency.kind ?? 'package') === 'package') {
       // An unknown license is reported rather than assumed acceptable: the
       // point of an allowlist is that anything not on it needs a decision.
       const license = dependency.license?.trim()
-      if (!license) {
+      if (!license)
         problems.push(`\`${dependency.name}\` has an unknown license, which is not on the allowlist`)
-      }
-      else {
-        const allowed = new Set(options.licenseAllowlist.map(entry => entry.trim().toLowerCase()))
-        if (!allowed.has(license.toLowerCase()))
-          problems.push(`\`${dependency.name}\` is licensed \`${license}\`, which is not on the allowlist`)
-      }
+      else if (!isLicenseAllowed(license, options.licenseAllowlist))
+        problems.push(`\`${dependency.name}\` is licensed \`${license}\`, which is not on the allowlist`)
     }
   }
 

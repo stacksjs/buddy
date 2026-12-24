@@ -14,5 +14,8 @@ export {
   runAiGates,
 } from './ai-checks'
 export type { AiGateConfig, AiGateInput, CustomAssertion } from './ai-checks'
+export { collectGateDependencies, evaluateGates, introducedDependencies } from './dependencies'
+export type { IntroducedDependency } from './dependencies'
+export { isLicenseAllowed } from './licenses'
 export { appendChangelogEntry, isMergeEvent, runPostMerge } from './post-merge'
 export type { PostMergeConfig, PostMergeOutcome } from './post-merge'
