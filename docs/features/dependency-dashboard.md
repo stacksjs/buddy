@@ -138,6 +138,10 @@ Disable with `packages.detectResolutionDrift: false`. The analysis reads `node_m
 
 Labels and assignees people add to the issue stay. When the security check cannot finish, the dashboard says so instead of showing nothing. An issue holds 65,536 characters, so a very long list of detected dependencies is shortened.
 
+### Not Updated by Buddy
+
+Versions pinned where Buddy does not write yet: `packageManager`, `npm:` aliases, `.nvmrc`, `.node-version`, `.bun-version`, `.python-version`, `.ruby-version` and `.tool-versions`.
+
 ## Interactive Features
 
 ### Force Retry/Rebase

@@ -1,7 +1,11 @@
 import type { DockerRegistryConfig } from '../registry/oci-client'
+import type { ImageReference } from './image-references'
 import type { Dependency, PackageFile, PackageUpdate } from '../types'
 import { selectUpgradeTags } from '../registry/docker-tags'
 import { OciClient, parseImageRef } from '../registry/oci-client'
+import { keepLongTermSupport } from '../registry/eol'
+import { isGitHubActionsFile } from './github-actions-parser'
+import { dockerfileImages, editsFor, isComposeFile, yamlImages } from './image-references'
 import { getDefaultLogger } from './logger'
 
 /**
@@ -54,132 +58,45 @@ export function isDockerfile(filePath: string): boolean {
 }
 
 /**
- * Parse a Dockerfile to extract image dependencies with versions
+ * Whether a file can name container images Buddy updates: a Dockerfile, a
+ * Compose file, a workflow or an action.
+ *
+ * @param filePath - Path to test
  */
-export async function parseDockerfile(filePath: string, content: string): Promise<PackageFile | null> {
-  try {
-    if (!isDockerfile(filePath)) {
-      return null
-    }
+export function canNameImages(filePath: string): boolean {
+  return isDockerfile(filePath) || isComposeFile(filePath) || isGitHubActionsFile(filePath)
+}
 
-    const dependencies: Dependency[] = []
-    const stageAliases = new Set<string>()
-    const lines = content.split('\n')
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim()
-
-      // Skip comments and empty lines
-      if (!line || line.startsWith('#')) {
-        continue
-      }
-
-      // Parse FROM instructions, including optional `--platform=...` and hyphenated stage aliases
-      const fromMatch = line.match(/^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+as\s+([\w.-]+))?$/i)
-      if (fromMatch) {
-        const imageRef = fromMatch[1]
-        const alias = fromMatch[2]
-        const isStageRef = stageAliases.has(imageRef.toLowerCase())
-        if (alias)
-          stageAliases.add(alias.toLowerCase())
-
-        // Skip scratch, build-arg references, and references to earlier build stages
-        if (imageRef === 'scratch' || imageRef.startsWith('$') || isStageRef) {
-          continue
-        }
-
-        const parsedImage = parseImageReference(imageRef)
-        if (parsedImage) {
-          dependencies.push({
-            name: parsedImage.name,
-            currentVersion: parsedImage.version,
-            type: 'docker-image',
-            file: filePath,
-          })
-        }
-      }
-
-    }
-
-    return {
-      path: filePath,
-      type: 'Dockerfile',
-      content,
-      dependencies,
-    }
-  }
-  catch (error) {
-    getDefaultLogger().warn(`Failed to parse Dockerfile ${filePath}:`, error)
-    return null
-  }
+function imagesIn(filePath: string, content: string): ImageReference[] {
+  return isDockerfile(filePath) ? dockerfileImages(content) : yamlImages(filePath, content)
 }
 
 /**
- * Parse a Docker image reference into name and version components
+ * The images a file names, as dependencies.
+ *
+ * @param filePath - Path of the file
+ * @param content - Its contents
  */
-function parseImageReference(imageRef: string): { name: string, version: string, digest?: string } | null {
-  try {
-    // Handle different image reference formats:
-    // - image:tag
-    // - registry/image:tag
-    // - registry:port/image:tag
-    // - registry/namespace/image:tag
-    // - image:tag@sha256:digest
+export function imageDependencies(filePath: string, content: string): Dependency[] {
+  return imagesIn(filePath, content).map(({ name, version }) => ({
+    name,
+    currentVersion: version,
+    type: 'docker-image',
+    file: filePath,
+  }))
+}
 
-    let name: string
-    let version: string
-
-    // Split the digest off first. Everything below reasons about the *last*
-    // colon, and a digest contributes two of them — so `node:20@sha256:abc`
-    // parsed as the image `node:20@sha256` at version `abc`, which is not an
-    // image, is never found in any registry, and appears on the dependency
-    // dashboard as though it were real.
-    const digestIndex = imageRef.indexOf('@')
-    const digest = digestIndex === -1 ? undefined : imageRef.slice(digestIndex + 1)
-    if (digestIndex !== -1)
-      imageRef = imageRef.slice(0, digestIndex)
-
-    // Check if what's after the colon looks like a port number (registry:port/image case)
-    if (imageRef.includes(':')) {
-      const lastColonIndex = imageRef.lastIndexOf(':')
-      const beforeColon = imageRef.substring(0, lastColonIndex)
-      const afterColon = imageRef.substring(lastColonIndex + 1)
-
-      if (/^\d+\//.test(afterColon)) {
-        // Pinned by digest alone on a port-qualified registry (`localhost:5000/app@sha256:...`).
-        if (digest)
-          return null
-        // This is a registry:port/image format, no version specified
-        name = imageRef
-        version = 'latest'
-      }
-      else {
-        // This is image:version format
-        name = beforeColon
-        version = afterColon
-      }
-    }
-    else {
-      // Pinned by digest alone, with no tag. There is no version to move, and
-      // reporting it as `latest` would put a tag on the dashboard that the file
-      // does not contain.
-      if (digest)
-        return null
-      // No version specified, defaults to latest
-      name = imageRef
-      version = 'latest'
-    }
-
-    // Skip if version contains variables or is a bare digest
-    if (version.includes('$') || version.startsWith('sha256:')) {
-      return null
-    }
-
-    return { name, version, ...(digest ? { digest } : {}) }
-  }
-  catch (error) {
-    getDefaultLogger().warn(`Failed to parse image reference ${imageRef}:`, error)
+/**
+ * Parse a Dockerfile or a Compose file to extract image dependencies with versions
+ */
+export async function parseDockerfile(filePath: string, content: string): Promise<PackageFile | null> {
+  if (!isDockerfile(filePath) && !isComposeFile(filePath))
     return null
+  return {
+    path: filePath,
+    type: isComposeFile(filePath) ? 'compose' : 'Dockerfile',
+    content,
+    dependencies: imageDependencies(filePath, content),
   }
 }
 
@@ -206,7 +123,7 @@ export async function fetchLatestDockerImageVersion(
   currentTag?: string,
   options: DockerLookupOptions = {},
 ): Promise<string | null> {
-  return (await fetchDockerImageUpgrades(imageName, currentTag, options))[0] ?? null
+  return (await fetchDockerImageUpgrades(imageName, currentTag, options))?.[0] ?? null
 }
 
 /** How to look an image up. */
@@ -221,13 +138,13 @@ export interface DockerLookupOptions {
  * @param imageName - Image reference
  * @param currentTag - Tag in the Dockerfile, whose variant and precision survive
  * @param options - Registry credentials and pre-release behaviour
- * @returns Newer tags, empty when there are none or the registry is unreachable
+ * @returns Newer tags, empty when there are none; null when that could not be found out
  */
 export async function fetchDockerImageUpgrades(
   imageName: string,
   currentTag?: string,
   options: DockerLookupOptions = {},
-): Promise<string[]> {
+): Promise<string[] | null> {
   try {
     const cleanName = imageName.replace(/\s*\(.*\)$/, '')
     const ref = parseImageRef(currentTag ? `${cleanName}:${currentTag}` : cleanName)
@@ -236,13 +153,17 @@ export async function fetchDockerImageUpgrades(
       logger: getDefaultLogger(),
     })
 
-    return selectUpgradeTags(ref.tag, await client.listTags(ref), {
+    const tags = await client.listTags(ref)
+    if (!tags)
+      return null
+    const upgrades = selectUpgradeTags(ref.tag, tags, {
       includePrerelease: options.includePrerelease ?? false,
     })
+    return await keepLongTermSupport(cleanName, ref.tag, upgrades)
   }
   catch (error) {
     getDefaultLogger().warn(`Failed to fetch versions of Docker image ${imageName}:`, error)
-    return []
+    return null
   }
 }
 
@@ -268,8 +189,11 @@ export async function resolveDockerDigest(
   return client.resolveDigest(ref)
 }
 
+/** Tags that move on their own, which nobody wants replaced by a version. */
+const FLOATING_TAGS = ['latest', 'main', 'master', 'develop', 'dev', 'stable']
+
 /**
- * Update Dockerfile content with new image versions
+ * Update the image versions in a Dockerfile, Compose file, workflow or action
  */
 export async function updateDockerfile(
   filePath: string,
@@ -277,110 +201,65 @@ export async function updateDockerfile(
   updates: PackageUpdate[],
   registries?: DockerRegistryConfig,
 ): Promise<string> {
-  try {
-    if (!isDockerfile(filePath)) {
-      getDefaultLogger().info(`⚠️ updateDockerfile: ${filePath} is not a Dockerfile, returning original content`)
-      return content
-    }
-
-    let updatedContent = content
-
-    // Apply updates using string replacement to preserve formatting
-    for (const update of updates) {
-      if (update.dependencyType !== 'docker-image') {
-        continue
-      }
-
-      // Clean image name (remove dependency type info)
-      const cleanImageName = update.name.replace(/\s*\(.*\)$/, '')
-
-      // Create regex to find FROM instructions with this image
-      // Handle various formats: FROM image:tag, FROM image:tag as alias
-      const escapedImageName = cleanImageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      // Anchor at line start so commented lines (`# FROM ...`) are never rewritten,
-      // support optional `--platform=...`, preserve trailing `\r` on CRLF files, and
-      // only rewrite lines matching `update.currentVersion` so multi-stage Dockerfiles
-      // using different variants of the same image (`node:20-alpine` + `node:20-slim`)
-      // do not clobber one another.
-      const fromRegex = new RegExp(
-        `^([ \\t]*FROM\\s+(?:--platform=\\S+\\s+)?${escapedImageName})(:)([^\\s@]+)(@sha256:[a-f0-9]+)?([ \\t][^\\r\\n]*)?(\\r?)$`,
-        'gim',
-      )
-
-      // Check if current version should be respected (like "latest", etc.)
-      const shouldRespectVersion = (version: string): boolean => {
-        const dynamicIndicators = ['latest', 'main', 'master', 'develop', 'dev', 'stable']
-        const cleanVersion = version.toLowerCase().trim()
-        return dynamicIndicators.includes(cleanVersion)
-      }
-
-      // Find and update matching FROM instructions
-      let rebuilt = ''
-      let position = 0
-      for (const match of Array.from(updatedContent.matchAll(fromRegex))) {
-        const fullMatch = match[0]
-        const beforeColon = match[1] // "FROM [--platform=...] image"
-        const colon = match[2] // ":"
-        const currentVersion = match[3] // "tag", without any digest
-        const currentDigest = match[4] || '' // "@sha256:…" or empty
-        const afterVersion = match[5] || '' // " as alias" or empty
-        const trailingCr = match[6] || '' // "\r" on CRLF files
-
-        if (update.currentVersion && currentVersion !== update.currentVersion)
-          continue
-
-        if (shouldRespectVersion(currentVersion)) {
-          getDefaultLogger().info(`⚠️ Skipping update for ${cleanImageName} - version "${currentVersion}" should be respected`)
-          continue
-        }
-
-        // A pinned reference has to move both halves together. Writing the new
-        // tag beside the old digest would leave the old image running while
-        // the file claims otherwise, and dropping the digest silently unpins
-        // an image somebody pinned on purpose — both worse than not updating.
-        let digest = currentDigest
-        if (currentDigest) {
-          const resolved = await resolveDockerDigest(cleanImageName, update.newVersion, registries)
-
-          if (!resolved) {
-            getDefaultLogger().warn(
-              `⚠️ Leaving ${cleanImageName} pinned at ${currentVersion}: could not resolve the digest for ${update.newVersion}`,
-            )
-            continue
-          }
-
-          digest = `@${resolved}`
-        }
-
-        // Replace with new version
-        const replacement = `${beforeColon}${colon}${update.newVersion}${digest}${afterVersion}${trailingCr}`
-        // By position: the same text can be part of another line, such as
-        // `node:20` in `node:20-alpine`, or sit in a comment.
-        rebuilt += updatedContent.slice(position, match.index) + replacement
-        position = match.index + fullMatch.length
-
-        getDefaultLogger().info(
-          `📝 Updated ${cleanImageName}: ${currentVersion} → ${update.newVersion}${digest ? ' (digest re-resolved)' : ''}`,
-        )
-      }
-      updatedContent = rebuilt + updatedContent.slice(position)
-    }
-
-    return updatedContent
-  }
-  catch (error) {
-    getDefaultLogger().warn(`Failed to update Dockerfile ${filePath}:`, error)
+  if (!canNameImages(filePath)) {
+    getDefaultLogger().info(`⚠️ updateDockerfile: ${filePath} names no images, returning original content`)
     return content
   }
+
+  const edits = new Map<number, { start: number, end: number, text: string }>()
+  for (const reference of imagesIn(filePath, content)) {
+    const { name, version } = reference
+    const update = updates.find(({ dependencyType, ...update }) => dependencyType === 'docker-image'
+      && update.name.replace(/\s*\(.*\)$/, '').toLowerCase() === name.toLowerCase()
+      && (!update.currentVersion || update.currentVersion === version))
+    if (!update || reference.tagChunks.length === 0 || FLOATING_TAGS.includes(version.toLowerCase()))
+      continue
+
+    // A pinned reference has to move both halves together. Writing the new
+    // tag beside the old digest would leave the old image running while the
+    // file claims otherwise, and dropping the digest silently unpins an image
+    // somebody pinned on purpose — both worse than not updating.
+    const digest = reference.digest
+      ? await resolveDockerDigest(name, update.newVersion, registries).catch(() => null)
+      : null
+    if (reference.digest && !digest) {
+      getDefaultLogger().warn(`⚠️ Leaving ${name} pinned at ${version}: could not resolve the digest for ${update.newVersion}`)
+      continue
+    }
+
+    const needed = editsFor(reference, update.newVersion, digest ?? undefined)
+    if (!needed) {
+      getDefaultLogger().warn(`⚠️ Leaving ${name} at ${version} in ${filePath}: ${update.newVersion} does not fit the way its tag is put together`)
+      continue
+    }
+    // Stages can share an argument; it moves once.
+    for (const edit of needed) {
+      if (!edits.has(edit.start))
+        edits.set(edit.start, edit)
+    }
+    getDefaultLogger().info(`📝 Updated ${name}: ${version} → ${update.newVersion}${digest ? ' (digest re-resolved)' : ''}`)
+  }
+
+  // By position, last first: the same text can be part of another line, such as
+  // `node:20` in `node:20-alpine`, or sit in a comment.
+  return [...edits.values()]
+    .sort((a, b) => b.start - a.start)
+    .reduce((text, { start, end, text: replacement }) => `${text.slice(0, start)}${replacement}${text.slice(end)}`, content)
 }
 
 /**
- * Generate file changes for Dockerfiles
+ * Generate file changes for the files that name images.
+ *
+ * @param updates - Image updates
+ * @param registries - Registry credentials, for digests
+ * @param projectPath - Directory the files are in
+ * @param written - Changes already made to the same files, which these build on
  */
 export async function generateDockerfileUpdates(
   updates: PackageUpdate[],
   registries?: DockerRegistryConfig,
   projectPath?: string,
+  written: ReadonlyArray<{ path: string, content: string }> = [],
 ): Promise<Array<{ path: string, content: string, type: 'update' }>> {
   const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
 
@@ -388,7 +267,7 @@ export async function generateDockerfileUpdates(
   const updatesByFile = new Map<string, PackageUpdate[]>()
 
   for (const update of updates) {
-    if (update.dependencyType === 'docker-image' && isDockerfile(update.file)) {
+    if (update.dependencyType === 'docker-image' && canNameImages(update.file)) {
       if (!updatesByFile.has(update.file)) {
         updatesByFile.set(update.file, [])
       }
@@ -406,7 +285,7 @@ export async function generateDockerfileUpdates(
         ? nodePath.resolve(projectPath, filePath)
         : filePath
       if (fs.existsSync(fullPath)) {
-        const currentContent = fs.readFileSync(fullPath, 'utf-8')
+        const currentContent = written.find(({ path }) => path === filePath)?.content ?? fs.readFileSync(fullPath, 'utf-8')
         const updatedContent = await updateDockerfile(filePath, currentContent, dockerUpdates, registries)
 
         // Only add file update if content actually changed

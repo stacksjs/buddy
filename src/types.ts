@@ -552,7 +552,7 @@ export interface PackageFile {
   /** File path relative to repository root */
   path: string
   /** Type of package file */
-  type: 'package.json' | 'bun.lock' | 'bun.lockb' | 'package-lock.json' | 'yarn.lock' | 'pnpm-lock.yaml' | 'deps.yaml' | 'deps.yml' | 'dependencies.yaml' | 'dependencies.yml' | 'pkgx.yaml' | 'pkgx.yml' | '.deps.yaml' | '.deps.yml' | 'composer.json' | 'composer.lock' | 'github-actions' | 'Dockerfile' | 'build.zig.zon' | 'pantry.lock' | 'python' | 'rust' | 'go' | 'ruby'
+  type: 'package.json' | 'bun.lock' | 'bun.lockb' | 'package-lock.json' | 'yarn.lock' | 'pnpm-lock.yaml' | 'deps.yaml' | 'deps.yml' | 'dependencies.yaml' | 'dependencies.yml' | 'pkgx.yaml' | 'pkgx.yml' | '.deps.yaml' | '.deps.yml' | 'composer.json' | 'composer.lock' | 'github-actions' | 'Dockerfile' | 'compose' | 'build.zig.zon' | 'pantry.lock' | 'python' | 'rust' | 'go' | 'ruby'
   /** Raw file content */
   content: string
   /** Parsed dependencies */
@@ -783,6 +783,13 @@ export interface IssueOptions {
   milestone?: number
 }
 
+/** A version pinned in a place Buddy does not update. */
+export interface UnmanagedVersion {
+  file: string
+  name: string
+  version: string
+}
+
 export interface Issue {
   /** Issue number */
   number: number
@@ -935,6 +942,8 @@ export interface DashboardData {
    * fix belongs in another repository.
    */
   cappedDependencies?: Drift[]
+  /** Versions pinned where Buddy does not write */
+  unmanagedVersions?: UnmanagedVersion[]
   /** Repository information */
   repository: {
     owner: string

@@ -1,14 +1,15 @@
 import type { Dependency, PackageFile, PackageUpdate } from '../types'
+import { imageDependencies } from './dockerfile-parser'
 import { getGitHubReadToken } from './github-auth'
 import { readGitHub } from './github-read'
 import { getDefaultLogger } from './logger'
 
 /**
- * Check if a file path is a GitHub Actions workflow file
+ * Check if a file path is a GitHub Actions workflow, or an action's own `action.yml`
  */
 export function isGitHubActionsFile(filePath: string): boolean {
   const normalizedPath = filePath.replace(/\\/g, '/')
-  return normalizedPath.includes('.github/workflows/') && (normalizedPath.endsWith('.yml') || normalizedPath.endsWith('.yaml'))
+  return /\.github\/workflows\/.*\.ya?ml$/.test(normalizedPath) || /(?:^|\/)action\.ya?ml$/.test(normalizedPath)
 }
 
 /**
@@ -82,13 +83,12 @@ export async function parseGitHubActionsFile(filePath: string, content: string):
       }
     }
 
-    // const fileName = filePath.split('/').pop() || ''
-
     return {
       path: filePath,
       type: 'github-actions',
       content,
-      dependencies,
+      // The containers jobs run in, and the services beside them.
+      dependencies: [...dependencies, ...imageDependencies(filePath, content)],
     }
   }
   catch (error) {

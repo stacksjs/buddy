@@ -1,5 +1,5 @@
 import type { Drift } from '../scanner/resolution-drift'
-import type { DashboardData, DeprecatedDependency, PackageFile, PullRequest, VulnerableDependency } from '../types'
+import type { DashboardData, DeprecatedDependency, PackageFile, PullRequest, UnmanagedVersion, VulnerableDependency } from '../types'
 import { parseManifest } from '../pr/pr-manifest'
 import { DASHBOARD_MARKER } from './find-dashboard'
 import { truncateMarkdown } from '../utils/markdown'
@@ -72,6 +72,9 @@ export class DashboardGenerator {
     if (data.cappedDependencies && data.cappedDependencies.length > 0) {
       body += this.generateCappedDependenciesSection(data.cappedDependencies)
     }
+
+    if (data.unmanagedVersions && data.unmanagedVersions.length > 0)
+      body += this.generateUnmanagedSection(data.unmanagedVersions)
 
     if (showDetectedDependencies) {
       // The three `include*` toggles were declared, documented in the defaults
@@ -157,6 +160,21 @@ The following packages are held below their latest version by a range declared e
     }
 
     return `${section}\n`
+  }
+
+  /** Versions somebody has to keep up by hand. */
+  private generateUnmanagedSection(versions: UnmanagedVersion[]): string {
+    const shown = versions.slice(0, 50)
+    const items = shown.map(({ file, name, version }) => ` - ${this.quote(name)} ${this.quote(version)} in ${this.quote(file)}`)
+    if (versions.length > shown.length)
+      items.push(` - and ${versions.length - shown.length} more`)
+    return `## Not updated by Buddy
+
+Buddy does not write to these places yet, so their versions are yours to keep up.
+
+${items.join('\n')}
+
+`
   }
 
   /**

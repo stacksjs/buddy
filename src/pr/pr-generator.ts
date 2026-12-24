@@ -5,7 +5,8 @@ import process from 'node:process'
 import { ReleaseNotesFetcher } from '../services/release-notes-fetcher'
 import { mapWithConcurrency } from '../utils/concurrency'
 import { getGitHubServerUrl, getRepositoryServerUrl } from '../utils/endpoints'
-import { getUpdateType } from '../utils/helpers'
+import { imageHomepage } from '../registry/oci-client'
+import { getUpdateType, isActionUpdate } from '../utils/helpers'
 import { getDefaultLogger } from '../utils/logger'
 import { balanceDetails, mapOutsideCode, truncateMarkdown } from '../utils/markdown'
 import { formatSecurityAdvisorySection } from '../utils/security-format'
@@ -234,12 +235,10 @@ export class PullRequestGenerator {
     ).length
 
     const systemCount = group.updates.filter(u =>
-      !isNpmUpdate(u) && (u.file.includes('.yaml') || u.file.includes('.yml')) && !u.file.includes('.github/workflows/'),
+      !isNpmUpdate(u) && !isDockerUpdate(u) && !isActionUpdate(u) && (u.file.includes('.yaml') || u.file.includes('.yml')),
     ).length
 
-    const actionsCount = group.updates.filter(u =>
-      u.file.includes('.github/workflows/'),
-    ).length
+    const actionsCount = group.updates.filter(isActionUpdate).length
 
     const dockerCount = group.updates.filter(isDockerUpdate).length
     const pythonCount = group.updates.filter(isPythonUpdate).length
@@ -361,7 +360,7 @@ export class PullRequestGenerator {
       u.file.endsWith('composer.json') || u.file.endsWith('composer.lock'),
     )
     const zigUpdates = group.updates.filter(u => u.file.endsWith('build.zig.zon'))
-    const githubActionsUpdates = group.updates.filter(u => u.file.includes('.github/workflows/'))
+    const githubActionsUpdates = group.updates.filter(isActionUpdate)
     const dockerUpdates = group.updates.filter(u =>
       u.dependencyType === 'docker-image' || /(?:^|[/\\])Dockerfile(?:\.[^/\\]+)?$/i.test(u.file),
     )
@@ -371,8 +370,9 @@ export class PullRequestGenerator {
     const rubyUpdates = group.updates.filter(u => u.dependencyType === 'ruby')
     const dependencyFileUpdates = group.updates.filter(u =>
       !isNpmManifest(u)
-      && (u.file.includes('.yaml') || u.file.includes('.yml'))
-      && !u.file.includes('.github/workflows/'),
+      && u.dependencyType !== 'docker-image'
+      && !isActionUpdate(u)
+      && (u.file.includes('.yaml') || u.file.includes('.yml')),
     )
 
     const packageJsonCount = packageJsonUpdates.length
@@ -853,13 +853,7 @@ export class PullRequestGenerator {
       {
         heading: '## 🐳 Docker Images',
         updates: dockerUpdates,
-        linkFor: (name) => {
-          const firstSegment = name.split('/')[0] ?? ''
-          // Custom registry hosts (ghcr.io/..., gcr.io/..., localhost:5000/...) are not on Docker Hub.
-          if (name.includes('/') && (firstSegment.includes('.') || firstSegment.includes(':') || firstSegment === 'localhost'))
-            return null
-          return name.includes('/') ? `https://hub.docker.com/r/${name}` : `https://hub.docker.com/_/${encodeURIComponent(name)}`
-        },
+        linkFor: imageHomepage,
       },
       {
         heading: '## 🐍 Python Packages',

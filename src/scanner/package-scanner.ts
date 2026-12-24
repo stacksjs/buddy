@@ -12,6 +12,7 @@ import { BuddyError } from '../types'
 import { isDependencyFile, parseDependencyFile as parseDepFile } from '../utils/dependency-file-parser'
 import { isDockerfile, parseDockerfile as parseDockerfileUtil } from '../utils/dockerfile-parser'
 import { isGitHubActionsFile, parseGitHubActionsFile } from '../utils/github-actions-parser'
+import { isComposeFile } from '../utils/image-references'
 import { packageJsonDependencies } from './package-json'
 import { parsePantryLockFile } from '../utils/pantry-parser'
 import { listProjectFiles, listWorkflowFiles } from '../utils/project-files'
@@ -68,8 +69,8 @@ export class PackageScanner {
       await parseAll(named('composer.json', 'composer.lock'), this.parseComposerFile)
       await parseAll(files.filter(isGitHubActionsFile), this.parseGitHubActionsFile)
 
-      const dockerfiles = files.filter(file => isDockerfile(posix.basename(file)))
-      this.logger.info(`🔍 Found ${dockerfiles.length} Dockerfile(s): ${dockerfiles.join(', ')}`)
+      const dockerfiles = files.filter(file => isDockerfile(posix.basename(file)) || isComposeFile(file))
+      this.logger.info(`🔍 Found ${dockerfiles.length} Dockerfile(s) and Compose file(s): ${dockerfiles.join(', ')}`)
       await parseAll(dockerfiles, this.parseDockerfile, 'Dockerfile')
 
       const zigManifests = named('build.zig.zon')

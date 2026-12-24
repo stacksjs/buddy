@@ -18,6 +18,7 @@ import { isLocationRange } from '../utils/dependency-file-parser'
 import { isDockerfile, parseDockerfile } from '../utils/dockerfile-parser'
 import { isGitHubActionsFile, parseGitHubActionsFile } from '../utils/github-actions-parser'
 import { formatError } from '../utils/errors'
+import { isComposeFile } from '../utils/image-references'
 import { getDefaultLogger } from '../utils/logger'
 import { runGates } from './checks'
 
@@ -212,7 +213,7 @@ async function declaredDependencies(path: string, content: string | null): Promi
     return (await parseComposerJson(path, content))?.dependencies ?? []
   if (isGitHubActionsFile(path))
     return (await parseGitHubActionsFile(path, content))?.dependencies ?? []
-  if (isDockerfile(path))
+  if (isDockerfile(path) || isComposeFile(path))
     return (await parseDockerfile(path, content))?.dependencies ?? []
 
   const adapter = adapterFor(path)

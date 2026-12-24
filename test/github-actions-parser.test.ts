@@ -93,7 +93,7 @@ jobs:
       })
     })
 
-    it('should skip local actions and docker actions', async () => {
+    it('should skip local actions, and read docker actions as images', async () => {
       const { parseGitHubActionsFile } = await import('../src/utils/github-actions-parser')
 
       const workflowContent = `
@@ -108,8 +108,10 @@ jobs:
 
       const result = await parseGitHubActionsFile('.github/workflows/ci.yml', workflowContent)
 
-      expect(result!.dependencies).toHaveLength(1)
-      expect(result!.dependencies[0].name).toBe('actions/checkout')
+      expect(result!.dependencies.map(({ name, type }) => [name, type])).toEqual([
+        ['actions/checkout', 'github-actions'],
+        ['node', 'docker-image'],
+      ])
     })
 
     it('should handle various quote styles', async () => {

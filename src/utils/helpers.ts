@@ -226,77 +226,38 @@ export function generateBranchName(updates: PackageUpdate[], prefix = 'buddy'): 
 }
 
 /**
- * Deduplicate updates by package name and version, keeping the most relevant file
+ * Whether an update moves an action, as opposed to an image a workflow runs in.
+ *
+ * @param update - The update
  */
-function deduplicateUpdates(updates: PackageUpdate[]): PackageUpdate[] {
-  const byKey = new Map<string, PackageUpdate[]>()
-  for (const update of updates) {
-    const key = `${update.name}:${update.currentVersion}:${update.newVersion}`
-    byKey.set(key, [...(byKey.get(key) ?? []), update])
-  }
-
-  const result: PackageUpdate[] = []
-  for (const candidates of byKey.values()) {
-    // Every manifest that declares the dependency is kept: each is a file the
-    // pull request has to rewrite. Collapsing them to one left the others on
-    // the old range, which for a major bump installs two copies side by side
-    // (stripe 23 in payments, 22 in orm, and types that no longer line up).
-    const manifests = candidates.filter(update => isManifestFile(update.file))
-    if (manifests.length > 0) {
-      const seen = new Set<string>()
-      for (const update of manifests) {
-        if (!seen.has(update.file)) {
-          seen.add(update.file)
-          result.push(update)
-        }
-      }
-      continue
-    }
-
-    // The same package seen through a dependency file or a workflow: keep the
-    // most relevant source.
-    let best = candidates[0]!
-    for (const update of candidates.slice(1)) {
-      if (getFilePriority(update.file) > getFilePriority(best.file))
-        best = update
-    }
-    result.push(best)
-  }
-
-  return result
-}
-
-/** A package manifest a version bump is written into. */
-function isManifestFile(filePath: string): boolean {
-  const normalized = filePath.replace(/\\/g, '/')
-  const name = normalized.split('/').pop() ?? ''
-  return name === 'package.json'
-    || name === 'composer.json'
-    || name === 'Cargo.toml'
-    || name === 'pyproject.toml'
-    || name === 'go.mod'
-    || name === 'Gemfile'
-    || name === 'build.zig.zon'
-    || name === 'pnpm-workspace.yaml'
-    || name === 'pnpm-workspace.yml'
-    || name.endsWith('.gemspec')
-    || /^requirements(?:-[\w.-]+)?\.txt$/i.test(name)
-    || /^(?:Dockerfile|Containerfile)(?:\.[\w.-]+)?$/i.test(name)
-    || /\.(?:dockerfile|containerfile)$/i.test(name)
-    || (normalized.includes('.github/workflows/') && /\.ya?ml$/i.test(name))
+export function isActionUpdate(update: Pick<PackageUpdate, 'dependencyType' | 'file'>): boolean {
+  return update.dependencyType === 'github-actions'
+    || (update.dependencyType !== 'docker-image' && update.file.replaceAll('\\', '/').includes('.github/workflows/'))
 }
 
 /**
- * Get file priority for deduplication (higher is more important)
+ * Drop updates that would write the same thing twice.
+ *
+ * Every file that declares a dependency is kept: each has to be rewritten, and
+ * leaving one on the old range installs two copies side by side (stripe 23 in
+ * payments, 22 in orm, and types that no longer line up). Only a lock file
+ * gives way to the manifest it follows from.
  */
-function getFilePriority(filePath: string): number {
-  if (filePath === 'package.json')
-    return 3
-  if (filePath.endsWith('composer.json'))
-    return 2
-  if (filePath.includes('.github/workflows/'))
-    return 1
-  return 0 // dependency files like deps.yaml
+function deduplicateUpdates(updates: PackageUpdate[]): PackageUpdate[] {
+  const isLock = (update: PackageUpdate): boolean => /(?:\.lockb?|-lock\.(?:json|yaml))$/.test(update.file)
+  const changeOf = (update: PackageUpdate): string => `${update.name}:${update.currentVersion}:${update.newVersion}`
+  const declared = new Set(updates.filter(update => !isLock(update)).map(changeOf))
+
+  const seen = new Set<string>()
+  return updates.filter((update) => {
+    if (isLock(update) && declared.has(changeOf(update)))
+      return false
+    const key = `${changeOf(update)}:${update.file}:${update.resolved?.catalog ?? ''}`
+    if (seen.has(key))
+      return false
+    seen.add(key)
+    return true
+  })
 }
 
 /**
@@ -311,7 +272,7 @@ export function groupUpdates(
   const { prioritizeSecurity = true } = options
   const groups: UpdateGroup[] = []
 
-  // Deduplicate updates by package name and version - keep the most relevant file
+  // Every file that declares a dependency is one update
   const allUpdates = deduplicateUpdates(updates)
 
   // Vulnerability fixes get their own PR, emitted first so the per-run PR cap

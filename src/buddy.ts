@@ -47,7 +47,12 @@ import { auditRepositoryVulnerabilities } from './services/vulnerability-audit'
 import { getGitHubServerUrl } from './utils/endpoints'
 import { getGitHubReadToken } from './utils/github-auth'
 import { GitHubApiError } from './utils/errors'
-import { getUpdateType, groupUpdates, sortUpdatesByPriority } from './utils/helpers'
+import { findUnmanagedVersions } from './scanner/unmanaged'
+import { createPathMatcher } from './utils/globs'
+import { tagUpdateType } from './registry/docker-tags'
+import { latestLongTermSupport } from './registry/eol'
+import { imageHomepage } from './registry/oci-client'
+import { getUpdateType, groupUpdates, isActionUpdate, sortUpdatesByPriority } from './utils/helpers'
 import { Logger, setDefaultLogger } from './utils/logger'
 import { baseBranchOf } from './utils/base-branch'
 import { resolveRepositoryConfig } from './utils/repository'
@@ -56,7 +61,7 @@ import { setJsonString } from './utils/json-edit'
 import { isBuddyBranch } from './utils/branches'
 import { listTrackedFiles } from './utils/git'
 import { getAllLockFilePaths } from './utils/lock-file'
-import { mapWithConcurrency } from './utils/concurrency'
+import { AsyncMemo, mapWithConcurrency } from './utils/concurrency'
 import { withBaseSnapshot } from './utils/worktree'
 import { isLocationRange } from './utils/dependency-file-parser'
 
@@ -1518,7 +1523,10 @@ export class Buddy {
 
     // PARALLEL: Fetch all action versions concurrently
     this.logger.info(`⚡ Checking ${allActionChecks.length} GitHub Actions in parallel...`)
-    const actionPromises = allActionChecks.map(async ({ file, dep }) => {
+    // Ten workflows use `actions/checkout`; one request answers for all.
+    const latestVersions = new AsyncMemo<string | null>()
+    const releasesOf = new AsyncMemo<Awaited<ReturnType<typeof fetchGitHubReleases>>>()
+    const actionResults = await mapWithConcurrency(allActionChecks, async ({ file, dep }) => {
       try {
         this.logger.info(`Checking action: ${dep.name}@${dep.currentVersion}`)
 
@@ -1533,7 +1541,7 @@ export class Buddy {
         }
 
         // Fetch latest version for this action
-        const latestVersion = await fetchLatestActionVersion(dep.name, githubToken)
+        const latestVersion = await latestVersions.get(dep.name, () => fetchLatestActionVersion(dep.name, githubToken))
         if (latestVersion && !isVersionRef(latestVersion)) {
           this.logger.debug(`Skipping ${dep.name}: its latest release, ${latestVersion}, is not a version`)
           return null
@@ -1543,7 +1551,7 @@ export class Buddy {
         // policy rules the newest one out.
         const olderReleases = async (current: string): Promise<VersionCandidate[]> => {
           const [owner, repo] = dep.name.split('/')
-          const releases = await fetchGitHubReleases(owner!, repo!, githubToken)
+          const releases = await releasesOf.get(`${owner}/${repo}`, () => fetchGitHubReleases(owner!, repo!, githubToken))
           return releases
             .filter(({ tag }) => isVersionRef(tag)
               && tag !== latestVersion
@@ -1641,8 +1649,6 @@ export class Buddy {
       }
     })
 
-    // Wait for all checks to complete
-    const actionResults = await Promise.all(actionPromises)
     const validUpdates = actionResults.filter((update): update is NonNullable<typeof update> => update !== null)
     updates.push(...validUpdates)
 
@@ -1671,8 +1677,8 @@ export class Buddy {
   /**
    * Propose bumps to the runtimes declared under `engines`.
    *
-   * Node and Deno publish releases on GitHub; the package managers publish to
-   * npm. `resolveEngineVersion` knows which is which, and the lookups are the
+   * Node follows its long-term support releases, Deno publishes on GitHub, and
+   * the package managers publish to npm. `resolveEngineVersion` knows which is which, and the lookups are the
    * clients this instance already has, so the npm side shares the registry
    * cache with everything else in the scan.
    *
@@ -1699,13 +1705,18 @@ export class Buddy {
       // The action fetcher takes `owner/repo` and returns the latest release
       // tag, which is exactly the shape a runtime's GitHub releases have.
       github: (repo: string) => fetchLatestActionVersion(repo, getGitHubReadToken(this.config)),
+      lts: (product: string) => latestLongTermSupport(product),
     }
+    const versions = new AsyncMemo<string | null>()
 
     const checks = engines.map(async ({ file, dep }): Promise<PackageUpdate | null> => {
       try {
-        const latest = await resolveEngineVersion(dep.name, lookups)
-        if (!latest)
+        const latest = await versions.get(dep.name, () => resolveEngineVersion(dep.name, lookups))
+        if (!latest) {
+          this.logger.warn(`Could not find the latest version of ${dep.name}`)
+          this.unchecked.add(dep.name)
           return null
+        }
 
         const proposed = bumpEngineConstraint(dep.currentVersion, latest)
         if (!proposed) {
@@ -1738,14 +1749,14 @@ export class Buddy {
    * Check Dockerfiles for updates
    */
   private async checkDockerfilesForUpdates(packageFiles: PackageFile[]): Promise<UpdateCandidate[]> {
-    const { fetchDockerImageUpgrades, isDockerfile } = await import('./utils/dockerfile-parser')
+    const { fetchDockerImageUpgrades } = await import('./utils/dockerfile-parser')
 
     const updates: UpdateCandidate[] = []
 
-    // Filter to only Dockerfile files
-    const dockerfiles = packageFiles.filter(file => isDockerfile(file.path))
+    // Dockerfiles, Compose files, and workflows that run in a container
+    const dockerfiles = packageFiles.filter(file => file.dependencies.some(dep => dep.type === 'docker-image'))
 
-    this.logger.info(`🔍 Found ${dockerfiles.length} Dockerfile(s)`)
+    this.logger.info(`🔍 Found ${dockerfiles.length} file(s) that name images`)
 
     // PARALLEL: Collect all Docker image dependencies from all files
     const allImageChecks: Array<{ file: PackageFile, dep: any }> = []
@@ -1757,7 +1768,8 @@ export class Buddy {
 
     // PARALLEL: Fetch all Docker image versions concurrently
     this.logger.info(`⚡ Checking ${allImageChecks.length} Docker images in parallel...`)
-    const imagePromises = allImageChecks.map(async ({ file, dep }) => {
+    const upgrades = new AsyncMemo<string[] | null>()
+    const imageResults = await mapWithConcurrency(allImageChecks, async ({ file, dep }) => {
       try {
         this.logger.info(`Checking Docker image: ${dep.name}:${dep.currentVersion}`)
 
@@ -1768,48 +1780,43 @@ export class Buddy {
 
         // The current tag is passed so its variant and precision survive: an
         // `-alpine` image must not be "updated" to a Debian one.
-        const [latestVersion, ...olderVersions] = await fetchDockerImageUpgrades(dep.name, dep.currentVersion, {
+        const newer = await upgrades.get(`${dep.name}:${dep.currentVersion}`, () => fetchDockerImageUpgrades(dep.name, dep.currentVersion, {
           ...(this.config.registries?.docker ? { registries: this.config.registries.docker } : {}),
           ...(this.config.packages?.includePrerelease !== undefined
             ? { includePrerelease: this.config.packages.includePrerelease }
             : {}),
-        })
-
-        if (latestVersion) {
-          this.logger.info(`Latest version for ${dep.name}: ${latestVersion}`)
-
-          if (latestVersion !== dep.currentVersion) {
-            // Determine update type
-            const updateType = getUpdateType(dep.currentVersion, latestVersion)
-
-            this.logger.info(`Update available: ${dep.name} ${dep.currentVersion} → ${latestVersion} (${updateType})`)
-
-            return {
-              name: dep.name,
-              currentVersion: dep.currentVersion,
-              newVersion: latestVersion,
-              updateType,
-              dependencyType: 'docker-image' as const,
-              file: file.path,
-              alternatives: () => olderVersions.map(version => ({
-                version,
-                updateType: getUpdateType(dep.currentVersion, version),
-              })),
-              metadata: undefined,
-              releaseNotesUrl: `https://hub.docker.com/r/${dep.name}/tags`,
-              changelogUrl: undefined,
-              homepage: `https://hub.docker.com/r/${dep.name}`,
-            }
-          }
-          else {
-            this.logger.info(`No update needed for ${dep.name}: already at ${latestVersion}`)
-          }
-        }
-        else {
+        }))
+        if (!newer) {
           this.logger.warn(`Could not fetch latest version for Docker image ${dep.name}`)
           this.unchecked.add(dep.name)
+          return null
         }
-        return null
+        const [latestVersion, ...olderVersions] = newer
+
+        if (!latestVersion) {
+          this.logger.info(`No update needed for ${dep.name}: nothing newer than ${dep.currentVersion}`)
+          return null
+        }
+
+        const updateType = tagUpdateType(dep.currentVersion, latestVersion)
+        this.logger.info(`Update available: ${dep.name} ${dep.currentVersion} → ${latestVersion} (${updateType})`)
+        const homepage = imageHomepage(dep.name)
+
+        return {
+          name: dep.name,
+          currentVersion: dep.currentVersion,
+          newVersion: latestVersion,
+          updateType,
+          dependencyType: 'docker-image' as const,
+          file: file.path,
+          alternatives: () => olderVersions.map(version => ({
+            version,
+            updateType: tagUpdateType(dep.currentVersion, version),
+          })),
+          metadata: undefined,
+          changelogUrl: undefined,
+          ...(homepage ? { releaseNotesUrl: `${homepage}/tags`, homepage } : {}),
+        }
       }
       catch (error) {
         this.logger.warn(`Failed to check version for Docker image ${dep.name}:`, error)
@@ -1818,8 +1825,6 @@ export class Buddy {
       }
     })
 
-    // Wait for all checks to complete
-    const imageResults = await Promise.all(imagePromises)
     const validUpdates = imageResults.filter((update): update is NonNullable<typeof update> => update !== null)
     updates.push(...validUpdates)
 
@@ -2131,9 +2136,7 @@ export class Buddy {
 
     // Handle GitHub Actions updates
     // Only process if we have GitHub Actions updates to avoid unnecessary processing
-    const githubActionsUpdates = updates.filter(update =>
-      update.file.includes('.github/workflows/'),
-    )
+    const githubActionsUpdates = updates.filter(isActionUpdate)
     if (githubActionsUpdates.length > 0) {
       try {
         const { generateGitHubActionsUpdates } = await import('./utils/github-actions-parser')
@@ -2160,16 +2163,18 @@ export class Buddy {
         // Pass only the Dockerfile updates for this specific group
         // Passed through so a digest on a private image can be re-resolved
         // with the same credentials the scan used to find the tag.
-        const dockerUpdates = hasCustomProjectPath
-          ? await generateDockerfileUpdates(
-              dockerfileUpdates,
-              this.config.registries?.docker,
-              root,
-            )
-          : await generateDockerfileUpdates(
-              dockerfileUpdates,
-              this.config.registries?.docker,
-            )
+        // A workflow can have both, and the second write must keep the first.
+        const dockerUpdates = await generateDockerfileUpdates(
+          dockerfileUpdates,
+          this.config.registries?.docker,
+          hasCustomProjectPath ? root : undefined,
+          fileUpdates,
+        )
+        for (const { path } of dockerUpdates) {
+          const earlier = fileUpdates.findIndex(change => change.path === path)
+          if (earlier !== -1)
+            fileUpdates.splice(earlier, 1)
+        }
         fileUpdates.push(...dockerUpdates)
       }
       catch (error) {
@@ -3769,7 +3774,7 @@ export class Buddy {
     const declared = packageFiles.filter(file => !lockfileEcosystem(file.path) && !getAllLockFilePaths().includes(basename(file.path)))
     const packageJson = declared.filter(file => file.type === 'package.json')
     const githubActions = declared.filter(file =>
-      file.path.includes('.github/workflows/')
+      file.type === 'github-actions' || file.path.includes('.github/workflows/')
       && (file.path.endsWith('.yml') || file.path.endsWith('.yaml')),
     )
     const dependencyFiles = declared.filter(file =>
@@ -3786,6 +3791,9 @@ export class Buddy {
 
     // Report packages a dependant's range is holding back
     const cappedDependencies = await this.findCappedDependencies(packageFiles)
+    // Without patterns a matcher accepts everything, which here would hide it all.
+    const ignorePaths = this.config.packages?.ignorePaths ?? []
+    const ignored = ignorePaths.length > 0 ? createPathMatcher(ignorePaths) : null
 
     return {
       openPRs: dependencyPRs,
@@ -3798,6 +3806,7 @@ export class Buddy {
       vulnerableDependencies,
       ...(securityCheckIncomplete ? { securityCheckIncomplete } : {}),
       cappedDependencies,
+      unmanagedVersions: await findUnmanagedVersions(this.projectPath, file => ignored?.matches(file) ?? false),
       repository: {
         owner: this.config.repository!.owner,
         name: this.config.repository!.name,

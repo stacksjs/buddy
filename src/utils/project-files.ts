@@ -18,7 +18,7 @@ export async function listProjectFiles(root: string): Promise<string[]> {
 }
 
 /**
- * List the files under `.github/workflows`, which {@link listProjectFiles}
+ * List the workflows and actions under `.github`, which {@link listProjectFiles}
  * leaves out with the other dot directories.
  *
  * @param root - Project directory
@@ -26,12 +26,14 @@ export async function listProjectFiles(root: string): Promise<string[]> {
  */
 export async function listWorkflowFiles(root: string): Promise<string[]> {
   // A link is not a directory the project owns, at either level.
-  for (const directory of ['.github', '.github/workflows']) {
-    const stats = await lstat(join(root, directory)).catch(() => null)
-    if (!stats?.isDirectory())
-      return []
-  }
-  return walk(root, '.github/workflows', name => !shouldSkipPackageDirectory(name))
+  const isOwn = async (directory: string): Promise<boolean> =>
+    (await lstat(join(root, directory)).catch(() => null))?.isDirectory() ?? false
+  if (!await isOwn('.github'))
+    return []
+
+  const found = await Promise.all(['.github/actions', '.github/workflows'].map(async directory =>
+    await isOwn(directory) ? walk(root, directory, name => !shouldSkipPackageDirectory(name)) : []))
+  return found.flat()
 }
 
 async function walk(

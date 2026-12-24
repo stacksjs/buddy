@@ -159,7 +159,7 @@ targets one scope, and a leading `!` excludes.
 | `autoMerge`         | Allows unattended merge — see the caveat below            |
 | `autoMigrate`       | Attempts the migration for matching majors                |
 | `minimumReleaseAge` | Minutes a version must have been published                |
-| `engines`           | Propose bumps to the runtimes under `engines` (default off) |
+| `engines`           | Propose bumps to the runtimes under `engines` (default off). `node` moves between long-term support releases |
 | `prPriority`        | Ordering within `maxPRsPerRun`; higher goes first         |
 
 `prPriority` is applied **before** the per-run cap, so a high-priority group
@@ -728,7 +728,6 @@ steps:
 #### Excluded Actions
 
 - Local actions: `./local-action`
-- Docker actions: `docker://node:18`
 - Actions without versions: `actions/checkout`
 
 ### Configuration Examples

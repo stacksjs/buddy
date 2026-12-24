@@ -37,7 +37,22 @@ pkgx.yaml                    # pkgx-specific format
 pkgx.yml                     # pkgx-specific + alternative extension
 .deps.yaml                   # Hidden configuration files
 .deps.yml                    # Hidden + alternative extension
+
+# Container images
+Dockerfile, *.dockerfile     # FROM, COPY --from, # syntax=, and ARG defaults
+Containerfile
+compose.yml                  # Services that pull an image
+.github/workflows/*.yml      # container:, services: and docker:// steps
+
+# Actions
+.github/workflows/*.yml      # uses:
+action.yml                   # Your own composite actions
 ```
+
+An `ARG` that builds the tags of two different images is left alone, because
+they could not move apart. Versions in `.nvmrc`, `.tool-versions`,
+`packageManager` and `npm:` aliases are not updated; the
+[dashboard](/features/dependency-dashboard) lists them.
 
 All dependency files are scanned using the same intelligent update strategies and can be configured independently.
 

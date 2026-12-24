@@ -1495,6 +1495,7 @@ Buddy automatically detects and updates the following dependency file formats:
 
 - **.github/workflows/*.yml** - GitHub Actions workflow files
 - **.github/workflows/*.yaml** - Alternative YAML extension
+- **action.yml**, **action.yaml** - Your own actions, under `.github/actions` or anywhere else
 
 #### Container Images
 
@@ -1503,6 +1504,8 @@ Detected anywhere in the tree, in all three naming conventions:
 - `Dockerfile`, `Dockerfile.<suffix>` - e.g. `Dockerfile.prod`
 - `<prefix>.dockerfile` - e.g. `docker/api.dockerfile`, common in monorepos
 - `Containerfile`, `<prefix>.containerfile` - the OCI/Podman spelling
+
+`ARG` defaults a tag is built from, `COPY --from` and the `# syntax=` line are updated too. So are images in Compose files (`compose.yml`, `docker-compose.*.yml`), and the `container:`, `services:` and `docker://` images of workflows. `node` and `ubuntu` images stay on long-term support releases.
 
 All dependency files are parsed using the `ts-pantry` library to ensure compatibility with the pkgx registry ecosystem while maintaining support for tools like Launchpad that reuse the same registry format. GitHub Actions are detected by parsing `uses:` statements in workflow files and checking for updates via the GitHub releases API.
 
