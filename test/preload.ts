@@ -17,6 +17,7 @@
 import { afterEach, beforeEach } from 'bun:test'
 import { devNull } from 'node:os'
 import process from 'node:process'
+import { forgetRateLimits } from '../src/utils/http'
 
 // The developer's own `~/.npmrc` must not decide where a test sends requests,
 // or put a real token into them.
@@ -74,6 +75,7 @@ globalThis.fetch = guardedFetch as unknown as typeof fetch
 // this class of failure stays intermittent and hard to attribute.
 beforeEach(() => {
   networkAllowed = false
+  forgetRateLimits()
   if (globalThis.fetch !== guardedFetch)
     globalThis.fetch = guardedFetch as unknown as typeof fetch
 

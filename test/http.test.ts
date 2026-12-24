@@ -5,6 +5,7 @@ import {
   fetchWithTimeout,
   HttpRequestError,
   parseRetryDelay,
+  RateLimitedError,
 } from '../src/utils/http'
 
 function response(status: number, body: unknown = {}, headers: Record<string, string> = {}): Response {
@@ -113,6 +114,20 @@ describe('http', () => {
 
       expect(result.status).toBe(200)
       expect(fetchSpy).toHaveBeenCalledTimes(2)
+    })
+
+    it('failure case - gives up at once on a limit that outlasts the run, for that token and API only', async () => {
+      const limited = (): Response => response(403, {}, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 1800) })
+      fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (url: string) => url.endsWith('/search') ? response(200) : limited()) as unknown as typeof fetch)
+      const ask = (path: string, token = 'a'): Promise<Response> => fetchWithTimeout(`https://api.example.com${path}`, { headers: { Authorization: token } })
+
+      await expect(ask('/repos')).rejects.toThrow(/^GET https:\/\/api\.example\.com\/repos failed: api\.example\.com is rate limited until \d{4}-\d\d-\d\d \d\d:\d\d UTC$/)
+      await expect(ask('/user')).rejects.toBeInstanceOf(RateLimitedError)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+      expect((await ask('/search')).status).toBe(200)
+      await expect(ask('/repos', 'b')).rejects.toBeInstanceOf(RateLimitedError)
+      expect(fetchSpy).toHaveBeenCalledTimes(3)
     })
 
     it('should treat a 403 without rate-limit headers as terminal', async () => {

@@ -65,6 +65,30 @@ export class HttpRequestError extends Error {
   }
 }
 
+/** Raised when a server asks for a longer pause than a run can wait for. */
+export class RateLimitedError extends HttpRequestError {
+  constructor(url: string, method: string, attempts: number, public readonly until: Date) {
+    const { host } = new URL(url)
+    super(`${method} ${url} failed: ${host} is rate limited until ${until.toISOString().slice(0, 16).replace('T', ' ')} UTC`, url, method, attempts, false)
+    this.name = 'RateLimitedError'
+  }
+}
+
+/** When each limit that was hit resets, in milliseconds since the epoch. */
+const rateLimits = new Map<string, number>()
+
+/** Forget every limit that was hit, for tests that share a process. */
+export function forgetRateLimits(): void {
+  rateLimits.clear()
+}
+
+/** Name what a request counts against: GitHub limits its search and GraphQL APIs apart, each per token. */
+function rateLimitKey(url: string, headers: HeadersInit | undefined): string {
+  const { origin, pathname } = URL.canParse(url) ? new URL(url) : { origin: url, pathname: '' }
+  const [bucket = ''] = /\/(?:graphql|search)(?=\/|$)/.exec(pathname) ?? []
+  return `${origin}${bucket} ${Bun.hash(new Headers(headers).get('authorization') ?? '')}`
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted)
     return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
@@ -307,6 +331,11 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
   let lastTimedOut = false
   let attempts = 0
 
+  const limitKey = rateLimitKey(url, init.headers)
+  const limitedUntil = rateLimits.get(limitKey) ?? 0
+  if (limitedUntil > Date.now())
+    throw new RateLimitedError(sanitizeUrlForError(url), method, 0, new Date(limitedUntil))
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     attempts = attempt
     const timeoutSignal = AbortSignal.timeout(effectiveTimeout)
@@ -317,11 +346,21 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
     try {
       const response = await fetchFollowingRedirectsSafely(url, init, signal)
 
+      const serverDelay = isRetryableResponse(response) ? parseRetryDelay(response.headers) : null
+      const isRefused = isSafeToReplay(response)
+      // Asking again before then only extends the limit, and so would every
+      // other request that counts against it.
+      if (isRefused && serverDelay !== null && serverDelay > maxDelayMs) {
+        const until = Date.now() + serverDelay
+        rateLimits.set(limitKey, until)
+        await response.body?.cancel().catch(() => {})
+        throw new RateLimitedError(sanitizeUrlForError(url), method, attempt, new Date(until))
+      }
+
       if (attempt < maxAttempts && isReplayableBody && isRetryableResponse(response)) {
         // A write may only be replayed when the status proves the server
         // refused it outright.
-        if (canReplayFreely || isSafeToReplay(response)) {
-          const serverDelay = parseRetryDelay(response.headers)
+        if (canReplayFreely || isRefused) {
           const delayMs = Math.min(
             serverDelay ?? backoffDelay(attempt, retryBaseMs, maxDelayMs),
             maxDelayMs,
@@ -337,6 +376,8 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
       return response
     }
     catch (error) {
+      if (error instanceof RateLimitedError)
+        throw error
       lastError = error
       // The caller's own abort is intentional — never retry through it.
       if (callerSignal?.aborted)
