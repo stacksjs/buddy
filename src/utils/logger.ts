@@ -123,10 +123,10 @@ export class Logger {
   }
 
   /**
-   * Create a logger at the default `info` level.
+   * Create a logger at the default level: `BUDDY_LOG_LEVEL`, or else `info`.
    */
   static quiet(): Logger {
-    return new Logger(false, 'info')
+    return new Logger(false)
   }
 
   /**
