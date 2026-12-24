@@ -2880,7 +2880,9 @@ cli
     }
 
     if (options.fix) {
-      const applied = applyTransitiveSecurityOverrides(rootDir, report)
+      const applied = applyTransitiveSecurityOverrides(rootDir, report, ({ packageName, version, reason }) => {
+        process.stderr.write(`Not overriding ${packageName}@${version}: ${reason}.\n`)
+      })
       if (applied.length > 0) {
         process.stderr.write(`Applied ${applied.length} transitive security override(s) in package.json:\n`)
         for (const item of applied)
@@ -2888,7 +2890,7 @@ cli
         process.stderr.write('Run your package manager install (e.g. bun install) to update the lockfile.\n\n')
       }
       else {
-        process.stderr.write('No fixable transitive npm overrides to apply.\n\n')
+        process.stderr.write('No transitive npm override to apply.\n\n')
       }
     }
 

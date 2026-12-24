@@ -141,7 +141,9 @@ buddy audit --format github --fail-on moderate
 buddy audit --fix
 ```
 
-`--fix` writes minimal overrides/resolutions for fixable transitive JavaScript vulnerabilities (npm, Bun, Yarn, pnpm), and `--format sarif` emits stable fingerprints for GitHub Code Scanning. Buddy also flags end-of-life base images and can [block a merge](/features/merge-gates) on a vulnerable, deprecated or wrongly-licensed dependency:
+`--fix` writes minimal overrides/resolutions for fixable transitive JavaScript vulnerabilities (npm, Bun, Yarn, pnpm). An override never crosses a major: where the fix is a breaking release, or where Bun and Yarn could not limit it to one of several installed majors, Buddy names the package to upgrade instead.
+
+`--format sarif` emits stable fingerprints for GitHub Code Scanning. Buddy also flags end-of-life base images and can [block a merge](/features/merge-gates) on a vulnerable, deprecated or wrongly-licensed dependency:
 
 ```ts
 gates: {

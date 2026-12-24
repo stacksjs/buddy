@@ -947,6 +947,8 @@ export interface VulnerableDependency {
   isTransitive?: boolean
   /** Dependency chain from a direct dependency to this package, e.g. `['@modelcontextprotocol/sdk@1.32.2', 'hono@4.13.23']` */
   dependencyPath?: string[]
+  /** Every version of the package its lock file holds */
+  installedVersions?: string[]
   /** Minimum version that resolves all fixable advisories for this package */
   recommendedVersion?: string
   /** Actionable remediation guidance */

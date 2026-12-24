@@ -174,6 +174,7 @@ export {
   highestFixedVersion,
 } from './services/vulnerability-audit'
 export type { AppliedSecurityOverride, VulnerabilityAuditOptions } from './services/vulnerability-audit'
+export type { SkippedOverride } from './services/security-overrides'
 
 export { GitHubActionsTemplate } from './templates/github-actions'
 

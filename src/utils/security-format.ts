@@ -1,5 +1,5 @@
 import type { PackageUpdate, SecurityAdvisory, VulnerabilityAuditReport, VulnerableDependency } from '../types'
-import { compareNumeric } from '../ecosystems/shared'
+import { planSecurityOverrides } from '../services/security-overrides'
 import { BUDDY_REPOSITORY_URL, getGitHubAdvisoryUrl } from './endpoints'
 
 /** Badge per advisory severity, so scanning the table conveys urgency. */
@@ -33,26 +33,10 @@ function isSafeHttpUrl(url: string | undefined): url is string {
   }
 }
 
-/** Compute highest recommended override per transitive npm package. */
+/** The npm overrides that fix transitive vulnerabilities, each within the major that is installed. */
 export function buildSuggestedOverrides(vulnerabilities: readonly VulnerableDependency[]): Record<string, string> {
-  const best = new Map<string, string>()
-  for (const item of vulnerabilities) {
-    if (item.ecosystem !== 'npm' || !item.isTransitive || !item.recommendedVersion)
-      continue
-    if (item.name === '__proto__' || item.name === 'constructor' || item.name === 'prototype')
-      continue
-    const existing = best.get(item.name)
-    if (!existing) {
-      best.set(item.name, item.recommendedVersion)
-      continue
-    }
-    if (compareNumeric(item.recommendedVersion, existing) > 0)
-      best.set(item.name, item.recommendedVersion)
-  }
-  const snippet: Record<string, string> = Object.create(null)
-  for (const [name, version] of best)
-    snippet[name] = `^${version}`
-  return { ...snippet }
+  const { overrides } = planSecurityOverrides(vulnerabilities.filter(({ name }) => !['__proto__', 'constructor', 'prototype'].includes(name)))
+  return Object.fromEntries(overrides.map(({ key, range }) => [key, range]))
 }
 
 function formatAdvisoryIdentifiers(advisory: SecurityAdvisory): string {
