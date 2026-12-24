@@ -128,7 +128,13 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
 
   // A repair is committed on top of what is checked out. Anywhere but the head
   // of the branch, that would push unrelated commits onto it, or be refused.
+  // The branch of a fork is not in this repository, but one of the same name
+  // can be: pushing there would land the fork's commits on it.
+  const isFromFork = pullRequest?.isFromFork === true
+  if (isFromFork)
+    logger.warn(`⚠️ #${options.prNumber} comes from a fork, whose branch cannot be pushed to; diagnosing without repairing`)
   const analysisOnly = Boolean(options.analysisOnly)
+    || isFromFork
     || Boolean(pullRequest && !options.dryRun && !await isAtHeadOf(provider, pullRequest, workspace, logger))
 
   const { createAiClient } = await import('../ai')
@@ -167,7 +173,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     ...(analysisOnly
       ? {}
       : {
-          regenerateLockfile: () => regenerateLockfile(workspace, logger, pullRequest?.head),
+          regenerateLockfile: () => regenerateLockfile(workspace, baseBranch, logger, pullRequest?.head),
           publish: changes => publishFix(changes, { workspace, baseBranch, logger, ...(pullRequest ? { branch: pullRequest.head } : {}) }),
         }),
   })
@@ -249,6 +255,15 @@ async function isAtHeadOf(provider: GitProvider, pr: PullRequest, workspace: str
   return false
 }
 
+/** The branch a repair goes to, unless that is the one everybody builds on. */
+async function repairBranch(workspace: string, baseBranch: string, logger: Logger, branch?: string): Promise<string | undefined> {
+  const { runGit } = await import('../utils/git')
+  const target = branch ?? (await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], workspace)).trim()
+  if (target !== baseBranch)
+    return target
+  logger.warn(`⚠️ Not pushing a repair straight to ${baseBranch}`)
+}
+
 /** Commit an agent's changes, lock files included, and push them to the branch under repair. */
 async function publishFix(
   changes: { entries: ChangedEntry[], commit: string },
@@ -256,15 +271,13 @@ async function publishFix(
 ): Promise<boolean> {
   const { workspace, baseBranch, logger } = context
   const { missingLockFiles, regenerateLockFiles } = await import('../utils/lock-file')
-  const { commitAndPush, runGit } = await import('../utils/git')
+  const { commitAndPush } = await import('../utils/git')
   const paths = changes.entries.map(entry => entry.path)
 
   try {
-    const branch = context.branch ?? (await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], workspace)).trim()
-    if (branch === baseBranch) {
-      logger.warn(`⚠️ Not pushing a repair straight to ${baseBranch}`)
+    const branch = await repairBranch(workspace, baseBranch, logger, context.branch)
+    if (!branch)
       return false
-    }
 
     if (missingLockFiles(paths, workspace).length > 0) {
       const { assertSafeToInstall } = await import('../agent/changes')
@@ -287,12 +300,14 @@ async function publishFix(
  * Regenerate every lock file in the workspace and land the result.
  *
  * @param workspace - Directory to regenerate in
+ * @param baseBranch - Branch that only changes through pull requests
  * @param logger - Logger for per-manager failures
  * @param branch - Optional PR head branch to push to explicitly
  * @returns What was rewritten, and whether it reached the branch
  */
 async function regenerateLockfile(
   workspace: string,
+  baseBranch: string,
   logger: Logger,
   branch?: string,
 ): Promise<{ regenerated: boolean, pushed: boolean, unsupported?: boolean }> {
@@ -329,11 +344,14 @@ async function regenerateLockfile(
   // nothing. The job checked this branch out with credentials, so the commit
   // is a local one rather than a branch recreation.
   try {
+    const target = await repairBranch(workspace, baseBranch, logger, branch)
+    if (!target)
+      return { regenerated: true, pushed: false }
     const pushed = await commitAndPush(
       regeneratedPaths,
       'fix(deps): regenerate the lock file\n\nThe lock file had drifted from the manifest, which failed CI.',
       workspace,
-      branch,
+      target,
     )
     return { regenerated: true, pushed }
   }
