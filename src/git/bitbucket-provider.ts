@@ -8,6 +8,7 @@ import type {
   ReviewSubmission,
   ReviewSubmissionResult,
 } from './provider'
+import { Buffer } from 'node:buffer'
 import { basename } from 'node:path'
 import process from 'node:process'
 import { BUDDY_BRANCH_PREFIXES, isBuddyBranch } from '../utils/branches'
@@ -17,6 +18,7 @@ import { fileChangeBytes, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
 import { withLockFiles } from './lock-files'
+import { rebuildBranch } from './rebuild-branch'
 
 class BitbucketApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -24,6 +26,9 @@ class BitbucketApiError extends Error {
     this.name = 'BitbucketApiError'
   }
 }
+
+/** An account, the way Bitbucket accepts one. */
+type BitbucketAccountRef = { uuid: string } | { account_id: string }
 
 /** Bitbucket's pull request, as much of it as buddy reads. */
 interface BitbucketPullRequest {
@@ -90,7 +95,7 @@ export class BitbucketProvider implements GitProvider {
 
   constructor(
     private readonly token: string,
-    workspace: string,
+    private readonly workspace: string,
     repo: string,
     apiUrl?: string,
     logger?: Logger,
@@ -274,6 +279,28 @@ export class BitbucketProvider implements GitProvider {
       path: normalizeRepositoryPath(file.path),
     }))
 
+    const baseHead = await this.headOf(baseBranch)
+    const existingHead = branchName === baseBranch ? null : await this.headOf(branchName)
+    if (existingHead && existingHead !== baseHead) {
+      // `/src` only adds to the tip of a branch, and nothing in the API moves one.
+      const isPushed = await rebuildBranch({
+        projectPath: this.projectPath,
+        branchName,
+        expectedHead: existingHead,
+        baseBranch,
+        message,
+        files: normalized,
+        auth: this.gitAuth(),
+        logger: this.logger,
+      }).catch((error) => {
+        throw new Error(`Could not rebuild ${branchName} from ${baseBranch}. This needs a checkout of the repository and a token that may push. ${formatError(error)}`)
+      })
+      if (isPushed)
+        this.logger.info(`✅ Recreated ${branchName} from ${baseBranch}: ${message}`)
+      return
+    }
+
+    const parentHead = existingHead ?? baseHead
     // Bitbucket's `/src` endpoint creates the branch implicitly when `parents`
     // names a commit on the base. Prefixing file paths with `/` avoids
     // collisions with reserved form keys (`message`, `branch`, `parents`, `files`).
@@ -291,10 +318,6 @@ export class BitbucketProvider implements GitProvider {
         params.append(`/${file.path}`, file.content)
     }
 
-    // If the target branch already exists at a different commit than baseBranch,
-    // use its current head so Bitbucket's `/src` endpoint accepts `parents`.
-    const existingHead = branchName !== baseBranch ? await this.headOf(branchName) : null
-    const parentHead = existingHead ?? await this.headOf(baseBranch)
     if (parentHead)
       params.append('parents', parentHead)
 
@@ -307,6 +330,18 @@ export class BitbucketProvider implements GitProvider {
     await this.request('POST', `/repositories/${this.slug}/src`, undefined, {
       form: params,
     })
+  }
+
+  /**
+   * `git -c` arguments that authenticate with this token.
+   *
+   * Pipelines reaches the repository through a proxy of its own, over plain
+   * http, and the https key leaves that alone.
+   */
+  private gitAuth(): string[] {
+    const credentials = Buffer.from(`x-token-auth:${this.token}`).toString('base64')
+    const key = 'http.https://bitbucket.org/.extraheader'
+    return ['-c', `${key}=`, '-c', `${key}=AUTHORIZATION: basic ${credentials}`]
   }
 
   /** Head commit hash of a branch. */
@@ -357,7 +392,8 @@ export class BitbucketProvider implements GitProvider {
     if (options.draft)
       this.logger.debug('Bitbucket has no draft pull requests; opening as ready')
 
-    const created = await this.request<BitbucketPullRequest>(
+    const reviewers = await this.resolveReviewers(options.reviewers ?? [])
+    const open = (withReviewers: BitbucketAccountRef[]): Promise<BitbucketPullRequest> => this.request<BitbucketPullRequest>(
       'POST',
       `/repositories/${this.slug}/pullrequests`,
       {
@@ -366,13 +402,52 @@ export class BitbucketProvider implements GitProvider {
         source: { branch: { name: options.head } },
         destination: { branch: { name: options.base } },
         close_source_branch: true,
-        ...(options.reviewers?.length
-          ? { reviewers: options.reviewers.map(nickname => ({ nickname })) }
-          : {}),
+        ...(withReviewers.length > 0 ? { reviewers: withReviewers } : {}),
       },
     )
 
+    const created = await open(reviewers).catch((error) => {
+      // One reviewer it does not accept, such as the author, refuses the whole
+      // pull request. The update matters more than who is asked about it.
+      if (reviewers.length === 0 || !(error instanceof BitbucketApiError) || error.status !== 400)
+        throw error
+      this.logger.warn(`⚠️ Bitbucket refused the pull request with its reviewers; opening it without them: ${formatError(error)}`)
+      return open([])
+    })
+
     return this.toPullRequest(created)
+  }
+
+  /**
+   * Turn configured reviewers into the accounts Bitbucket accepts.
+   *
+   * It identifies people by uuid or account ID only. Anything else is looked
+   * up among the workspace's members by nickname.
+   */
+  private async resolveReviewers(reviewers: string[]): Promise<BitbucketAccountRef[]> {
+    const isUuid = (value: string): boolean => /^\{[\da-f-]{36}\}$/i.test(value)
+    const isAccountId = (value: string): boolean => /^(?:\d+:[\da-f-]{36}|[\da-f]{24})$/i.test(value)
+    const names = reviewers.filter(value => !isUuid(value) && !isAccountId(value))
+    const members = names.length === 0
+      ? []
+      : await this.collect<{ user?: { nickname?: string, uuid?: string } }>(`/workspaces/${encodeURIComponent(this.workspace)}/members?pagelen=100`)
+        .catch((error) => {
+          this.logger.warn(`⚠️ Could not list the workspace's members to find reviewers: ${formatError(error)}`)
+          return []
+        })
+
+    return reviewers.flatMap((reviewer): BitbucketAccountRef[] => {
+      if (isUuid(reviewer))
+        return [{ uuid: reviewer }]
+      if (isAccountId(reviewer))
+        return [{ account_id: reviewer }]
+      const matches = members.filter(({ user }) => user?.uuid && user.nickname?.toLowerCase() === reviewer.toLowerCase())
+      // Nicknames are not unique, and asking the wrong person is worse than nobody.
+      if (matches.length === 1)
+        return [{ uuid: matches[0]!.user!.uuid! }]
+      this.logger.warn(`⚠️ ${matches.length === 0 ? 'No' : 'More than one'} workspace member is called ${reviewer}; use their account ID to request a review`)
+      return []
+    })
   }
 
   async getPullRequests(state: 'open' | 'closed' | 'all' = 'open'): Promise<PullRequest[]> {
@@ -400,7 +475,7 @@ export class BitbucketProvider implements GitProvider {
     const title = options.title ?? current.title
     const preservedReviewers = (current.reviewers ?? [])
       .map(reviewer => reviewer.uuid ? { uuid: reviewer.uuid } : reviewer.account_id ? { account_id: reviewer.account_id } : null)
-      .filter((r): r is { uuid: string } | { account_id: string } => r !== null)
+      .filter((r): r is BitbucketAccountRef => r !== null)
 
     const updated = await this.request<BitbucketPullRequest>(
       'PUT',

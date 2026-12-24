@@ -14,6 +14,7 @@ import {
 import { parseRemote } from '../src/setup'
 import { REPOSITORY_ENV_VARS, resolveRepositoryConfig } from '../src/utils/repository'
 import { Logger } from '../src/utils/logger'
+import { createGitFixture } from './fixtures/git-repo'
 import { bitbucketApi, createRepo, gitlabApi } from './git/fake-api'
 import { runProviderConformance } from './git/provider-conformance'
 
@@ -213,6 +214,66 @@ describe('bitbucket specifics', () => {
 
     expect(await provider.branchExists('feature')).toBe(true)
     expect(await provider.getFileContent('a.txt', 'feature')).toBe('hello')
+  })
+
+  it('success case - a refreshed branch starts again from its base', async () => {
+    const fixture = createGitFixture({ 'package.txt': 'one\n', 'left.txt': 'x\n' })
+    const { git, checkout, remote, pushAsTeammate } = fixture
+    git(checkout, 'checkout', '-q', '-b', 'buddy/update')
+    await Bun.write(join(checkout, 'package.txt'), 'two\n')
+    await Bun.write(join(checkout, 'old.txt'), 'from an earlier update\n')
+    git(checkout, 'add', '--all')
+    git(checkout, '-c', 'user.name=Token Owner', 'commit', '-q', '-m', 'first')
+    git(checkout, 'push', '-q', 'origin', 'buddy/update')
+    git(checkout, 'checkout', '-q', 'main')
+    pushAsTeammate({ 'package.txt': 'one and a half\n' })
+    await Bun.write(join(checkout, 'left.txt'), 'uncommitted\n')
+
+    globalThis.fetch = (async (input: string) => {
+      const branch = decodeURIComponent(new URL(input).pathname.split('/refs/branches/')[1] ?? '')
+      return new Response(JSON.stringify({ target: { hash: git(remote, 'rev-parse', branch) } }))
+    }) as unknown as typeof fetch
+    const provider = new BitbucketProvider('token', 'workspace', 'repo', undefined, Logger.silent(), checkout)
+    await provider.commitChanges('buddy/update', 'second', [{ path: 'package.txt', content: 'three\n', type: 'update' }], 'main')
+
+    expect(git(remote, 'log', '--format=%an: %s', 'main..buddy/update')).toBe('Token Owner: second')
+    expect(git(remote, 'rev-parse', 'buddy/update~1')).toBe(git(remote, 'rev-parse', 'main'))
+    expect(git(remote, 'diff', '--name-only', 'main', 'buddy/update')).toBe('package.txt')
+    expect(git(checkout, 'status', '--short')).toBe('M left.txt')
+
+    // The base catching up leaves the branch, and with it the pull request.
+    pushAsTeammate({ 'package.txt': 'three\n' })
+    const before = git(remote, 'rev-parse', 'buddy/update')
+    await provider.commitChanges('buddy/update', 'third', [{ path: 'package.txt', content: 'three\n', type: 'update' }], 'main')
+    expect(git(remote, 'rev-parse', 'buddy/update')).toBe(before)
+    fixture.dispose()
+  })
+
+  it('failure case - a branch it cannot rebuild is an error, not a commit on top', async () => {
+    const { provider } = bitbucket()
+    const change = (content: string): Promise<void> => provider.commitChanges('feature', 'msg', [{ path: 'a.txt', content, type: 'create' }], 'main')
+    await change('1')
+    await expect(change('2')).rejects.toThrow(/Could not rebuild feature from main/)
+    expect(await provider.getFileContent('a.txt', 'feature')).toBe('1')
+  })
+
+  it('success case - reviewers are sent as accounts, and never block the pull request', async () => {
+    const sent: unknown[] = []
+    const uuid = '{01234567-89ab-cdef-0123-456789abcdef}'
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      if (input.includes('/members'))
+        return new Response(JSON.stringify({ values: [{ user: { nickname: 'Ada', uuid } }, { user: { nickname: 'sam', uuid: '{1}' } }, { user: { nickname: 'sam', uuid: '{2}' } }] }))
+      const body = JSON.parse(String(init?.body))
+      sent.push(body.reviewers)
+      return body.reviewers
+        ? new Response('{"error":{"message":"ada is the author and cannot be included as a reviewer."}}', { status: 400 })
+        : new Response(JSON.stringify({ id: 1, title: 'a', state: 'OPEN' }))
+    }) as unknown as typeof fetch
+    const provider = new BitbucketProvider('token', 'workspace', 'repo', undefined, Logger.silent(), project)
+    const pr = await provider.createPullRequest({ title: 'a', body: '', head: 'h', base: 'main', reviewers: ['ada', 'sam', 'nobody', '557058:01234567-89ab-cdef-0123-456789abcdef'] })
+
+    expect(pr.number).toBe(1)
+    expect(sent).toEqual([[{ uuid }, { account_id: '557058:01234567-89ab-cdef-0123-456789abcdef' }], undefined])
   })
 
   it('success case - deletions are sent as repeated files parameters', async () => {

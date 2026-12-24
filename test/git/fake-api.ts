@@ -392,6 +392,10 @@ function bitbucketIssue(issue: FakeIssue): unknown {
  * @returns A fetch implementation
  */
 export function bitbucketApi(repo: FakeRepo): typeof fetch {
+  // Commit each branch is at; a new branch shares its base's until it gets its own.
+  const heads = new Map<string, string>()
+  let commits = 0
+  const headOf = (name: string): string => heads.get(name) ?? `sha-${name}`
   return (async (input: string, init?: RequestInit) => {
     const url = new URL(String(input))
     const path = url.pathname.replace(/^\/2\.0/, '')
@@ -404,7 +408,7 @@ export function bitbucketApi(repo: FakeRepo): typeof fetch {
       const name = decodeURIComponent(match[1])
       if (method === 'GET') {
         return repo.branches.has(name)
-          ? json({ name, target: { hash: `sha-${name}`, date: NOW } })
+          ? json({ name, target: { hash: headOf(name), date: NOW } })
           : notFound()
       }
       if (method === 'DELETE') {
@@ -420,13 +424,14 @@ export function bitbucketApi(repo: FakeRepo): typeof fetch {
         if (!base)
           return json({ error: { message: 'branch not found' } }, 400)
         repo.branches.set(String(body.name), new Map(base))
+        heads.set(String(body.name), headOf(target))
         return json({ name: body.name })
       }
       if (method === 'GET') {
         return json({
           values: [...repo.branches.keys()].map(name => ({
             name,
-            target: { hash: `sha-${name}`, date: NOW },
+            target: { hash: headOf(name), date: NOW },
           })),
         })
       }
@@ -443,6 +448,10 @@ export function bitbucketApi(repo: FakeRepo): typeof fetch {
       // Bitbucket creates the branch implicitly from `parents`.
       if (!repo.branches.has(branch))
         repo.branches.set(branch, new Map(repo.branches.get('main') ?? new Map()))
+
+      else if (body.parents !== undefined && body.parents !== headOf(branch))
+        return json({ error: { message: 'parent is not the tip of the branch' } }, 409)
+      heads.set(branch, `sha-${branch}-${++commits}`)
 
       const tree = repo.branches.get(branch)!
       const deletions = body.files
