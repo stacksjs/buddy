@@ -74,10 +74,73 @@ export function getGitHubAdvisoryUrl(ghsaId: string): string {
   return `${DEFAULT_GITHUB_SERVER_URL}/advisories/${encodeURIComponent(ghsaId)}`
 }
 
-interface NpmrcRegistries {
+interface NpmrcSettings {
   default?: string
   scoped: Map<string, string>
+  /** Credentials by the registry they belong to, written `//host/path/` */
+  credentials: Map<string, NpmrcCredentials>
+  /** Service tokens the files hand to that service's own registry */
+  serviceTokens: Set<string>
 }
+
+/** The settings `.npmrc` can authenticate a registry with. */
+interface NpmrcCredentials {
+  _authToken?: string
+  _auth?: string
+  username?: string
+  _password?: string
+}
+
+/**
+ * Secrets of buddy's own that an `.npmrc` may read only for the service that
+ * issued them. The file is part of the repository, so without this a changed
+ * one could send them to any host it names.
+ */
+const SERVICE_TOKENS: Record<string, (host: string) => boolean> = {
+  GITHUB_TOKEN: isGitHubPackages,
+  GH_TOKEN: isGitHubPackages,
+  BUDDY_TOKEN: isGitHubPackages,
+  CI_JOB_TOKEN: isOwnGitLab,
+  GITLAB_TOKEN: isOwnGitLab,
+}
+
+function isGitHubPackages(host: string): boolean {
+  const server = new URL(getGitHubServerUrl()).host
+  return host === 'npm.pkg.github.com' || (server !== 'github.com' && host === `npm.${server}`)
+}
+
+function isOwnGitLab(host: string): boolean {
+  return host === (process.env.CI_SERVER_HOST || 'gitlab.com')
+}
+
+/**
+ * Environment variables buddy never hands to a package manager or registry.
+ *
+ * @see {@link npmrcServiceTokens} for the exception
+ */
+export const PRIVATE_ENV_KEYS: ReadonlySet<string> = new Set([
+  'GITHUB_TOKEN',
+  'GH_TOKEN',
+  'BUDDY_TOKEN',
+  'BUDDY_BOT_TOKEN',
+  'GITLAB_TOKEN',
+  'CI_JOB_TOKEN',
+  'BITBUCKET_TOKEN',
+  'BITBUCKET_APP_PASSWORD',
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GEMINI_API_KEY',
+  'OPENROUTER_API_KEY',
+  'DISCORD_BOT_TOKEN',
+  'PANTRY_TOKEN',
+  'ACTIONS_RUNTIME_TOKEN',
+  'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+  'SLACK_WEBHOOK_URL',
+  'DISCORD_WEBHOOK_URL',
+  'AWS_SECRET_ACCESS_KEY',
+  'AWS_SESSION_TOKEN',
+])
 
 /**
  * Locate the user's home directory the way npm does.
@@ -117,23 +180,22 @@ function validateRegistryUrl(value: string): string | null {
   }
 }
 
-const npmrcCache = new Map<string, NpmrcRegistries>()
+/** Parsed settings by project, since one scan asks for them per package. */
+const npmrcCache = new Map<string, NpmrcSettings>()
 
 /**
- * Parse the `registry=` and `@scope:registry=` directives out of the `.npmrc`
- * files that apply to a project, nearest file winning.
- *
- * Only registry directives are read — auth tokens and other settings are left
- * to the package manager, which buddy shells out to for installs.
+ * Parse the registries, and the credentials for them, out of the `.npmrc`
+ * files and `bunfig.toml` that apply to a project, nearest file winning.
  */
-function readNpmrcRegistries(cwd: string): NpmrcRegistries {
+function readNpmrc(cwd: string): NpmrcSettings {
   const cached = npmrcCache.get(cwd)
   if (cached)
     return cached
 
-  const result: NpmrcRegistries = { scoped: new Map() }
-  // Home first so the project file overrides it.
-  const candidates = [path.join(homeDirectory(), '.npmrc'), path.join(cwd, '.npmrc')]
+  const result: NpmrcSettings = { scoped: new Map(), credentials: new Map(), serviceTokens: new Set() }
+  // The user's file first so the project one overrides it. `setup-node` moves
+  // the user's out of the home directory and names it in the environment.
+  const candidates = [process.env.NPM_CONFIG_USERCONFIG || path.join(homeDirectory(), '.npmrc'), path.join(cwd, '.npmrc')]
 
   for (const file of candidates) {
     let content: string
@@ -155,6 +217,17 @@ function readNpmrcRegistries(cwd: string): NpmrcRegistries {
 
       const key = line.slice(0, separator).trim()
       const cleaned = cleanNpmrcValue(line.slice(separator + 1))
+
+      const credential = /^\/\/(.+):(_authToken|_auth|username|_password)$/.exec(key)
+      if (credential) {
+        const registry = `//${credential[1]!.replace(/\/+$/, '')}/`
+        const host = registry.slice(2).split('/')[0]!
+        const value = expandCredential(cleaned, host, result.serviceTokens)
+        if (value)
+          result.credentials.set(registry, { ...result.credentials.get(registry), [credential[2]!]: value })
+        continue
+      }
+
       const expanded = expandEnvRefs(cleaned)
       const value = expanded ? validateRegistryUrl(expanded) : null
       if (!value)
@@ -169,8 +242,57 @@ function readNpmrcRegistries(cwd: string): NpmrcRegistries {
     }
   }
 
+  readBunfig(cwd, result)
   npmrcCache.set(cwd, result)
   return result
+}
+
+/** A registry as `bunfig.toml` may declare one. */
+type BunfigRegistry = string | { url?: string, token?: string, username?: string, password?: string }
+
+/**
+ * Add the registries a project's `bunfig.toml` declares, which win over
+ * `.npmrc` as they do for Bun itself.
+ */
+function readBunfig(cwd: string, settings: NpmrcSettings): void {
+  let install: { registry?: BunfigRegistry, scopes?: Record<string, BunfigRegistry> } | undefined
+  try {
+    install = (Bun.TOML.parse(fs.readFileSync(path.join(cwd, 'bunfig.toml'), 'utf-8')) as { install?: typeof install }).install
+  }
+  catch {
+    return
+  }
+
+  const register = (declared: BunfigRegistry | undefined): string | undefined => {
+    const entry = typeof declared === 'string' ? { url: declared } : declared
+    const expanded = expandEnvRefs(entry?.url?.replace(/\$(\w+)/g, '${$1}') ?? '')
+    if (!entry || !validateRegistryUrl(expanded))
+      return undefined
+
+    const url = new URL(expanded)
+    const read = (value: string | undefined): string =>
+      expandCredential((value ?? '').replace(/\$(\w+)/g, '${$1}'), url.host, settings.serviceTokens)
+    const token = read(entry.token)
+    const username = read(entry.username) || decodeURIComponent(url.username)
+    const password = read(entry.password) || decodeURIComponent(url.password)
+    const key = `//${url.host}${url.pathname.replace(/\/+$/, '')}/`
+    if (token)
+      settings.credentials.set(key, { _authToken: token })
+    else if (username && password)
+      settings.credentials.set(key, { username, _password: btoa(password) })
+
+    // `fetch` refuses a URL that carries credentials.
+    url.username = ''
+    url.password = ''
+    return url.href
+  }
+
+  settings.default = register(install?.registry) ?? settings.default
+  for (const [scope, declared] of Object.entries(install?.scopes ?? {})) {
+    const registry = register(declared)
+    if (registry)
+      settings.scoped.set(scope.startsWith('@') ? scope : `@${scope}`, registry)
+  }
 }
 
 /** Expand npm's `${VAR}` interpolation while blocking credential/secret env vars from exfiltration. */
@@ -181,6 +303,62 @@ function expandEnvRefs(value: string): string {
       return ''
     return process.env[trimmed] ?? ''
   })
+}
+
+/** Expand `${VAR}` in a credential, which only ever goes to the host it is for. */
+function expandCredential(value: string, host: string, serviceTokens: Set<string>): string {
+  return value.replace(/\$\{([^}]+)\}/g, (_, reference: string) => {
+    const name = reference.trim().replace(/\?$/, '')
+    if (SERVICE_TOKENS[name]?.(host))
+      serviceTokens.add(name)
+    else if (PRIVATE_ENV_KEYS.has(name))
+      return ''
+    return process.env[name] ?? ''
+  })
+}
+
+/**
+ * Buddy's own tokens that a project's `.npmrc` uses for the service that
+ * issued them, such as `GITHUB_TOKEN` for GitHub Packages.
+ *
+ * @param cwd - Project directory whose `.npmrc` applies
+ * @returns Environment variable names a package manager needs there
+ */
+export function npmrcServiceTokens(cwd: string): ReadonlySet<string> {
+  return readNpmrc(cwd).serviceTokens
+}
+
+/**
+ * Headers that authenticate a request to an npm registry.
+ *
+ * Credentials come from `.npmrc` or `bunfig.toml`, matched the way npm matches them: an entry
+ * for `//host/path/` applies to that path and everything below it.
+ *
+ * @param registry - Registry base URL, from {@link getNpmRegistryUrl}
+ * @param cwd - Project directory whose `.npmrc` applies
+ * @returns An `Authorization` header, or nothing for a registry without credentials
+ * @example
+ * ```ts
+ * // .npmrc: //npm.acme.com/:_authToken=${NPM_TOKEN}
+ * getNpmAuthHeaders('https://npm.acme.com') // { Authorization: 'Bearer …' }
+ * ```
+ */
+export function getNpmAuthHeaders(registry: string, cwd: string = process.cwd()): Record<string, string> {
+  const { credentials } = readNpmrc(cwd)
+  const { host, pathname } = new URL(registry)
+
+  for (let segments = pathname.split('/').filter(Boolean); ; segments = segments.slice(0, -1)) {
+    const entry = credentials.get(`//${[host, ...segments].join('/')}/`)
+    if (entry?._authToken)
+      return { Authorization: `Bearer ${entry._authToken}` }
+    if (entry?._auth)
+      return { Authorization: `Basic ${entry._auth}` }
+    // npm stores the password base64-encoded.
+    if (entry?.username && entry._password)
+      return { Authorization: `Basic ${btoa(`${entry.username}:${atob(entry._password)}`)}` }
+    if (segments.length === 0)
+      return {}
+  }
 }
 
 /**
@@ -215,7 +393,7 @@ export function getNpmRegistryUrl(
   cwd: string = process.cwd(),
 ): string {
   const scope = packageName?.startsWith('@') ? packageName.split('/')[0] : undefined
-  const npmrc = readNpmrcRegistries(cwd)
+  const npmrc = readNpmrc(cwd)
 
   return normalizeBase(firstNonEmpty(
     scope ? config?.registries?.npmScopes?.[scope] : undefined,

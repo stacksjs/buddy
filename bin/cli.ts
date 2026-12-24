@@ -3415,7 +3415,7 @@ cli
       }
 
       const { DeprecatedDependenciesChecker } = await import('../src/services/deprecated-dependencies-checker')
-      const deprecated = await new DeprecatedDependenciesChecker()
+      const deprecated = await new DeprecatedDependenciesChecker(logger, config)
         .checkDeprecatedDependencies(packageFiles)
         .catch(() => [])
 

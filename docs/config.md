@@ -361,7 +361,22 @@ own output. `BUDDY_LOG_LEVEL` sets the same value from the environment.
 
 For private or self-hosted package registries. When unset, Buddy reads
 `registry=` and `@scope:registry=` from the project and home `.npmrc`, matching
-what npm itself would resolve.
+what npm itself would resolve, and `[install] registry` and `[install.scopes]`
+from the project's `bunfig.toml`.
+
+Credentials come from the same files and are sent only to the registry they are
+written for:
+
+```ini
+@acme:registry=https://npm.acme.com
+//npm.acme.com/:_authToken=${NPM_TOKEN}
+```
+
+Pass the variable to the workflow step that runs Buddy. Buddy's own secrets,
+such as `GITHUB_TOKEN` and AI provider keys, are never expanded here, except
+that GitHub's and GitLab's tokens may be used for their own package registries
+(`//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}`). A user-level file set
+through `NPM_CONFIG_USERCONFIG`, as `actions/setup-node` does, is read too.
 
 | Option | Type | Description | Default |
 |--------|------|-------------|---------|

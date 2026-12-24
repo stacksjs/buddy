@@ -15,6 +15,12 @@
  * surfaces deep inside whatever service made the call.
  */
 import { afterEach, beforeEach } from 'bun:test'
+import { devNull } from 'node:os'
+import process from 'node:process'
+
+// The developer's own `~/.npmrc` must not decide where a test sends requests,
+// or put a real token into them.
+process.env.NPM_CONFIG_USERCONFIG = devNull
 
 /**
  * Repair a dead working directory between tests.

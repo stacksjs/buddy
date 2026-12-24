@@ -1,7 +1,8 @@
+import type { BuddyConfig } from '../types'
 import type { Logger } from '../utils/logger'
 import { semver } from 'bun'
 import process from 'node:process'
-import { getComposerRegistryUrl, getGitHubApiUrl, getNpmRegistryUrl } from '../utils/endpoints'
+import { getComposerRegistryUrl, getGitHubApiUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
 
@@ -119,7 +120,11 @@ export class ReleaseNotesFetcher {
   /**
    * @param logger - Logger to use; defaults to the process-wide default
    */
-  constructor(logger?: Logger) {
+  constructor(
+    logger?: Logger,
+    private readonly config?: BuddyConfig,
+    private readonly projectPath: string = process.cwd(),
+  ) {
     this.logger = logger ?? getDefaultLogger()
   }
 
@@ -222,9 +227,9 @@ export class ReleaseNotesFetcher {
    */
   private async fetchNpmPackageInfo(packageName: string): Promise<PackageInfo> {
     try {
-      const registry = getNpmRegistryUrl(packageName)
+      const registry = getNpmRegistryUrl(packageName, this.config, this.projectPath)
       const response = await fetchWithTimeout(`${registry}/${encodeURIComponent(packageName).replace('%40', '@')}`, {
-        headers: { 'User-Agent': this.userAgent },
+        headers: { ...getNpmAuthHeaders(registry, this.projectPath), 'User-Agent': this.userAgent },
       })
 
       if (!response.ok) {

@@ -23,6 +23,7 @@ const ENV_KEYS = [
   'NPM_CONFIG_REGISTRY',
   'COMPOSER_REGISTRY_URL',
   'HOME',
+  'NPM_CONFIG_USERCONFIG',
 ] as const
 
 describe('endpoints', () => {

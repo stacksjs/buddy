@@ -1,8 +1,9 @@
-import type { Dependency, PackageFile } from '../types'
+import type { BuddyConfig, Dependency, PackageFile } from '../types'
 import type { Logger } from '../utils/logger'
+import process from 'node:process'
 import { mapWithConcurrency } from '../utils/concurrency'
 import { isLocationRange } from '../utils/dependency-file-parser'
-import { getComposerRegistryUrl, getNpmRegistryUrl } from '../utils/endpoints'
+import { getComposerRegistryUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
 
@@ -41,8 +42,14 @@ export class DeprecatedDependenciesChecker {
 
   /**
    * @param logger - Logger to use; defaults to the process-wide default
+   * @param config - Loaded configuration, for the registries it names
+   * @param projectPath - Project whose `.npmrc` applies
    */
-  constructor(logger?: Logger) {
+  constructor(
+    logger?: Logger,
+    private readonly config?: BuddyConfig,
+    private readonly projectPath: string = process.cwd(),
+  ) {
     this.logger = logger ?? getDefaultLogger()
   }
 
@@ -122,7 +129,7 @@ export class DeprecatedDependenciesChecker {
   }
 
   private fetchNpmPackument(name: string): Promise<any | null> {
-    const registry = getNpmRegistryUrl(name)
+    const registry = getNpmRegistryUrl(name, this.config, this.projectPath)
     const cacheKey = `${registry}/${name}`
     const cached = this.npmPackumentCache.get(cacheKey)
     if (cached)
@@ -134,6 +141,7 @@ export class DeprecatedDependenciesChecker {
           `${registry}/${encodeURIComponent(name).replace('%40', '@')}`,
           {
             headers: {
+              ...getNpmAuthHeaders(registry, this.projectPath),
               'User-Agent': 'buddy',
               'Accept': 'application/vnd.npm.install-v1+json, application/json',
             },

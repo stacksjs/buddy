@@ -11,7 +11,7 @@ import { serializeGroupManifest } from './pr-manifest'
 import { applyTemplate, templateTokensForGroup } from './templates'
 
 export class PullRequestGenerator {
-  private releaseNotesFetcher = new ReleaseNotesFetcher()
+  private readonly releaseNotesFetcher: ReleaseNotesFetcher
   private verbose = false
   private readonly logger: Logger
 
@@ -19,10 +19,13 @@ export class PullRequestGenerator {
     private readonly config?: BuddyConfig | undefined,
     /** Logger to use; defaults to the process-wide default. */
     logger?: Logger,
+    /** Project whose registry settings apply. */
+    projectPath?: string,
   ) {
     // Enable verbose logging via config or environment variable
     this.verbose = config?.verbose || process.env.BUDDY_VERBOSE === 'true'
     this.logger = logger ?? getDefaultLogger()
+    this.releaseNotesFetcher = new ReleaseNotesFetcher(this.logger, config, projectPath)
   }
 
   /**

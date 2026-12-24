@@ -195,6 +195,7 @@ export {
   getComposerRegistryUrl,
   getGitHubApiUrl,
   getGitHubServerUrl,
+  getNpmAuthHeaders,
   getNpmRegistryUrl,
 } from './utils/endpoints'
 

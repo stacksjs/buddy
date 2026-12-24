@@ -102,7 +102,7 @@ export class Buddy {
     const { createAiClient } = await import('./ai')
 
     const { ReleaseNotesFetcher } = await import('./services/release-notes-fetcher')
-    const fetcher = new ReleaseNotesFetcher(this.logger)
+    const fetcher = new ReleaseNotesFetcher(this.logger, this.config, this.projectPath)
 
     const outcome = await analyzeGroupMajors({
       updates,
@@ -198,7 +198,7 @@ export class Buddy {
         return 'unchanged'
       }
 
-      const { prBody, changes } = await this.describeGroup(group, fileUpdates, new PullRequestGenerator(this.config), snapshot.path)
+      const { prBody, changes } = await this.describeGroup(group, fileUpdates, new PullRequestGenerator(this.config, this.logger, this.projectPath), snapshot.path)
       await gitProvider.commitChanges(pr.head, this.commitMessageFor(group, '(rebased)'), changes, baseBranch)
 
       const title = this.prTitleFor(group)
@@ -803,7 +803,7 @@ export class Buddy {
       }, { logger: this.logger, projectPath: this.projectPath })
 
       // Initialize PR generator with config
-      const prGenerator = new PullRequestGenerator(this.config)
+      const prGenerator = new PullRequestGenerator(this.config, this.logger, this.projectPath)
 
       // Rate limiting: cap the number of PRs created per run to prevent flooding
       const maxPRsPerRun = this.config.maxPRsPerRun ?? 10
@@ -3709,7 +3709,7 @@ export class Buddy {
     )
 
     // Check for deprecated dependencies
-    const deprecatedChecker = new DeprecatedDependenciesChecker()
+    const deprecatedChecker = new DeprecatedDependenciesChecker(this.logger, this.config, this.projectPath)
     const deprecatedDependencies = await deprecatedChecker.checkDeprecatedDependencies(packageFiles)
 
     // Check for known vulnerabilities in what is currently declared
