@@ -233,6 +233,12 @@ describe('tag selection', () => {
     expect(selectLatestTag('20.10-alpine3.18', ['20.11-alpine3.19'])).toBe('20.11-alpine3.19')
   })
 
+  it('edge case - keeps a distribution pinned, and never moves it back', () => {
+    expect(selectLatestTag('20-alpine3.19', ['22-alpine', '22-alpine3.18', '22-alpine3.21', '21-alpine3.20'])).toBe('22-alpine3.21')
+    expect(selectLatestTag('20-alpine3.19', ['22-alpine'])).toBeNull()
+    expect(selectLatestTag('20-alpine', ['22-alpine3.21', '21-alpine'])).toBe('21-alpine')
+  })
+
   it('success case - preserves the author\'s precision', () => {
     // Someone who pinned `18` chose that; rewriting it to 18.20.4 is a
     // different decision than updating it.

@@ -76,7 +76,7 @@ export function compareVersions(a: number[], b: number[]): number {
  * trailing distro version numbers (so `alpine3.18` and `alpine3.19` match,
  * while `fpm-alpine` vs `fpm-bookworm` and `bookworm-slim` vs `bookworm` do not).
  */
-const ROLLING_DISTRO_PREFIXES = /^(alpine|debian|ubuntu|centos|fedora|ubi|rockylinux|almalinux|amazonlinux)\d+(?:\.\d+)*$/
+const ROLLING_DISTRO_PREFIXES = /^(alpine|debian|ubuntu|centos|fedora|ubi|rockylinux|almalinux|amazonlinux)(\d+(?:\.\d+)*)$/
 
 export function sameVariant(a: string, b: string): boolean {
   const normalize = (value: string): string =>
@@ -138,8 +138,15 @@ export function selectUpgradeTags(
     return []
 
   const extractDistroNumbers = (suffix: string): number[] => {
-    const m = /(?:^|[-_])(?:alpine|debian|ubuntu|centos|fedora|ubi)(\d+(?:\.\d+)*)(?=$|[-_])/.exec(suffix)
-    return m ? m[1].split('.').map(Number) : []
+    const release = suffix.split(/[-_]+/).map(token => ROLLING_DISTRO_PREFIXES.exec(token)?.[2]).find(Boolean)
+    return release ? release.split('.').map(Number) : []
+  }
+  const currentDistro = extractDistroNumbers(current.suffix)
+  // `20-alpine3.19` pins its distribution and `20-alpine` follows it. An update
+  // moves the pin forward, and never adds or removes one.
+  const keepsDistroPin = (tag: ParsedTag): boolean => {
+    const distro = extractDistroNumbers(tag.suffix)
+    return distro.length === currentDistro.length && compareVersions(distro, currentDistro) >= 0
   }
 
   const compareTags = (a: ParsedTag, b: ParsedTag): number => {
@@ -155,8 +162,7 @@ export function selectUpgradeTags(
       if (preDiff !== 0)
         return preDiff
     }
-    // Tie-break rolling distro versions (`alpine3.19` > `alpine3.18`), preferring
-    // matching pinned vs unpinned specificity when current is unpinned (`alpine`).
+    // Tie-break rolling distro versions (`alpine3.19` > `alpine3.18`).
     const aDistro = extractDistroNumbers(a.suffix)
     const bDistro = extractDistroNumbers(b.suffix)
     if (aDistro.length > 0 && bDistro.length > 0) {
@@ -164,9 +170,6 @@ export function selectUpgradeTags(
       if (distroDiff !== 0)
         return distroDiff
     }
-    const currentHasDistroNum = extractDistroNumbers(current.suffix).length > 0
-    if (!currentHasDistroNum && (aDistro.length > 0) !== (bDistro.length > 0))
-      return aDistro.length === 0 ? 1 : -1
     return 0
   }
 
@@ -181,7 +184,7 @@ export function selectUpgradeTags(
     .filter((tag): tag is ParsedTag => tag !== null)
     .filter(tag => currentIsCalendar || !isCalendarOrBuildScale(tag.version))
     .filter(tag => options.includePrerelease ? true : !tag.prerelease)
-    .filter(tag => sameVariant(tag.suffix, current.suffix))
+    .filter(tag => sameVariant(tag.suffix, current.suffix) && keepsDistroPin(tag))
     // Matching the current tag's precision keeps `18` on `18`/`19` rather than
     // rewriting it to `18.20.4` — the author chose that precision.
     .filter(tag => tag.version.length === current.version.length)
