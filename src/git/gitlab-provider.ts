@@ -17,6 +17,7 @@ import { getGitLabApiUrl } from '../utils/endpoints'
 import { formatError } from '../utils/errors'
 import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
+import { joinFileDiffs } from '../review/diff'
 import { withLockFiles } from './lock-files'
 
 class GitLabApiError extends Error {
@@ -512,24 +513,30 @@ export class GitLabProvider implements GitProvider {
   }
 
   async getPullRequestDiff(prNumber: number): Promise<string> {
-    const changes = await this.request<{
-      changes?: Array<{ old_path: string, new_path: string, diff: string, new_file?: boolean, deleted_file?: boolean }>
-    }>(
-      'GET',
-      `/projects/${this.projectId}/merge_requests/${prNumber}/changes`,
-    )
+    // Without `access_raw_diffs` GitLab leaves out the changes to large files.
+    const { changes = [], overflow } = await this.request<{
+      overflow?: boolean
+      changes?: Array<{
+        old_path: string
+        new_path: string
+        diff?: string
+        new_file?: boolean
+        deleted_file?: boolean
+        renamed_file?: boolean
+        collapsed?: boolean
+        too_large?: boolean
+      }>
+    }>('GET', `/projects/${this.projectId}/merge_requests/${prNumber}/changes?access_raw_diffs=true`)
+    if (overflow)
+      this.logger.warn(`⚠️ !${prNumber} changes more files than GitLab lists, so some are missing from its diff`)
 
-    // GitLab returns per-file hunks without the `diff --git` headers a unified
-    // diff parser expects, so they are reconstructed here rather than in the
-    // parser — every other provider hands over a real unified diff.
-    return (changes.changes ?? [])
-      .map(change => [
-        `diff --git a/${change.old_path} b/${change.new_path}`,
-        change.new_file ? '--- /dev/null' : `--- a/${change.old_path}`,
-        change.deleted_file ? '+++ /dev/null' : `+++ b/${change.new_path}`,
-        (change.diff ?? '').replace(/\n$/, ''),
-      ].join('\n'))
-      .join('\n')
+    return joinFileDiffs(changes.map(change => ({
+      path: change.new_path,
+      previousPath: change.old_path,
+      status: change.new_file ? 'added' : change.deleted_file ? 'deleted' : change.renamed_file ? 'renamed' : 'modified',
+      patch: change.diff ?? '',
+      ...(!change.diff && (change.collapsed || change.too_large) ? { unavailable: 'too large' } : {}),
+    })))
   }
 
   async getPullRequestHeadSha(prNumber: number): Promise<string> {

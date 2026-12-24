@@ -1,8 +1,9 @@
 import type { AiClient } from '../ai/types'
 import type { Logger } from '../utils/logger'
-import type { ParsedDiff } from './diff'
+import type { DiffFile, ParsedDiff } from './diff'
 import type { ReviewFinding, ReviewPass } from './findings'
 import type { TrackedFinding } from './marker'
+import { parseJsonAnswer } from '../ai/json'
 import { createPathMatcher, instructionsForPath } from '../utils/globs'
 import { getDefaultLogger } from '../utils/logger'
 import { parseUnifiedDiff, renderDiffForReview } from './diff'
@@ -72,6 +73,10 @@ plainly when a change looks fine.
 Every finding must name a file and a line number that appears in the diff you
 were given. Do not report findings about code you cannot see.
 
+Each line of the diff starts with its line number in the new version of the
+file. Removed lines have none. The numbers are not part of the code: use them
+for \`line\`, and leave them out of messages and suggestions.
+
 Only include a suggestion when the fix is mechanical and you can write the
 replacement exactly. Omit it for anything requiring judgement.
 
@@ -133,7 +138,9 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
       walkthrough: [],
       findings: [],
       effort: 1,
+      unplaced: [],
       omittedFiles: rendered.omitted,
+      partialFiles: [],
       resolved: [],
       reviewedFiles: [],
     }
@@ -193,21 +200,12 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
   if (response.stopReason === 'max_tokens')
     throw new Error('The review was cut off before it finished; set ai.review.pathFilters to review less at once')
 
-  let parsedPayload = response.json as Partial<ReviewPass> | undefined
-  if (parsedPayload === undefined && typeof response.text === 'string' && response.text.trim()) {
-    try {
-      const trimmed = response.text.trim()
-      const fenced = trimmed.match(/```(?:json)?\s*\n([\s\S]*?)\n```/i)
-      const candidate = JSON.parse(fenced ? fenced[1].trim() : trimmed) as unknown
-      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate))
-        parsedPayload = candidate as Partial<ReviewPass>
-    }
-    catch {
-      throw new Error('AI review returned unparseable JSON output')
-    }
-    if (!parsedPayload)
-      throw new Error('AI review returned non-object JSON output')
-  }
+  const answer = response.json ?? parseJsonAnswer(response.text ?? '')
+  if (answer === undefined && response.text?.trim())
+    throw new Error('AI review returned unparseable JSON output')
+  if (answer !== undefined && (typeof answer !== 'object' || answer === null || Array.isArray(answer)))
+    throw new Error('AI review returned non-object JSON output')
+  const parsedPayload = answer as Partial<ReviewPass> | undefined
 
   if (!parsedPayload || (!options.summaryOnly && !Array.isArray(parsedPayload.findings)))
     throw new Error('AI review returned no findings list, so there is no review to report')
@@ -218,21 +216,23 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
   const anchors = new Map(rendered.files.map(file => [file.path, file.commentableLines]))
 
   const raw = Array.isArray(payload.findings) ? payload.findings : []
-  const { valid, dropped } = validateFindings(raw, anchors)
+  const { valid, unplaced, dropped } = validateFindings(raw, anchors)
 
   if (dropped.length > 0)
-    logger.debug(`🔍 Dropped ${dropped.length} finding(s) that did not anchor to a changed line`)
+    logger.debug(`🔍 Dropped ${dropped.length} finding(s) that name no file in the diff`)
 
   // Analyzer findings are validated against the same anchor map: a linter
   // reporting a line outside the diff is as unanchorable as a model doing it.
   const { valid: validAnalyzer } = validateFindings(options.analyzerFindings ?? [], anchors)
 
-  const totalValid = validAnalyzer.length + valid.length
   const files = new Map(parsed.files.map(file => [file.path, file]))
-  const fresh = unreportedFindings([...validAnalyzer, ...valid], known, files)
+  // A suggestion replaces a line, and these have none.
+  const homeless = new Set(unplaced.map((finding): ReviewFinding => ({ ...finding, suggestion: undefined })))
+  const reported = [...validAnalyzer, ...valid, ...homeless]
+  const fresh = unreportedFindings(reported, known, files)
     .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
-  if (fresh.length < totalValid)
-    logger.debug(`🔍 Skipped ${totalValid - fresh.length} finding(s) already reported`)
+  if (fresh.length < reported.length)
+    logger.debug(`🔍 Skipped ${reported.length - fresh.length} finding(s) already reported`)
 
   const walkthrough = Array.isArray(payload.walkthrough)
     ? payload.walkthrough.filter(
@@ -244,13 +244,43 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
   return {
     summary: typeof payload.summary === 'string' ? payload.summary : '',
     walkthrough,
-    findings: options.summaryOnly ? [] : fresh,
+    findings: options.summaryOnly ? [] : fresh.filter(finding => !homeless.has(finding)),
+    unplaced: options.summaryOnly ? [] : fresh.filter(finding => homeless.has(finding)),
     effort: clampEffort(payload.effort),
     omittedFiles: rendered.omitted,
+    partialFiles: rendered.partial,
     // Only ids that were asked about count, so a made-up one closes nothing.
     resolved: followUp.map(finding => finding.id).filter(id => Array.isArray(payload.resolved) && payload.resolved.includes(id)),
-    reviewedFiles: rendered.files.map(file => file.path),
+    reviewedFiles: rendered.files.map(file => file.path).filter(path => !rendered.partial.includes(path)),
   }
+}
+
+/** Tools whose findings count in every file: a key in build output is still leaked. */
+const UNFILTERED_TOOLS = new Set(['secret-scan', 'workflow-audit'])
+
+/**
+ * Keep the analyzer findings that are about a change.
+ *
+ * Analyzers read whole files, so most of what they say about an old file was
+ * there before. A file that no longer parses is the exception: the parser
+ * often stops far from the line that broke it.
+ *
+ * @param findings - Everything the analyzers reported
+ * @param files - Files of the diff
+ * @param pathFilters - Gitignore-style path filters from config
+ * @returns Findings on lines of the diff, and those about a whole file
+ */
+export function findingsAboutChange(
+  findings: ReviewFinding[],
+  files: readonly DiffFile[],
+  pathFilters?: string[],
+): { anchored: ReviewFinding[], unplaced: ReviewFinding[] } {
+  const configured = createPathMatcher(pathFilters)
+  const { valid, unplaced } = validateFindings(
+    findings.filter(({ path, tool }) => UNFILTERED_TOOLS.has(tool ?? '') || (defaultIncludePath(path) && configured.matches(path))),
+    new Map(files.map(file => [file.path, file.commentableLines])),
+  )
+  return { anchored: valid, unplaced: unplaced.filter(finding => finding.tool === 'syntax') }
 }
 
 /** Commentable lines per path, for anchor validation. */

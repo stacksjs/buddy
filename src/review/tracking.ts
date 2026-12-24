@@ -36,7 +36,7 @@ export function findingId(finding: ReviewFinding): string {
  * changing what there is to review.
  */
 export function patchHash(file: DiffFile): string {
-  return shortHash(`${file.status}\n${file.patch.replace(/^@@ [^@]* @@/gm, '@@')}`)
+  return shortHash(`${file.status}\n${file.patch.replace(/^@@ [^@]* @@/gm, '@@')}${file.unavailable ?? ''}`)
 }
 
 /**

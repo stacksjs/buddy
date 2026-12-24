@@ -15,6 +15,8 @@ export interface DiffFile {
   commentableLines: Set<number>
   /** The file's hunks, as unified-diff text */
   patch: string
+  /** Set when the platform would not show this file's changes; differs per version of the file */
+  unavailable?: string
 }
 
 /** A parsed unified diff. */
@@ -26,6 +28,8 @@ export interface ParsedDiff {
 
 const FILE_HEADER_PLAIN = /^diff --git a\/(.+?) b\/(.+)$/
 const FILE_HEADER_MIXED = /^diff --git (?:\u0022a\/((?:\\.|[^\u0022])*)\u0022|a\/(\S+)) (?:\u0022b\/((?:\\.|[^\u0022])*)\u0022|b\/(\S+))$/
+/** Stands in for the hunks of a file whose changes the platform withheld. */
+const UNAVAILABLE = /^buddy: changes unavailable \((.*)\)$/
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
 /** Unescape a git C-quoted path (decoding octal byte sequences as UTF-8). */
@@ -189,6 +193,10 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
         current.status = 'added'
       else if (line.startsWith('deleted file mode'))
         current.status = 'deleted'
+
+      const unavailable = line.match(UNAVAILABLE)
+      if (unavailable)
+        current.unavailable = unavailable[1]
     }
 
     const hunk = line.match(HUNK_HEADER)
@@ -239,6 +247,59 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
   return { files, changedLines }
 }
 
+/** A changed file, as a platform's API lists it. */
+export interface ListedFile {
+  path: string
+  previousPath?: string
+  status: DiffFile['status']
+  /** The file's hunks */
+  patch: string
+  /** Set when the platform withheld the hunks; identifies this version of the file */
+  unavailable?: string
+}
+
+/**
+ * Write a platform's list of changed files as one unified diff.
+ *
+ * A file whose changes were withheld keeps its place in the diff, so a review
+ * can say it was not looked at.
+ *
+ * @param files - Changed files with their hunks
+ */
+export function joinFileDiffs(files: readonly ListedFile[]): string {
+  return files.map(({ path, previousPath = path, status, patch, unavailable }) => [
+    `diff --git a/${previousPath} b/${path}`,
+    ...(status === 'added' ? ['new file mode 100644'] : []),
+    ...(status === 'deleted' ? ['deleted file mode 100644'] : []),
+    ...(status === 'renamed' ? [`rename from ${previousPath}`, `rename to ${path}`] : []),
+    ...(unavailable !== undefined
+      ? [`buddy: changes unavailable (${unavailable})`]
+      : patch
+        ? [status === 'added' ? '--- /dev/null' : `--- a/${previousPath}`, status === 'deleted' ? '+++ /dev/null' : `+++ b/${path}`, patch.replace(/\n$/, '')]
+        : []),
+  ].join('\n')).join('\n')
+}
+
+/**
+ * Write the line number on the new side in front of each line of a patch.
+ *
+ * A model asked to count from the hunk header is often a few lines off, and
+ * its finding then points at nothing.
+ */
+function numberLines(patch: string): string {
+  let line = 0
+  return patch.split('\n').map((entry) => {
+    const hunk = entry.match(HUNK_HEADER)
+    if (hunk) {
+      line = Number(hunk[3])
+      return entry
+    }
+    if (entry.startsWith('-') || entry.startsWith('\\'))
+      return `${' '.repeat(6)}${entry}`
+    return `${String(line++).padStart(5)} ${entry}`
+  }).join('\n')
+}
+
 /**
  * Render a diff for the model, dropping files it should not spend context on.
  *
@@ -246,44 +307,52 @@ export function parseUnifiedDiff(diff: string): ParsedDiff {
  * carry no reviewable decisions, so excluding them is what makes reviewing a
  * large update PR affordable at all.
  *
+ * Every file is given `maxCharsPerFile` first, so one large file cannot crowd
+ * out the others. What is left of the total then goes to the files that need
+ * more. A file that still does not fit is cut and reported as partial.
+ *
  * @param diff - Parsed diff
- * @param options - Per-file and total size caps
- * @returns Diff text to hand to the model, and the files that survived
+ * @param options - Size caps and which files to include
+ * @returns Diff text to hand to the model, the files in it, those of them that
+ * were cut, and the files left out
  */
 export function renderDiffForReview(
   diff: ParsedDiff,
   options: { maxCharsPerFile?: number, maxTotalChars?: number, include?: (path: string) => boolean } = {},
-): { text: string, files: DiffFile[], omitted: string[] } {
+): { text: string, files: DiffFile[], partial: string[], omitted: string[] } {
   const maxPerFile = options.maxCharsPerFile ?? 20_000
-  const maxTotal = options.maxTotalChars ?? 120_000
+  let remaining = options.maxTotalChars ?? 120_000
   const include = options.include ?? (() => true)
 
-  const kept: DiffFile[] = []
   const omitted: string[] = []
-  const chunks: string[] = []
-  let total = 0
+  const shown: Array<{ file: DiffFile, text: string, size: number }> = []
 
   for (const file of diff.files) {
-    if (!include(file.path)) {
+    const text = numberLines(file.patch)
+    const size = Math.min(text.length, maxPerFile)
+    if (!include(file.path) || file.unavailable !== undefined || size > remaining) {
       omitted.push(file.path)
       continue
     }
-
-    const patch = file.patch.length > maxPerFile
-      ? `${file.patch.slice(0, maxPerFile)}\n… [file truncated]`
-      : file.patch
-
-    if (total + patch.length > maxTotal) {
-      omitted.push(file.path)
-      continue
-    }
-
-    chunks.push(`--- ${file.path} (${file.status}) ---\n${patch}`)
-    total += patch.length
-    kept.push(file)
+    shown.push({ file, text, size })
+    remaining -= size
   }
 
-  return { text: chunks.join('\n\n'), files: kept, omitted }
+  const partial: string[] = []
+  const chunks = shown.map(({ file, text, size }) => {
+    const extra = Math.min(text.length - size, remaining)
+    remaining -= extra
+    const end = size + extra
+    const header = `--- ${file.path} (${file.status}) ---\n`
+    if (end >= text.length)
+      return header + text
+
+    partial.push(file.path)
+    const lastLine = text.lastIndexOf('\n', end)
+    return `${header}${text.slice(0, lastLine > 0 ? lastLine : end)}\n… [the rest of this file's changes are not shown]`
+  })
+
+  return { text: chunks.join('\n\n'), files: shown.map(({ file }) => file), partial, omitted }
 }
 
 /**

@@ -4,6 +4,7 @@ export {
   anchorMap,
   DEFAULT_EXCLUDED_PATHS,
   defaultIncludePath,
+  findingsAboutChange,
   reviewDiff,
 } from './engine'
 export type { ReviewOptions, ReviewProfile } from './engine'

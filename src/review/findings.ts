@@ -33,15 +33,24 @@ export interface ReviewResult {
   findings: ReviewFinding[]
   /** Rough reviewer effort, 1 (trivial) to 5 (demanding) */
   effort: number
+  /**
+   * Findings in a changed file, on a line the diff does not show. Reported in
+   * the summary, because there is no line to attach them to.
+   */
+  unplaced?: ReviewFinding[]
   /** Files excluded from review, so the report can say so */
   omittedFiles: string[]
+  /** Files too large to be shown whole */
+  partialFiles?: string[]
 }
 
 /** What one pass of the model over a diff produced. */
 export interface ReviewPass extends ReviewResult {
   /** Ids of earlier findings the change has fixed */
   resolved: string[]
-  /** Files the model was actually shown */
+  unplaced: ReviewFinding[]
+  partialFiles: string[]
+  /** Files the model was shown in full */
   reviewedFiles: string[]
 }
 
@@ -123,21 +132,22 @@ export function fingerprint(finding: ReviewFinding): string {
 }
 
 /**
- * Drop findings that cannot be anchored, then order them by severity.
+ * Sort findings by whether a comment can be attached where they point.
  *
- * A finding on a line the diff does not touch is rejected outright rather than
- * relocated: the model has misread the diff, and moving the comment somewhere
- * plausible would present a guess as a located defect.
+ * A finding on a line the diff does not show is set apart rather than moved to
+ * a line it does: that would present a guess as a located defect.
  *
  * @param findings - Raw findings from the model or a tool
  * @param anchors - Commentable lines per path
- * @returns Anchorable findings, most severe first, and the count dropped
+ * @returns Findings with a line to attach to, those with only a file, and those
+ * that are malformed or about a file the diff does not have. Each most severe first
  */
 export function validateFindings(
   findings: ReviewFinding[],
   anchors: Map<string, Set<number>>,
-): { valid: ReviewFinding[], dropped: ReviewFinding[] } {
+): { valid: ReviewFinding[], unplaced: ReviewFinding[], dropped: ReviewFinding[] } {
   const valid: ReviewFinding[] = []
+  const unplaced: ReviewFinding[] = []
   const dropped: ReviewFinding[] = []
 
   for (const finding of findings) {
@@ -160,11 +170,14 @@ export function validateFindings(
     const lines = anchors.get(finding.path)
     if (lines?.has(finding.line))
       valid.push(finding)
+    else if (lines)
+      unplaced.push(finding)
     else
       dropped.push(finding)
   }
 
-  valid.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
+  for (const list of [valid, unplaced])
+    list.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
 
-  return { valid, dropped }
+  return { valid, unplaced, dropped }
 }

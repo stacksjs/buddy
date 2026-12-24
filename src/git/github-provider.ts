@@ -25,6 +25,7 @@ import { fetchWithTimeout } from '../utils/http'
 import { isLockfileManifest, missingLockFiles, regenerateLockFiles } from '../utils/lock-file'
 import { LockfileRegenerationError } from './lock-files'
 import { getDefaultLogger } from '../utils/logger'
+import { joinFileDiffs } from '../review/diff'
 import { isBuddyBranch } from '../utils/branches'
 import { NO_HOOKS } from '../utils/git'
 import { copyRegistryCredentials, openWorktree } from '../utils/worktree'
@@ -1616,6 +1617,13 @@ export class GitHubProvider implements GitProvider {
       },
     )
 
+    // GitHub answers 406 to a diff over 20,000 lines or 300 files.
+    if (response.status === 406) {
+      await response.body?.cancel().catch(() => {})
+      this.logger.debug(`PR #${prNumber} is too large for one diff, reading its files instead`)
+      return this.pullRequestFilesDiff(prNumber)
+    }
+
     if (!response.ok) {
       throw new GitHubApiError(
         `Failed to fetch diff for PR #${prNumber}: ${response.status} ${response.statusText}`,
@@ -1627,6 +1635,32 @@ export class GitHubProvider implements GitProvider {
     }
 
     return await response.text()
+  }
+
+  /** Build a pull request's diff from its list of files, which has no overall size limit. */
+  private async pullRequestFilesDiff(prNumber: number): Promise<string> {
+    // GitHub lists at most 3,000 files.
+    const maxPages = 30
+    const files: Array<{ filename: string, previous_filename?: string, status: string, patch?: string, changes: number, sha?: string }> = []
+
+    for (let page = 1; page <= maxPages; page++) {
+      const batch = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/pulls/${prNumber}/files?per_page=100&page=${page}`) as typeof files
+      files.push(...batch)
+      if (batch.length < 100)
+        break
+      if (page === maxPages)
+        this.logger.warn(`⚠️ PR #${prNumber} changes more files than GitHub lists, so some are missing from its diff`)
+    }
+
+    const statuses: Record<string, 'added' | 'deleted' | 'renamed'> = { added: 'added', removed: 'deleted', renamed: 'renamed' }
+    return joinFileDiffs(files.map(file => ({
+      path: file.filename,
+      previousPath: file.previous_filename,
+      status: statuses[file.status] ?? 'modified',
+      patch: file.patch ?? '',
+      // A binary file has no patch either, but counts no changed lines.
+      ...(file.patch === undefined && file.changes > 0 ? { unavailable: file.sha ?? 'too large' } : {}),
+    })))
   }
 
   /**

@@ -10,11 +10,11 @@ import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
 import { createPathMatcher } from '../utils/globs'
 import { parseUnifiedDiff } from './diff'
-import { defaultIncludePath, reviewDiff } from './engine'
+import { defaultIncludePath, findingsAboutChange, reviewDiff } from './engine'
 import { composeInstructions, loadGuidelines } from './guidelines'
 import type { ReviewProfile } from './engine'
 import type { ReviewFinding, ReviewPass, ReviewResult } from './findings'
-import { SEVERITY_ORDER, validateFindings } from './findings'
+import { SEVERITY_ORDER } from './findings'
 import type { ReviewTrigger } from './filters'
 import { reviewSkipReason } from './filters'
 import type { ReviewStateInput, TrackedFinding } from './marker'
@@ -162,10 +162,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   if (analysis.skipped.length > 0)
     logger.info(`⏭️  Skipped ${analysis.skipped.length} analyzer(s): ${analysis.skipped.map(entry => entry.name).join(', ')}`)
 
-  const { valid: analyzed } = validateFindings(
-    analysis.findings,
-    new Map(inScope.map(file => [file.path, file.commentableLines])),
-  )
+  const analyzed = findingsAboutChange(analysis.findings, parsed.files, config.ai?.review?.pathFilters)
 
   const known = isFull ? [] : earlier
   const hashes = new Map(inScope.map(file => [file.path, patchHash(file)]))
@@ -190,14 +187,19 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     ? []
     // The model's were compared with the earlier ones already. A second time,
     // an earlier finding could claim another new one on the same line.
-    : unreportedFindings([...unreportedFindings(analyzed, known, files), ...(pass?.findings ?? [])], [], files)
+    : unreportedFindings([...unreportedFindings(analyzed.anchored, known, files), ...(pass?.findings ?? [])], [], files)
         .sort((x, y) => SEVERITY_ORDER.indexOf(x.severity) - SEVERITY_ORDER.indexOf(y.severity))
 
-  const settled = settleFindings(known, { analyzed, analysis, pass, files })
+  const unplaced = summaryOnly
+    ? []
+    : [...unreportedFindings(analyzed.unplaced, known, files), ...(pass?.unplaced ?? [])]
+  const reported = [...findings, ...unplaced]
+
+  const settled = settleFindings(known, { analyzed: [...analyzed.anchored, ...analyzed.unplaced], analysis, pass, files })
   const hasSettled = !summaryOnly && settled.some((finding, index) => finding.status !== known[index]!.status)
   const tracked = [
     ...settled,
-    ...findings.map(finding => trackFinding(finding, files)),
+    ...reported.map(finding => trackFinding(finding, files)),
   ]
   const openFindings = summaryOnly ? earlier.filter(isOpen) : tracked.filter(isOpen)
 
@@ -207,13 +209,15 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
       : 'Static analysis only.'),
     walkthrough: pass?.walkthrough ?? [],
     findings,
+    unplaced,
     effort: pass?.effort ?? 1,
     omittedFiles: pass?.omittedFiles ?? [],
+    partialFiles: pass?.partialFiles ?? [],
   }
 
   // A finding that is gone has to be recorded: if it comes back, it is posted
   // again only when it was known to be resolved.
-  if (!pass && findings.length === 0 && !hasSettled) {
+  if (!pass && reported.length === 0 && !hasSettled) {
     return {
       status: hasModelFailed
         ? 'The AI review could not run, and static analysis found nothing to report.'
@@ -222,9 +226,11 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     }
   }
 
-  // Files the model was not shown are left out, so the next review picks them
-  // up. A summary is not a review: recording it would make the next one skip.
-  const reviewed = new Set(pass?.reviewedFiles)
+  // Files the model was not shown in full are left out, so the next review
+  // picks them up. Asking again for one the platform withholds would not help.
+  // A summary is not a review: recording it would make the next one skip.
+  const withheld = pass ? inScope.filter(file => file.unavailable !== undefined).map(file => file.path) : []
+  const reviewed = new Set([...pass?.reviewedFiles ?? [], ...withheld])
   const nextState: ReviewStateInput | undefined = summaryOnly
     ? undefined
     : {
@@ -255,7 +261,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
         : '\nFix preview: the review had no line replacement to propose.')
     }
     return {
-      status: `Would post ${findings.length} ${kind}.`,
+      status: `Would post ${reported.length} ${kind}.`,
       result,
       openFindings,
       ...(fixPreview ? { fixPreview } : {}),
@@ -276,9 +282,9 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     await provider.createComment(prNumber, renderUnplaced(submission.unplaced))
 
   return {
-    status: findings.length === 0
+    status: reported.length === 0
       ? 'Reviewed — nothing new to report.'
-      : `Posted ${submission.inlineComments} ${kind}.${placementNote(submission, prepared, logger)}`,
+      : `Posted ${submission.inlineComments + unplaced.length} ${kind}.${placementNote(submission, prepared, logger)}`,
     result,
     openFindings,
   }

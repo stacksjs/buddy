@@ -175,11 +175,30 @@ describe('diff filtering', () => {
     expect(rendered.omitted).toEqual(['bun.lock'])
   })
 
-  it('edge case - truncates a file larger than the per-file cap', () => {
-    const huge = `diff --git a/big.ts b/big.ts\n--- a/big.ts\n+++ b/big.ts\n@@ -1,1 +1,1 @@\n${'+x\n'.repeat(5000)}`
-    const rendered = renderDiffForReview(parseUnifiedDiff(huge), { maxCharsPerFile: 500 })
+  const added = (path: string, lines: number): string =>
+    `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines} @@\n${'+x\n'.repeat(lines)}`
 
-    expect(rendered.text).toContain('[file truncated]')
+  it('success case - gives a large file whatever the others leave', () => {
+    const rendered = renderDiffForReview(parseUnifiedDiff(added('big.ts', 300) + added('small.ts', 3)), { maxCharsPerFile: 500 })
+
+    expect(rendered.text).toContain('  300 +x')
+    expect(rendered.partial).toEqual([])
+  })
+
+  it('edge case - cuts a file that does not fit at the end of a line, and says so', () => {
+    const rendered = renderDiffForReview(parseUnifiedDiff(added('big.ts', 5000) + added('small.ts', 3)), { maxCharsPerFile: 500, maxTotalChars: 1000 })
+
+    expect(rendered.partial).toEqual(['big.ts'])
+    expect(rendered.files.map(file => file.path)).toEqual(['big.ts', 'small.ts'])
+    expect(rendered.text).toMatch(/\+x\n… \[the rest of this file's changes are not shown\]/)
+  })
+
+  it('success case - numbers each line as the new version of the file does', () => {
+    const { text } = renderDiffForReview(parseUnifiedDiff(
+      'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -8,3 +9,3 @@\n keep\n-old\n+new\n last\n',
+    ))
+
+    expect(text.split('\n').slice(2)).toEqual(['    9  keep', '      -old', '   10 +new', '   11  last'])
   })
 })
 
@@ -193,12 +212,13 @@ describe('finding validation', () => {
     expect(dropped).toHaveLength(0)
   })
 
-  it('failure case - drops a finding on a line the diff does not touch', () => {
+  it('failure case - sets apart a finding on a line the diff does not touch', () => {
     // Relocating it would present a guess as a located defect.
-    const { valid, dropped } = validateFindings([makeFinding({ line: 500 })], anchors)
+    const { valid, unplaced, dropped } = validateFindings([makeFinding({ line: 500 })], anchors)
 
     expect(valid).toHaveLength(0)
-    expect(dropped).toHaveLength(1)
+    expect(unplaced).toHaveLength(1)
+    expect(dropped).toHaveLength(0)
   })
 
   it('failure case - drops a finding on a file that is not in the diff', () => {

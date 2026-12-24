@@ -139,6 +139,8 @@ export function formatPretty(result: ReviewResult): string {
     // review that omitted a file has given the second one.
     if (result.omittedFiles.length > 0)
       lines.push(`Not reviewed: ${result.omittedFiles.join(', ')}`)
+    if (result.partialFiles?.length)
+      lines.push(`Too large to review in full: ${result.partialFiles.join(', ')}`)
     return `${lines.join('\n')}\n`
   }
 
@@ -169,6 +171,8 @@ export function formatPretty(result: ReviewResult): string {
 
   if (result.omittedFiles.length > 0)
     lines.push(`Not reviewed: ${result.omittedFiles.join(', ')}`)
+  if (result.partialFiles?.length)
+    lines.push(`Too large to review in full: ${result.partialFiles.join(', ')}`)
 
   return `${lines.join('\n')}\n`
 }
@@ -252,7 +256,9 @@ export function countBySeverity(findings: ReviewFinding[]): Record<string, numbe
  * @param format - Output format
  * @returns The rendered review
  */
-export function formatReview(result: ReviewResult, format: ReviewFormat): string {
+export function formatReview({ unplaced = [], ...review }: ReviewResult, format: ReviewFormat): string {
+  // The distinction only matters where findings are attached to lines.
+  const result: ReviewResult = { ...review, findings: [...review.findings, ...unplaced] }
   switch (format) {
     case 'json':
       return `${JSON.stringify(result, null, 2)}\n`

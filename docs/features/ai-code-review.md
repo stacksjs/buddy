@@ -106,6 +106,13 @@ In CI it is one step in a workflow you own:
 
 The diff is read by your runner, sent to the provider you configured, and the findings are posted by your token. There is no Buddy server in the path, because there is no Buddy server.
 
+## What it reads, and what it says it did not
+
+- **Lock files, build output and your `pathFilters`** are left out. Secret scanning and the workflow audit still cover them, because a key in `dist/` is as leaked as one in `src/`.
+- **Large changes** are shown to the model up to 120,000 characters. The summary names every file that was left out or only shown in part, and the next push reviews those again.
+- **Diffs the platform refuses to send whole** are read file by file. A single file it still withholds is named in the summary.
+- **A linter that crashes** is reported as skipped, with the reason. It never counts as a clean result.
+
 ## Pick the model
 
 ```ts

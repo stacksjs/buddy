@@ -97,7 +97,7 @@ export function prepareReview(
     body: `${neutralizeMarkers(renderFinding(finding, { suggestions: options.suggestions !== false }))}\n\n${findingMarker(findingId(finding))}`,
   }))
 
-  const counts = countBySeverity(result.findings)
+  const counts = countBySeverity([...result.findings, ...(result.unplaced ?? [])])
   const hasCritical = counts.critical > 0
 
   return {
@@ -127,7 +127,8 @@ function renderSummary(
 ): string {
   let opening = `## 🔍 Review\n\n${result.summary ? redact(result.summary) : '_No summary produced._'}\n\n`
 
-  const total = result.findings.length
+  const unplaced = result.unplaced ?? []
+  const total = result.findings.length + unplaced.length
   const effort = Number.isFinite(result.effort) ? Math.min(5, Math.max(0, Math.round(result.effort))) : 3
   const effortBar = '●'.repeat(effort) + '○'.repeat(5 - effort)
   opening += `**Review effort:** ${effortBar} (${effort}/5)\n\n`
@@ -139,8 +140,17 @@ function renderSummary(
     const parts = (Object.keys(SEVERITY_BADGE) as ReviewFinding['severity'][])
       .filter(severity => counts[severity] > 0)
       .map(severity => `${counts[severity]} ${severity}`)
-    opening += `**Findings:** ${total} (${parts.join(', ')}) — see the inline comments.\n\n`
+    opening += `**Findings:** ${total} (${parts.join(', ')})${result.findings.length > 0 ? ' — see the inline comments' : ''}.\n\n`
   }
+
+  const listed = unplaced.length === 0
+    ? ''
+    : `### Not on a changed line\n\n${unplaced
+      .map(finding => `\`${escapeCell(finding.path)}:${finding.line}\`\n\n${renderFinding(finding)}`)
+      .join('\n\n')}\n\nThese have no conversation to resolve. If one is wrong, \`@buddy full-review\` starts over.\n\n`
+  const shortlist = unplaced.length === 0
+    ? ''
+    : `${unplaced.length} finding(s) are not on a changed line, and too long to list here.\n\n`
 
   const stillOpen = (state?.findings.filter(finding => finding.status === 'open').length ?? 0) - total
   if (stillOpen > 0)
@@ -161,15 +171,26 @@ function renderSummary(
     omitted += `${result.omittedFiles.map(path => `- \`${escapeCell(path)}\``).join('\n')}\n\n</details>\n\n`
   }
 
+  const partial = result.partialFiles ?? []
+  if (partial.length > 0) {
+    omitted += `<details><summary>${partial.length} file(s) too large to review in full</summary>\n\n`
+    omitted += `${partial.map(path => `- \`${escapeCell(path)}\``).join('\n')}\n\n</details>\n\n`
+  }
+  const unreviewed = [
+    result.omittedFiles.length > 0 ? `${result.omittedFiles.length} file(s) were not reviewed.` : '',
+    partial.length > 0 ? `${partial.length} file(s) were too large to review in full.` : '',
+  ].filter(Boolean).join(' ')
+
   const footer = '---\n\nReply to any comment to discuss it, or comment `@buddy pause` to stop reviewing this PR.\n'
   const marker = state ? serializeReviewState(state) : ''
 
   // The tables are what grows with the size of a pull request, and what a
   // review can lose without losing its point.
   const layouts = [
-    [opening, walkthrough, omitted],
-    [opening, omitted],
-    [opening, result.omittedFiles.length > 0 ? `${result.omittedFiles.length} file(s) were not reviewed.\n\n` : ''],
+    [opening, listed, walkthrough, omitted],
+    [opening, listed, omitted],
+    [opening, listed, unreviewed && `${unreviewed}\n\n`],
+    [opening, shortlist, unreviewed && `${unreviewed}\n\n`],
   ]
   const bodies = layouts.map(parts => neutralizeMarkers(parts.join('')) + footer + marker)
   return bodies.find(body => body.length <= MAX_COMMENT_LENGTH) ?? bodies.at(-1)!
