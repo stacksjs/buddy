@@ -293,7 +293,7 @@ buddy scan --verbose
 buddy scan --packages "react,typescript,@types/node"
 
 # Check packages with glob patterns
-buddy scan --pattern "@types/_"
+buddy scan --pattern "@types/*"
 
 # Apply different update strategies
 buddy scan --strategy minor
@@ -839,7 +839,7 @@ The **Development/Testing** preset is specifically designed for testing and deve
 
 ### Features
 
-- **⏰ Every 5 minutes**: Automated runs for rapid testing cycles
+- **⏰ Every 20 minutes**: Automated runs for rapid testing cycles
 - **🖱️ Manual triggers**: Full control via GitHub Actions UI
 - **🔍 Dry run by default**: Safe testing without making changes
 - **📝 Verbose logging**: Detailed output for debugging
@@ -965,8 +965,7 @@ Buddy includes powerful GitHub Actions workflow templates for different automati
 name: Buddy Update
 on:
   schedule:
-
-    - cron: '0 _/2 _ _ _' # Every 2 hours
+    - cron: '0 */2 * * *' # Every 2 hours
 
   workflow_dispatch:
     inputs:

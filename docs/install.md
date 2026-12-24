@@ -27,7 +27,7 @@ bun add --global @buddysh/buddy
 
 ```sh [npm]
 npm install --save-dev @buddysh/buddy
-# npm i -d @buddysh/buddy
+# npm i -D @buddysh/buddy
 
 # or, install globally via
 npm i -g @buddysh/buddy
@@ -35,7 +35,7 @@ npm i -g @buddysh/buddy
 
 ```sh [pnpm]
 pnpm add --save-dev @buddysh/buddy
-# pnpm i -d @buddysh/buddy
+# pnpm i -D @buddysh/buddy
 
 # or, install globally via
 pnpm add --global @buddysh/buddy

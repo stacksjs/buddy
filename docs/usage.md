@@ -247,7 +247,7 @@ const config: BuddyConfig = {
   },
 
   schedule: {
-    cron: '0 2 _ _ 1', // Weekly on Monday at 2 AM
+    cron: '0 2 * * 1', // Weekly on Monday at 2 AM
     timezone: 'UTC',
   },
 }
@@ -297,7 +297,7 @@ name: Dependency Updates
 on:
   schedule:
 
-    - cron: '0 2 _ _ 1' # Weekly on Monday at 2 AM
+    - cron: '0 2 * * 1' # Weekly on Monday at 2 AM
 
   workflow_dispatch: # Allow manual trigger
 
@@ -391,7 +391,7 @@ name: Security Updates
 on:
   schedule:
 
-    - cron: '0 _/6 _ _ _' # Every 6 hours
+    - cron: '0 */6 * * *' # Every 6 hours
 
 jobs:
   security-updates:
@@ -418,7 +418,7 @@ name: Multi-Strategy Updates
 on:
   schedule:
 
-    - cron: '0 2 _ _ 1'
+    - cron: '0 2 * * 1'
 
 jobs:
   update:

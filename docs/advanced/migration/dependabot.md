@@ -36,7 +36,8 @@ The migration process will:
 
 ### Schedule Conversion
 
-**Dependabot Intervals → Cron:**
+Updates run when the generated workflow runs. `buddy setup` picks the preset
+closest to the Dependabot interval:
 
 | Dependabot | Buddy preset | Runs |
 |------------|--------------|------|
@@ -52,17 +53,14 @@ schedule:
   interval: "weekly"
   day: "monday"
   time: "04:00"
-  timezone: "America/New*York"
+  timezone: "America/New_York"
 ```
 
-```typescript
-// Buddy
-{
-  schedule: {
-    cron: '0 4 * * 1', // Monday 4 AM
-    timezone: 'America/New*York'
-  }
-}
+```yaml
+# .github/workflows/buddy.yml
+on:
+  schedule:
+    - cron: '0 9 * * 1' # Monday 4 AM in New York (5 AM in summer): cron here is in UTC
 ```
 
 ## Migration Examples

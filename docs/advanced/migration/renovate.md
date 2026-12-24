@@ -38,24 +38,9 @@ The migration process will:
 
 ### Schedule Conversion
 
-**Renovate Text Schedules → Cron:**
-
-```typescript
-// Renovate
-{
-  "schedule": ["before 6am"]
-}
-
-// Buddy
-{
-  schedule: {
-    cron: '0 4 * * *', // 4 AM daily
-    timezone: 'UTC'
-  }
-}
-```
-
-**Common Schedule Mappings:**
+Updates run when the generated workflow runs. `buddy setup` picks the preset
+closest to the Renovate schedule; change the `cron` lines in
+`.github/workflows/buddy.yml` for exact times.
 
 | Renovate | Buddy preset | Runs |
 |----------|--------------|------|
@@ -85,7 +70,7 @@ The migration process will:
       {
         name: 'React packages',
         patterns: ['react', 'react-dom'],
-        updateType: 'all'
+        strategy: 'all'
       }
     ]
   }
@@ -113,10 +98,13 @@ The migration process will:
       {
         name: 'TypeScript definitions',
         patterns: ['@types/*'],
-        updateType: 'all',
-        schedule: {
-          cron: '0 4 * * 1' // Monday 4 AM
-        }
+        strategy: 'all'
+      }
+    ],
+    rules: [
+      {
+        matchPackages: ['@types/*'],
+        schedule: '* 0-5 * * 1' // Only before 6 AM on a Monday
       }
     ]
   }
@@ -148,7 +136,7 @@ The migration process will:
       {
         name: 'Patch Updates',
         patterns: ['*'],
-        updateType: 'patch',
+        strategy: 'patch',
         autoMerge: true
       }
     ]
@@ -211,13 +199,13 @@ The migration process will:
       {
         name: 'Patch Updates',
         patterns: ['*'],
-        updateType: 'patch',
+        strategy: 'patch',
         autoMerge: true
       },
       {
         name: 'Major Updates',
         patterns: ['*'],
-        updateType: 'major',
+        strategy: 'major',
         autoMerge: false
       }
     ]
