@@ -287,6 +287,22 @@ export function renderDiffForReview(
 }
 
 /**
+ * Options that pin git's diff output to the format the parser reads.
+ *
+ * Every one of these can be changed by a user's git config, and a diff in
+ * another format parses as no changes at all.
+ */
+export const STABLE_DIFF_OPTIONS = [
+  '--no-color',
+  '--no-ext-diff',
+  '--no-textconv',
+  '--no-relative',
+  '--submodule=short',
+  '--src-prefix=a/',
+  '--dst-prefix=b/',
+] as const
+
+/**
  * Collect a unified diff between two refs using local git.
  *
  * @param base - Ref to diff against
@@ -301,8 +317,8 @@ export async function collectGitDiff(base: string, head?: string, cwd?: string):
     throw new Error(`Invalid git head ref: ${JSON.stringify(head)}`)
 
   const args = head
-    ? ['diff', '--no-color', `${base}...${head}`]
-    : ['diff', '--no-color', base]
+    ? ['diff', ...STABLE_DIFF_OPTIONS, `${base}...${head}`]
+    : ['diff', ...STABLE_DIFF_OPTIONS, base]
 
   const proc = Bun.spawn(['git', ...args], {
     cwd,

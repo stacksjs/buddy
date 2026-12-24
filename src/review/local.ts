@@ -1,4 +1,9 @@
 import type { ReviewFinding, ReviewResult } from './findings'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import process from 'node:process'
+import { STABLE_DIFF_OPTIONS } from './diff'
 
 /** Which local changes to review. */
 export type DiffMode = 'working' | 'staged' | 'branch'
@@ -23,17 +28,30 @@ export const REVIEW_FORMATS: ReviewFormat[] = ['pretty', 'json', 'github', 'agen
 export function diffArgsFor(mode: DiffMode, base: string): string[] {
   switch (mode) {
     case 'staged':
-      return ['diff', '--no-color', '--cached']
+      return ['diff', ...STABLE_DIFF_OPTIONS, '--cached']
     case 'branch':
       // Three-dot: what this branch added, not what the base moved on to.
-      return ['diff', '--no-color', `${base}...HEAD`]
+      return ['diff', ...STABLE_DIFF_OPTIONS, `${base}...HEAD`]
     case 'working':
-      return ['diff', '--no-color', 'HEAD']
+      return ['diff', ...STABLE_DIFF_OPTIONS, 'HEAD']
   }
 }
 
 /**
+ * The root of the repository containing a directory.
+ *
+ * @param cwd - Directory to start from
+ * @throws {Error} When the directory is not in a git repository
+ */
+export async function repositoryRoot(cwd: string = process.cwd()): Promise<string> {
+  return (await runGit(['rev-parse', '--show-toplevel'], cwd)).trim()
+}
+
+/**
  * Collect a local diff.
+ *
+ * `working` includes files git does not track yet: a new file is as much a
+ * part of the change as an edited one, and the easiest place to leave a secret.
  *
  * @param mode - Which changes to review
  * @param base - Base ref for branch mode
@@ -45,7 +63,47 @@ export async function collectLocalDiff(mode: DiffMode, base: string, cwd?: strin
   if (mode === 'branch' && (!base || base.startsWith('-')))
     throw new Error(`Invalid git base ref: ${JSON.stringify(base)}`)
 
-  const proc = Bun.spawn(['git', ...diffArgsFor(mode, base)], { cwd, stdout: 'pipe', stderr: 'pipe' })
+  return mode === 'working'
+    ? collectWorkingDiff(await repositoryRoot(cwd))
+    : runGit(diffArgsFor(mode, base), cwd)
+}
+
+/**
+ * Diff the working tree, untracked files included.
+ *
+ * Git only diffs files its index knows. They are added to a copy of the index,
+ * so the one the user is staging into stays as it is.
+ */
+async function collectWorkingDiff(root: string): Promise<string> {
+  const scratch = await mkdtemp(join(tmpdir(), 'buddy-index-'))
+  try {
+    const index = join(scratch, 'index')
+    const current = Bun.file(resolve(root, (await runGit(['rev-parse', '--git-path', 'index'], root)).trim()))
+    // A repository nothing was ever staged in has no index.
+    if (await current.exists())
+      await Bun.write(index, current)
+
+    const env = { GIT_INDEX_FILE: index }
+    await runGit(['add', '--intent-to-add', '--', '.'], root, env)
+
+    // Before the first commit there is no HEAD, and everything is new.
+    const hasCommits = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], root).then(() => true, () => false)
+    const base = hasCommits ? 'HEAD' : (await runGit(['hash-object', '-t', 'tree', '--stdin'], root)).trim()
+    return await runGit(['diff', ...STABLE_DIFF_OPTIONS, base], root, env)
+  }
+  finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+async function runGit(args: string[], cwd?: string, env: Record<string, string> = {}): Promise<string> {
+  const proc = Bun.spawn(['git', ...args], {
+    cwd,
+    env: { ...process.env, ...env },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
 
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -53,9 +111,8 @@ export async function collectLocalDiff(mode: DiffMode, base: string, cwd?: strin
     proc.exited,
   ])
 
-  if (exitCode !== 0) {
-    throw new Error(`git diff failed: ${stderr.trim() || `exit ${exitCode}`}`)
-  }
+  if (exitCode !== 0)
+    throw new Error(`git ${args[0]} failed: ${stderr.trim() || `exit ${exitCode}`}`)
 
   return stdout
 }
