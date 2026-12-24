@@ -1,7 +1,10 @@
-import type { PackageUpdate } from '../src/types'
-import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import type { AdvisoryQuery } from '../src/services/security-advisories'
+import type { PackageUpdate, SecurityAdvisory, VulnerabilitySeverity } from '../src/types'
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { settleVersion } from '../src/rules/version-policy'
 import {
   advisoryKey,
+  createAdvisoryCheck,
   normalizeSeverity,
   SecurityAdvisoryService,
   toOsvEcosystem,
@@ -353,5 +356,45 @@ describe('security-advisories', () => {
       expect(rows).toHaveLength(1)
       expect(rows[0]).toContain('first line second line')
     })
+  })
+})
+
+describe('createAdvisoryCheck', () => {
+  const advisory = (id: string, severity: VulnerabilitySeverity): SecurityAdvisory => ({ id, aliases: [], summary: id, severity, url: '' })
+  /** A service that knows these advisories, by version. */
+  const service = (byVersion: Record<string, SecurityAdvisory[]>): { findAdvisories: ReturnType<typeof mock> } => ({
+    findAdvisories: mock(async (queries: AdvisoryQuery[]) => new Map(queries.flatMap((query) => {
+      const advisories = byVersion[query.version]
+      return advisories ? [[advisoryKey(query), advisories] as const] : []
+    }))),
+  })
+
+  it('success case - settles on the newest version without a new advisory', async () => {
+    const osv = service({ '4.17.21': [advisory('NEW', 'high')] })
+    const candidate = { ...update(), alternatives: () => [{ version: '4.17.20', updateType: 'patch' as const }] }
+
+    expect((await settleVersion(candidate, createAdvisoryCheck(osv, [candidate])))?.newVersion).toBe('4.17.20')
+    // Everything the scan found is looked up together.
+    expect(osv.findAdvisories.mock.calls.map(([queries]) => queries.length)).toEqual([2, 1])
+  })
+
+  it.each([
+    ['a version no safer than the current one', [advisory('A', 'high')], [advisory('A', 'high')], true],
+    ['a fix with a lesser problem of its own', [advisory('A', 'high')], [advisory('B', 'low')], true],
+    ['a fix with a worse problem of its own', [advisory('A', 'low')], [advisory('B', 'critical')], false],
+    ['a new problem', [], [advisory('B', 'moderate')], false],
+  ])('edge case - %s', async (_name, before, after, isAllowed) => {
+    const check = createAdvisoryCheck(service({ '4.17.15': before, '4.17.21': after }), [update()])
+    expect(await check(update())).toBe(isAllowed)
+  })
+
+  it('edge case - ignores what is below the configured severity, and what OSV does not cover', async () => {
+    const osv = service({ '4.17.21': [advisory('B', 'low')] })
+    expect(await createAdvisoryCheck(osv, [update()], 'high')(update())).toBe(true)
+    expect(await createAdvisoryCheck(osv, [])(update({ dependencyType: 'docker-image' }))).toBe(true)
+  })
+
+  it('success case - covers catalog entries', () => {
+    expect(toOsvEcosystem('catalog')).toBe('npm')
   })
 })

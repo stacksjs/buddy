@@ -211,6 +211,9 @@ export default {
 } satisfies BuddyConfig
 ```
 
+A release with an advisory of its own is not proposed, unless it fixes one at
+least as severe. Buddy offers the newest release without one instead.
+
 Security handling changes ordering and labelling, not the version range: an
 advisory whose fix is a minor release is still subject to the configured
 strategy. Widen `strategy`, or add a rule, if you want those to land.

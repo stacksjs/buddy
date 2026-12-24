@@ -39,7 +39,7 @@ import { applyTemplate, templateTokensForGroup } from './pr/templates'
 import { RegistryClient } from './registry/registry-client'
 import { PackageScanner } from './scanner/package-scanner'
 import { DeprecatedDependenciesChecker } from './services/deprecated-dependencies-checker'
-import { SecurityAdvisoryService } from './services/security-advisories'
+import { createAdvisoryCheck, SecurityAdvisoryService } from './services/security-advisories'
 import { auditRepositoryVulnerabilities } from './services/vulnerability-audit'
 import { getGitHubServerUrl } from './utils/endpoints'
 import { getGitHubReadToken } from './utils/github-auth'
@@ -69,6 +69,9 @@ export class Buddy {
   /** Dependencies outside the package registries that could not be looked up. */
   private readonly unchecked = new Set<string>()
 
+  /** Kept for the run, so that an advisory is read once. */
+  private readonly advisories: SecurityAdvisoryService
+
   constructor(
     private readonly config: BuddyConfig,
     private readonly projectPath: string = process.cwd(),
@@ -80,6 +83,8 @@ export class Buddy {
     // process-wide default. Setting it here means one `logLevel` governs every
     // line buddy prints, including from library use.
     setDefaultLogger(this.logger)
+
+    this.advisories = new SecurityAdvisoryService(this.logger)
 
     // Auto-detect repository owner/name if not configured
     this.resolveRepositoryConfig()
@@ -901,8 +906,7 @@ export class Buddy {
       return updates
 
     try {
-      const service = new SecurityAdvisoryService(this.logger)
-      const annotated = await service.annotateUpdates(
+      const annotated = await this.advisories.annotateUpdates(
         updates,
         this.config.security?.minimumSeverity ?? 'low',
       )
@@ -1398,7 +1402,7 @@ export class Buddy {
       }
 
       let listed: Promise<Array<{ version: string, publishedAt?: Date }>> | undefined
-      const releases = () => listed ??= fetchGitHubReleases(source.owner, source.repo, token).then(entries =>
+      const releases = () => listed ??= fetchGitHubReleases(source.owner, source.repo, token, true).then(entries =>
         entries.map(({ tag, publishedAt }) => ({
           version: tag.trim().replace(/^v/i, ''),
           ...(publishedAt ? { publishedAt } : {}),
@@ -2347,10 +2351,19 @@ export class Buddy {
    */
   private async applyVersionPolicy(candidates: UpdateCandidate[], strategy = this.config.packages?.strategy ?? 'all'): Promise<PackageUpdate[]> {
     const rules = this.activeRules()
+    const isSafe = this.config.security?.enabled === false
+      ? () => true
+      : createAdvisoryCheck(this.advisories, candidates, this.config.security?.minimumSeverity)
     const settled = await mapWithConcurrency(
       candidates,
-      candidate => settleVersion(candidate, async (update, publishedAt) =>
-        this.isUpdateTypeAllowed(update, rules, strategy) && await this.isOldEnough(update, rules, publishedAt)),
+      candidate => settleVersion(candidate, async (update, publishedAt) => {
+        if (!this.isUpdateTypeAllowed(update, rules, strategy) || !await this.isOldEnough(update, rules, publishedAt))
+          return false
+        const isAllowed = await isSafe(update)
+        if (!isAllowed)
+          this.logger.warn(`🔒 Not proposing ${update.name} ${update.newVersion}: it has a known vulnerability that ${update.currentVersion} does not`)
+        return isAllowed
+      }),
       10,
     )
 

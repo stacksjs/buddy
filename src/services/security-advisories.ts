@@ -31,6 +31,7 @@ export function toOsvEcosystem(dependencyType: Dependency['type']): string | nul
     case 'devDependencies':
     case 'peerDependencies':
     case 'optionalDependencies':
+    case 'catalog':
       return 'npm'
     case 'require':
     case 'require-dev':
@@ -449,18 +450,10 @@ export class SecurityAdvisoryService {
     const queryIndexes: number[] = []
 
     updates.forEach((update, index) => {
-      const ecosystem = toOsvEcosystem(update.dependencyType)
-      if (!ecosystem)
+      const query = advisoryQueryFor(update, update.currentVersion)
+      if (!query)
         return
-      const version = advisoryVersion(update.currentVersion)
-      if (!version)
-        return
-      // Actions are referenced as `v4`, which OSV indexes as `4`. Sending the
-      // written form matches nothing and would read as "no advisories".
-      const normalized = ecosystem === 'GitHub Actions' ? version.replace(/^v/i, '') : version
-      if (!normalized)
-        return
-      queries.push({ name: update.name, version: normalized, ecosystem })
+      queries.push(query)
       queryIndexes.push(index)
     })
 
@@ -584,6 +577,64 @@ export class SecurityAdvisoryService {
         return null
       }
     })
+  }
+}
+
+/** The lookup for one version of an updated package, or `null` when OSV does not cover it. */
+function advisoryQueryFor(update: Pick<PackageUpdate, 'name' | 'dependencyType'>, declared: string): AdvisoryQuery | null {
+  const ecosystem = toOsvEcosystem(update.dependencyType)
+  // Actions are referenced as `v4`, which OSV indexes as `4`. Sending the
+  // written form matches nothing and would read as "no advisories".
+  const version = advisoryVersion(declared).replace(/^v/i, '')
+  return ecosystem && version ? { name: update.name, version, ecosystem } : null
+}
+
+/**
+ * Build a policy that refuses versions less safe than the one in use.
+ *
+ * The newest release can carry an advisory of its own. An older one without it
+ * is the better proposal, and no proposal is better than a vulnerable one.
+ * A version that also fixes something at least as severe is still allowed.
+ *
+ * @param service - Where to look advisories up
+ * @param candidates - Updates about to be settled, looked up together
+ * @param minimumSeverity - Ignore advisories below this level
+ * @returns The check. It allows everything OSV gave no answer about
+ */
+export function createAdvisoryCheck(
+  service: Pick<SecurityAdvisoryService, 'findAdvisories'>,
+  candidates: readonly PackageUpdate[],
+  minimumSeverity: VulnerabilitySeverity = 'low',
+): (update: PackageUpdate) => Promise<boolean> {
+  const found = new Map<string, Promise<SecurityAdvisory[]>>()
+  const lookUp = (queries: Array<AdvisoryQuery | null>): void => {
+    const missing = queries.filter(query => query !== null && !found.has(advisoryKey(query))) as AdvisoryQuery[]
+    if (missing.length === 0)
+      return
+    const answer = service.findAdvisories([...new Map(missing.map(query => [advisoryKey(query), query])).values()])
+    for (const query of missing) {
+      found.set(advisoryKey(query), answer.then(advisories => (advisories.get(advisoryKey(query)) ?? [])
+        .filter(({ severity }) => SEVERITY_ORDER[severity] >= SEVERITY_ORDER[minimumSeverity])))
+    }
+  }
+  const queriesFor = (update: PackageUpdate): [AdvisoryQuery | null, AdvisoryQuery | null] =>
+    [advisoryQueryFor(update, update.currentVersion), advisoryQueryFor(update, update.newVersion)]
+  const worst = (advisories: SecurityAdvisory[]): number => Math.max(-1, ...advisories.map(({ severity }) => SEVERITY_ORDER[severity]))
+
+  let isPrepared = false
+  return async (update) => {
+    if (!isPrepared) {
+      isPrepared = true
+      lookUp(candidates.flatMap(queriesFor))
+    }
+    const [current, proposed] = queriesFor(update)
+    if (!current || !proposed)
+      return true
+    lookUp([current, proposed])
+    const [before, after] = await Promise.all([current, proposed].map(query => found.get(advisoryKey(query))!))
+    const introduced = after!.filter(({ id }) => !before!.some(advisory => advisory.id === id))
+    const resolved = before!.filter(({ id }) => !after!.some(advisory => advisory.id === id))
+    return introduced.length === 0 || worst(resolved) >= worst(introduced)
   }
 }
 
