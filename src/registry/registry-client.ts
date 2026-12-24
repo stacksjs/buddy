@@ -11,6 +11,7 @@ import { PackageRegistryError } from '../types'
 import { rewriteComposerConstraint } from '../utils/composer-parser'
 import { AsyncMemo, DEFAULT_CONCURRENCY, mapWithConcurrency } from '../utils/concurrency'
 import { isLocationRange } from '../utils/dependency-file-parser'
+import { formatError } from '../utils/errors'
 import { getComposerRegistryUrl, getGitHubApiUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
 import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
@@ -117,6 +118,11 @@ interface PackagistResponse {
 // as CLI args. Disallow a leading `-` so flag injection (e.g. `--cwd=…`) is impossible.
 const SAFE_PKG_ARG = /^(?!-)[\w.@/*+-]+$/
 
+/** Whether a registry answered that it has no such package. */
+function isUnknownPackage(response: Response): boolean {
+  return response.status === 404 || response.status === 410
+}
+
 function assertSafePkgArg(arg: string, label: string): void {
   if (!SAFE_PKG_ARG.test(arg)) {
     throw new PackageRegistryError(
@@ -179,6 +185,12 @@ export class RegistryClient {
   /** Packagist responses, memoized for the same reason as {@link packumentCache}. */
   private readonly composerCache = new AsyncMemo<PackagistResponse | null>()
 
+  /** Lookups that got no answer, with the reason. */
+  private readonly unavailable = new Map<string, string>()
+
+  /** Whether any registry answered, if only that it has no such package. */
+  private hasRegistryAnswered = false
+
   constructor(
     private readonly projectPath: string,
     private readonly logger: Logger,
@@ -196,6 +208,32 @@ export class RegistryClient {
   clearCache(): void {
     this.packumentCache.clear()
     this.composerCache.clear()
+    this.unavailable.clear()
+    this.hasRegistryAnswered = false
+  }
+
+  /**
+   * Packages no registry gave an answer about, so nobody knows whether they are
+   * out of date. One a registry does not have is not among them.
+   */
+  get unavailablePackages(): string[] {
+    return [...this.unavailable.keys()].sort()
+  }
+
+  /** Remember what became of a lookup, whose callers only see a missing result. */
+  private recordLookup(packageName: string, failure?: string): void {
+    if (failure === undefined)
+      this.hasRegistryAnswered = true
+    else
+      this.unavailable.set(packageName, failure)
+  }
+
+  /** @throws {PackageRegistryError} When every lookup failed, which says nothing about the packages */
+  private assertRegistryAnswered(): void {
+    if (this.hasRegistryAnswered || this.unavailable.size === 0)
+      return
+    const [[packageName, failure]] = this.unavailable
+    throw new PackageRegistryError(`No registry answered for any of ${this.unavailable.size} package(s). ${packageName}: ${failure}`)
   }
 
   /**
@@ -222,12 +260,16 @@ export class RegistryClient {
           // worth surfacing because it silently degrades the scan.
           const log = response.status === 404 ? this.logger.debug : this.logger.warn
           log.call(this.logger, `No registry data for ${packageName}: HTTP ${response.status}`)
+          this.recordLookup(packageName, isUnknownPackage(response) ? undefined : `HTTP ${response.status}`)
           return null
         }
 
-        return await response.json() as NpmRegistryPackument
+        const packument = await response.json() as NpmRegistryPackument
+        this.recordLookup(packageName)
+        return packument
       }
       catch (error) {
+        this.recordLookup(packageName, formatError(error))
         this.logger.warn(`Failed to fetch registry data for ${packageName}:`, error)
         return null
       }
@@ -249,12 +291,17 @@ export class RegistryClient {
           headers: { 'User-Agent': 'buddy' },
         })
 
-        if (!response.ok)
+        if (!response.ok) {
+          this.recordLookup(packageName, isUnknownPackage(response) ? undefined : `HTTP ${response.status}`)
           return null
+        }
 
-        return await response.json() as PackagistResponse
+        const metadata = await response.json() as PackagistResponse
+        this.recordLookup(packageName)
+        return metadata
       }
       catch (error) {
+        this.recordLookup(packageName, formatError(error))
         this.logger.warn(`Failed to get Composer metadata for ${packageName}:`, error)
         return null
       }
@@ -426,6 +473,7 @@ export class RegistryClient {
         }
       }
 
+      this.assertRegistryAnswered()
       this.logger.success(`Found ${updates.length} package updates`)
       return updates
     }
@@ -528,19 +576,25 @@ export class RegistryClient {
   }
 
   /**
-   * Check if a package exists in the registry.
+   * Check whether a package exists in the registry.
    *
-   * @param packageName - Package to look up
-   * @returns Whether the registry has a record for it
+   * @param packageName - Package to look for
+   * @returns `false` when the registry has no such package, or the name is not one
+   * @throws {PackageRegistryError} When the registry gave no answer
    */
   async packageExists(packageName: string): Promise<boolean> {
     try {
       assertSafePkgArg(packageName, 'package name')
-      return (await this.fetchPackument(packageName)) !== null
     }
     catch {
       return false
     }
+
+    const isFound = (await this.fetchPackument(packageName)) !== null
+    const failure = this.unavailable.get(packageName)
+    if (failure !== undefined)
+      throw new PackageRegistryError(`Could not look up ${packageName}: ${failure}`, packageName)
+    return isFound
   }
 
   /**

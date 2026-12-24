@@ -560,7 +560,7 @@ describe('adapter-driven scan', () => {
   it('edge case - a repository with no manifests scans clean', async () => {
     const result = await scanEcosystems({ dir: root, logger: Logger.silent() })
 
-    expect(result).toEqual({ updates: [], dependenciesByEcosystem: {}, manifests: [] })
+    expect(result).toEqual({ updates: [], dependenciesByEcosystem: {}, manifests: [], unchecked: [] })
   })
 
   it('success case - strips operators to get a comparable version', () => {

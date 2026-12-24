@@ -832,34 +832,25 @@ describe('buddy orchestration', () => {
       expect(publish).toHaveBeenCalledWith(expect.objectContaining({ head, base: 'main' }))
     })
 
-    it('failure case - returns early when no repository is configured', async () => {
+    it('failure case - refuses to run when no repository is configured', async () => {
       const buddy = new Buddy({ logLevel: 'silent' } as BuddyConfig)
-      const errorSpy = loggerSpy(buddy, 'error')
 
-      await buddy.createPullRequests(makeScanResult([]))
-
-      expect(errorSpy.mock.calls.some((call: unknown[]) =>
-        String(call[0]).includes('Repository configuration required'))).toBe(true)
+      // Returning quietly ended in "Update process completed!" and exit 0.
+      await expect(buddy.createPullRequests(makeScanResult([]))).rejects.toThrow('Repository configuration required')
     })
 
-    it('failure case - returns early when owner or name is missing', async () => {
+    it('failure case - refuses to run when owner or name is missing', async () => {
       const buddy = new Buddy({ logLevel: 'silent', repository: { provider: 'github' } } as unknown as BuddyConfig)
-      const errorSpy = loggerSpy(buddy, 'error')
 
-      await buddy.createPullRequests(makeScanResult([]))
-
-      expect(errorSpy.mock.calls.some((call: unknown[]) =>
-        String(call[0]).includes('owner and name are required'))).toBe(true)
+      // Returning quietly ended in "Update process completed!" and exit 0.
+      await expect(buddy.createPullRequests(makeScanResult([]))).rejects.toThrow('owner and name are required')
     })
 
-    it('failure case - returns early when no token is in the environment', async () => {
+    it('failure case - refuses to run when no token is in the environment', async () => {
       const buddy = new Buddy(baseConfig(), os.tmpdir())
-      const errorSpy = loggerSpy(buddy, 'error')
 
-      await buddy.createPullRequests(makeScanResult([]))
-
-      expect(errorSpy.mock.calls.some((call: unknown[]) =>
-        String(call[0]).includes('GITHUB_TOKEN or BUDDY_TOKEN'))).toBe(true)
+      // Returning quietly ended in "Update process completed!" and exit 0.
+      await expect(buddy.createPullRequests(makeScanResult([]))).rejects.toThrow('GITHUB_TOKEN or BUDDY_TOKEN')
     })
 
     it('edge case - accepts the PAT under the older BUDDY_BOT_TOKEN name', async () => {

@@ -225,8 +225,10 @@ describe('RegistryClient HTTP behavior', () => {
       fetchSpy = stubFetch(async () => new Response('forbidden', { status: 403 }))
 
       const client = makeClient()
-      expect(await client.packageExists('gone-pkg')).toBe(false)
+      // Refused is not the same as unknown, so nothing is claimed about it.
+      await expect(client.packageExists('gone-pkg')).rejects.toThrow('Could not look up gone-pkg: HTTP 403')
       expect(mockLogger.warn).toHaveBeenCalledWith('No registry data for gone-pkg: HTTP 403')
+      expect(client.unavailablePackages).toEqual(['gone-pkg'])
       expect(fetchSpy).toHaveBeenCalledTimes(1)
     })
   })

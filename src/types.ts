@@ -818,6 +818,8 @@ export interface UpdateScanResult {
   scannedAt: Date
   /** Scan duration in milliseconds */
   duration: number
+  /** Dependencies whose latest version could not be looked up, sorted by name */
+  unchecked?: string[]
   /**
    * Groups as they would be under another strategy, for every package. An open
    * pull request may carry updates this run did not look for.

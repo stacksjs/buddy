@@ -16,6 +16,8 @@ export interface AdapterScanResult {
   dependenciesByEcosystem: Record<string, number>
   /** Adapters that found manifests, with how many */
   manifests: Array<{ ecosystem: string, files: string[] }>
+  /** Dependencies whose registry gave no answer */
+  unchecked: string[]
 }
 
 /** Options for an adapter-driven scan. */
@@ -56,6 +58,7 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
   const updates: UpdateCandidate[] = []
   const dependenciesByEcosystem: Record<string, number> = {}
   const manifests: AdapterScanResult['manifests'] = []
+  const unchecked: string[] = []
 
   await Promise.all(adapters.map(async (adapter) => {
     let files: string[]
@@ -132,6 +135,7 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
         }
         catch (error) {
           logger.warn(`⚠️ ${adapter.name}: could not check ${dependency.name}: ${error}`)
+          unchecked.push(dependency.name)
           return null
         }
       }, 8)
@@ -140,7 +144,7 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
     }
   }))
 
-  return { updates, dependenciesByEcosystem, manifests }
+  return { updates, dependenciesByEcosystem, manifests, unchecked }
 }
 
 /**

@@ -20,6 +20,7 @@ import { basename, isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { DashboardGenerator } from './dashboard/dashboard-generator'
 import { createProvider, resolveProviderToken, supports } from './git/provider'
+import { BuddyError } from './types'
 import { formatError } from './utils/errors'
 import { evaluateAutoMerge, evaluateAutoMergeForUpdates, resolveAutoMergeConfig } from './pr/auto-merge'
 import { belongsToGroup, carriedUpdates, CLOSED_BY_BUDDY, completeGroup, declinedPullRequests, isDeclined, refreshedLabels, wasClosedByBuddy, withUpdates } from './pr/lifecycle'
@@ -62,6 +63,9 @@ export class Buddy {
   private readonly registryClient: RegistryClient
   private eventBus: EventBus | null = null
   private readonly dashboardGenerator: DashboardGenerator
+
+  /** Dependencies outside the package registries that could not be looked up. */
+  private readonly unchecked = new Set<string>()
 
   constructor(
     private readonly config: BuddyConfig,
@@ -344,6 +348,11 @@ export class Buddy {
       this.logger.info(`Auto-detected repository: ${resolution.owner}/${resolution.name} from GITHUB_REPOSITORY`)
   }
 
+  /** Dependencies of any kind whose latest version could not be looked up. */
+  get uncheckedDependencies(): string[] {
+    return [...new Set([...this.unchecked, ...this.registryClient.unavailablePackages])].sort()
+  }
+
   /**
    * Scan for dependency updates
    *
@@ -351,6 +360,7 @@ export class Buddy {
    */
   async scanForUpdates(selection: UpdateSelection = {}): Promise<UpdateScanResult> {
     const startTime = Date.now()
+    this.unchecked.clear()
     this.logger.info('Starting dependency update scan...')
 
     try {
@@ -433,6 +443,8 @@ export class Buddy {
         ...(this.config.packages?.ignorePaths ? { ignorePaths: this.config.packages.ignorePaths } : {}),
         logger: this.logger,
       })
+      for (const name of adapterScan.unchecked)
+        this.unchecked.add(name)
       if (adapterScan.manifests.length > 0) {
         this.logger.info(
           `⏱️  Ecosystem checks took ${Date.now() - adapterStartTime}ms `
@@ -481,6 +493,7 @@ export class Buddy {
         groups,
         scannedAt: new Date(),
         duration: scanDuration,
+        unchecked: this.uncheckedDependencies,
         atStrategy,
       }
 
@@ -875,17 +888,11 @@ export class Buddy {
 
     try {
       // Check if repository is configured
-      if (!this.config.repository) {
-        this.logger.error('❌ Repository configuration required for PR creation')
-        this.logger.info('Configure repository.provider, repository.owner, repository.name in buddy.config.ts')
-        return
-      }
+      if (!this.config.repository)
+        throw new BuddyError('Repository configuration required for PR creation. Configure repository.provider, repository.owner, repository.name in buddy.config.ts', 'REPOSITORY_REQUIRED')
 
-      if (!this.config.repository.owner || !this.config.repository.name) {
-        this.logger.error('❌ Repository owner and name are required for PR creation')
-        this.logger.info('Set them in buddy.config.ts or ensure GITHUB_REPOSITORY env var is available')
-        return
-      }
+      if (!this.config.repository.owner || !this.config.repository.name)
+        throw new BuddyError('Repository owner and name are required for PR creation. Set them in buddy.config.ts or ensure GITHUB_REPOSITORY env var is available', 'REPOSITORY_REQUIRED')
 
       // Resolve primary token from explicit config, provider-specific env vars
       // (GitLab/Bitbucket/GitHub), or legacy BUDDY_BOT_TOKEN.
@@ -897,12 +904,12 @@ export class Buddy {
         || resolveProviderToken(providerName)?.token
         || (providerName === 'github' ? workflowToken : undefined)
       if (!providerToken) {
-        this.logger.error(
+        throw new BuddyError(
           providerName === 'github'
-            ? '❌ GITHUB_TOKEN or BUDDY_TOKEN environment variable required for PR creation'
-            : `❌ GITHUB_TOKEN or BUDDY_TOKEN / ${providerName.toUpperCase()}_TOKEN environment variable required for ${providerName} PR creation`,
+            ? 'GITHUB_TOKEN or BUDDY_TOKEN environment variable required for PR creation'
+            : `${providerName.toUpperCase()}_TOKEN or BUDDY_TOKEN environment variable required for ${providerName} PR creation`,
+          'TOKEN_REQUIRED',
         )
-        return
       }
 
       const primaryToken = providerToken
@@ -1517,11 +1524,13 @@ export class Buddy {
         }
         else {
           this.logger.warn(`Could not fetch latest version for ${dep.name}`)
+          this.unchecked.add(dep.name)
         }
         return null
       }
       catch (error) {
         this.logger.warn(`Failed to check version for action ${dep.name}:`, error)
+        this.unchecked.add(dep.name)
         return null
       }
     })
@@ -1611,6 +1620,7 @@ export class Buddy {
       }
       catch (error) {
         this.logger.warn(`Could not check engine ${dep.name}:`, error)
+        this.unchecked.add(dep.name)
         return null
       }
     })
@@ -1691,11 +1701,13 @@ export class Buddy {
         }
         else {
           this.logger.warn(`Could not fetch latest version for Docker image ${dep.name}`)
+          this.unchecked.add(dep.name)
         }
         return null
       }
       catch (error) {
         this.logger.warn(`Failed to check version for Docker image ${dep.name}:`, error)
+        this.unchecked.add(dep.name)
         return null
       }
     })
