@@ -1778,6 +1778,32 @@ export class GitHubProvider implements GitProvider {
     return true
   }
 
+  async cancelAutoMerge(prNumber: number): Promise<boolean> {
+    const query = `query($owner: String!, $repo: String!, $number: Int!) {
+      viewer { login }
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) { id autoMergeRequest { enabledBy { login } } }
+      }
+    }`
+    const { data, errors } = await this.graphqlRequest(query, { owner: this.owner, repo: this.repo, number: prNumber })
+    if (errors?.length)
+      throw new Error(errors.map((error: { message: string }) => error.message).join('; '))
+
+    // An app is `name[bot]` as the viewer and `name` as an actor.
+    const account = (login?: string): string | undefined => login?.replace(/\[bot\]$/, '').toLowerCase()
+    const pr = data?.repository?.pullRequest
+    const queuedBy = account(pr?.autoMergeRequest?.enabledBy?.login)
+    if (!queuedBy || queuedBy !== account(data?.viewer?.login))
+      return false
+
+    const response = await this.graphqlRequest(`mutation($pullRequestId: ID!) {
+      disablePullRequestAutoMerge(input: { pullRequestId: $pullRequestId }) { pullRequest { number } }
+    }`, { pullRequestId: pr.id })
+    if (response.errors?.length)
+      throw new Error(response.errors.map((error: { message: string }) => error.message).join('; '))
+    return true
+  }
+
   /**
    * List the review threads on a pull request, oldest first.
    *
@@ -2338,7 +2364,7 @@ export class GitHubProvider implements GitProvider {
    * @param retries - Transport-level retry attempts for rate limits
    * @throws {GitHubApiError} On any non-2xx response
    */
-  private async apiRequest(endpoint: string, data?: any, tokenOverride?: string, retries = 0): Promise<any> {
+  private async apiRequest(endpoint: string, data?: any, tokenOverride?: string, retries?: number): Promise<any> {
     const spaceIdx = endpoint.indexOf(' ')
     const method = spaceIdx === -1 ? 'GET' : endpoint.slice(0, spaceIdx)
     const path = spaceIdx === -1 ? endpoint : endpoint.slice(spaceIdx + 1)
@@ -2361,7 +2387,8 @@ export class GitHubProvider implements GitProvider {
 
     const response = await fetchWithTimeout(url, {
       ...options,
-      retries,
+      // Reading again is free, and a single 502 should not decide anything.
+      retries: retries ?? (method === 'GET' ? 2 : 0),
       onRetry: ({ delayMs, reason }) =>
         this.logger.info(`⏳ ${reason} on ${method} ${path}, retrying in ${Math.round(delayMs / 1000)}s...`),
     })

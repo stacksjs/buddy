@@ -49,6 +49,8 @@ Two mechanisms, picked automatically:
 
 Nothing is required of you to choose between them: if GitHub refuses to queue a PR, `update-check` picks it up on its next run.
 
+A queued merge is taken back when the pull request stops qualifying: it gains an update your conditions exclude, somebody adds the opt-out label, or a rule changes. Buddy only takes back merges it queued itself, never one a person queued.
+
 ```bash
 buddy update-check --dry-run --verbose
 ```

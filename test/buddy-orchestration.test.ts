@@ -285,6 +285,41 @@ describe('buddy orchestration', () => {
       expect(provider.mergePullRequest).toHaveBeenCalledTimes(2)
     })
 
+    it('failure case - does not merge a commit it could not read', async () => {
+      // One 502 used to mean the merge went ahead without pinning the commit.
+      const provider = makeMergeProvider([makePR()], 'success')
+      provider.getPullRequestHeadSha = mock(() => Promise.resolve(''))
+      const buddy = new Buddy(autoMergeConfig())
+      ;(buddy as any).createGitProvider = async () => provider
+      loggerSpy(buddy, 'warn')
+
+      expect(await buddy.mergeEligiblePullRequests()).toEqual([])
+      expect(provider.mergePullRequest).not.toHaveBeenCalled()
+    })
+
+    it('success case - withdraws a queued PR that a maintainer opted out', async () => {
+      const provider = makeMergeProvider([makePR({ labels: ['do-not-merge'] })], 'pending')
+      provider.cancelAutoMerge = mock(() => Promise.resolve(true))
+      const config = autoMergeConfig()
+      config.pullRequest!.autoMerge!.optOutLabel = 'do-not-merge'
+      const buddy = new Buddy(config)
+      ;(buddy as any).createGitProvider = async () => provider
+      loggerSpy(buddy, 'warn')
+
+      expect(await buddy.mergeEligiblePullRequests()).toEqual([])
+      expect(provider.cancelAutoMerge).toHaveBeenCalledWith(101)
+    })
+
+    it('edge case - a queued PR that only waits for its checks stays queued', async () => {
+      const provider = makeMergeProvider([makePR()], 'pending')
+      provider.cancelAutoMerge = mock(() => Promise.resolve(true))
+      const buddy = new Buddy(autoMergeConfig())
+      ;(buddy as any).createGitProvider = async () => provider
+
+      await buddy.mergeEligiblePullRequests()
+      expect(provider.cancelAutoMerge).not.toHaveBeenCalled()
+    })
+
     it('edge case - returns empty when auto-merge is disabled, without building a provider', async () => {
       const buddy = new Buddy(baseConfig())
       const factory = mock(() => Promise.resolve(makeMergeProvider([makePR()], 'success')))

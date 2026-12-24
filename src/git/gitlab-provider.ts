@@ -636,6 +636,20 @@ export class GitLabProvider implements GitProvider {
     }
   }
 
+  async cancelAutoMerge(prNumber: number): Promise<boolean> {
+    const path = `/projects/${this.projectId}/merge_requests/${prNumber}`
+    const mr = await this.request<{ merge_when_pipeline_succeeds?: boolean, merge_user?: { id?: number } | null }>('GET', path)
+    if (!mr.merge_when_pipeline_succeeds)
+      return false
+
+    const viewer = await this.request<{ id?: number }>('GET', '/user')
+    if (!viewer.id || mr.merge_user?.id !== viewer.id)
+      return false
+
+    await this.request('POST', `${path}/cancel_merge_when_pipeline_succeeds`)
+    return true
+  }
+
   async getPullRequestChecksState(prNumber: number): Promise<'success' | 'failure' | 'pending' | 'none'> {
     try {
       const [mr, pipelines] = await Promise.all([

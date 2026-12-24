@@ -239,6 +239,9 @@ export class Buddy {
       }
 
       const { prBody, changes } = await this.describeGroup(group, fileUpdates, new PullRequestGenerator(this.config, this.logger, this.projectPath))
+      const decision = evaluateAutoMergeForUpdates(group.updates, pr.labels, this.config, pr.draft)
+      if (!decision.eligible)
+        await this.withdrawAutoMerge(gitProvider, pr, decision.reason)
       await gitProvider.commitChanges(pr.head, this.commitMessageFor(group, '(rebased)'), changes, baseBranch)
 
       const title = this.prTitleFor(group)
@@ -1104,6 +1107,10 @@ export class Buddy {
               // leave the branch equal to base and GitHub closes such a PR.
               const { hasBranchDifferences } = await import('./utils/git')
               const changed = await hasBranchDifferences(changes, existingPR.head, this.projectPath)
+              // Before the push, so that nothing merges on the old decision.
+              const decision = evaluateAutoMergeForUpdates(settled.updates, existingPR.labels, this.config, existingPR.draft)
+              if (!decision.eligible)
+                await this.withdrawAutoMerge(gitProvider, existingPR, decision.reason)
               await gitProvider.commitChanges(existingPR.head, this.commitMessageFor(settled, changed ? '(updated)' : '(rebased)'), changes, baseBranch)
               await refresh(existingPR)
               this.logger.success(`✅ Updated existing PR #${existingPR.number}: ${title}`)
@@ -2946,6 +2953,23 @@ export class Buddy {
   }
 
   /**
+   * Take back a queued merge from a pull request that no longer qualifies.
+   *
+   * A pull request is queued for the updates it carried then. It can gain a
+   * major since, or a maintainer can opt it out or change the rules.
+   *
+   * @param gitProvider - Provider the pull request lives on
+   * @param pr - The pull request
+   * @param reason - Why it does not qualify
+   */
+  private async withdrawAutoMerge(gitProvider: GitProvider, pr: PullRequest, reason: string): Promise<void> {
+    if (!supports(gitProvider, 'nativeAutoMerge', 'cancelAutoMerge'))
+      return
+    if (await gitProvider.cancelAutoMerge(pr.number))
+      this.logger.warn(`🔀 Withdrew PR #${pr.number} from auto-merge: ${reason}`)
+  }
+
+  /**
    * Merge open buddy PRs that qualify for auto-merge and have green checks.
    *
    * This is the fallback for repositories where GitHub cannot queue a merge
@@ -2971,9 +2995,24 @@ export class Buddy {
       isBuddyBranch(candidate.head)
       && (prNumber === undefined || candidate.number === prNumber),
     )) {
+      // Leaving the checks aside: waiting for them is what the queue is for.
+      const policy = evaluateAutoMerge(pr, this.config, true)
+      if (!policy.eligible) {
+        this.logger.debug(`🔀 PR #${pr.number} not merged: ${policy.reason}`)
+        if (!dryRun && !pr.isFromFork) {
+          await this.withdrawAutoMerge(gitProvider, pr, policy.reason)
+            .catch(error => this.logger.warn(`⚠️ Could not check whether PR #${pr.number} is still queued to merge: ${formatError(error)}`))
+        }
+        continue
+      }
+
       // Read before the checks: merging is pinned to this commit, so a push
       // that lands in between fails the merge instead of riding in unchecked.
       const headSha = await gitProvider.getPullRequestHeadSha(pr.number).catch(() => '')
+      if (!headSha) {
+        this.logger.warn(`⚠️ Not merging PR #${pr.number}: its current commit could not be read`)
+        continue
+      }
       let checks: 'success' | 'pending' | 'failure' | 'none' = 'none'
       if (settings.requireGreenCI && gitProvider.getPullRequestChecksState) {
         try {
@@ -3019,7 +3058,7 @@ export class Buddy {
       }
 
       try {
-        await gitProvider.mergePullRequest(pr.number, settings.strategy, headSha || undefined)
+        await gitProvider.mergePullRequest(pr.number, settings.strategy, headSha)
         this.logger.success(`🔀 Merged PR #${pr.number}: ${decision.reason}`)
         await this.events.emit('pr.merged', { number: pr.number, title: pr.title, strategy: settings.strategy })
         merged.push(pr.number)

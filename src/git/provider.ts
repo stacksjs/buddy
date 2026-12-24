@@ -336,6 +336,14 @@ export interface GitProvider {
   /** Requires `nativeAutoMerge`; resolves false when the platform refused */
   enableAutoMerge?: (prNumber: number, strategy?: 'merge' | 'squash' | 'rebase') => Promise<boolean>
 
+  /**
+   * Take back a merge this token's own account queued with `enableAutoMerge`.
+   * One a person queued is theirs and stays.
+   *
+   * @returns Whether there was one
+   */
+  cancelAutoMerge?: (prNumber: number) => Promise<boolean>
+
   /** Aggregate CI state of a pull request's head commit */
   getPullRequestChecksState?: (prNumber: number) => Promise<'success' | 'failure' | 'pending' | 'none'>
 

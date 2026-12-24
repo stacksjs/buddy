@@ -525,6 +525,37 @@ describe('gitHubProvider API surface', () => {
     })
   })
 
+  describe('cancelAutoMerge', () => {
+    const queuedBy = (login: string | null) => stubFetch(call => json(call.body?.includes('disablePullRequestAutoMerge')
+      ? { data: {} }
+      : {
+          data: {
+            viewer: { login: 'github-actions[bot]' },
+            repository: { pullRequest: { id: 'PR_abc', autoMergeRequest: login ? { enabledBy: { login } } : null } },
+          },
+        }))
+    const mutations = (calls: Array<{ body?: string }>) => calls.filter(call => call.body?.includes('disablePullRequestAutoMerge'))
+
+    it('success case - takes back what Buddy queued', async () => {
+      const calls = queuedBy('github-actions')
+
+      expect(await github().cancelAutoMerge(5)).toBe(true)
+      expect(mutations(calls)).toHaveLength(1)
+    })
+
+    it('failure case - leaves a merge a person queued', async () => {
+      const calls = queuedBy('maintainer')
+
+      expect(await github().cancelAutoMerge(5)).toBe(false)
+      expect(mutations(calls)).toHaveLength(0)
+    })
+
+    it('edge case - does nothing when none is queued', async () => {
+      queuedBy(null)
+      expect(await github().cancelAutoMerge(5)).toBe(false)
+    })
+  })
+
   describe('listReviewThreads', () => {
     it('success case - maps thread nodes and drops the unusable ones', async () => {
       stubFetch(() => json({
