@@ -3,7 +3,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, spy
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as pantry from 'ts-pantry'
 import { Buddy } from '../src/buddy'
+
+// `mock.module` outlives the file that calls it, so the real one is put back.
+const realPantry = { ...pantry }
 
 // Mock the ts-pantry module to return our test dependencies
 const mockResolveDependencyFile = mock(() => Promise.resolve({
@@ -94,6 +98,7 @@ describe('Bun deps.yaml Update Tests', () => {
   })
 
   afterAll(async () => {
+    mock.module('ts-pantry', () => realPantry)
     // Clean up
     await rm(testDir, { recursive: true, force: true })
   })

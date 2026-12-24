@@ -1,5 +1,6 @@
 import type { PackageUpdate } from '../src/types'
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import * as pantry from 'ts-pantry'
 // Import the real functions (not mocked) for testing the actual implementation
 import {
   generateDependencyFileUpdates,
@@ -10,6 +11,10 @@ import {
 
 // Test the real functions - only mock external dependencies
 const mockResolveDependencyFile = mock()
+const realPantry = { ...pantry }
+afterAll(() => {
+  mock.module('ts-pantry', () => realPantry)
+})
 mock.module('ts-pantry', () => ({
   resolveDependencyFile: mockResolveDependencyFile,
 }))
