@@ -354,7 +354,7 @@ describe('buddy orchestration', () => {
     it('success case - closes a PR whose every package is verifiably at or beyond target', async () => {
       stubScan([makeUpdate({ name: 'lodash', currentVersion: '4.17.21', newVersion: '4.17.22' })])
       const provider = makeCloseProvider([lodashPR()])
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       const emitted: Array<[string, unknown]> = []
       ;(buddy as any).eventBus = { emit: async (event: string, payload: unknown) => { emitted.push([event, payload]) } }
 
@@ -416,7 +416,7 @@ describe('buddy orchestration', () => {
       // rate-limited — closing every PR on that evidence would wipe them out.
       stubScan([])
       const provider = makeCloseProvider([lodashPR()])
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       loggerSpy(buddy, 'warn')
 
       await buddy.checkAndCloseSatisfiedPRs(provider, false)
@@ -428,7 +428,7 @@ describe('buddy orchestration', () => {
     it('failure case - keeps a PR open when its package is absent from the scan (unverifiable)', async () => {
       stubScan([makeUpdate({ name: 'react', currentVersion: '18.0.0', newVersion: '18.2.0' })])
       const provider = makeCloseProvider([lodashPR()])
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
 
       await buddy.checkAndCloseSatisfiedPRs(provider, false)
 
@@ -438,7 +438,7 @@ describe('buddy orchestration', () => {
     it('failure case - keeps a PR open when the scan still wants the same target version', async () => {
       stubScan([makeUpdate({ name: 'lodash', currentVersion: '4.17.20', newVersion: '4.17.21' })])
       const provider = makeCloseProvider([lodashPR()])
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
 
       await buddy.checkAndCloseSatisfiedPRs(provider, false)
 
@@ -458,7 +458,7 @@ describe('buddy orchestration', () => {
       // zero-unverifiable rule must keep the PR open.
       stubScan([makeUpdate({ name: 'lodash', currentVersion: '4.17.21', newVersion: '4.17.22' })])
       const provider = makeCloseProvider([twoPackagePR])
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
 
       await buddy.checkAndCloseSatisfiedPRs(provider, false)
 
@@ -468,7 +468,7 @@ describe('buddy orchestration', () => {
     it('edge case - dry run counts closures without performing them', async () => {
       stubScan([makeUpdate({ name: 'lodash', currentVersion: '4.17.21', newVersion: '4.17.22' })])
       const provider = makeCloseProvider([lodashPR()])
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
 
       await buddy.checkAndCloseSatisfiedPRs(provider, true)
 
@@ -769,13 +769,12 @@ describe('buddy orchestration', () => {
       { state: 'gets restored', initiallyExists: false, creations: 1 },
     ])('publishes fresh updates when the head branch $state and its closed PR cannot reopen', async ({ initiallyExists, creations }) => {
       process.env.GITHUB_TOKEN = 'test-token'
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       const update = makeUpdate()
       const group = { name: 'Non-Major Updates', updates: [update], updateType: 'patch' as const, title: 'chore(deps): update all non-major dependencies', body: 'x' }
       const head = 'buddy/update-non-major-updates'
       const closed = makePR({ head, state: 'closed', updatedAt: new Date() })
       let branchExists = initiallyExists
-      const reset = spyOn(buddy as any, 'resetWorkingTree').mockResolvedValue(undefined)
       const generate = spyOn(buddy as any, 'generateAllFileUpdates').mockResolvedValue([
         { path: 'package.json', content: '{"changed":true}\n', type: 'update' },
       ])
@@ -790,7 +789,7 @@ describe('buddy orchestration', () => {
       const commit = spyOn(GitHubProvider.prototype, 'commitChanges').mockResolvedValue()
       const reopen = spyOn(GitHubProvider.prototype, 'reopenPullRequest').mockRejectedValue(new Error('422 The branch was force-pushed or recreated.'))
       const publish = spyOn(GitHubProvider.prototype, 'createPullRequest').mockResolvedValue(makePR({ number: 102, head }))
-      restorers.push(...[reset, generate, pulls, exists, remove, create, commit, reopen, publish].map(spy => () => spy.mockRestore()))
+      restorers.push(...[generate, pulls, exists, remove, create, commit, reopen, publish].map(spy => () => spy.mockRestore()))
 
       await buddy.createPullRequests({ ...makeScanResult([update]), groups: [group] })
 
@@ -824,7 +823,7 @@ describe('buddy orchestration', () => {
     })
 
     it('failure case - returns early when no token is in the environment', async () => {
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       const errorSpy = loggerSpy(buddy, 'error')
 
       await buddy.createPullRequests(makeScanResult([]))
@@ -836,7 +835,7 @@ describe('buddy orchestration', () => {
     it('edge case - accepts the PAT under the older BUDDY_BOT_TOKEN name', async () => {
       // Workflows generated before the rename still pass BUDDY_BOT_TOKEN.
       process.env.BUDDY_BOT_TOKEN = 'pat'
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       const errorSpy = loggerSpy(buddy, 'error')
       const infoSpy = loggerSpy(buddy, 'info')
 
@@ -852,7 +851,7 @@ describe('buddy orchestration', () => {
       // Every PR refused used to end in "Completed PR creation", a green run,
       // and a repository silently out of date.
       process.env.GITHUB_TOKEN = 'test-token'
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       spyOn(buddy as any, 'generateAllFileUpdates').mockResolvedValue([
         { path: 'package.json', content: '{"changed":true}\n', type: 'update' },
       ])
@@ -876,7 +875,7 @@ describe('buddy orchestration', () => {
       // would create a branch plus empty commit and fail to open the PR,
       // leaving an orphan branch every run.
       process.env.GITHUB_TOKEN = 'test-token'
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       const warnSpy = loggerSpy(buddy, 'warn')
 
       const update = makeUpdate({
@@ -907,7 +906,7 @@ describe('buddy orchestration', () => {
 
   describe('run', () => {
     it('edge case - does not create PRs when no updates exist', async () => {
-      const buddy = new Buddy(baseConfig({ pullRequest: {} }))
+      const buddy = new Buddy(baseConfig({ pullRequest: {} }), os.tmpdir())
       const scanSpy = spyOn(buddy, 'scanForUpdates').mockResolvedValue(makeScanResult([]))
       const createSpy = spyOn(buddy, 'createPullRequests').mockResolvedValue(undefined)
       restorers.push(() => scanSpy.mockRestore(), () => createSpy.mockRestore())
@@ -919,7 +918,7 @@ describe('buddy orchestration', () => {
     })
 
     it('success case - creates PRs when updates exist and pullRequest is configured', async () => {
-      const buddy = new Buddy(baseConfig({ pullRequest: {} }))
+      const buddy = new Buddy(baseConfig({ pullRequest: {} }), os.tmpdir())
       const scanResult = makeScanResult([makeUpdate()])
       const scanSpy = spyOn(buddy, 'scanForUpdates').mockResolvedValue(scanResult)
       const createSpy = spyOn(buddy, 'createPullRequests').mockResolvedValue(undefined)
@@ -933,7 +932,7 @@ describe('buddy orchestration', () => {
     })
 
     it('edge case - skips PR creation when pullRequest is not configured', async () => {
-      const buddy = new Buddy(baseConfig())
+      const buddy = new Buddy(baseConfig(), os.tmpdir())
       const scanSpy = spyOn(buddy, 'scanForUpdates').mockResolvedValue(makeScanResult([makeUpdate()]))
       const createSpy = spyOn(buddy, 'createPullRequests').mockResolvedValue(undefined)
       restorers.push(() => scanSpy.mockRestore(), () => createSpy.mockRestore())
@@ -1108,10 +1107,10 @@ describe('buddy orchestration', () => {
 
       const result = await buddy.analyzeMajors(
         [makeUpdate({ updateType: 'major', newVersion: '5.0.0' })],
-        ['package.json'],
+        os.tmpdir(),
       )
 
-      expect(result).toEqual({ report: '', draft: false })
+      expect(result).toEqual({ report: '', draft: false, migratedFiles: [] })
     })
   })
 })

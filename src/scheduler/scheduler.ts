@@ -249,7 +249,9 @@ export class Scheduler {
     const buddy = new Buddy(job.config)
 
     // Run dependency scan
-    const scanResult = await buddy.scanForUpdates()
+    const scanResult = job.config.repository
+      ? await buddy.scanBaseBranch()
+      : await buddy.scanForUpdates()
 
     if (scanResult.updates.length === 0) {
       this.logger.info('No dependency updates found')

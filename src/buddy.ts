@@ -1,9 +1,11 @@
 /* eslint-disable no-cond-assign, ts/no-require-imports */
 import type { GitProvider } from './git/provider'
 import type { Drift } from './scanner/resolution-drift'
+import type { BaseSnapshot } from './utils/worktree'
 import type {
   BuddyConfig,
   DashboardData,
+  FileChange,
   Issue,
   IssueOptions,
   PackageFile,
@@ -14,14 +16,14 @@ import type {
   VulnerableDependency,
 } from './types'
 import fs from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { DashboardGenerator } from './dashboard/dashboard-generator'
 import { createProvider, resolveProviderToken, supports } from './git/provider'
 import { formatError } from './utils/errors'
 import { evaluateAutoMerge, evaluateAutoMergeForUpdates, resolveAutoMergeConfig } from './pr/auto-merge'
 import { PullRequestGenerator } from './pr/pr-generator'
-import { manifestFiles, manifestUpdates, parseManifest } from './pr/pr-manifest'
+import { findGroupForPullRequest, manifestFiles, manifestUpdates, parseManifest } from './pr/pr-manifest'
 import { appendUpgradeReport } from './upgrades/wire'
 import { EventBus } from './events/bus'
 import { createSinks } from './events/sinks'
@@ -39,6 +41,9 @@ import { getUpdateType, groupUpdates, sortUpdatesByPriority } from './utils/help
 import { Logger, setDefaultLogger } from './utils/logger'
 import { resolveRepositoryConfig } from './utils/repository'
 import { isBuddyBranch } from './utils/branches'
+import { listTrackedFiles } from './utils/git'
+import { getAllLockFilePaths } from './utils/lock-file'
+import { withBaseSnapshot } from './utils/worktree'
 import { isLocationRange } from './utils/dependency-file-parser'
 
 export class Buddy {
@@ -78,15 +83,15 @@ export class Buddy {
    * report is a far smaller problem than a blocked dependency update.
    *
    * @param updates - Every update in the group, majors and otherwise
-   * @param files - Repository-relative paths the group touches
-   * @returns The report to splice into the body and the draft decision
+   * @param root - Base snapshot to search for usage and to migrate in
+   * @returns The report, the draft decision, and the files a migration changed
    */
   private async analyzeMajors(
     updates: PackageUpdate[],
-    files: string[],
-  ): Promise<{ report: string, draft: boolean }> {
-    if (!this.config.ai?.majorUpgrades?.enabled)
-      return { report: '', draft: false }
+    root: string,
+  ): Promise<{ report: string, draft: boolean, migratedFiles: string[] }> {
+    if (!this.config.ai?.majorUpgrades?.enabled || !updates.some(update => update.updateType === 'major'))
+      return { report: '', draft: false, migratedFiles: [] }
 
     const { analyzeGroupMajors } = await import('./upgrades/wire')
     const { createAiClient } = await import('./ai')
@@ -97,15 +102,141 @@ export class Buddy {
     const outcome = await analyzeGroupMajors({
       updates,
       config: this.config,
-      workspace: this.projectPath,
+      workspace: root,
       baseBranch: this.config.repository?.baseBranch || 'main',
-      files,
+      files: await listTrackedFiles(root),
       ai: createAiClient(this.config, this.logger),
       fetchReleases: (name, from, to) => fetcher.fetchSpanReleases(name, from, to),
       logger: this.logger,
     })
 
-    return { report: outcome.report, draft: outcome.draft }
+    return {
+      report: outcome.report,
+      draft: outcome.draft,
+      migratedFiles: [...new Set(outcome.results.flatMap(entry => entry.result.outcome?.changedFiles ?? []))],
+    }
+  }
+
+  /**
+   * Run `use` against a clean snapshot of the branch pull requests target.
+   *
+   * @param use - Work to do; the snapshot is removed when it settles
+   */
+  private onBaseBranch<T>(use: (snapshot: BaseSnapshot) => Promise<T>): Promise<T> {
+    return withBaseSnapshot({
+      projectPath: this.projectPath,
+      baseBranch: this.config.repository?.baseBranch || 'main',
+      logger: this.logger,
+    }, use)
+  }
+
+  /**
+   * Scan the base branch rather than whatever is checked out.
+   *
+   * A pull request changes the base branch, so what is outdated there is what
+   * matters: a checkout may be on a feature branch, mid-edit, or weeks behind.
+   *
+   * @returns Updates available for the base branch
+   */
+  async scanBaseBranch(): Promise<UpdateScanResult> {
+    return this.onBaseBranch(snapshot => snapshot.isolated
+      ? new Buddy(this.config, snapshot.path).scanForUpdates()
+      : this.scanForUpdates())
+  }
+
+  /**
+   * Recreate an open pull request from the current base branch.
+   *
+   * @param gitProvider - Provider the pull request lives on
+   * @param pr - Pull request to refresh
+   * @param options - What to refresh from
+   * @param options.scan - Scan of the base branch; taken when not given
+   * @param options.force - Refresh even when nothing about it is out of date
+   * @returns What happened: `refreshed`, `current` when it needed nothing, or
+   * `unchanged` when its group no longer produces any file change
+   * @throws {Error} When no update group corresponds to the pull request
+   */
+  async refreshPullRequest(
+    gitProvider: GitProvider,
+    pr: PullRequest,
+    options: { scan?: UpdateScanResult, force?: boolean } = {},
+  ): Promise<'refreshed' | 'current' | 'unchanged'> {
+    const scan = options.scan ?? await this.scanBaseBranch()
+    // A manifest that had to drop rows names only some of its packages, and
+    // matching on a partial set could pick a different group.
+    const packages = parseManifest(pr.body)?.truncated ? [] : this.extractPackageUpdatesFromPRBody(pr.body)
+    const group = findGroupForPullRequest(scan.groups, pr.body, packages.map(update => update.name))
+    if (!group) {
+      throw new Error(
+        `No current update group matches PR #${pr.number}. Its updates may have landed already, or the grouping changed; `
+        + `close it and Buddy will open new ones. Available groups: ${scan.groups.map(candidate => candidate.name).join(', ') || 'none'}`,
+      )
+    }
+
+    const baseBranch = this.config.repository?.baseBranch || 'main'
+    if (!options.force && this.checkIfUpdatesMatch(pr.body, group.updates)) {
+      // Matching versions say nothing about the branch itself: one cut from an
+      // older base can fail CI for reasons long since fixed there.
+      const isBehind = await gitProvider.isBranchBehind?.(pr.head, baseBranch).catch(() => false) ?? false
+      if (!isBehind)
+        return 'current'
+      this.logger.info(`🔄 ${pr.head} is behind ${baseBranch}; rebasing`)
+    }
+
+    return this.onBaseBranch(async (snapshot) => {
+      const fileUpdates = await this.generateAllFileUpdates(group.updates, snapshot.path)
+      if (fileUpdates.length === 0) {
+        // Committing nothing would leave the branch level with its base, which
+        // GitHub reads as merged. Only the checkbox is cleared, so the next
+        // run does not try again.
+        await gitProvider.updatePullRequest(pr.number, { body: pr.body.replaceAll('- [x] <!-- rebase-check -->', '- [ ] <!-- rebase-check -->') })
+        return 'unchanged'
+      }
+
+      const { prBody, changes } = await this.describeGroup(group, fileUpdates, new PullRequestGenerator(this.config), snapshot.path)
+      await gitProvider.commitChanges(pr.head, this.commitMessageFor(group, '(rebased)'), changes, baseBranch)
+
+      const title = this.prTitleFor(group)
+      await gitProvider.updatePullRequest(pr.number, { title, body: prBody })
+      await this.events.emit('pr.updated', { number: pr.number, title, url: pr.url })
+      return 'refreshed'
+    })
+  }
+
+  /**
+   * Work out what a group's pull request says and commits.
+   *
+   * @param group - Updates the pull request carries
+   * @param fileUpdates - Manifest changes generated for the group
+   * @param prGenerator - Renderer configured for this repository
+   * @param root - Base snapshot the changes were generated from
+   */
+  private async describeGroup(
+    group: UpdateGroup,
+    fileUpdates: FileChange[],
+    prGenerator: PullRequestGenerator,
+    root: string,
+  ): Promise<{ prBody: string, draft: boolean, changes: FileChange[] }> {
+    const startTime = Date.now()
+    const generatedBody = await prGenerator.generateBody(group)
+    this.logger.info(`⏱️  PR body generation took ${Date.now() - startTime}ms`)
+
+    // Returns nothing without an AI provider, so the body is byte-identical to
+    // the generated one in that case.
+    const upgrade = await this.analyzeMajors(group.updates, root)
+    const changes = [...fileUpdates]
+    for (const path of upgrade.migratedFiles) {
+      // The generated manifest wins: it is the change this pull request is for,
+      // and the lockfile that goes with it is regenerated when it is committed.
+      if (changes.some(change => change.path === path) || getAllLockFilePaths().includes(basename(path)))
+        continue
+      const file = Bun.file(join(root, path))
+      changes.push(await file.exists()
+        ? { path, content: await file.text(), type: 'create' }
+        : { path, content: '', type: 'delete' })
+    }
+
+    return { prBody: appendUpgradeReport(generatedBody, upgrade.report), draft: upgrade.draft, changes }
   }
 
   /**
@@ -693,7 +824,7 @@ export class Buddy {
         token: primaryToken,
         ...(workflowToken ? { workflowToken } : {}),
         ...(this.config.repository.apiUrl ? { apiUrl: this.config.repository.apiUrl } : {}),
-      }, { logger: this.logger })
+      }, { logger: this.logger, projectPath: this.projectPath })
 
       // Initialize PR generator with config
       const prGenerator = new PullRequestGenerator(this.config)
@@ -708,283 +839,315 @@ export class Buddy {
 
       const failedGroups: { name: string, error: unknown }[] = []
 
-      // Process each group
-      for (const group of orderedGroups) {
-        try {
-          const groupStartTime = Date.now()
-          this.logger.info(`Creating PR for group: ${group.name} (${group.updates.length} updates)`)
+      const baseBranch = this.config.repository.baseBranch || 'main'
 
-          // (#1359) Groups that only touch .github/workflows/* require BUDDY_TOKEN
-          // with the `workflow` scope — GITHUB_TOKEN can't push to workflow files,
-          // and the PR-creation API call also fails ("GitHub Actions is not permitted
-          // to create or approve pull requests"). Without elevated permissions, the
-          // run would create a branch + empty commit and then fail to open the PR,
-          // leaving an orphan. Detect-and-skip so no branch ops happen.
-          const isWorkflowOnlyGroup = group.updates.length > 0
-            && group.updates.every(u => u.file.includes('.github/workflows/'))
-          if (isWorkflowOnlyGroup && !hasWorkflowPermissions) {
-            this.logger.warn(`⚠️ Skipping group ${group.name} — workflow-file updates require BUDDY_TOKEN with the workflow scope`)
-            continue
-          }
+      await this.onBaseBranch(async (snapshot) => {
+        // Process each group
+        for (const group of orderedGroups) {
+          try {
+            const groupStartTime = Date.now()
+            this.logger.info(`Creating PR for group: ${group.name} (${group.updates.length} updates)`)
 
-          // (#1360) For pantry/pkgx-style deps, generateAllFileUpdates may
-          // legitimately return [] (no JS lock/yaml writer for that dep type).
-          // Check for actual file changes up front so candidates with nothing
-          // to commit leave the remote branch untouched. Reset to base first
-          // because file generation reads the current working tree.
-          const baseBranch = this.config.repository.baseBranch || 'main'
-          await this.resetWorkingTree(baseBranch, 'early file-change check')
+            // (#1359) Groups that only touch .github/workflows/* require BUDDY_TOKEN
+            // with the `workflow` scope — GITHUB_TOKEN can't push to workflow files,
+            // and the PR-creation API call also fails ("GitHub Actions is not permitted
+            // to create or approve pull requests"). Without elevated permissions, the
+            // run would create a branch + empty commit and then fail to open the PR,
+            // leaving an orphan. Detect-and-skip so no branch ops happen.
+            const isWorkflowOnlyGroup = group.updates.length > 0
+              && group.updates.every(u => u.file.includes('.github/workflows/'))
+            if (isWorkflowOnlyGroup && !hasWorkflowPermissions) {
+              this.logger.warn(`⚠️ Skipping group ${group.name} — workflow-file updates require BUDDY_TOKEN with the workflow scope`)
+              continue
+            }
 
-          const earlyFileUpdates = await this.generateAllFileUpdates(group.updates)
-          if (earlyFileUpdates.length === 0) {
-            this.logger.info(`ℹ️ No file changes for group ${group.name}, skipping — leaving branches untouched`)
-            continue
-          }
+            // (#1360) For pantry/pkgx-style deps, generateAllFileUpdates may
+            // legitimately return [] (no JS lock/yaml writer for that dep type).
+            // Check for actual file changes up front so candidates with nothing
+            // to commit leave the remote branch untouched. The snapshot is reset
+            // first because the previous group's lockfile tools wrote to it.
+            await snapshot.reset()
 
-          // Generate PR content first to check for existing PRs
-          const prTitle = this.prTitleFor(group)
-          const prBodyStartTime = Date.now()
-          const generatedBody = await prGenerator.generateBody(group)
-          const prBodyDuration = Date.now() - prBodyStartTime
-          this.logger.info(`⏱️  PR body generation took ${prBodyDuration}ms`)
+            const fileUpdates = await this.generateAllFileUpdates(group.updates, snapshot.path)
+            if (fileUpdates.length === 0) {
+              this.logger.info(`ℹ️ No file changes for group ${group.name}, skipping — leaving branches untouched`)
+              continue
+            }
 
-          // Analyse major upgrades when configured. Returns nothing without an
-          // AI provider, so the PR is byte-identical to before in that case.
-          const upgrade = await this.analyzeMajors(group.updates, earlyFileUpdates.map(change => change.path))
-          const prBody = appendUpgradeReport(generatedBody, upgrade.report)
+            const prTitle = this.prTitleFor(group)
 
-          // Check for existing open PRs with similar content
-          const existingPRs = await gitProvider.getPullRequests('open')
+            // Everything a pull request says and commits, worked out once and only
+            // when one is actually going to be written: release notes cost API
+            // calls and a major analysis costs tokens, and most runs find an open
+            // pull request that already carries these updates.
+            let description: Promise<{ prBody: string, draft: boolean, changes: FileChange[] }> | undefined
+            const describe = () => description ??= this.describeGroup(group, fileUpdates, prGenerator, snapshot.path)
 
-          // Generate the deterministic branch name for this group
-          const expectedBranchName = this.generateBranchName(group)
+            // Check for existing open PRs with similar content
+            const existingPRs = await gitProvider.getPullRequests('open')
 
-          // Also support legacy branch names with timestamps for backwards compatibility
-          const legacyBranchPattern = `buddy/update-${group.name.toLowerCase().replace(/\s+/g, '-')}-`
+            // Generate the deterministic branch name for this group
+            const expectedBranchName = this.generateBranchName(group)
 
-          const existingPR = existingPRs.find(pr =>
-            (
-              // Primary match: exact branch name match (new deterministic naming)
-              pr.head === expectedBranchName
-              // Secondary match: title match
-              || pr.title === prTitle
-              // Tertiary match: legacy branch pattern with timestamp
-              || pr.head.startsWith(legacyBranchPattern)
-              // Quaternary match: similar titles (for grouped updates)
-              || this.isSimilarPRTitle(pr.title, prTitle)
+            // Also support legacy branch names with timestamps for backwards compatibility
+            const legacyBranchPattern = `buddy/update-${group.name.toLowerCase().replace(/\s+/g, '-')}-`
+
+            const existingPR = existingPRs.find(pr =>
+              (
+                // Primary match: exact branch name match (new deterministic naming)
+                pr.head === expectedBranchName
+                // Secondary match: title match
+                || pr.title === prTitle
+                // Tertiary match: legacy branch pattern with timestamp
+                || pr.head.startsWith(legacyBranchPattern)
+                // Quaternary match: similar titles (for grouped updates)
+                || this.isSimilarPRTitle(pr.title, prTitle)
+              )
+              && (pr.author === 'github-actions[bot]' || pr.author.includes('buddy') || isBuddyBranch(pr.head))
+              && !pr.head.includes('renovate/') // Exclude Renovate PRs
+              && !pr.head.includes('dependabot/') // Exclude Dependabot PRs
+              && !pr.author.toLowerCase().includes('renovate') // Exclude Renovate bot
+              && !pr.author.toLowerCase().includes('dependabot'), // Exclude Dependabot bot
             )
-            && (pr.author === 'github-actions[bot]' || pr.author.includes('buddy') || isBuddyBranch(pr.head))
-            && !pr.head.includes('renovate/') // Exclude Renovate PRs
-            && !pr.head.includes('dependabot/') // Exclude Dependabot PRs
-            && !pr.author.toLowerCase().includes('renovate') // Exclude Renovate bot
-            && !pr.author.toLowerCase().includes('dependabot'), // Exclude Dependabot bot
-          )
 
-          if (existingPR) {
-            this.logger.info(`🔄 Found existing PR #${existingPR.number}: ${existingPR.title}`)
+            if (existingPR) {
+              this.logger.info(`🔄 Found existing PR #${existingPR.number}: ${existingPR.title}`)
 
-            // Check if this PR should be auto-closed due to respectLatest config changes
-            const shouldAutoClose = this.shouldAutoClosePR(existingPR, group.updates)
-            if (shouldAutoClose) {
-              this.logger.info(`🔒 Auto-closing PR #${existingPR.number} due to config change`)
-              try {
-                // Always add an explanatory comment before closing so users can debug
-                const closeReason = this.generateCloseReason(existingPR)
+              // Check if this PR should be auto-closed due to respectLatest config changes
+              const shouldAutoClose = this.shouldAutoClosePR(existingPR, group.updates, snapshot.path)
+              if (shouldAutoClose) {
+                this.logger.info(`🔒 Auto-closing PR #${existingPR.number} due to config change`)
                 try {
-                  await gitProvider.createComment(existingPR.number, closeReason)
-                }
-                catch (commentError) {
-                  this.logger.warn(`⚠️ Could not add close reason comment to PR #${existingPR.number}:`, commentError)
-                }
+                  // Always add an explanatory comment before closing so users can debug
+                  const closeReason = this.generateCloseReason(existingPR, snapshot.path)
+                  try {
+                    await gitProvider.createComment(existingPR.number, closeReason)
+                  }
+                  catch (commentError) {
+                    this.logger.warn(`⚠️ Could not add close reason comment to PR #${existingPR.number}:`, commentError)
+                  }
 
-                await gitProvider.closePullRequest(existingPR.number)
-                await this.events.emit('pr.closed', { number: existingPR.number, title: existingPR.title, reason: 'no longer produced by the current configuration' })
-                // The pull request is closed either way; a branch that would
-                // not delete is worth a warning, not a failed run.
+                  await gitProvider.closePullRequest(existingPR.number)
+                  await this.events.emit('pr.closed', { number: existingPR.number, title: existingPR.title, reason: 'no longer produced by the current configuration' })
+                  // The pull request is closed either way; a branch that would
+                  // not delete is worth a warning, not a failed run.
+                  try {
+                    await gitProvider.deleteBranch(existingPR.head)
+                    this.logger.success(`✅ Auto-closed PR #${existingPR.number} and deleted branch ${existingPR.head}`)
+                  }
+                  catch (deleteError) {
+                    this.logger.warn(`⚠️ Auto-closed PR #${existingPR.number} but could not delete ${existingPR.head}:`, deleteError)
+                  }
+                  continue
+                }
+                catch (error) {
+                  this.logger.error(`❌ Failed to auto-close PR #${existingPR.number}:`, error)
+                  // Continue with normal PR creation if auto-close fails
+                }
+              }
+
+              // Check if the updates are the same by comparing package lists
+              const existingUpdatesMatch = this.checkIfUpdatesMatch(existingPR.body, group.updates)
+
+              // Matching updates are not enough: a pull request whose manifests
+              // changed without the lock files they require (opened before
+              // pantry.lock was regenerated, say) fails CI until refreshed.
+              let missing: string[] = []
+              if (existingUpdatesMatch && gitProvider.getPullRequestFiles) {
                 try {
-                  await gitProvider.deleteBranch(existingPR.head)
-                  this.logger.success(`✅ Auto-closed PR #${existingPR.number} and deleted branch ${existingPR.head}`)
+                  const { missingLockFiles } = await import('./utils/lock-file')
+                  missing = missingLockFiles(await gitProvider.getPullRequestFiles(existingPR.number), snapshot.path)
                 }
-                catch (deleteError) {
-                  this.logger.warn(`⚠️ Auto-closed PR #${existingPR.number} but could not delete ${existingPR.head}:`, deleteError)
+                catch (error) {
+                  this.logger.warn(`⚠️ Could not list the files of PR #${existingPR.number}; trusting it: ${formatError(error)}`)
                 }
+              }
+
+              if (existingUpdatesMatch && missing.length === 0) {
+                this.logger.info(`✅ Existing PR has the same updates, skipping creation`)
                 continue
               }
-              catch (error) {
-                this.logger.error(`❌ Failed to auto-close PR #${existingPR.number}:`, error)
-                // Continue with normal PR creation if auto-close fails
-              }
-            }
-
-            // Check if the updates are the same by comparing package lists
-            const existingUpdatesMatch = this.checkIfUpdatesMatch(existingPR.body, group.updates)
-
-            // Matching updates are not enough: a pull request whose manifests
-            // changed without the lock files they require (opened before
-            // pantry.lock was regenerated, say) fails CI until refreshed.
-            let missing: string[] = []
-            if (existingUpdatesMatch && gitProvider.getPullRequestFiles) {
-              try {
-                const { missingLockFiles } = await import('./utils/lock-file')
-                missing = missingLockFiles(await gitProvider.getPullRequestFiles(existingPR.number))
-              }
-              catch (error) {
-                this.logger.warn(`⚠️ Could not list the files of PR #${existingPR.number}; trusting it: ${formatError(error)}`)
-              }
-            }
-
-            if (existingUpdatesMatch && missing.length === 0) {
-              this.logger.info(`✅ Existing PR has the same updates, skipping creation`)
-              continue
-            }
-            else {
-              if (missing.length > 0)
-                this.logger.info(`🔒 PR #${existingPR.number} has the same updates but does not regenerate ${missing.join(', ')}; refreshing it`)
-              this.logger.info(`🔄 Updates differ, will update existing PR with new content`)
-
-              // Get the existing branch name from the PR
-              const existingBranchName = existingPR.head
-
-              // Ensure we're on a clean base branch before generating updates
-              // This prevents reading modified files from previous PR generations
-              await this.resetWorkingTree(baseBranch, `updating existing PR ${existingPR.number}`)
-
-              // Regenerate file updates with latest dependency versions
-              const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
-
-              // Check if we have any file changes to commit
-              if (packageJsonUpdates.length === 0) {
-                this.logger.warn(`ℹ️ No file changes generated for existing PR ${existingPR.number}, updating metadata only`)
-              }
               else {
-                this.logger.info(`📝 Regenerated ${packageJsonUpdates.length} file changes for existing PR ${existingPR.number}`)
+                if (missing.length > 0)
+                  this.logger.info(`🔒 PR #${existingPR.number} has the same updates but does not regenerate ${missing.join(', ')}; refreshing it`)
+                this.logger.info(`🔄 Updates differ, will update existing PR with new content`)
 
-                // Always call commitChanges to recreate branch from base (Renovate-style)
-                // This keeps the PR branch up-to-date even when file content is identical
-                try {
-                  const { hasBranchDifferences } = await import('./utils/git')
-                  const changed = await hasBranchDifferences(packageJsonUpdates, existingBranchName)
+                // Get the existing branch name from the PR
+                const existingBranchName = existingPR.head
 
-                  if (!changed) {
-                    this.logger.info(`ℹ️ No content differences for ${existingBranchName}; recreating from ${this.config.repository.baseBranch || 'main'} with same dependency changes to keep branch up-to-date`)
-                    // IMPORTANT: Still pass the full file list, NOT empty [].
-                    // After resetting to base, the dependency changes need to be reapplied.
-                    // Passing [] would make the branch identical to main → GitHub auto-closes the PR.
-                    await gitProvider.commitChanges(existingBranchName, this.commitMessageFor(group, '(rebased)'), packageJsonUpdates, this.config.repository.baseBranch || 'main')
-                    this.logger.success(`✅ Recreated ${existingBranchName} from ${this.config.repository.baseBranch || 'main'} (dependency versions unchanged)`)
-                  }
-                  else {
-                    // Recreate the branch from base and apply updated changes (Renovate-style)
-                    await gitProvider.commitChanges(existingBranchName, this.commitMessageFor(group, '(updated)'), packageJsonUpdates, this.config.repository.baseBranch || 'main')
-                    this.logger.success(`✅ Recreated branch ${existingBranchName} with latest dependency versions`)
-                  }
-                }
-                catch (cmpErr) {
-                  // If the comparison fails for any reason, fall back to committing (previous behavior)
-                  this.logger.warn(`⚠️ Failed to compare branch content, proceeding with commit:`, cmpErr)
-                  await gitProvider.commitChanges(existingBranchName, this.commitMessageFor(group, '(updated)'), packageJsonUpdates, this.config.repository.baseBranch || 'main')
-                  this.logger.success(`✅ Recreated branch ${existingBranchName} with latest dependency versions`)
-                }
+                const { prBody, changes } = await describe()
+
+                // Always recreated from base, even when the content is identical:
+                // that is what picks up fixes made on the base since. The full
+                // file list goes along either way, because an empty commit would
+                // leave the branch equal to base and GitHub closes such a PR.
+                const { hasBranchDifferences } = await import('./utils/git')
+                const changed = await hasBranchDifferences(changes, existingBranchName, this.projectPath)
+                await gitProvider.commitChanges(existingBranchName, this.commitMessageFor(group, changed ? '(updated)' : '(rebased)'), changes, baseBranch)
+                this.logger.success(changed
+                  ? `✅ Recreated branch ${existingBranchName} with latest dependency versions`
+                  : `✅ Recreated ${existingBranchName} from ${baseBranch} (dependency versions unchanged)`)
+
+                // Generate dynamic labels and rule-merged reviewers/assignees
+                const groupEffects = this.groupEffectsFor(group.updates)
+                const dynamicLabels = this.labelsFor(group, prGenerator)
+
+                // Update existing PR with new content
+                await gitProvider.updatePullRequest(existingPR.number, {
+                  title: prTitle,
+                  body: prBody,
+                  labels: dynamicLabels,
+                  reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+                  teamReviewers: this.config.pullRequest?.teamReviewers,
+                  assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
+                })
+
+                await this.events.emit('pr.updated', { number: existingPR.number, title: prTitle, url: existingPR.url })
+                this.logger.success(`✅ Updated existing PR #${existingPR.number}: ${prTitle}`)
+                this.logger.info(`🔗 ${existingPR.url}`)
+                continue
               }
-
-              // Generate dynamic labels and rule-merged reviewers/assignees
-              const groupEffects = this.groupEffectsFor(group.updates)
-              const dynamicLabels = this.labelsFor(group, prGenerator)
-
-              // Update existing PR with new content
-              await gitProvider.updatePullRequest(existingPR.number, {
-                title: prTitle,
-                body: prBody,
-                labels: dynamicLabels,
-                reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
-                teamReviewers: this.config.pullRequest?.teamReviewers,
-                assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
-              })
-
-              await this.events.emit('pr.updated', { number: existingPR.number, title: prTitle, url: existingPR.url })
-              this.logger.success(`✅ Updated existing PR #${existingPR.number}: ${prTitle}`)
-              this.logger.info(`🔗 ${existingPR.url}`)
-              continue
-            }
-          }
-
-          // Rate limit: stop creating new PRs if we've hit the cap for this run
-          if (prsCreatedThisRun >= maxPRsPerRun) {
-            this.logger.warn(`⚠️ Rate limit reached: already created ${prsCreatedThisRun} PRs this run (max: ${maxPRsPerRun}). Skipping remaining groups.`)
-            break
-          }
-
-          // Generate deterministic branch name (no timestamp - allows reuse of existing branches)
-          const branchName = this.generateBranchName(group)
-          let attemptedReopen: number | undefined
-
-          // Check if branch already exists and has an open PR
-          // This prevents creating duplicate PRs when the detection above failed
-          const existingBranch = await gitProvider.branchExists(branchName)
-
-          if (existingBranch) {
-            this.logger.info(`🔄 Branch ${branchName} already exists, checking for associated PR...`)
-
-            // Re-check for existing PR with this exact branch name
-            const existingPRForBranch = existingPRs.find(pr => pr.head === branchName)
-
-            if (existingPRForBranch) {
-              this.logger.info(`✅ Found existing PR #${existingPRForBranch.number} for branch ${branchName}, updating it...`)
-
-              // Update the existing PR instead of creating a new one (Renovate-style: recreate from base)
-              const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
-              if (packageJsonUpdates.length > 0) {
-                await gitProvider.commitChanges(branchName, this.commitMessageFor(group, '(updated)'), packageJsonUpdates, this.config.repository.baseBranch || 'main')
-              }
-
-              const groupEffects = this.groupEffectsFor(group.updates)
-              const dynamicLabels = this.labelsFor(group, prGenerator)
-              await gitProvider.updatePullRequest(existingPRForBranch.number, {
-                title: prTitle,
-                body: prBody,
-                labels: dynamicLabels,
-                reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
-                teamReviewers: this.config.pullRequest?.teamReviewers,
-                assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
-              })
-
-              await this.events.emit('pr.updated', { number: existingPRForBranch.number, title: prTitle, url: existingPRForBranch.url })
-              this.logger.success(`✅ Updated existing PR #${existingPRForBranch.number}: ${prTitle}`)
-              this.logger.info(`🔗 ${existingPRForBranch.url}`)
-              continue
             }
 
-            // Branch exists but no open PR — check for recently-closed PR to reopen
-            // This prevents creating duplicates when a PR was incorrectly auto-closed
-            let reopened = false
+            // Rate limit: stop creating new PRs if we've hit the cap for this run
+            if (prsCreatedThisRun >= maxPRsPerRun) {
+              this.logger.warn(`⚠️ Rate limit reached: already created ${prsCreatedThisRun} PRs this run (max: ${maxPRsPerRun}). Skipping remaining groups.`)
+              break
+            }
+
+            // Generate deterministic branch name (no timestamp - allows reuse of existing branches)
+            const branchName = this.generateBranchName(group)
+            let attemptedReopen: number | undefined
+
+            // Check if branch already exists and has an open PR
+            // This prevents creating duplicate PRs when the detection above failed
+            const existingBranch = await gitProvider.branchExists(branchName)
+
+            if (existingBranch) {
+              this.logger.info(`🔄 Branch ${branchName} already exists, checking for associated PR...`)
+
+              // Re-check for existing PR with this exact branch name
+              const existingPRForBranch = existingPRs.find(pr => pr.head === branchName)
+
+              if (existingPRForBranch) {
+                this.logger.info(`✅ Found existing PR #${existingPRForBranch.number} for branch ${branchName}, updating it...`)
+
+                // Update the existing PR instead of creating a new one (Renovate-style: recreate from base)
+                const { prBody, changes } = await describe()
+                await gitProvider.commitChanges(branchName, this.commitMessageFor(group, '(updated)'), changes, baseBranch)
+
+                const groupEffects = this.groupEffectsFor(group.updates)
+                const dynamicLabels = this.labelsFor(group, prGenerator)
+                await gitProvider.updatePullRequest(existingPRForBranch.number, {
+                  title: prTitle,
+                  body: prBody,
+                  labels: dynamicLabels,
+                  reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+                  teamReviewers: this.config.pullRequest?.teamReviewers,
+                  assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
+                })
+
+                await this.events.emit('pr.updated', { number: existingPRForBranch.number, title: prTitle, url: existingPRForBranch.url })
+                this.logger.success(`✅ Updated existing PR #${existingPRForBranch.number}: ${prTitle}`)
+                this.logger.info(`🔗 ${existingPRForBranch.url}`)
+                continue
+              }
+
+              // Branch exists but no open PR — check for recently-closed PR to reopen
+              // This prevents creating duplicates when a PR was incorrectly auto-closed
+              let reopened = false
+              try {
+                // A provider that cannot reopen has no reuse path at all — on
+                // Bitbucket a declined pull request is final. Not looking is what
+                // sends it down the create-fresh branch below.
+                const closedPRs = supports(gitProvider, 'reopenPullRequests', 'reopenPullRequest')
+                  ? await gitProvider.getPullRequests('closed')
+                  : []
+                const recentlyClosed = closedPRs.find((pr) => {
+                  if (pr.head !== branchName)
+                    return false
+                  // Only consider PRs closed within the last 24 hours that weren't merged
+                  if (pr.mergedAt)
+                    return false
+                  const closedAgo = Date.now() - (pr.updatedAt?.getTime() ?? 0)
+                  const twentyFourHours = 24 * 60 * 60 * 1000
+                  return closedAgo < twentyFourHours
+                })
+
+                if (recentlyClosed) {
+                  attemptedReopen = recentlyClosed.number
+                  this.logger.info(`🔄 Found recently-closed PR #${recentlyClosed.number} for branch ${branchName}, reopening...`)
+
+                  // Update the branch with fresh changes before reopening
+                  const { prBody, changes } = await describe()
+                  await gitProvider.commitChanges(branchName, this.commitMessageFor(group, '(reopened)'), changes, baseBranch)
+
+                  await gitProvider.reopenPullRequest!(recentlyClosed.number)
+                  const groupEffects = this.groupEffectsFor(group.updates)
+                  const dynamicLabels = this.labelsFor(group, prGenerator)
+                  await gitProvider.updatePullRequest(recentlyClosed.number, {
+                    title: prTitle,
+                    body: prBody,
+                    labels: dynamicLabels,
+                    reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+                    teamReviewers: this.config.pullRequest?.teamReviewers,
+                    assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
+                  })
+
+                  await this.events.emit('pr.updated', { number: recentlyClosed.number, title: prTitle, url: recentlyClosed.url })
+                  this.logger.success(`✅ Reopened and updated PR #${recentlyClosed.number}: ${prTitle}`)
+                  this.logger.info(`🔗 ${recentlyClosed.url}`)
+                  reopened = true
+                }
+              }
+              catch (reopenError) {
+                this.logger.warn(`⚠️ Failed to check/reopen closed PRs:`, reopenError)
+              }
+
+              if (reopened)
+                continue
+            }
+
+            // Before creating a fresh PR, check if there's a recently-closed PR
+            // for this same update (even if the branch was deleted).  This catches
+            // the case where checkAndCloseSatisfiedPRs incorrectly closed a PR and
+            // deleted its branch — we reopen instead of creating a duplicate.
+            let reopenedFromClosed = false
             try {
-              // A provider that cannot reopen has no reuse path at all — on
-              // Bitbucket a declined pull request is final. Not looking is what
-              // sends it down the create-fresh branch below.
+              // Same gate as above: with no reopen there is no reuse path.
               const closedPRs = supports(gitProvider, 'reopenPullRequests', 'reopenPullRequest')
                 ? await gitProvider.getPullRequests('closed')
                 : []
               const recentlyClosed = closedPRs.find((pr) => {
-                if (pr.head !== branchName)
+                if (pr.number === attemptedReopen)
                   return false
-                // Only consider PRs closed within the last 24 hours that weren't merged
+                // Match by branch name or similar title
+                if (pr.head !== branchName && !this.isSimilarPRTitle(pr.title, prTitle))
+                  return false
+                // Must be a buddy PR
+                if (!isBuddyBranch(pr.head) && pr.author !== 'github-actions[bot]')
+                  return false
+                // Must not have been merged
                 if (pr.mergedAt)
                   return false
+                // Only consider PRs closed within the last 7 days
                 const closedAgo = Date.now() - (pr.updatedAt?.getTime() ?? 0)
-                const twentyFourHours = 24 * 60 * 60 * 1000
-                return closedAgo < twentyFourHours
+                const sevenDays = 7 * 24 * 60 * 60 * 1000
+                return closedAgo < sevenDays
               })
 
               if (recentlyClosed) {
-                attemptedReopen = recentlyClosed.number
-                this.logger.info(`🔄 Found recently-closed PR #${recentlyClosed.number} for branch ${branchName}, reopening...`)
+                const targetBranch = recentlyClosed.head || branchName
+                this.logger.info(`🔄 Found recently-closed PR #${recentlyClosed.number} (branch ${targetBranch}), recreating branch and reopening...`)
 
-                // Update the branch with fresh changes before reopening
-                const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
-                if (packageJsonUpdates.length > 0) {
-                  await gitProvider.commitChanges(branchName, this.commitMessageFor(group, '(reopened)'), packageJsonUpdates, this.config.repository.baseBranch || 'main')
+                // Recreate the closed PR's own head branch so GitHub allows reopening it
+                if (!(await gitProvider.branchExists(targetBranch))) {
+                  await gitProvider.createBranch(targetBranch, baseBranch)
                 }
+                const { prBody, changes } = await describe()
+                await gitProvider.commitChanges(targetBranch, this.commitMessageFor(group, '(reopened)'), changes, baseBranch)
 
+                // Reopen and update the existing PR
                 await gitProvider.reopenPullRequest!(recentlyClosed.number)
                 const groupEffects = this.groupEffectsFor(group.updates)
                 const dynamicLabels = this.labelsFor(group, prGenerator)
@@ -1000,185 +1163,76 @@ export class Buddy {
                 await this.events.emit('pr.updated', { number: recentlyClosed.number, title: prTitle, url: recentlyClosed.url })
                 this.logger.success(`✅ Reopened and updated PR #${recentlyClosed.number}: ${prTitle}`)
                 this.logger.info(`🔗 ${recentlyClosed.url}`)
-                reopened = true
+                reopenedFromClosed = true
               }
             }
             catch (reopenError) {
               this.logger.warn(`⚠️ Failed to check/reopen closed PRs:`, reopenError)
             }
 
-            if (reopened)
+            if (reopenedFromClosed)
               continue
-          }
 
-          // Before creating a fresh PR, check if there's a recently-closed PR
-          // for this same update (even if the branch was deleted).  This catches
-          // the case where checkAndCloseSatisfiedPRs incorrectly closed a PR and
-          // deleted its branch — we reopen instead of creating a duplicate.
-          let reopenedFromClosed = false
-          try {
-            // Same gate as above: with no reopen there is no reuse path.
-            const closedPRs = supports(gitProvider, 'reopenPullRequests', 'reopenPullRequest')
-              ? await gitProvider.getPullRequests('closed')
-              : []
-            const recentlyClosed = closedPRs.find((pr) => {
-              if (pr.number === attemptedReopen)
-                return false
-              // Match by branch name or similar title
-              if (pr.head !== branchName && !this.isSimilarPRTitle(pr.title, prTitle))
-                return false
-              // Must be a buddy PR
-              if (!isBuddyBranch(pr.head) && pr.author !== 'github-actions[bot]')
-                return false
-              // Must not have been merged
-              if (pr.mergedAt)
-                return false
-              // Only consider PRs closed within the last 7 days
-              const closedAgo = Date.now() - (pr.updatedAt?.getTime() ?? 0)
-              const sevenDays = 7 * 24 * 60 * 60 * 1000
-              return closedAgo < sevenDays
+            // A closed PR may be unreopenable even though its head can still
+            // carry a new PR. A failed reopen can also leave a newly restored ref.
+            if (!(await gitProvider.branchExists(branchName)))
+              await gitProvider.createBranch(branchName, baseBranch)
+
+            const { prBody, draft, changes } = await describe()
+            this.logger.info(`📝 Generated ${changes.length} file changes for ${group.name}`)
+
+            // Commit changes (Renovate-style: branch is created from base, changes applied fresh)
+            await gitProvider.commitChanges(branchName, this.commitMessageFor(group), changes, baseBranch)
+
+            // Reviewers and assignees still union here; labels are resolved by
+            // `labelsFor`, which every pull-request path shares.
+            const groupEffects = this.groupEffectsFor(group.updates)
+            const dynamicLabels = this.labelsFor(group, prGenerator)
+
+            // Create pull request
+            const pr = await gitProvider.createPullRequest({
+              title: prTitle,
+              body: prBody,
+              head: branchName,
+              base: baseBranch,
+              // A migration a maintainer must check should not look finished.
+              draft,
+              reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
+              teamReviewers: this.config.pullRequest?.teamReviewers,
+              assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
+              labels: dynamicLabels,
             })
 
-            if (recentlyClosed) {
-              const targetBranch = recentlyClosed.head || branchName
-              this.logger.info(`🔄 Found recently-closed PR #${recentlyClosed.number} (branch ${targetBranch}), recreating branch and reopening...`)
+            prsCreatedThisRun++
+            this.logger.success(`✅ Created PR #${pr.number}: ${pr.title} (${prsCreatedThisRun}/${maxPRsPerRun} this run)`)
+            this.logger.info(`🔗 ${pr.url}`)
 
-              // Recreate the closed PR's own head branch so GitHub allows reopening it
-              if (!(await gitProvider.branchExists(targetBranch))) {
-                await gitProvider.createBranch(targetBranch, baseBranch)
-              }
-              const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
-              if (packageJsonUpdates.length > 0) {
-                await gitProvider.commitChanges(targetBranch, this.commitMessageFor(group, '(reopened)'), packageJsonUpdates, baseBranch)
-              }
+            await this.events.emit('pr.created', {
+              number: pr.number,
+              title: pr.title,
+              url: pr.url,
+              packages: group.updates.map(update => update.name),
+            })
 
-              // Reopen and update the existing PR
-              await gitProvider.reopenPullRequest!(recentlyClosed.number)
-              const groupEffects = this.groupEffectsFor(group.updates)
-              const dynamicLabels = this.labelsFor(group, prGenerator)
-              await gitProvider.updatePullRequest(recentlyClosed.number, {
-                title: prTitle,
-                body: prBody,
-                labels: dynamicLabels,
-                reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
-                teamReviewers: this.config.pullRequest?.teamReviewers,
-                assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
-              })
+            await this.queueAutoMerge(gitProvider, pr, group.updates, dynamicLabels)
 
-              await this.events.emit('pr.updated', { number: recentlyClosed.number, title: prTitle, url: recentlyClosed.url })
-              this.logger.success(`✅ Reopened and updated PR #${recentlyClosed.number}: ${prTitle}`)
-              this.logger.info(`🔗 ${recentlyClosed.url}`)
-              reopenedFromClosed = true
+            const groupDuration = Date.now() - groupStartTime
+            this.logger.info(`⏱️  Total group processing took ${groupDuration}ms`)
+          }
+          catch (error) {
+            // The same gap as a workflow-only group with no BUDDY_TOKEN (#1359),
+            // discovered at push time: the token exists but may not write
+            // workflows. Skipped with the remedy, like that case, rather than
+            // failing every scheduled run until someone changes a permission.
+            if (error instanceof Error && error.name === 'WorkflowPermissionError') {
+              this.logger.warn(`⚠️ Skipping group ${group.name}: ${error.message}`)
+              continue
             }
+            this.logger.error(`❌ Failed to create PR for group ${group.name}:`, error)
+            failedGroups.push({ name: group.name, error })
           }
-          catch (reopenError) {
-            this.logger.warn(`⚠️ Failed to check/reopen closed PRs:`, reopenError)
-          }
-
-          if (reopenedFromClosed)
-            continue
-
-          // A closed PR may be unreopenable even though its head can still
-          // carry a new PR. A failed reopen can also leave a newly restored ref.
-          if (!(await gitProvider.branchExists(branchName)))
-            await gitProvider.createBranch(branchName, baseBranch)
-
-          // Ensure we're on a clean base branch before generating updates
-          // This prevents reading modified files from previous PR generations
-          await this.resetWorkingTree(baseBranch, `generating updates for ${group.name}`)
-
-          // Update package.json with new versions
-          const packageJsonUpdates = await this.generateAllFileUpdates(group.updates)
-
-          // Check if we have any file changes to commit
-          if (packageJsonUpdates.length === 0) {
-            this.logger.warn(`ℹ️ No file changes generated for group ${group.name}, skipping PR creation`)
-            continue
-          }
-
-          // Validate that file changes actually contain updates
-          let hasActualChanges = false
-          for (const fileUpdate of packageJsonUpdates) {
-            try {
-              const fullPath = isAbsolute(fileUpdate.path) ? fileUpdate.path : join(this.projectPath, fileUpdate.path)
-              if (fs.existsSync(fullPath)) {
-                const currentContent = fs.readFileSync(fullPath, 'utf-8')
-                if (currentContent !== fileUpdate.content) {
-                  hasActualChanges = true
-                  break
-                }
-              }
-              else {
-                // New file, counts as a change
-                hasActualChanges = true
-                break
-              }
-            }
-            catch {
-              // If we can't read the file, assume it's a change
-              hasActualChanges = true
-              break
-            }
-          }
-
-          if (!hasActualChanges) {
-            this.logger.warn(`ℹ️ No actual content changes for group ${group.name}, skipping PR creation`)
-            continue
-          }
-
-          this.logger.info(`📝 Generated ${packageJsonUpdates.length} file changes for ${group.name}`)
-
-          // Commit changes (Renovate-style: branch is created from base, changes applied fresh)
-          await gitProvider.commitChanges(branchName, this.commitMessageFor(group), packageJsonUpdates, this.config.repository.baseBranch || 'main')
-
-          // Reviewers and assignees still union here; labels are resolved by
-          // `labelsFor`, which every pull-request path shares.
-          const groupEffects = this.groupEffectsFor(group.updates)
-          const dynamicLabels = this.labelsFor(group, prGenerator)
-
-          // Create pull request
-          const pr = await gitProvider.createPullRequest({
-            title: prTitle,
-            body: prBody,
-            head: branchName,
-            base: this.config.repository.baseBranch || 'main',
-            // A migration a maintainer must check should not look finished.
-            draft: upgrade.draft,
-            reviewers: Buddy.mergeUnique(this.config.pullRequest?.reviewers, groupEffects.reviewers),
-            teamReviewers: this.config.pullRequest?.teamReviewers,
-            assignees: Buddy.mergeUnique(this.config.pullRequest?.assignees, groupEffects.assignees),
-            labels: dynamicLabels,
-          })
-
-          prsCreatedThisRun++
-          this.logger.success(`✅ Created PR #${pr.number}: ${pr.title} (${prsCreatedThisRun}/${maxPRsPerRun} this run)`)
-          this.logger.info(`🔗 ${pr.url}`)
-
-          await this.events.emit('pr.created', {
-            number: pr.number,
-            title: pr.title,
-            url: pr.url,
-            packages: group.updates.map(update => update.name),
-          })
-
-          await this.queueAutoMerge(gitProvider, pr, group.updates, dynamicLabels)
-
-          const groupDuration = Date.now() - groupStartTime
-          this.logger.info(`⏱️  Total group processing took ${groupDuration}ms`)
         }
-        catch (error) {
-          // The same gap as a workflow-only group with no BUDDY_TOKEN (#1359),
-          // discovered at push time: the token exists but may not write
-          // workflows. Skipped with the remedy, like that case, rather than
-          // failing every scheduled run until someone changes a permission.
-          if (error instanceof Error && error.name === 'WorkflowPermissionError') {
-            this.logger.warn(`⚠️ Skipping group ${group.name}: ${error.message}`)
-            continue
-          }
-          this.logger.error(`❌ Failed to create PR for group ${group.name}:`, error)
-          failedGroups.push({ name: group.name, error })
-        }
-      }
+      })
 
       const totalPRDuration = Date.now() - prStartTime
 
@@ -1195,30 +1249,6 @@ export class Buddy {
     catch (error) {
       this.logger.error('Failed to create pull requests:', error)
       throw error
-    }
-  }
-
-  /**
-   * Reset the local repository working tree to a clean base branch inside `this.projectPath`.
-   */
-  private async resetWorkingTree(baseBranch: string, context: string): Promise<void> {
-    try {
-      const { spawn } = await import('node:child_process')
-      const runGitCommand = (args: string[]): Promise<void> => {
-        return new Promise((resolve, reject) => {
-          const child = spawn('git', args, { cwd: this.projectPath, stdio: 'pipe' })
-          child.on('close', code => code === 0 ? resolve() : reject(new Error(`Git command failed with code ${code}`)))
-          child.on('error', reject)
-        })
-      }
-
-      await runGitCommand(['checkout', baseBranch])
-      await runGitCommand(['reset', '--hard', 'HEAD'])
-      await runGitCommand(['clean', '-fd'])
-      this.logger.info(`🧹 Reset to clean ${baseBranch} state before ${context}`)
-    }
-    catch (error) {
-      this.logger.warn(`⚠️ Failed to reset to clean ${baseBranch} state before ${context}, continuing anyway:`, error)
     }
   }
 
@@ -1755,7 +1785,7 @@ export class Buddy {
    * package name. Range prefixes stay in place — compareVersionsSafe strips
    * them. Returns an empty map when no manifests are readable.
    */
-  private readDeclaredNpmVersions(): Map<string, string> {
+  private readDeclaredNpmVersions(root: string = this.projectPath): Map<string, string> {
     const declared = new Map<string, string>()
     const readManifest = (manifestPath: string): void => {
       try {
@@ -1777,7 +1807,7 @@ export class Buddy {
       }
     }
 
-    const rootManifest = join(this.projectPath, 'package.json')
+    const rootManifest = join(root, 'package.json')
     readManifest(rootManifest)
 
     // Also inspect workspace package.json files when root declares `workspaces`
@@ -1795,8 +1825,8 @@ export class Buddy {
             continue
           const cleanPattern = pattern.replace(/\/+$/, '')
           const glob = new Glob(`${cleanPattern}/package.json`)
-          for (const rel of glob.scanSync({ cwd: this.projectPath, onlyFiles: true })) {
-            readManifest(join(this.projectPath, rel))
+          for (const rel of glob.scanSync({ cwd: root, onlyFiles: true })) {
+            readManifest(join(root, rel))
           }
         }
       }
@@ -1829,8 +1859,17 @@ export class Buddy {
 
   /**
    * Generate file changes for updates (package.json, dependency files, GitHub Actions, etc.)
+   *
+   * @param updates - Updates to write
+   * @param root - Directory the manifests are read from; some ecosystems also
+   * run their package manager there, so pass a base snapshot when the result
+   * is going to a pull request
+   * @returns Changed files, with repository-relative paths
    */
-  async generateAllFileUpdates(updates: PackageUpdate[]): Promise<Array<{ path: string, content: string, type: 'update' }>> {
+  async generateAllFileUpdates(
+    updates: PackageUpdate[],
+    root: string = this.projectPath,
+  ): Promise<Array<{ path: string, content: string, type: 'update' }>> {
     const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
 
     // Handle package.json updates (merging both dependency and engine edits per file so
@@ -1863,12 +1902,12 @@ export class Buddy {
       : null
 
     // Process each package.json file once, combining dependency and engine edits
-    const hasCustomProjectPath = this.projectPath !== process.cwd()
+    const hasCustomProjectPath = root !== process.cwd()
     for (const [packageJsonPath, { deps: packageUpdates, engines: fileEngines }] of updatesByPackageFile) {
       try {
         const resolvedPath = isAbsolute(packageJsonPath) || !hasCustomProjectPath
           ? packageJsonPath
-          : join(this.projectPath, packageJsonPath)
+          : join(root, packageJsonPath)
         const originalContent = fs.readFileSync(resolvedPath, 'utf-8')
         let packageJsonContent = originalContent
 
@@ -1952,7 +1991,7 @@ export class Buddy {
       try {
         // Pass only the dependency file updates to avoid cross-contamination
         const depFileUpdates = hasCustomProjectPath
-          ? await generateDependencyFileUpdates(dependencyFileUpdates, this.projectPath)
+          ? await generateDependencyFileUpdates(dependencyFileUpdates, root)
           : await generateDependencyFileUpdates(dependencyFileUpdates)
         fileUpdates.push(...depFileUpdates)
       }
@@ -1972,7 +2011,7 @@ export class Buddy {
         const { generateComposerUpdates } = await import('./utils/composer-parser')
         // Pass only the composer updates for this specific group to prevent cross-contamination
         const compUpdates = hasCustomProjectPath
-          ? await generateComposerUpdates(composerUpdates, this.projectPath)
+          ? await generateComposerUpdates(composerUpdates, root)
           : await generateComposerUpdates(composerUpdates)
         fileUpdates.push(...compUpdates)
       }
@@ -1992,7 +2031,7 @@ export class Buddy {
         const { generateGitHubActionsUpdates } = await import('./utils/github-actions-parser')
         // Pass only the GitHub Actions updates for this specific group
         const ghActionsUpdates = hasCustomProjectPath
-          ? await generateGitHubActionsUpdates(githubActionsUpdates, this.projectPath)
+          ? await generateGitHubActionsUpdates(githubActionsUpdates, root)
           : await generateGitHubActionsUpdates(githubActionsUpdates)
         fileUpdates.push(...ghActionsUpdates)
       }
@@ -2017,7 +2056,7 @@ export class Buddy {
           ? await generateDockerfileUpdates(
               dockerfileUpdates,
               this.config.registries?.docker,
-              this.projectPath,
+              root,
             )
           : await generateDockerfileUpdates(
               dockerfileUpdates,
@@ -2039,7 +2078,7 @@ export class Buddy {
       try {
         const { generateZigManifestUpdates } = await import('./utils/zig-parser')
         const zigUpdates = hasCustomProjectPath
-          ? await generateZigManifestUpdates(zigManifestUpdates, this.projectPath)
+          ? await generateZigManifestUpdates(zigManifestUpdates, root)
           : await generateZigManifestUpdates(zigManifestUpdates)
         fileUpdates.push(...zigUpdates)
       }
@@ -2055,7 +2094,7 @@ export class Buddy {
       try {
         const { applyCatalogUpdates } = await import('./scanner/catalog-scan')
         const path = catalogUpdates[0].file
-        const original = await Bun.file(join(this.projectPath, path)).text()
+        const original = await Bun.file(join(root, path)).text()
         const content = applyCatalogUpdates(original, catalogUpdates)
 
         if (content === original)
@@ -2068,7 +2107,7 @@ export class Buddy {
       }
     }
 
-    fileUpdates.push(...await this.generateAdapterFileUpdates(updates))
+    fileUpdates.push(...await this.generateAdapterFileUpdates(updates, root))
 
     return fileUpdates
   }
@@ -2085,10 +2124,12 @@ export class Buddy {
    * accumulating content rather than against the original.
    *
    * @param updates - Every update in the group
+   * @param root - Directory the manifests are read from
    * @returns File changes for the adapter-owned manifests
    */
   private async generateAdapterFileUpdates(
     updates: PackageUpdate[],
+    root: string,
   ): Promise<Array<{ path: string, content: string, type: 'update' }>> {
     const { adapterNamed } = await import('./ecosystems')
 
@@ -2115,7 +2156,7 @@ export class Buddy {
       ecosystems.add(adapter.name)
 
       try {
-        const path = join(this.projectPath, file)
+        const path = join(root, file)
         const original = await Bun.file(path).text()
 
         let content = original
@@ -2142,7 +2183,7 @@ export class Buddy {
       }
     }
 
-    return [...changes, ...await this.regenerateAdapterLockfiles(changes, [...ecosystems])]
+    return [...changes, ...await this.regenerateAdapterLockfiles(changes, [...ecosystems], root)]
   }
 
   /**
@@ -2156,17 +2197,18 @@ export class Buddy {
    *
    * The manifests are written to disk first because `postWrite` runs the
    * ecosystem's own tool against the working tree — it reads the file, not the
-   * change about to be committed. The tree is a CI checkout that is discarded
-   * after the run, which is why writing to it is acceptable here and would not
-   * be somewhere longer-lived.
+   * change about to be committed. That is why `root` should be a base snapshot
+   * rather than a checkout somebody is working in.
    *
    * @param changes - Manifest changes already produced
    * @param ecosystems - Ecosystem names whose manifests changed
+   * @param root - Directory to write the manifests and run the tools in
    * @returns File changes for the regenerated lockfiles
    */
   private async regenerateAdapterLockfiles(
     changes: Array<{ path: string, content: string, type: 'update' }>,
     ecosystems: string[],
+    root: string,
   ): Promise<Array<{ path: string, content: string, type: 'update' }>> {
     if (changes.length === 0 || ecosystems.length === 0)
       return []
@@ -2175,7 +2217,7 @@ export class Buddy {
 
     try {
       for (const change of changes)
-        await Bun.write(join(this.projectPath, change.path), change.content)
+        await Bun.write(join(root, change.path), change.content)
     }
     catch (error) {
       // Without the manifests on disk the tools would lock the old versions,
@@ -2184,7 +2226,7 @@ export class Buddy {
       return []
     }
 
-    const { regenerated, notes } = await regenerateLockfiles(this.projectPath, ecosystems)
+    const { regenerated, notes } = await regenerateLockfiles(root, ecosystems)
 
     // A missing tool is reported rather than swallowed: the pull request will
     // carry a manifest its lockfile does not match, and that is worth saying.
@@ -2197,7 +2239,7 @@ export class Buddy {
       try {
         locked.push({
           path: lockfile,
-          content: await Bun.file(join(this.projectPath, lockfile)).text(),
+          content: await Bun.file(join(root, lockfile)).text(),
           type: 'update',
         })
         this.logger.info(`🔒 Regenerated ${lockfile}`)
@@ -2214,7 +2256,7 @@ export class Buddy {
    * Run the full update process
    */
   async run(): Promise<UpdateScanResult> {
-    const scanResult = await this.scanForUpdates()
+    const scanResult = await this.scanBaseBranch()
 
     if (scanResult.updates.length === 0) {
       this.logger.info('No updates available!')
@@ -2620,7 +2662,7 @@ export class Buddy {
    * 2. ignorePaths config changed to exclude paths that existing PRs contain updates for
    * 3. Dependency files (like composer.json) were removed from the project
    */
-  private shouldAutoClosePR(existingPR: PullRequest, _newUpdates: PackageUpdate[]): boolean {
+  private shouldAutoClosePR(existingPR: PullRequest, _newUpdates: PackageUpdate[], root: string = this.projectPath): boolean {
     // Check for respectLatest config changes
     const shouldCloseForRespectLatest = this.shouldAutoCloseForRespectLatest(existingPR)
     if (shouldCloseForRespectLatest) {
@@ -2634,7 +2676,7 @@ export class Buddy {
     }
 
     // Check for removed dependency files
-    const shouldCloseForRemovedFiles = this.shouldAutoCloseForRemovedFiles(existingPR)
+    const shouldCloseForRemovedFiles = this.shouldAutoCloseForRemovedFiles(existingPR, root)
     if (shouldCloseForRemovedFiles) {
       return true
     }
@@ -2719,7 +2761,7 @@ export class Buddy {
    * This handles cases where dependency files like composer.json, package.json, etc.
    * are completely removed from the project, making existing PRs obsolete
    */
-  private shouldAutoCloseForRemovedFiles(existingPR: PullRequest): boolean {
+  private shouldAutoCloseForRemovedFiles(existingPR: PullRequest, root: string): boolean {
     try {
       // Extract file paths from the PR body
       const filePaths = this.extractFilePathsFromPRBody(existingPR.body)
@@ -2732,7 +2774,7 @@ export class Buddy {
       const path = require('node:path')
 
       const removedFiles = filePaths.filter((filePath) => {
-        const fullPath = path.join(this.projectPath, filePath)
+        const fullPath = path.join(root, filePath)
         return !fs.existsSync(fullPath)
       })
 
@@ -2836,7 +2878,7 @@ export class Buddy {
         owner: repository.owner,
         name: repository.name,
         ...(repository.apiUrl ? { apiUrl: repository.apiUrl } : {}),
-      }, { logger: this.logger })
+      }, { logger: this.logger, projectPath: this.projectPath })
     }
     catch (error) {
       // Missing credentials and unsupported providers are both configuration
@@ -3130,6 +3172,12 @@ export class Buddy {
    * when projects stop using certain dependency management systems (like Composer)
    */
   async checkAndCloseObsoletePRs(gitProvider: GitProvider, dryRun: boolean = false): Promise<void> {
+    // The base branch decides whether a file is gone. The checkout may be a
+    // pull request's own branch, which says nothing about what was merged.
+    return this.onBaseBranch(snapshot => this.closeObsoletePRs(gitProvider, dryRun, snapshot.path))
+  }
+
+  private async closeObsoletePRs(gitProvider: GitProvider, dryRun: boolean, root: string): Promise<void> {
     try {
       this.logger.info('🔍 Scanning for obsolete PRs due to removed dependency files...')
 
@@ -3149,7 +3197,7 @@ export class Buddy {
       for (const pr of dependencyPRs) {
         try {
           // Check if this PR should be auto-closed due to removed files
-          const shouldClose = this.shouldAutoCloseForRemovedFiles(pr)
+          const shouldClose = this.shouldAutoCloseForRemovedFiles(pr, root)
 
           if (shouldClose) {
             this.logger.info(`🔒 PR #${pr.number} should be auto-closed: ${pr.title}`)
@@ -3161,7 +3209,7 @@ export class Buddy {
             else {
               try {
                 // Close the PR with a helpful comment
-                const closeReason = this.generateCloseReason(pr)
+                const closeReason = this.generateCloseReason(pr, root)
 
                 // Add comment explaining why the PR is being closed
                 try {
@@ -3253,18 +3301,22 @@ export class Buddy {
           strategy: 'all',
         },
       }
-      const scanBuddy = new Buddy(scanConfig, this.projectPath)
-      const currentScanResult = await scanBuddy.scanForUpdates()
+      // Both the scan and the declared versions come from the base branch. This
+      // runs when somebody edits a pull request, and then the checkout is that
+      // pull request: its manifests are already at the target version, so
+      // reading them closed the very pull request that was asked to be rebased.
+      const { currentScanResult, declaredVersions } = await this.onBaseBranch(async snapshot => ({
+        currentScanResult: await new Buddy(scanConfig, snapshot.path).scanForUpdates(),
+        // Positive evidence for packages the scan no longer lists: what the
+        // manifest itself declares. A fully satisfied PR consists entirely of
+        // packages absent from an outdated-scan, so without this the closer
+        // could never close one.
+        declaredVersions: this.readDeclaredNpmVersions(snapshot.path),
+      }))
       const currentUpdatesMap = new Map<string, PackageUpdate>()
       for (const update of currentScanResult.updates) {
         currentUpdatesMap.set(update.name, update)
       }
-
-      // Positive evidence for packages the scan no longer lists: what the
-      // manifest itself declares. A fully satisfied PR consists entirely of
-      // packages absent from an outdated-scan, so without this the closer
-      // could never close one.
-      const declaredVersions = this.readDeclaredNpmVersions()
 
       // Safety: if the scan returned 0 updates, something may be wrong
       // (bun outdated failure, missing node_modules, rate limiting, etc.).
@@ -3449,12 +3501,12 @@ export class Buddy {
   /**
    * Generate a helpful close reason comment for auto-closed PRs
    */
-  private generateCloseReason(pr: PullRequest): string {
+  private generateCloseReason(pr: PullRequest, root: string): string {
     const filePaths = this.extractFilePathsFromPRBody(pr.body)
     const removedFiles = filePaths.filter((filePath) => {
       const fs = require('node:fs')
       const path = require('node:path')
-      const fullPath = path.join(this.projectPath, filePath)
+      const fullPath = path.join(root, filePath)
       return !fs.existsSync(fullPath)
     })
 
@@ -3519,7 +3571,7 @@ export class Buddy {
         name: this.config.repository.name,
         ...(this.config.repository.token ? { token: this.config.repository.token } : {}),
         ...(this.config.repository.apiUrl ? { apiUrl: this.config.repository.apiUrl } : {}),
-      }, { logger: this.logger })
+      }, { logger: this.logger, projectPath: this.projectPath })
 
       // Collect dashboard data
       const dashboardData = await this.collectDashboardData(gitProvider)

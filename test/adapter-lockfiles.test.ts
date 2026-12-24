@@ -101,8 +101,8 @@ describe('adapter updates carry their lockfile', () => {
     } as PackageUpdate
 
     const changes = await (buddy as never as {
-      generateAdapterFileUpdates: (u: PackageUpdate[]) => Promise<Array<{ path: string, content: string }>>
-    }).generateAdapterFileUpdates([update])
+      generateAdapterFileUpdates: (u: PackageUpdate[], root: string) => Promise<Array<{ path: string, content: string }>>
+    }).generateAdapterFileUpdates([update], testDir)
 
     const manifest = changes.find(change => change.path === 'Cargo.toml')
     expect(manifest?.content).toContain('1.0.200')
@@ -115,10 +115,10 @@ describe('adapter updates carry their lockfile', () => {
     const buddy = new Buddy({ packages: { strategy: 'all' } }, testDir)
 
     const changes = await (buddy as never as {
-      generateAdapterFileUpdates: (u: PackageUpdate[]) => Promise<unknown[]>
+      generateAdapterFileUpdates: (u: PackageUpdate[], root: string) => Promise<unknown[]>
     }).generateAdapterFileUpdates([
       { name: 'react', currentVersion: '1', newVersion: '2', updateType: 'major', dependencyType: 'dependencies', file: 'package.json' } as PackageUpdate,
-    ])
+    ], testDir)
 
     expect(changes).toEqual([])
   })

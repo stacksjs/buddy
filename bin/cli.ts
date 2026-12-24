@@ -4,7 +4,7 @@ import type { FailureKind } from '../src/ci/classify'
 import type { GitProvider } from '../src/git/provider'
 import type { ReviewFinding } from '../src/review/findings'
 import type { ReviewFormat } from '../src/review/local'
-import type { BuddyConfig, PullRequest } from '../src/types'
+import type { BuddyConfig, PullRequest, UpdateScanResult } from '../src/types'
 import fs from 'node:fs'
 import process from 'node:process'
 import { CLI, confirm, select } from '@stacksjs/clapp'
@@ -18,7 +18,6 @@ import {
   uncheckDashboardActions,
 } from '../src/dashboard/dashboard-actions'
 import { emitEvent } from '../src/events'
-import { findGroupForPullRequest, manifestUpdates, parseManifest } from '../src/pr/pr-manifest'
 import {
   analyzeProject,
   ConfigurationMigrator,
@@ -915,7 +914,7 @@ cli
       }
 
       const buddy = new Buddy(finalConfig)
-      let scanResult = await buddy.scanForUpdates()
+      let scanResult = await buddy.scanBaseBranch()
 
       if (selectedPackages && selectedPackages.length > 0) {
         const allow = new Set(selectedPackages)
@@ -1004,164 +1003,25 @@ cli
       logger.info(`📋 Found PR: ${pr.title}`)
       logger.info(`🌿 Branch: ${pr.head}`)
 
-      // Extract package updates from PR body to determine what to update
-      const packageUpdates = await extractPackageUpdatesFromPRBody(pr.body)
+      const buddy = new Buddy({ ...config, verbose: options.verbose ?? config.verbose })
+      const outcome = await buddy.refreshPullRequest(gitProvider, pr, { force: options.force })
 
-      if (packageUpdates.length === 0) {
-        logger.error('❌ Could not extract package updates from PR body')
-        process.exit(1)
+      if (outcome === 'refreshed') {
+        logger.success('🔄 PR rebase completed! Updated existing PR in place.')
       }
-
-      logger.info(`📦 Found ${packageUpdates.length} packages to update`)
-
-      // Check if we need to rebase by scanning for current updates
-      if (!options.force) {
-        logger.info('🔍 Checking if rebase is needed...')
-        const buddy = new Buddy(config)
-        const scanResult = await buddy.scanForUpdates()
-
-        // Check if current scan matches PR content
-        const currentUpdates = scanResult.updates.filter(u =>
-          packageUpdates.some(pu => pu.name === u.name),
-        )
-
-        const upToDate = packageUpdates.every(pu =>
-          currentUpdates.some(cu =>
-            cu.name === pu.name
-            && cu.newVersion === pu.newVersion,
-          ),
-        )
-
-        // Matching versions say nothing about the branch itself: one cut from
-        // an older base can fail CI for reasons long since fixed there.
-        const baseBranch = config.repository.baseBranch || 'main'
-        const behind = upToDate && gitProvider.isBranchBehind
-          ? await gitProvider.isBranchBehind(pr.head, baseBranch).catch(() => false)
-          : false
-        if (behind)
-          logger.info(`🔄 ${pr.head} is behind ${baseBranch}; rebasing`)
-
-        if (upToDate && !behind) {
-          logger.success('✅ PR is already up to date, no rebase needed')
-          logger.info('💡 Use --force to rebase anyway')
-          return
-        }
+      else if (outcome === 'current') {
+        logger.success('✅ PR is already up to date, no rebase needed')
+        logger.info('💡 Use --force to rebase anyway')
       }
-
-      // Update the existing PR with latest updates (true rebase)
-      logger.info('🔄 Updating PR with latest updates...')
-
-      // Get latest updates
-      const buddy = new Buddy({
-        ...config,
-        verbose: options.verbose ?? config.verbose,
-      })
-
-      const scanResult = await buddy.scanForUpdates()
-      if (scanResult.updates.length === 0) {
-        logger.success('✅ All dependencies are now up to date!')
-        return
+      else {
+        logger.info(`ℹ️ No file changes generated for PR #${prNum}; left its branch alone.`)
       }
-
-      const group = findGroupForPullRequest(scanResult.groups, pr.body, packageUpdates.map(p => p.name))
-
-      if (!group) {
-        logger.error('❌ Could not find matching update group. This likely means the package grouping has changed.')
-        logger.info(`📋 PR packages: ${packageUpdates.map(p => p.name).join(', ')}`)
-        logger.info(`📋 Available groups: ${scanResult.groups.map(g => `${g.name} (${g.updates.length} packages)`).join(', ')}`)
-        logger.info(`💡 Close this PR manually and let buddy create new ones with correct grouping`)
-        // A rebase that changed nothing must not read as one that worked: the
-        // checkbox caller counted this as "Successfully rebased".
-        process.exit(1)
-      }
-
-      // Generate new file changes (package.json, dependency files, GitHub Actions)
-      const packageJsonUpdates = await buddy.generateAllFileUpdates(group.updates)
-
-      // (#1361) When the generator returns no file changes — common for
-      // pantry/pkgx-style deps that don't have a JS lock/yaml writer —
-      // do NOT force-push an empty commit onto the PR branch. Same bug
-      // pattern as #1360 but in the rebase code path. Just untick the
-      // rebase checkbox in-place so the workflow doesn't loop on it.
-      if (packageJsonUpdates.length === 0) {
-        logger.info(`ℹ️ No file changes generated for PR #${prNum} — likely a pantry/pkgx-style dep with no JS writer. Skipping commit to avoid an empty force-push.`)
-        const currentBody = pr.body || ''
-        const untickedBody = currentBody.replace(
-          /- \[x\] <!-- rebase-check -->/g,
-          '- [ ] <!-- rebase-check -->',
-        )
-        if (untickedBody !== currentBody) {
-          await gitProvider.updatePullRequest(prNum, { body: untickedBody })
-          logger.info('✅ Unticked rebase checkbox to prevent the next update-check run from re-triggering this no-op rebase.')
-        }
-        return
-      }
-
-      // Recreate branch from base with latest dependency changes (Renovate-style)
-      const baseBranch = config.repository?.baseBranch || 'main'
-      await gitProvider.commitChanges(pr.head, group.title, packageJsonUpdates, baseBranch)
-      logger.info(`✅ Recreated branch ${pr.head} from ${baseBranch} with latest changes`)
-
-      // Generate new PR content
-      const { PullRequestGenerator } = await import('../src/pr/pr-generator')
-      const prGenerator = new PullRequestGenerator({ verbose: options.verbose })
-      const newBody = await prGenerator.generateBody(group)
-
-      // Update the PR with new title/body (and uncheck the rebase box)
-      const updatedBody = newBody.replace(
-        /- \[x\] <!-- rebase-check -->/g,
-        '- [ ] <!-- rebase-check -->',
-      )
-
-      await gitProvider.updatePullRequest(prNum, {
-        title: group.title,
-        body: updatedBody,
-      })
-
-      logger.success('🔄 PR rebase completed! Updated existing PR in place.')
     }
     catch (error) {
       logger.error('Rebase failed:', error)
       process.exit(1)
     }
   })
-
-/**
- * Extract package updates from a PR body.
- *
- * Prefers the embedded manifest and falls back to scraping the rendered
- * tables for PRs opened before manifests existed. A manifest that had to drop
- * rows is rejected outright: rebase matches the PR against a scan result by
- * exact package set, so acting on a partial list would silently rebase the PR
- * into the wrong group.
- */
-async function extractPackageUpdatesFromPRBody(body: string): Promise<Array<{ name: string, currentVersion: string, newVersion: string }>> {
-  const manifest = parseManifest(body)
-  if (manifest?.truncated)
-    return []
-  if (manifest)
-    return manifestUpdates(manifest)
-
-  const updates: Array<{ name: string, currentVersion: string, newVersion: string }> = []
-
-  // Match table rows with package updates - handles both npm and Composer formats
-  // npm format: | [package] | [`version` -> `version`] |
-  // Composer format: | [package](link) | `version` -> `version` | file | status |
-  const tableRowRegex = /\|\s*\[([^\]]+)\][^|]*\|\s*\[?`\^?([^`]+)`\s*->\s*`\^?([^`]+)`\]?/g
-
-  let match
-
-  while ((match = tableRowRegex.exec(body)) !== null) {
-    const [, packageName, currentVersion, newVersion] = match
-    updates.push({
-      name: packageName,
-      currentVersion,
-      newVersion,
-    })
-  }
-
-  return updates
-}
 
 cli
   .command('update-check', 'Check all open buddy PRs for rebase checkbox and auto-rebase if checked')
@@ -1201,6 +1061,8 @@ cli
       // Step 1: Check for rebase checkboxes using GitHub API (proper body access)
       logger.info('🔍 Checking for PRs with rebase checkbox enabled...')
 
+      const buddy = new Buddy({ ...config, verbose: options.verbose ?? config.verbose })
+      let scan: UpdateScanResult | undefined
       let rebasedCount = 0
       let checkedPRs = 0
 
@@ -1229,33 +1091,12 @@ cli
               logger.info(`🔄 Rebasing PR #${pr.number} via rebase command...`)
 
               try {
-                // Use the existing rebase command logic. --force because a
-                // person ticked "rebase/retry": the command's own up-to-date
+                // Forced because a person ticked "rebase/retry": the up-to-date
                 // check would otherwise decline a branch whose updates still
-                // match, however far behind its base it is.
-                const { spawn } = await import('node:child_process')
-                const rebaseArgs = ['@buddysh/buddy', 'rebase', pr.number.toString(), '--force']
-                if (options.config)
-                  rebaseArgs.push('--config', options.config)
-                if (options.verbose)
-                  rebaseArgs.push('--verbose')
-                const rebaseProcess = spawn('bunx', rebaseArgs, {
-                  stdio: 'inherit',
-                  cwd: process.cwd(),
-                })
-
-                await new Promise((resolve, reject) => {
-                  rebaseProcess.on('error', reject)
-                  rebaseProcess.on('close', (code) => {
-                    if (code === 0) {
-                      rebasedCount++
-                      resolve(code)
-                    }
-                    else {
-                      reject(new Error(`Rebase failed with code ${code}`))
-                    }
-                  })
-                })
+                // match. Every request shares one scan of the base branch.
+                scan ??= await buddy.scanBaseBranch()
+                await buddy.refreshPullRequest(gitProvider, pr, { scan, force: true })
+                rebasedCount++
 
                 logger.success(`✅ Successfully rebased PR #${pr.number}`)
               }
@@ -1303,8 +1144,7 @@ cli
           }
           else {
             try {
-              const buddy = new Buddy(config)
-              const scanResult = await buddy.scanForUpdates()
+              const scanResult = scan ??= await buddy.scanBaseBranch()
               if (scanResult.updates.length > 0)
                 await buddy.createPullRequests(scanResult)
               else
@@ -1320,8 +1160,6 @@ cli
       // Step 2: Check for satisfied PRs (dependencies already at target version)
       logger.info('\n✅ Checking for PRs with satisfied dependencies...')
       try {
-        const { Buddy } = await import('../src/buddy')
-        const buddy = new Buddy(config)
         await buddy.checkAndCloseSatisfiedPRs(gitProvider, !!options.dryRun)
       }
       catch (error) {
@@ -1331,8 +1169,6 @@ cli
       // Step 3: Check for obsolete PRs (composer files removed, etc.)
       logger.info('\n🔍 Checking for obsolete PRs due to removed dependency files...')
       try {
-        const { Buddy } = await import('../src/buddy')
-        const buddy = new Buddy(config)
         await buddy.checkAndCloseObsoletePRs(gitProvider, !!options.dryRun)
       }
       catch (error) {
@@ -1344,7 +1180,6 @@ cli
       // the decision is re-made here now that check results exist.
       let mergedCount = 0
       try {
-        const buddy = new Buddy(config)
         const merged = await buddy.mergeEligiblePullRequests(!!options.dryRun)
         mergedCount = merged.length
 
