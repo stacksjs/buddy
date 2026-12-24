@@ -163,12 +163,12 @@ export default {
       {
         matchUpdateTypes: ['minor'],
         groupName: 'Minor Updates',
-        schedule: '0 2 * * 1' // Only proposed on a Monday run
+        schedule: '* * * * 1' // Only proposed on a Monday run
       },
       {
         matchUpdateTypes: ['major'],
         groupName: 'Major Updates',
-        schedule: '0 2 1 * *', // Only proposed on a first-of-month run
+        schedule: '* * 1 * *', // Only proposed on a first-of-month run
         autoMerge: false
       }
     ]

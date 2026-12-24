@@ -134,23 +134,23 @@ All matchers present on a rule must match (AND within a rule).
 | `matchUpdateTypes`    | `major`, `minor`, `patch`                               |
 | `matchFiles`          | Globs on the manifest path, for monorepo directories    |
 | `matchCurrentVersion` | Semver range the _installed_ version must satisfy       |
-| `schedule`            | Cron window during which the rule applies               |
 
 A rule with no matchers applies to every update. Configuration validation
 rejects that unless you write an explicit catch-all matcher, because a
 matcherless rule is almost always a typo'd matcher — and a typo does not
 disable a rule, it widens it.
 
-Write that catch-all as `matchPackages: ['**']`, not `['*']`. Package names are
-matched as paths, so a single `*` stops at the `/` in a scoped name: `['*']`
-matches `react` but not `@types/node`. Use `['**']` for every package, or
-`['@scope/*']` to target one scope.
+Write that catch-all as `matchPackages: ['*']`. A `*` also matches the `/` in a
+scoped name, so it covers `@types/node` as well as `react`. `['@scope/*']`
+targets one scope, and a leading `!` excludes.
 
 #### Effects
 
 | Effect              | Does                                                     |
 | ------------------- | -------------------------------------------------------- |
 | `enabled: false`    | Drops matching updates entirely                          |
+| `schedule`          | Cron window in which updates may be proposed and merged; with `enabled: false`, the window in which they are dropped |
+| `scheduleTimezone`  | IANA time zone `schedule` is written in                  |
 | `strategy`          | Narrows what may be proposed, independent of the global   |
 | `groupName`         | Puts matching updates in a named group                    |
 | `labels`            | Adds labels to the pull request                           |
@@ -210,7 +210,7 @@ Tuesday run holds these back and a Saturday run lets them through:
 rules: [
   {
     matchUpdateTypes: ['major'],
-    schedule: '0 0-23 * * 6,0',
+    schedule: '* * * * 6,0',
     scheduleTimezone: 'Europe/Berlin',
   },
 ]

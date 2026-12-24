@@ -100,14 +100,14 @@ OR.
 | `matchUpdateTypes` | `major`, `minor`, `patch` |
 | `matchFiles` | Globs on the manifest path, for monorepo directories |
 | `matchCurrentVersion` | Semver range the *installed* version must satisfy |
-| `schedule` | Cron window during which the rule applies |
 
 A rule with no matchers at all applies to everything, and configuration
 validation rejects it on the grounds that it is more often a misspelled matcher
 than an intention — a typo does not disable a rule, it widens it.
 
-Glob `*` stops at `/`, so it does not match a scoped package: use `**` for
-"every package", or `@scope/*` for one scope.
+In a package name `*` also matches `/`: `*` means every package, scoped ones
+included, and `@scope/*` means one scope. A rule can also limit when its updates
+are proposed; see [scheduling](/advanced/scheduling).
 
 ```typescript
 rules: [

@@ -1,7 +1,7 @@
 import type { PackageUpdate } from '../src/types'
 import { describe, expect, it } from 'bun:test'
 import { validateConfig } from '../src/config-validation'
-import { mergeGroupEffects, resolveRuleEffects, ruleMatches } from '../src/rules/engine'
+import { applyRules, mergeGroupEffects, resolveRuleEffects, ruleMatches } from '../src/rules/engine'
 import { convertRenovateRules } from '../src/rules/renovate'
 import { matchesSchedule, parseCronWindow } from '../src/rules/schedule'
 
@@ -120,11 +120,47 @@ describe('rule schedules', () => {
   })
 
   it('failure case - a scheduled rule is inert outside its window', () => {
-    // The rule says when its updates may be *proposed*, not when the run
-    // happens — so on a Tuesday the rule simply does not apply.
+    // With `enabled: false` the window is a freeze, so outside it the updates
+    // are proposed.
     const rule = { matchUpdateTypes: ['major' as const], schedule: '0 2 * * 6,0', enabled: false }
 
     expect(resolveRuleEffects(makeUpdate(), [rule], TUESDAY).enabled).toBe(true)
+  })
+})
+
+describe('holding updates until a window', () => {
+  const majorsOnWeekends = {
+    matchUpdateTypes: ['major' as const],
+    schedule: '* * * * 6,0',
+    scheduleTimezone: 'UTC',
+    autoMerge: true,
+    labels: ['major'],
+  }
+
+  it('success case - proposes them inside the window', () => {
+    expect(resolveRuleEffects(makeUpdate(), [majorsOnWeekends], SATURDAY)).toMatchObject({ enabled: true, autoMerge: true })
+  })
+
+  it('failure case - neither proposes nor merges them outside it', () => {
+    expect(applyRules([makeUpdate()], [majorsOnWeekends], TUESDAY)).toEqual([])
+    // What the pull request looks like does not depend on the day.
+    expect(resolveRuleEffects(makeUpdate(), [majorsOnWeekends], TUESDAY)).toMatchObject({ enabled: false, autoMerge: false, labels: ['major'] })
+  })
+
+  it('success case - leaves updates it does not match alone', () => {
+    expect(resolveRuleEffects(makeUpdate({ updateType: 'minor' }), [majorsOnWeekends], TUESDAY).enabled).toBe(true)
+  })
+
+  it('success case - a later window replaces an earlier one', () => {
+    const anyDay = { matchPackages: ['react'], schedule: '* * * * *' }
+
+    expect(resolveRuleEffects(makeUpdate({ name: 'react' }), [majorsOnWeekends, anyDay], TUESDAY).enabled).toBe(true)
+  })
+
+  it('failure case - a window cannot bring back what another rule drops', () => {
+    const dropped = { matchPackages: ['react'], enabled: false }
+
+    expect(resolveRuleEffects(makeUpdate({ name: 'react' }), [dropped, majorsOnWeekends], SATURDAY).enabled).toBe(false)
   })
 })
 

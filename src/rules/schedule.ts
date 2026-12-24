@@ -152,8 +152,9 @@ function partsIn(date: Date, timezone?: string): { hour: number, day: number, mo
  *
  * A rule's `schedule` says *when its updates may be proposed*, not when a run
  * happens — the run's own cron decides that. So "weekend-only majors"
- * (`0 0 * * 6,0`) holds majors back on a Tuesday run and lets them through on
- * a Saturday one, regardless of what time either run started.
+ * (`* * * * 6,0`) holds majors back on a Tuesday run and lets them through on
+ * a Saturday one. The hour counts too: `0 0 * * 6,0` only admits a run that
+ * starts in the first hour of the day.
  *
  * Standard cron semantics apply to the day fields: when both day-of-month and
  * day-of-week are restricted, either matching is enough.
@@ -168,7 +169,7 @@ function partsIn(date: Date, timezone?: string): { hour: number, day: number, mo
  * @returns Whether updates governed by this schedule may be proposed now
  * @example
  * ```ts
- * if (!matchesSchedule('0 0 * * 6,0', new Date()))
+ * if (!matchesSchedule('* * * * 6,0', new Date()))
  *   return // outside the weekend window
  * ```
  */

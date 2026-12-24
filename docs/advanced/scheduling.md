@@ -61,7 +61,7 @@ export default {
       {
         // Majors only on the weekend, when nobody is shipping.
         matchUpdateTypes: ['major'],
-        schedule: '0 0 * * 6,0',
+        schedule: '* * * * 6,0',
         scheduleTimezone: 'Europe/Berlin',
       },
       {
@@ -74,9 +74,16 @@ export default {
 } satisfies BuddyConfig
 ```
 
-The cron here describes a **window, not a firing minute**. `0 0 * * 6,0` means
-"Saturdays and Sundays": a run on Wednesday holds those updates back, a run on
-Saturday lets them through. `scheduleTimezone` is an IANA name and defaults to
+The cron here describes a **window, not a moment to run at**. `* * * * 6,0`
+means "Saturdays and Sundays": a run on Wednesday holds those updates back, a
+run on Saturday lets them through. The minute is ignored and every other field
+counts, so `* 0-5 * * *` means "before six in the morning". Leave the hour at
+`*` unless you mean to restrict it; `0 2 * * 1` admits only runs that start
+between two and three on a Monday, and GitHub often starts runs late.
+
+A pull request that is already open stays open outside the window, but Buddy
+does not merge it. With `enabled: false` the window is a freeze instead:
+matching updates are dropped inside it and proposed outside it. `scheduleTimezone` is an IANA name and defaults to
 the runner's zone, which on GitHub is UTC.
 
 ## Package rules

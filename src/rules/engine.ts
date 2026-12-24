@@ -42,8 +42,12 @@ export interface PackageRule {
   /**
    * Cron expression describing when these updates may be proposed.
    *
-   * The window, not the firing minute: `0 0 * * 6,0` holds updates back on a
-   * weekday run and releases them on a weekend one.
+   * Every field but the minute restricts the window: `* * * * 6,0` holds
+   * updates back on a weekday run and releases them on a weekend one, and
+   * `* 0-5 * * *` releases them before six in the morning.
+   *
+   * With `enabled: false` it is the opposite, a freeze: matching updates are
+   * dropped inside the window and proposed outside it.
    */
   schedule?: string
   /** IANA time zone `schedule` is written in (default: the runner's) */
@@ -170,7 +174,7 @@ export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
 }
 
 /**
- * Whether a rule matches an update.
+ * Whether a rule is about an update, whatever its `schedule` says.
  *
  * Matchers combine with AND, so a rule with several matchers is a
  * conjunction. An absent matcher is not a wildcard match on its own — a rule
@@ -179,9 +183,8 @@ export function ecosystemOf(update: PackageUpdate): RuleEcosystem {
  *
  * @param rule - Rule to test
  * @param update - Update to test against
- * @param now - Instant to evaluate `schedule` against (default: now)
  */
-export function ruleMatches(rule: PackageRule, update: PackageUpdate, now: Date = new Date()): boolean {
+export function ruleMatches(rule: PackageRule, update: PackageUpdate): boolean {
   if (rule.matchPackages?.length) {
     if (!matchesPackagePatterns(rule.matchPackages, update.name))
       return false
@@ -203,11 +206,6 @@ export function ruleMatches(rule: PackageRule, update: PackageUpdate, now: Date 
   }
 
   if (rule.matchCurrentVersion && !currentVersionMatches(update.currentVersion, rule.matchCurrentVersion))
-    return false
-
-  // Evaluated last: it is the only matcher that depends on when the run
-  // happened rather than on what is being updated.
-  if (rule.schedule && !matchesSchedule(rule.schedule, now, rule.scheduleTimezone))
     return false
 
   return true
@@ -269,6 +267,7 @@ function currentVersionMatches(currentVersion: string, range: string): boolean {
  *
  * @param update - Update to resolve
  * @param rules - Rules in configuration order
+ * @param now - Instant to evaluate a rule's `schedule` against (default: now)
  * @returns The merged effects
  * @example
  * ```ts
@@ -290,9 +289,19 @@ export function resolveRuleEffects(
     prPriority: 0,
   }
 
+  let isHeld = false
+
   for (const rule of rules) {
-    if (!ruleMatches(rule, update, now))
+    if (!ruleMatches(rule, update))
       continue
+
+    if (rule.schedule) {
+      const isInWindow = matchesSchedule(rule.schedule, now, rule.scheduleTimezone)
+      if (rule.enabled !== false)
+        isHeld = !isInWindow
+      else if (!isInWindow)
+        continue
+    }
 
     if (rule.enabled !== undefined)
       effects.enabled = rule.enabled
@@ -323,6 +332,13 @@ export function resolveRuleEffects(
       if (!effects.assignees.includes(assignee))
         effects.assignees.push(assignee)
     }
+  }
+
+  // Outside its window an update is not proposed, and one proposed earlier is
+  // not merged either.
+  if (isHeld) {
+    effects.enabled = false
+    effects.autoMerge = false
   }
 
   return effects
