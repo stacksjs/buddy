@@ -1,5 +1,6 @@
 import type { BuddyConfig, PackageMetadata, PackageUpdate } from '../types'
 import type { UpdateCandidate, VersionCandidate } from '../rules/version-policy'
+import type { ComposerPackage } from '../utils/composer-parser'
 import type { Logger } from '../utils/logger'
 import { Glob } from 'bun'
 import { spawn } from 'node:child_process'
@@ -7,9 +8,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { PackageRegistryError } from '../types'
+import { rewriteComposerConstraint } from '../utils/composer-parser'
 import { AsyncMemo, DEFAULT_CONCURRENCY, mapWithConcurrency } from '../utils/concurrency'
 import { isLocationRange } from '../utils/dependency-file-parser'
-import { getComposerRegistryUrl, getGitHubApiUrl, getNpmRegistryUrl } from '../utils/endpoints'
+import { getComposerRegistryUrl, getGitHubApiUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
 import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
 import { npmUpgrades } from '../utils/npm-range'
@@ -148,6 +150,13 @@ function githubHeaders(config?: BuddyConfig): Record<string, string> {
   return headers
 }
 
+/** One row of `composer outdated`. */
+interface ComposerOutdatedPackage {
+  name: string
+  version: string
+  latest: string
+}
+
 export class RegistryClient {
   /**
    * Full npm packuments, memoized for the lifetime of the client.
@@ -203,7 +212,7 @@ export class RegistryClient {
 
       try {
         const response = await fetchWithTimeout(url, {
-          headers: { 'User-Agent': 'buddy' },
+          headers: { ...getNpmAuthHeaders(registry, this.projectPath), 'User-Agent': 'buddy' },
           onRetry: ({ delayMs, reason }) =>
             this.logger.debug(`Retrying ${packageName} in ${Math.round(delayMs / 1000)}s (${reason})`),
         })
@@ -941,7 +950,7 @@ export class RegistryClient {
       const url = `${registry}/-/v1/search?text=${encodedQuery}&size=${limit}`
 
       const response = await fetchWithTimeout(url, {
-        headers: { 'User-Agent': 'buddy' },
+        headers: { ...getNpmAuthHeaders(registry, this.projectPath), 'User-Agent': 'buddy' },
       })
 
       if (!response.ok) {
@@ -964,163 +973,102 @@ export class RegistryClient {
   }
 
   /**
-   * Get outdated Composer packages
+   * Get outdated Composer packages.
+   *
+   * Only direct requirements are reported, one candidate for each: two versions
+   * of a package cannot both be written to its one line in `composer.json`.
    */
-  async getComposerOutdatedPackages(): Promise<PackageUpdate[]> {
+  async getComposerOutdatedPackages(): Promise<UpdateCandidate[]> {
     this.logger.info('Checking for outdated Composer packages...')
-    const updates: PackageUpdate[] = []
 
     try {
-      // First check if composer is available
-      this.logger.info('🔍 Checking Composer availability...')
-      try {
-        const composerVersion = await this.runCommand('composer', ['--version'])
-        this.logger.info('✅ Composer version:', composerVersion.split('\n')[0])
-      }
-      catch (error) {
-        this.logger.info('❌ Composer not available:', error)
+      const version = await this.runCommand('composer', ['--version']).catch(() => null)
+      if (version === null) {
         this.logger.warn('Composer not found, skipping Composer package updates')
         return []
       }
 
-      // First, let's log what composer.json contains
-      const composerJsonPath = path.join(this.projectPath, 'composer.json')
-      this.logger.info(`🔍 Reading composer.json from: ${composerJsonPath}`)
-
-      if (!fs.existsSync(composerJsonPath)) {
-        this.logger.info('❌ composer.json not found')
+      const manifestPath = path.join(this.projectPath, 'composer.json')
+      if (!fs.existsSync(manifestPath))
         return []
-      }
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as ComposerPackage
 
-      const composerJsonContent = fs.readFileSync(composerJsonPath, 'utf8')
-      const composerJsonData = JSON.parse(composerJsonContent)
+      // The lock file answers without a `composer install` having run.
+      const isLocked = fs.existsSync(path.join(this.projectPath, 'composer.lock'))
+      const output = await this.runCommand('composer', ['outdated', ...(isLocked ? ['--locked'] : []), '--format=json'])
+      const report = JSON.parse(output) as Partial<Record<'locked' | 'installed', ComposerOutdatedPackage[]>>
+      const ignored = new Set(this.config?.packages?.ignore ?? [])
 
-      this.logger.info('📦 composer.json require packages:', Object.keys(composerJsonData.require || {}))
-      this.logger.info('📦 composer.json require-dev packages:', Object.keys(composerJsonData['require-dev'] || {}))
+      const updates = await mapWithConcurrency(report.locked ?? report.installed ?? [], async (pkg) => {
+        const dependencyType = manifest['require-dev']?.[pkg.name] ? 'require-dev' : 'require'
+        const constraint = manifest[dependencyType]?.[pkg.name]
+        return constraint && pkg.latest && !ignored.has(pkg.name)
+          ? this.composerCandidate(pkg, constraint, dependencyType)
+          : null
+      }, this.concurrency)
 
-      // Run composer outdated to get available updates (including require-dev packages)
-      this.logger.info('🔍 Running composer outdated (including dev dependencies)...')
-      const composerOutput = await this.runCommand('composer', ['outdated', '--format=json'])
-      this.logger.info('📊 Raw composer outdated output length:', composerOutput.length)
-
-      let composerData: any
-      try {
-        composerData = JSON.parse(composerOutput)
-        this.logger.info(`📋 Composer outdated found ${composerData.installed?.length || 0} packages`)
-      }
-      catch (parseError) {
-        this.logger.info('❌ Failed to parse composer outdated JSON:', parseError)
-        this.logger.info('Raw output:', composerOutput.substring(0, 500))
-        return []
-      }
-
-      // Parse composer outdated output and find multiple update paths per package
-      if (composerData.installed) {
-        this.logger.info('🔄 Processing outdated packages...')
-        for (const pkg of composerData.installed) {
-          this.logger.info(`\n📦 Processing package: ${pkg.name}`)
-          this.logger.info(`   Current version: ${pkg.version}`)
-          this.logger.info(`   Latest version: ${pkg.latest}`)
-
-          if (pkg.name && pkg.version && pkg.latest) {
-            // Get the version constraint from composer.json
-            const requireConstraint = composerJsonData.require?.[pkg.name]
-            const requireDevConstraint = composerJsonData['require-dev']?.[pkg.name]
-            const constraint = requireConstraint || requireDevConstraint
-
-            this.logger.info(`   Constraint: ${constraint || 'NOT FOUND'}`)
-
-            if (!constraint) {
-              this.logger.info(`   ⚠️  Skipping ${pkg.name} - not found in composer.json`)
-              continue // Skip packages not found in composer.json
-            }
-
-            // Skip ignored packages
-            const ignoredPackages = this.config?.packages?.ignore || []
-            if (ignoredPackages.includes(pkg.name)) {
-              this.logger.info(`   ⚠️  Skipping ${pkg.name} - in ignore list`)
-              continue
-            }
-
-            // Determine dependency type by checking composer.json
-            let dependencyType: 'require' | 'require-dev' = 'require'
-            if (composerJsonData['require-dev'] && composerJsonData['require-dev'][pkg.name]) {
-              dependencyType = 'require-dev'
-            }
-            this.logger.info(`   Dependency type: ${dependencyType}`)
-
-            // Get additional metadata for the package
-            const metadata = await this.getComposerPackageMetadata(pkg.name)
-
-            // Find multiple update paths: patch, minor, and major
-            // Extract the base version from the constraint (e.g., "^3.0" -> "3.0.0")
-            const constraintBaseVersion = this.extractConstraintBaseVersion(constraint)
-            this.logger.info(`   Constraint base version: ${constraintBaseVersion}`)
-
-            // Always use constraint base version for consistent detection across environments
-            // This ensures we detect updates based on composer.json constraints, not installed versions
-            if (!constraintBaseVersion) {
-              this.logger.warn(`❌ Could not extract base version from constraint "${constraint}" for ${pkg.name}`)
-              continue
-            }
-
-            const currentVersion = constraintBaseVersion
-            const latestVersion = pkg.latest
-            this.logger.info(`   Using current version: ${currentVersion} (from constraint)`)
-            this.logger.info(`   Target latest version: ${latestVersion}`)
-
-            // Get all available versions by querying composer show
-            let availableVersions: string[] = []
-            try {
-              assertSafePkgArg(pkg.name, 'composer package name')
-              this.logger.info(`   🔍 Getting available versions for ${pkg.name}...`)
-              const showOutput = await this.runCommand('composer', ['show', pkg.name, '--available', '--format=json'])
-              const showData = JSON.parse(showOutput)
-              if (showData.versions) {
-                availableVersions = showData.versions // This is already an array of version strings
-                this.logger.info(`   📋 Found ${availableVersions.length} available versions`)
-              }
-            }
-            catch (error) {
-              this.logger.warn(`❌ Failed to get available versions for ${pkg.name}, using latest only:`, error)
-              availableVersions = [latestVersion]
-            }
-
-            // Find the best constraint updates (e.g., ^3.0 -> ^3.9.0)
-            this.logger.info(`   🎯 Finding best constraint updates...`)
-            const updateCandidates = await this.findBestConstraintUpdates(constraint, availableVersions, currentVersion)
-            this.logger.info(`   📊 Found ${updateCandidates.length} update candidates`)
-
-            for (const candidate of updateCandidates) {
-              const updateType = getUpdateType(currentVersion, candidate.version)
-              this.logger.info(`   📈 Update candidate: ${currentVersion} → ${candidate.version} (${updateType})`)
-
-              this.logger.info(`   ✅ Adding update: ${pkg.name} ${currentVersion} → ${candidate.version}`)
-              updates.push({
-                name: pkg.name,
-                currentVersion,
-                newVersion: candidate.version,
-                updateType,
-                dependencyType,
-                file: 'composer.json',
-                metadata,
-                releaseNotesUrl: this.getComposerReleaseNotesUrl(pkg.name, metadata),
-                changelogUrl: this.getComposerChangelogUrl(pkg.name, metadata),
-                homepage: metadata?.homepage,
-              })
-            }
-          }
-        }
-      }
-
-      this.logger.info(`✅ Final result: Found ${updates.length} Composer package updates`)
-      this.logger.success(`Found ${updates.length} Composer package updates`)
-      return updates
+      const found = updates.filter(update => update !== null)
+      this.logger.success(`Found ${found.length} Composer package updates`)
+      return found
     }
     catch (error) {
       this.logger.warn('Failed to check for outdated Composer packages:', error)
       return []
     }
+  }
+
+  /** Build the update for one outdated Composer requirement, if it has one. */
+  private async composerCandidate(
+    pkg: ComposerOutdatedPackage,
+    constraint: string,
+    dependencyType: 'require' | 'require-dev',
+  ): Promise<UpdateCandidate | null> {
+    // Measured from the constraint rather than what is installed, so every
+    // environment finds the same updates.
+    const currentVersion = /\d+(?:\.\d+)*/.exec(constraint)?.[0]
+    if (!currentVersion) {
+      this.logger.debug(`Skipping ${pkg.name}: no version in "${constraint}"`)
+      return null
+    }
+
+    const [newest, ...older] = (await this.composerVersions(pkg))
+      .filter(version => !/dev|alpha|beta|rc/i.test(version)
+        && this.compareVersions(version, currentVersion) > 0
+        && rewriteComposerConstraint(constraint, version) !== null)
+      .sort((a, b) => this.compareVersions(b, a))
+      .map(version => ({ version, updateType: getUpdateType(currentVersion, version) }))
+    if (!newest)
+      return null
+
+    const metadata = await this.getComposerPackageMetadata(pkg.name)
+    return {
+      name: pkg.name,
+      currentVersion,
+      newVersion: newest.version,
+      updateType: newest.updateType,
+      dependencyType,
+      file: 'composer.json',
+      metadata,
+      releaseNotesUrl: this.getComposerReleaseNotesUrl(pkg.name, metadata),
+      changelogUrl: this.getComposerChangelogUrl(pkg.name, metadata),
+      homepage: metadata?.homepage,
+      alternatives: async () => older,
+    }
+  }
+
+  /** Every version Composer can see of a package, private repositories included. */
+  private async composerVersions(pkg: ComposerOutdatedPackage): Promise<string[]> {
+    try {
+      assertSafePkgArg(pkg.name, 'composer package name')
+      const output = await this.runCommand('composer', ['show', pkg.name, '--available', '--format=json'])
+      const { versions } = JSON.parse(output) as { versions?: string[] }
+      if (versions?.length)
+        return versions
+    }
+    catch (error) {
+      this.logger.warn(`Failed to list versions of ${pkg.name}, using the latest only:`, error)
+    }
+    return [pkg.latest]
   }
 
   /**
@@ -1285,85 +1233,6 @@ export class RegistryClient {
     }
 
     return undefined
-  }
-
-  /**
-   * Extract the base version from a version constraint (e.g., "^3.0" -> "3.0.0")
-   */
-  private extractConstraintBaseVersion(constraint: string): string | null {
-    const match = constraint.match(/^[\^~>=<]*([\d.]+)/)
-    if (match) {
-      return match[1]
-    }
-    return null
-  }
-
-  /**
-   * Find the best constraint updates (e.g., ^3.0 -> ^3.9.0)
-   */
-  private async findBestConstraintUpdates(constraint: string, availableVersions: string[], currentVersion: string): Promise<{ version: string, type: 'patch' | 'minor' | 'major' }[]> {
-    const { getUpdateType } = await import('../utils/helpers')
-    const candidates: { version: string, type: 'patch' | 'minor' | 'major' }[] = []
-
-    // Parse current version
-    const currentParts = this.parseVersion(currentVersion)
-    if (!currentParts) {
-      return []
-    }
-
-    let bestPatch: string | null = null
-    let bestMinor: string | null = null
-    let bestMajor: string | null = null
-
-    for (const version of availableVersions) {
-      // Skip dev/alpha/beta/rc versions (case-insensitive)
-      if (/(?:dev|alpha|beta|rc)/i.test(version)) {
-        continue
-      }
-
-      const versionParts = this.parseVersion(version)
-      if (!versionParts) {
-        continue
-      }
-
-      // Skip versions that are not newer
-      const comparison = this.compareVersions(version, currentVersion)
-      if (comparison <= 0) {
-        continue
-      }
-
-      const updateType = getUpdateType(currentVersion, version)
-
-      // Find best update for each type
-      if (updateType === 'patch' && versionParts.major === currentParts.major && versionParts.minor === currentParts.minor) {
-        if (!bestPatch || this.compareVersions(version, bestPatch) > 0) {
-          bestPatch = version
-        }
-      }
-      else if (updateType === 'minor' && versionParts.major === currentParts.major) {
-        if (!bestMinor || this.compareVersions(version, bestMinor) > 0) {
-          bestMinor = version
-        }
-      }
-      else if (updateType === 'major') {
-        if (!bestMajor || this.compareVersions(version, bestMajor) > 0) {
-          bestMajor = version
-        }
-      }
-    }
-
-    // Add the best candidates
-    if (bestPatch) {
-      candidates.push({ version: bestPatch, type: 'patch' })
-    }
-    if (bestMinor) {
-      candidates.push({ version: bestMinor, type: 'minor' })
-    }
-    if (bestMajor) {
-      candidates.push({ version: bestMajor, type: 'major' })
-    }
-
-    return candidates
   }
 
   /**

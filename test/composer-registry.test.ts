@@ -135,7 +135,7 @@ describe('RegistryClient - Composer Integration', () => {
       const updates = await registryClient.getComposerOutdatedPackages()
 
       expect(runCommandSpy).toHaveBeenCalledWith('composer', ['--version'])
-      expect(runCommandSpy).toHaveBeenCalledWith('composer', ['outdated', '--format=json'])
+      expect(runCommandSpy).toHaveBeenCalledWith('composer', ['outdated', '--locked', '--format=json'])
       expect(updates).toHaveLength(2)
 
       const laravelUpdate = updates.find(u => u.name === 'laravel/framework')

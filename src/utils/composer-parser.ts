@@ -183,8 +183,12 @@ function extractComposerDependencies(
  * Compute the updated Composer version constraint while preserving the author's
  * constraint style (`^`, `~`, exact, or compound range) and preventing
  * unsatisfiable bounds or corrupting branch/wildcard constraints.
+ *
+ * @param currentConstraint - Constraint exactly as declared
+ * @param targetVersion - Version it should move to
+ * @returns The new constraint, or null when it has no safe rewrite
  */
-function buildComposerVersion(currentConstraint: string, targetVersion: string): string | null {
+export function rewriteComposerConstraint(currentConstraint: string, targetVersion: string): string | null {
   const trimmed = currentConstraint.trim()
   if (!trimmed || trimmed === '*' || /^dev-|-dev$/i.test(trimmed))
     return null
@@ -312,7 +316,7 @@ export async function generateComposerUpdates(
           if (!sectionMap || !sectionMap[update.name])
             continue
 
-          const nextVersion = buildComposerVersion(sectionMap[update.name], update.newVersion)
+          const nextVersion = rewriteComposerConstraint(sectionMap[update.name], update.newVersion)
           if (nextVersion !== null) {
             composerContent = replaceInComposerSection(composerContent, section, update.name, nextVersion)
           }

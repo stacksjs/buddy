@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { redact } from '../ai/redact'
+import { npmrcServiceTokens, PRIVATE_ENV_KEYS } from './endpoints'
+import { runGit } from './git'
 import { getDefaultLogger } from './logger'
 
 export type PackageManagerType = 'bun' | 'npm' | 'yarn' | 'pnpm' | 'composer' | 'pantry'
@@ -29,38 +31,19 @@ export function getAllLockFilePaths(): string[] {
 }
 
 /**
- * Environment variables that must never be inherited by package managers
- * regenerating lockfiles (which parse third-party manifests and registries).
+ * Build the child environment for lockfile regeneration, stripping VCS and AI
+ * secrets: package managers parse third-party manifests and registries.
+ *
+ * @param source - Environment to start from
+ * @param needed - Secrets to keep because the project's registry takes them
  */
-const STRIPPED_LOCKFILE_ENV_KEYS = new Set([
-  'GITHUB_TOKEN',
-  'GH_TOKEN',
-  'BUDDY_TOKEN',
-  'BUDDY_BOT_TOKEN',
-  'GITLAB_TOKEN',
-  'CI_JOB_TOKEN',
-  'BITBUCKET_TOKEN',
-  'BITBUCKET_APP_PASSWORD',
-  'ANTHROPIC_API_KEY',
-  'OPENAI_API_KEY',
-  'GOOGLE_API_KEY',
-  'GEMINI_API_KEY',
-  'OPENROUTER_API_KEY',
-  'DISCORD_BOT_TOKEN',
-  'PANTRY_TOKEN',
-  'ACTIONS_RUNTIME_TOKEN',
-  'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
-  'SLACK_WEBHOOK_URL',
-  'DISCORD_WEBHOOK_URL',
-  'AWS_SECRET_ACCESS_KEY',
-  'AWS_SESSION_TOKEN',
-])
-
-/** Build the child environment for lockfile regeneration, stripping VCS and AI secrets. */
-export function buildLockFileEnv(source: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
+export function buildLockFileEnv(
+  source: NodeJS.ProcessEnv = process.env,
+  needed: ReadonlySet<string> = new Set(),
+): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(source)) {
-    if (!STRIPPED_LOCKFILE_ENV_KEYS.has(key.toUpperCase()))
+    if (!PRIVATE_ENV_KEYS.has(key.toUpperCase()) || needed.has(key))
       env[key] = value
   }
   env.CI = 'true'
@@ -72,8 +55,15 @@ export function buildLockFileEnv(source: NodeJS.ProcessEnv = process.env): Recor
  *
  * Always disables lifecycle scripts (`--ignore-scripts` / `--no-scripts`) so
  * regenerating a lockfile never executes untrusted package postinstall code.
+ *
+ * @param packageManager - The package manager to use
+ * @param packages - Packages whose constraints changed. Only Composer needs
+ * them: it refuses to lock a changed constraint it was not told to resolve.
  */
-export function getInstallCommand(packageManager: PackageManagerType): { command: string, args: string[] } {
+export function getInstallCommand(
+  packageManager: PackageManagerType,
+  packages: string[] = [],
+): { command: string, args: string[] } {
   switch (packageManager) {
     case 'bun':
       return { command: 'bun', args: ['install', '--lockfile-only', '--ignore-scripts'] }
@@ -84,11 +74,53 @@ export function getInstallCommand(packageManager: PackageManagerType): { command
     case 'pnpm':
       return { command: 'pnpm', args: ['install', '--lockfile-only', '--ignore-scripts'] }
     case 'composer':
-      return { command: 'composer', args: ['update', '--lock', '--no-scripts'] }
+      return {
+        command: 'composer',
+        args: [
+          'update',
+          ...(packages.length > 0 ? [...packages, '--with-all-dependencies'] : ['--lock']),
+          '--no-install',
+          '--no-scripts',
+          '--no-interaction',
+          // The runner is not the machine the project runs on.
+          '--ignore-platform-req=ext-*',
+          '--ignore-platform-req=lib-*',
+        ],
+      }
     case 'pantry':
       // Scripts are skipped because a project's postinstall is not lockfile
       // work: in a Stacks app it seeds the local database.
       return { command: 'pantry', args: ['install', '--ignore-scripts', '--quiet'] }
+  }
+}
+
+/**
+ * Composer packages whose constraint is not the one `composer.lock` was made for.
+ *
+ * Read against `composer.json` as it stood when the lock file last changed,
+ * which covers an edit that is not committed yet as well as one that was
+ * committed without its lock file.
+ *
+ * @param cwd - Directory holding `composer.json`
+ * @returns Package names, empty when the history cannot say
+ */
+export async function changedComposerPackages(cwd: string): Promise<string[]> {
+  interface Manifest { 'require'?: Record<string, string>, 'require-dev'?: Record<string, string> }
+  const constraints = (content: string): Record<string, string> => {
+    const manifest = JSON.parse(content) as Manifest
+    return { ...manifest['require-dev'], ...manifest.require }
+  }
+
+  try {
+    const locked = (await runGit(['log', '-1', '--format=%H', '--', 'composer.lock'], cwd)).trim() || 'HEAD'
+    const before = constraints(await runGit(['show', `${locked}:./composer.json`], cwd))
+    const after = constraints(await Bun.file(join(cwd, 'composer.json')).text())
+    // Platform requirements have no vendor and cannot be updated.
+    return Object.keys(after).filter(name => /^[\w.-]+\/[\w.-]+$/.test(name) && !name.startsWith('-') && after[name] !== before[name])
+  }
+  catch (error) {
+    getDefaultLogger().debug(`Could not tell which Composer constraints changed: ${error}`)
+    return []
   }
 }
 
@@ -104,7 +136,8 @@ export async function regenerateLockFile(
   cwd: string,
   timeoutMs: number = 5 * 60 * 1000,
 ): Promise<LockFileResult> {
-  const { command, args } = getInstallCommand(packageManager)
+  const packages = packageManager === 'composer' ? await changedComposerPackages(cwd) : []
+  const { command, args } = getInstallCommand(packageManager, packages)
 
   getDefaultLogger().info(`🔄 Regenerating lock file with ${packageManager} (${command} ${args.join(' ')})...`)
 
@@ -112,7 +145,7 @@ export async function regenerateLockFile(
     const child = spawn(command, args, {
       cwd,
       stdio: 'pipe',
-      env: buildLockFileEnv(process.env),
+      env: buildLockFileEnv(process.env, npmrcServiceTokens(cwd)),
     })
 
     let stderr = ''
