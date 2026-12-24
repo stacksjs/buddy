@@ -366,6 +366,29 @@ describe('Zig Parser', () => {
     })
   })
 
+  it('success case - edits the right place after an emoji in a comment', async () => {
+    const manifest = `.{
+    // 🚀🚀🚀 our dependencies
+    .dependencies = .{
+        .httpz = .{ // 🎉
+            .url = "https://github.com/karlseguin/http.zig/archive/refs/tags/v0.6.0.tar.gz",
+            .hash = "1220old",
+        },
+    },
+}`
+    const result = await updateZigManifest('build.zig.zon', manifest, [{
+      name: 'httpz',
+      currentVersion: '0.6.0',
+      newVersion: '0.7.0',
+      updateType: 'minor',
+      dependencyType: 'zig-dependencies',
+      file: 'build.zig.zon',
+      resolved: { hash: '1220new' },
+    }])
+
+    expect(result).toBe(manifest.replace('v0.6.0', 'v0.7.0').replace('1220old', '1220new'))
+  })
+
   describe('generateZigManifestUpdates', () => {
     it('should generate updates for Zig manifest files', async () => {
       // This test would require filesystem access

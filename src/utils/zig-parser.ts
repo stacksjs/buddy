@@ -66,7 +66,8 @@ function findMatchingBraceEnd(source: string, startIndex: number): number {
 
 /** Replace `//` comments (outside double-quoted strings) with spaces, preserving byte indices. */
 function maskZigComments(source: string): string {
-  const chars = [...source]
+  // By UTF-16 unit, which is what the indices count: an emoji is two.
+  const chars = source.split('')
   let i = 0
   let inString = false
 
