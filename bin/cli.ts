@@ -1438,7 +1438,7 @@ cli
       )
 
       if (outcome.reply) {
-        if (!target.isPullRequest && provider.createIssueComment)
+        if (!isPullRequest && provider.createIssueComment)
           await provider.createIssueComment(target.number, outcome.reply)
         else
           await provider.createComment(target.number, outcome.reply)
@@ -1541,7 +1541,7 @@ cli
         const gitProvider = await providerFor(config, 'reviewing a pull request', log)
         const { reviewPullRequest } = await import('../src/review/run')
 
-        const { status, result, fixPreview } = await reviewPullRequest({
+        const { status, result, fixPreview, openFindings } = await reviewPullRequest({
           config,
           provider: gitProvider,
           prNumber: Number.parseInt(prNumber, 10),
@@ -1576,10 +1576,12 @@ cli
         // only on the local one, so a pull request review could not be
         // rendered as JSON or made to fail a pipeline. The review is posted
         // regardless; these govern what the terminal sees and the exit code.
+        // The exit code reflects every finding still open, not only this run's:
+        // otherwise running again on the same commit would turn the check green.
         if (result && format !== 'pretty')
           process.stdout.write(formatReview(result, format))
 
-        if (result && options.failOn && shouldFail(result.findings, options.failOn as 'critical'))
+        if (options.failOn && shouldFail(openFindings, options.failOn as 'critical'))
           process.exit(1)
 
         return
@@ -1650,7 +1652,6 @@ cli
         instructions: composeInstructions({ global: config.ai?.review?.instructions }),
         pathFilters: config.ai?.review?.pathFilters,
         pathInstructions: config.ai?.review?.pathInstructions,
-        seenFingerprints: [],
         logger: log,
       })
 
@@ -2966,7 +2967,8 @@ cli
           logger,
         })
 
-        await provider.createComment(number, result.comment)
+        const { neutralizeMarkers } = await import('../src/review/marker')
+        await provider.createComment(number, neutralizeMarkers(result.comment))
         logger.success(`✅ ${name}: ${result.mode}`)
       }
 

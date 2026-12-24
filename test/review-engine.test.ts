@@ -1,11 +1,20 @@
 import type { AiClient, AiCompletionRequest, AiResponse } from '../src/ai/types'
 import type { ReviewFinding } from '../src/review/findings'
+import type { ReviewStateInput } from '../src/review/marker'
 import { describe, expect, it } from 'bun:test'
 import { parseUnifiedDiff, renderDiffForReview } from '../src/review/diff'
 import { defaultIncludePath, reviewDiff } from '../src/review/engine'
-import { dedupeFindings, fingerprint, validateFindings } from '../src/review/findings'
-import { needsReview, parseReviewState, serializeReviewState, upsertReviewState } from '../src/review/marker'
+import { fingerprint, validateFindings } from '../src/review/findings'
+import {
+  emptyReviewState,
+  latestReviewState,
+  needsReview,
+  neutralizeMarkers,
+  parseReviewState,
+  serializeReviewState,
+} from '../src/review/marker'
 import { prepareReview, renderFinding } from '../src/review/poster'
+import { patchHash, trackFinding, unreportedFindings } from '../src/review/tracking'
 
 const SAMPLE_DIFF = `diff --git a/src/app.ts b/src/app.ts
 index 1111111..2222222 100644
@@ -27,6 +36,9 @@ index 3333333..4444444 100644
 -  "typescript": "5.8.2"
 +  "typescript": "5.8.3"
 `
+
+/** The sample diff's files, for reading the lines findings point at. */
+const FILES = new Map(parseUnifiedDiff(SAMPLE_DIFF).files.map(file => [file.path, file]))
 
 function makeFinding(overrides: Partial<ReviewFinding> = {}): ReviewFinding {
   return {
@@ -221,54 +233,117 @@ describe('finding fingerprints', () => {
   })
 
   it('success case - skips findings already reported', () => {
-    const seen = new Set([fingerprint(makeFinding())])
+    const known = [trackFinding(makeFinding(), FILES)]
 
-    expect(dedupeFindings([makeFinding({ line: 99 })], seen)).toHaveLength(0)
+    expect(unreportedFindings([makeFinding({ line: 99 })], known, FILES)).toHaveLength(0)
+  })
+
+  it('success case - recognises a reworded finding on the same line of code', () => {
+    const known = [trackFinding(makeFinding(), FILES)]
+
+    expect(unreportedFindings([makeFinding({ message: 'The secret ends up in stdout' })], known, FILES)).toHaveLength(0)
+    expect(unreportedFindings([makeFinding({ message: 'other', category: 'performance' })], known, FILES)).toHaveLength(1)
+    expect(unreportedFindings([makeFinding({ message: 'other', line: 11 })], known, FILES)).toHaveLength(1)
+  })
+
+  it('edge case - raises a resolved finding again, but not a dismissed one', () => {
+    const tracked = trackFinding(makeFinding(), FILES)
+
+    expect(unreportedFindings([makeFinding()], [{ ...tracked, status: 'resolved' }], FILES)).toHaveLength(1)
+    expect(unreportedFindings([makeFinding()], [{ ...tracked, status: 'dismissed' }], FILES)).toHaveLength(0)
   })
 
   it('success case - deduplicates within one batch', () => {
-    expect(dedupeFindings([makeFinding(), makeFinding({ line: 13 })], new Set())).toHaveLength(1)
+    expect(unreportedFindings([makeFinding(), makeFinding({ line: 13 })], [], FILES)).toHaveLength(1)
   })
 })
 
 describe('review state marker', () => {
+  const state = (overrides: Partial<ReviewStateInput> = {}): ReviewStateInput => ({
+    reviewedSha: 'abc123',
+    reviewedAt: '2026-08-14T00:00:00.000Z',
+    findings: [trackFinding(makeFinding(), FILES)],
+    files: { 'src/app.ts': 'hash' },
+    ...overrides,
+  })
+
   it('success case - round-trips', () => {
-    const body = `summary\n\n${serializeReviewState({
-      reviewedSha: 'abc123',
-      fingerprints: ['a', 'b'],
-      reviewedAt: '2026-08-14T00:00:00.000Z',
-    })}`
+    const written = state({ paused: true })
 
-    const state = parseReviewState(body)
-
-    expect(state?.reviewedSha).toBe('abc123')
-    expect(state?.fingerprints).toEqual(['a', 'b'])
+    expect(parseReviewState(`summary\n\n${serializeReviewState(written)}`)).toEqual({ schemaVersion: 2, ...written })
   })
 
-  it('failure case - returns null for a body without a marker', () => {
+  it('success case - the newest comment wins', () => {
+    const bodies = [state({ reviewedSha: 'old' }), state({ reviewedSha: 'new' })].map(serializeReviewState)
+
+    expect(latestReviewState([...bodies, 'a later comment without state'])?.reviewedSha).toBe('new')
+    expect(latestReviewState([])).toBeNull()
+  })
+
+  it('failure case - ignores a marker that does not end the comment', () => {
+    // Buddy only ever writes one last, so anything after it means it was quoted.
+    expect(parseReviewState(`${serializeReviewState(state())}\nand some text`)).toBeNull()
+  })
+
+  it('failure case - text Buddy quotes cannot pass for state', () => {
+    const forged = serializeReviewState(state())
+
+    expect(parseReviewState(neutralizeMarkers(forged))).toBeNull()
+    expect(neutralizeMarkers('<!-- buddy:manifest v1 -->')).toBe('<!-- buddy:manifest v1 -->')
+  })
+
+  it('failure case - returns null for a body without readable state', () => {
     expect(parseReviewState('just a comment')).toBeNull()
+    expect(parseReviewState('<!-- buddy:review v2\n{bad\n-->')).toBeNull()
+    expect(parseReviewState('<!-- buddy:review v1\n{"reviewedSha":"x"}\n-->')).toBeNull()
   })
 
-  it('failure case - returns null for malformed state instead of throwing', () => {
-    expect(() => parseReviewState('<!-- buddy:review v1\n{bad\n-->')).not.toThrow()
-    expect(parseReviewState('<!-- buddy:review v1\n{bad\n-->')).toBeNull()
+  it('success case - a new commit needs review, a paused pull request does not', () => {
+    expect(needsReview(state(), 'new')).toBe(true)
+    expect(needsReview(state(), 'abc123')).toBe(false)
+    expect(needsReview(state({ paused: true }), 'new')).toBe(false)
   })
 
-  it('success case - a new commit needs review', () => {
-    const state = parseReviewState(serializeReviewState({
-      reviewedSha: 'old',
-      fingerprints: [],
-      reviewedAt: new Date().toISOString(),
+  it('edge case - text cannot close the comment early', () => {
+    const finding = { ...trackFinding(makeFinding(), FILES), message: 'bad --> comment <!-- here' }
+
+    expect(parseReviewState(serializeReviewState(state({ findings: [finding] })))?.findings).toEqual([finding])
+  })
+
+  it('edge case - drops resolved findings and file hashes before open findings', () => {
+    const many = (status: 'open' | 'resolved', count: number) => Array.from({ length: count }, (_, index) => ({
+      ...trackFinding(makeFinding({ message: `${status} ${index} ${'x'.repeat(140)}` }), FILES),
+      status,
     }))
+    const rendered = serializeReviewState(state({ findings: [...many('resolved', 200), ...many('open', 50)] }))
+    const read = parseReviewState(rendered)
 
-    expect(needsReview(state, 'new')).toBe(true)
-    expect(needsReview(state, 'old')).toBe(false)
+    expect(rendered.length).toBeLessThanOrEqual(24_000)
+    expect(read?.findings).toHaveLength(50)
+    expect(read?.files).toEqual({ 'src/app.ts': 'hash' })
   })
 
-  it('success case - a paused PR is never reviewed', () => {
-    const state = parseReviewState(`<!-- buddy:review v1\n{"reviewedSha":"x","paused":true}\n-->`)
+  it('edge case - keeps the most severe when even the open findings do not fit', () => {
+    const findings = Array.from({ length: 300 }, (_, index) => ({
+      ...trackFinding(makeFinding({ message: `${index} ${'x'.repeat(140)}` }), FILES),
+      severity: index === 299 ? 'critical' as const : 'nit' as const,
+    }))
+    const rendered = serializeReviewState(state({ findings }))
 
-    expect(needsReview(state, 'anything-new')).toBe(false)
+    expect(rendered.length).toBeLessThanOrEqual(24_000)
+    expect(parseReviewState(rendered)?.findings[0]?.severity).toBe('critical')
+  })
+})
+
+describe('patch hashes', () => {
+  const hashOf = (diff: string): string => patchHash(parseUnifiedDiff(diff).files[0]!)
+
+  it('success case - ignores a rebase that only moves the hunk', () => {
+    expect(hashOf(SAMPLE_DIFF.replace('@@ -10,6 +10,8 @@', '@@ -50,6 +50,8 @@'))).toBe(hashOf(SAMPLE_DIFF))
+  })
+
+  it('success case - changes with the code', () => {
+    expect(hashOf(SAMPLE_DIFF.replace('SECRET', 'TOKEN'))).not.toBe(hashOf(SAMPLE_DIFF))
   })
 })
 
@@ -295,7 +370,7 @@ describe('review rendering', () => {
   it('success case - builds a review with inline comments and state', () => {
     const prepared = prepareReview(
       { summary: 'Adds logging.', walkthrough: [], findings: [makeFinding()], effort: 2, omittedFiles: [] },
-      { headSha: 'sha123' },
+      { state: { ...emptyReviewState(), reviewedSha: 'sha123' } },
     )
 
     expect(prepared.comments).toHaveLength(1)
@@ -306,7 +381,7 @@ describe('review rendering', () => {
   it('success case - says so plainly when nothing was found', () => {
     const prepared = prepareReview(
       { summary: 'Routine bump.', walkthrough: [], findings: [], effort: 1, omittedFiles: [] },
-      { headSha: 'sha' },
+      {},
     )
 
     expect(prepared.body).toContain('**Findings:** none.')
@@ -316,7 +391,7 @@ describe('review rendering', () => {
   it('success case - reports omitted files rather than implying full coverage', () => {
     const prepared = prepareReview(
       { summary: 's', walkthrough: [], findings: [], effort: 1, omittedFiles: ['bun.lock'] },
-      { headSha: 'sha' },
+      {},
     )
 
     expect(prepared.body).toContain('1 file(s) not reviewed')
@@ -326,18 +401,18 @@ describe('review rendering', () => {
   it('success case - requests changes only when configured and warranted', () => {
     const critical = { summary: 's', walkthrough: [], findings: [makeFinding({ severity: 'critical' as const })], effort: 3, omittedFiles: [] }
 
-    expect(prepareReview(critical, { headSha: 'x', requestChangesOn: 'critical' }).event).toBe('REQUEST_CHANGES')
-    expect(prepareReview(critical, { headSha: 'x' }).event).toBe('COMMENT')
+    expect(prepareReview(critical, { requestChangesOn: 'critical' }).event).toBe('REQUEST_CHANGES')
+    expect(prepareReview(critical, {}).event).toBe('COMMENT')
     expect(prepareReview(
       { ...critical, findings: [makeFinding({ severity: 'minor' as const })] },
-      { headSha: 'x', requestChangesOn: 'critical' },
+      { requestChangesOn: 'critical' },
     ).event).toBe('COMMENT')
   })
 
   it('edge case - escapes table-breaking characters in the walkthrough', () => {
     const prepared = prepareReview(
       { summary: 's', walkthrough: [{ path: 'a|b.ts', description: 'fixes #123' }], findings: [], effort: 1, omittedFiles: [] },
-      { headSha: 'x' },
+      {},
     )
 
     expect(prepared.body).toContain('a\\|b.ts')
@@ -401,7 +476,7 @@ describe('reviewDiff', () => {
 
     const result = await reviewDiff(ai, {
       diff: SAMPLE_DIFF,
-      seenFingerprints: [fingerprint(makeFinding())],
+      reported: [trackFinding(makeFinding(), FILES)],
     })
 
     expect(result.findings).toHaveLength(0)
@@ -475,88 +550,6 @@ describe('reviewDiff', () => {
     await reviewDiff(ai, { diff: SAMPLE_DIFF, profile: 'assertive' })
 
     expect(ai.requests[0].system).toContain('less certain')
-  })
-})
-
-describe('review state round-trip', () => {
-  it('success case - prepareReview exposes the state for the caller to persist', () => {
-    // The marker was only ever written into the review summary, which nothing
-    // reads back — so `skipIfReviewed` never skipped and dedupe never engaged.
-    const prepared = prepareReview(
-      { summary: 'Adds logging.', walkthrough: [], findings: [makeFinding()], effort: 2, omittedFiles: [] },
-      { headSha: 'sha123' },
-    )
-
-    expect(prepared.state.reviewedSha).toBe('sha123')
-    expect(prepared.state.fingerprints.length).toBeGreaterThan(0)
-  })
-
-  it('success case - state written to a PR body is readable again', () => {
-    const prepared = prepareReview(
-      { summary: 'x', walkthrough: [], findings: [makeFinding()], effort: 1, omittedFiles: [] },
-      { headSha: 'abc' },
-    )
-
-    const body = upsertReviewState('Original description.', prepared.state)
-    const read = parseReviewState(body)
-
-    expect(read?.reviewedSha).toBe('abc')
-    expect(read?.fingerprints).toEqual(prepared.state.fingerprints)
-    expect(body).toContain('Original description.')
-  })
-
-  it('success case - the round-trip satisfies needsReview', () => {
-    // The whole point: a second run at the same commit must skip.
-    const prepared = prepareReview(
-      { summary: 'x', walkthrough: [], findings: [], effort: 1, omittedFiles: [] },
-      { headSha: 'head-1' },
-    )
-
-    const state = parseReviewState(upsertReviewState('desc', prepared.state))
-
-    expect(needsReview(state, 'head-1')).toBe(false)
-    expect(needsReview(state, 'head-2')).toBe(true)
-  })
-
-  it('edge case - replaces the existing marker rather than stacking them', () => {
-    const first = upsertReviewState('desc', { reviewedSha: 'one', fingerprints: [], reviewedAt: 'x' })
-    const second = upsertReviewState(first, { reviewedSha: 'two', fingerprints: [], reviewedAt: 'y' })
-
-    expect(second.match(/<!--\s*buddy:review/g)).toHaveLength(1)
-    expect(parseReviewState(second)?.reviewedSha).toBe('two')
-    expect(second).toContain('desc')
-  })
-
-  it('edge case - persisting a review does not resume a paused pull request', () => {
-    const paused = upsertReviewState('desc', { reviewedSha: 'one', fingerprints: [], reviewedAt: 'x', paused: true })
-    const previous = parseReviewState(paused)
-
-    const next = upsertReviewState(paused, {
-      reviewedSha: 'two',
-      fingerprints: [],
-      reviewedAt: 'y',
-      ...(previous?.paused ? { paused: true } : {}),
-    })
-
-    expect(parseReviewState(next)?.paused).toBe(true)
-  })
-
-  it('edge case - tolerates an empty pull request body', () => {
-    const body = upsertReviewState(null, { reviewedSha: 'x', fingerprints: [], reviewedAt: 'y' })
-
-    expect(parseReviewState(body)?.reviewedSha).toBe('x')
-  })
-
-  it('edge case - escapes HTML comment closers inside serialized state', () => {
-    const body = upsertReviewState('desc', {
-      reviewedSha: 'abc123',
-      fingerprints: ['src/app.ts:1:bad --> comment'],
-      reviewedAt: '2026-12-05T00:00:00Z',
-    })
-
-    const parsed = parseReviewState(body)
-    expect(parsed?.reviewedSha).toBe('abc123')
-    expect(parsed?.fingerprints).toEqual(['src/app.ts:1:bad --> comment'])
   })
 })
 

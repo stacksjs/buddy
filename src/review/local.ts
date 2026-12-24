@@ -242,7 +242,7 @@ export function isValidSeverity(value: string): value is ReviewFinding['severity
  * @param findings - The review's findings
  * @param threshold - Lowest severity that counts as a failure
  */
-export function shouldFail(findings: ReviewFinding[], threshold: ReviewFinding['severity'] = 'major'): boolean {
+export function shouldFail(findings: ReadonlyArray<Pick<ReviewFinding, 'severity'>>, threshold: ReviewFinding['severity'] = 'major'): boolean {
   const limit = VALID_SEVERITIES.indexOf(threshold)
   if (limit === -1)
     return false

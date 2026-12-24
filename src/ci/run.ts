@@ -6,6 +6,7 @@
  * log, diagnose, report, count the attempt — and a second copy would drift
  * from the first the way the two review paths did.
  */
+import { neutralizeMarkers } from '../review/marker'
 import { emitEvent } from '../events'
 import type { PullRequest } from '../types'
 import type { BuddyConfig } from '../types'
@@ -169,7 +170,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   logger.info(`\n${outcome.report}\n`)
 
   if (options.prNumber && !options.dryRun) {
-    await provider.createComment(options.prNumber, outcome.report)
+    await provider.createComment(options.prNumber, neutralizeMarkers(outcome.report))
 
     // Only a real attempt counts. Recording the ones the guard already refused
     // would march the counter up without anything being tried.

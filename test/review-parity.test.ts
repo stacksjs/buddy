@@ -110,9 +110,9 @@ describe('reviewing a pull request', () => {
 
     await runReviewForPR({ config, provider, prNumber: 7, ai: recordingAi(seen), logger: Logger.silent() })
 
-    expect(seen.filesRead.length).toBeGreaterThan(0)
-    expect(seen.filesRead.every(read => read.ref === 'main')).toBe(true)
-    expect(seen.filesRead.some(read => read.ref === 'feature')).toBe(false)
+    const guidance = seen.filesRead.filter(read => !read.path.startsWith('src/'))
+    expect(guidance.length).toBeGreaterThan(0)
+    expect(guidance.every(read => read.ref === 'main')).toBe(true)
   })
 
   it('success case - runs analyzers on a pull request', async () => {
@@ -256,12 +256,14 @@ describe('analyzers on a pull request', () => {
   })
 
   it('success case - a planted credential is found and reported', async () => {
-    // Analyzers read the working tree rather than the diff, so the file has to
-    // exist for this to mean anything.
+    // The checkout holds the base version, as it does for a comment command:
+    // the credential exists only on the pull request.
     await fs.mkdir('src', { recursive: true })
-    await fs.writeFile('src/app.ts', `const token = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'\n`)
+    await fs.writeFile('src/app.ts', `const a = 1\nconst b = 2\n`)
 
-    const { provider, seen } = stub()
+    const { provider, seen } = stub({
+      'src/app.ts': `const a = 1\nconst token = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'\nconst b = 2\n`,
+    })
     const config: BuddyConfig = {
       repository: { provider: 'github', owner: 'o', name: 'r', baseBranch: 'main' },
     }
@@ -307,7 +309,7 @@ describe('reviewPullRequest returns the findings', () => {
 
     const outcome = await reviewPullRequest({ config, provider, prNumber: 7, ai: findingAi(seen), logger: Logger.silent() })
 
-    expect(outcome.status).toContain('1 finding')
+    expect(outcome.status).toContain('1 finding(s)')
     expect(outcome.result?.findings.map(f => f.severity)).toEqual(['critical'])
   })
 

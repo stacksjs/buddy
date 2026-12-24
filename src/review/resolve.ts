@@ -27,6 +27,15 @@ export interface ResolveThreadsOptions {
 /** Normalized bot logins (lowercase, without trailing `[bot]` suffix) a review posted by Buddy appears under. */
 const BOT_LOGINS = new Set(['github-actions', 'buddy'])
 
+/**
+ * Whether a login is one Buddy posts under.
+ *
+ * @param login - Login as any API spells it
+ */
+export function isBuddyLogin(login: string): boolean {
+  return BOT_LOGINS.has(normalizeLogin(login))
+}
+
 function normalizeLogin(login: string): string {
   return login.trim().toLowerCase().replace(/\[bot\]$/, '')
 }
@@ -51,7 +60,7 @@ function startedByBuddy(thread: ReviewThread, author?: string): boolean {
     return false
 
   const normalizedOpener = normalizeLogin(opener)
-  return author ? normalizedOpener === normalizeLogin(author) : BOT_LOGINS.has(normalizedOpener)
+  return author ? normalizedOpener === normalizeLogin(author) : isBuddyLogin(opener)
 }
 
 /**

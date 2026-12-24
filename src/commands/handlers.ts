@@ -65,30 +65,30 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
       if (!context.isPullRequest)
         return { handled: false, reply: 'There is no pull request to pause — this is an issue.' }
 
-      const updated = await setPaused(deps, context.number, true)
-      if (!updated)
+      const reply = await pauseReply(deps, context.number, true, 'Paused. I will not review this pull request again until you say `@buddy resume`.')
+      if (!reply)
         return { handled: false, reply: `Could not find open pull request #${context.number} to pause.` }
-      return { handled: true, reply: 'Paused. I will not review this pull request again until you say `@buddy resume`.' }
+      return { handled: true, reply }
     },
 
     async resume(context): Promise<CommandOutcome> {
       if (!context.isPullRequest)
         return { handled: false, reply: 'There is no pull request to resume — this is an issue.' }
 
-      const updated = await setPaused(deps, context.number, false)
-      if (!updated)
+      const reply = await pauseReply(deps, context.number, false, 'Resumed. I will review the next push.')
+      if (!reply)
         return { handled: false, reply: `Could not find open pull request #${context.number} to resume.` }
-      return { handled: true, reply: 'Resumed. I will review the next push.' }
+      return { handled: true, reply }
     },
 
     async ignore(context): Promise<CommandOutcome> {
       if (!context.isPullRequest)
         return { handled: false, reply: 'There is no pull request to ignore — this is an issue.' }
 
-      const updated = await setPaused(deps, context.number, true)
-      if (!updated)
+      const reply = await pauseReply(deps, context.number, true, 'Understood — I will leave this pull request alone.')
+      if (!reply)
         return { handled: false, reply: `Could not find open pull request #${context.number} to ignore.` }
-      return { handled: true, reply: 'Understood — I will leave this pull request alone.' }
+      return { handled: true, reply }
     },
 
     async rebase(context): Promise<CommandOutcome> {
@@ -156,7 +156,8 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
       // Answered as the reply rather than posted separately: the plan *is* the
       // response to the comment, and `handle-comment` already posts one.
       const plan = await deps.plan(context.number, context.isPullRequest, context.command.args.trim())
-      return { handled: true, reply: plan }
+      const { neutralizeMarkers } = await import('../review/marker')
+      return { handled: true, reply: neutralizeMarkers(plan) }
     },
 
     async chat(context): Promise<CommandOutcome> {
@@ -182,33 +183,31 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
         }
       }
 
-      return { handled: true, reply }
+      // The question can ask for anything, including text shaped like the state
+      // Buddy keeps in its own comments.
+      const { neutralizeMarkers } = await import('../review/marker')
+      return { handled: true, reply: neutralizeMarkers(reply) }
     },
   }
 }
 
 /**
- * Flip the paused flag in a pull request's review state.
+ * Build the reply that pauses or resumes reviews of a pull request.
  *
- * Pausing is stored in the same marker the review engine reads, so a paused
- * pull request is skipped by `needsReview` without any separate bookkeeping.
+ * The reply carries the state itself: reviews read it from Buddy's newest
+ * comment, which nobody without access to Buddy's account can write.
+ *
+ * @returns The reply, or null when the pull request is not open
  */
-async function setPaused(deps: HandlerDeps, prNumber: number, paused: boolean): Promise<boolean> {
+async function pauseReply(deps: HandlerDeps, prNumber: number, isPaused: boolean, text: string): Promise<string | null> {
   const prs = await deps.provider.getPullRequests('open')
-  const pr = prs.find(candidate => candidate.number === prNumber)
-  if (!pr)
-    return false
+  if (!prs.some(candidate => candidate.number === prNumber))
+    return null
 
-  const { parseReviewState, upsertReviewState } = await import('../review/marker')
-  const state = parseReviewState(pr.body)
+  const { emptyReviewState, serializeReviewState } = await import('../review/marker')
+  const { loadReviewState } = await import('../review/tracking')
+  const { paused: _paused, schemaVersion: _version, ...state } = await loadReviewState(deps.provider, prNumber)
+    ?? { ...emptyReviewState(), schemaVersion: 0 }
 
-  await deps.provider.updatePullRequest(prNumber, {
-    body: upsertReviewState(pr.body, {
-      reviewedSha: state?.reviewedSha ?? '',
-      fingerprints: state?.fingerprints ?? [],
-      reviewedAt: state?.reviewedAt ?? new Date().toISOString(),
-      ...(paused ? { paused: true } : {}),
-    }),
-  })
-  return true
+  return `${text}\n\n${serializeReviewState({ ...state, ...(isPaused ? { paused: true } : {}) })}`
 }

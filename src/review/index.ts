@@ -8,20 +8,20 @@ export {
 } from './engine'
 export type { ReviewOptions, ReviewProfile } from './engine'
 export {
-  dedupeFindings,
   fingerprint,
   REVIEW_SCHEMA,
   SEVERITY_ORDER,
   validateFindings,
 } from './findings'
-export type { FindingSeverity, ReviewFinding, ReviewResult } from './findings'
+export type { FindingSeverity, ReviewFinding, ReviewPass, ReviewResult } from './findings'
 export {
+  latestReviewState,
   needsReview,
   parseReviewState,
   REVIEW_STATE_VERSION,
   serializeReviewState,
 } from './marker'
-export type { ReviewState } from './marker'
+export type { FindingStatus, ReviewState, ReviewStateInput, TrackedFinding } from './marker'
 export {
   composeInstructions,
   DEFAULT_GUIDELINE_FILES,
@@ -30,6 +30,7 @@ export {
 } from './guidelines'
 export type { RefFileReader } from './guidelines'
 export { prepareReview, renderFinding } from './poster'
+export { loadReviewState, trackFinding, unreportedFindings } from './tracking'
 export { resolveBuddyThreads } from './resolve'
 export type { ResolveThreadsOptions } from './resolve'
 export { reviewPullRequest, runReviewForPR } from './run'

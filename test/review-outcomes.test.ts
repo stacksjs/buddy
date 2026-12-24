@@ -19,7 +19,7 @@ index 111..222 100644
 
 interface Seen {
   reviews: ReviewSubmission[]
-  bodyUpdates: number
+  comments: string[]
 }
 
 /**
@@ -31,7 +31,7 @@ function stub(options: {
   suggestions?: boolean
   submission?: (review: ReviewSubmission) => ReviewSubmissionResult
 } = {}): { provider: GitProvider, seen: Seen } {
-  const seen: Seen = { reviews: [], bodyUpdates: 0 }
+  const seen: Seen = { reviews: [], comments: [] }
 
   const pr = {
     number: 7,
@@ -54,15 +54,14 @@ function stub(options: {
     getPullRequestDiff: async () => DIFF,
     getPullRequestHeadSha: async () => 'head1',
     getFileContent: async () => null,
+    createComment: async (_prNumber: number, body: string) => {
+      seen.comments.push(body)
+    },
     createReview: async (_prNumber: number, review: ReviewSubmission) => {
       seen.reviews.push(review)
       return options.submission
         ? options.submission(review)
         : { posted: true, inlineComments: review.comments?.length ?? 0 }
-    },
-    updatePullRequest: async () => {
-      seen.bodyUpdates++
-      return pr
     },
   } as unknown as GitProvider
 
@@ -100,8 +99,8 @@ const config: BuddyConfig = { analysis: { enabled: false } }
  * inline comments the platform dropped vanished without a trace.
  */
 describe('review submission outcomes', () => {
-  it('failure case - a review that was not posted says so and records nothing', async () => {
-    const { provider, seen } = stub({ submission: () => ({ posted: false, inlineComments: 0 }) })
+  it('failure case - a review that was not posted says so', async () => {
+    const { provider } = stub({ submission: () => ({ posted: false, inlineComments: 0 }) })
 
     const { status } = await reviewPullRequest({
       config,
@@ -112,13 +111,12 @@ describe('review submission outcomes', () => {
     })
 
     expect(status).toBe('The review could not be posted.')
-    // Persisting the state anyway would make every later run skip a review
-    // nobody can see.
-    expect(seen.bodyUpdates).toBe(0)
   })
 
-  it('failure case - dropped inline comments are named in the status', async () => {
-    const { provider } = stub({ submission: () => ({ posted: true, inlineComments: 1 }) })
+  it('failure case - dropped inline comments are posted as a comment instead', async () => {
+    const { provider, seen } = stub({
+      submission: review => ({ posted: true, inlineComments: 1, unplaced: review.comments!.slice(1) }),
+    })
 
     const { status } = await reviewPullRequest({
       config,
@@ -131,11 +129,14 @@ describe('review submission outcomes', () => {
       logger: Logger.silent(),
     })
 
-    expect(status).toContain('1 of 2 inline comment(s) could not be placed on the diff.')
+    expect(status).toContain('1 of 2 inline comment(s) could not be placed on the diff, so I posted them as a comment.')
+    expect(seen.comments).toHaveLength(1)
+    expect(seen.comments[0]).toContain('src/app.ts:3')
+    expect(seen.comments[0]).toContain('This one anchors nowhere.')
   })
 
   it('success case - a fully placed review reports no shortfall', async () => {
-    const { provider, seen } = stub()
+    const { provider } = stub()
 
     const { status } = await reviewPullRequest({
       config,
@@ -145,9 +146,8 @@ describe('review submission outcomes', () => {
       logger: Logger.silent(),
     })
 
-    expect(status).toContain('1 finding(s) posted.')
+    expect(status).toBe('Posted 1 finding(s).')
     expect(status).not.toContain('could not be placed')
-    expect(seen.bodyUpdates).toBe(1)
   })
 })
 

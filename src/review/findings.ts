@@ -37,6 +37,14 @@ export interface ReviewResult {
   omittedFiles: string[]
 }
 
+/** What one pass of the model over a diff produced. */
+export interface ReviewPass extends ReviewResult {
+  /** Ids of earlier findings the change has fixed */
+  resolved: string[]
+  /** Files the model was actually shown */
+  reviewedFiles: string[]
+}
+
 /**
  * JSON Schema the model's review output is validated against.
  *
@@ -80,6 +88,23 @@ export const REVIEW_SCHEMA: Record<string, unknown> = {
   },
   required: ['summary', 'effort', 'walkthrough', 'findings'],
   additionalProperties: false,
+}
+
+/**
+ * {@link REVIEW_SCHEMA} for a diff that was reviewed before, which also asks
+ * what became of the earlier findings.
+ */
+export const FOLLOW_UP_REVIEW_SCHEMA: Record<string, unknown> = {
+  ...REVIEW_SCHEMA,
+  properties: {
+    ...REVIEW_SCHEMA.properties as Record<string, unknown>,
+    resolved: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Ids of the earlier findings that no longer apply to the code as it is now',
+    },
+  },
+  required: [...REVIEW_SCHEMA.required as string[], 'resolved'],
 }
 
 /**
@@ -142,26 +167,4 @@ export function validateFindings(
   valid.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
 
   return { valid, dropped }
-}
-
-/**
- * Remove findings that duplicate one already reported.
- *
- * @param findings - Candidate findings
- * @param seen - Fingerprints already posted on this pull request
- */
-export function dedupeFindings(findings: ReviewFinding[], seen: Set<string>): ReviewFinding[] {
-  const fresh: ReviewFinding[] = []
-  const local = new Set<string>()
-
-  for (const finding of findings) {
-    const key = fingerprint(finding)
-    if (seen.has(key) || local.has(key))
-      continue
-
-    local.add(key)
-    fresh.push(finding)
-  }
-
-  return fresh
 }

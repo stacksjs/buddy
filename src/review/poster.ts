@@ -1,8 +1,8 @@
 import type { ReviewFinding, ReviewResult } from './findings'
-import type { ReviewState } from './marker'
+import type { ReviewStateInput } from './marker'
 import { redact } from '../ai/redact'
-import { fingerprint } from './findings'
-import { serializeReviewState } from './marker'
+import { findingMarker, neutralizeMarkers, serializeReviewState } from './marker'
+import { findingId } from './tracking'
 
 /** Emoji per severity, matching the dashboard's visual language. */
 const SEVERITY_BADGE: Record<ReviewFinding['severity'], string> = {
@@ -22,17 +22,11 @@ export interface InlineComment {
 
 /** A complete review, ready to post. */
 export interface PreparedReview {
-  /** Summary comment body, including the state marker */
+  /** Summary comment body, ending in the state marker when there is state to keep */
   body: string
   comments: InlineComment[]
   /** `REQUEST_CHANGES` only when configured and warranted */
   event: 'COMMENT' | 'REQUEST_CHANGES'
-  /**
-   * State this review established, for the caller to persist onto the pull
-   * request. The copy inside `body` is an audit trail of what this particular
-   * review saw; only the copy on `pr.body` is ever read back.
-   */
-  state: Omit<ReviewState, 'schemaVersion'>
 }
 
 /**
@@ -78,94 +72,107 @@ export function renderFinding(finding: ReviewFinding, options?: { suggestions?: 
  * Build the summary comment and inline comments for a review.
  *
  * @param result - Review output
- * @param options - Head SHA to record and gating behaviour
+ * @param options - State to record and gating behaviour
  * @returns A review ready to hand to the provider
  */
 export function prepareReview(
   result: ReviewResult,
   options: {
-    headSha: string
+    /**
+     * State to leave on the pull request for the next review. Omitted when this
+     * review does not count as one, such as a summary on its own.
+     */
+    state?: ReviewStateInput
     /** Severity at which to request changes rather than comment */
     requestChangesOn?: 'never' | 'critical'
-    /** Fingerprints already reported, carried forward into the new state */
-    seenFingerprints?: string[]
     /** Whether the platform renders suggestion blocks (default: it does) */
     suggestions?: boolean
-  },
+  } = {},
 ): PreparedReview {
   const comments: InlineComment[] = result.findings.map(finding => ({
     path: finding.path,
     line: finding.line,
     side: 'RIGHT' as const,
-    body: renderFinding(finding, { suggestions: options.suggestions !== false }),
+    // The tag lets a resolved thread be matched to the finding it was about.
+    body: `${neutralizeMarkers(renderFinding(finding, { suggestions: options.suggestions !== false }))}\n\n${findingMarker(findingId(finding))}`,
   }))
 
   const counts = countBySeverity(result.findings)
   const hasCritical = counts.critical > 0
 
-  // Cap retained fingerprints so long-lived PRs cannot push `pr.body` past
-  // GitHub's 65,536-character limit.
-  const MAX_STORED_FINGERPRINTS = 200
-  const fingerprints = [
-    ...new Set([...(options.seenFingerprints ?? []), ...result.findings.map(fingerprint)]),
-  ].slice(-MAX_STORED_FINGERPRINTS)
-
   return {
-    body: renderSummary(result, counts, options.headSha, fingerprints),
+    body: renderSummary(result, counts, options.state),
     comments,
     event: options.requestChangesOn === 'critical' && hasCritical ? 'REQUEST_CHANGES' : 'COMMENT',
-    state: {
-      reviewedSha: options.headSha,
-      fingerprints,
-      reviewedAt: new Date().toISOString(),
-    },
   }
 }
+
+/**
+ * Render findings the platform could not anchor as one ordinary comment.
+ *
+ * @param comments - The comments that were not placed
+ */
+export function renderUnplaced(comments: ReadonlyArray<{ path: string, line: number, body: string }>): string {
+  const sections = comments.map(comment => `### \`${escapeCell(comment.path)}:${comment.line}\`\n\n${comment.body}`)
+  return `These findings could not be attached to their lines:\n\n${sections.join('\n\n')}`
+}
+
+/** GitHub's limit on the length of a comment. */
+const MAX_COMMENT_LENGTH = 65_536
 
 function renderSummary(
   result: ReviewResult,
   counts: Record<ReviewFinding['severity'], number>,
-  headSha: string,
-  fingerprints: string[],
+  state: ReviewStateInput | undefined,
 ): string {
-  let body = `## 🔍 Review\n\n${result.summary ? redact(result.summary) : '_No summary produced._'}\n\n`
+  let opening = `## 🔍 Review\n\n${result.summary ? redact(result.summary) : '_No summary produced._'}\n\n`
 
   const total = result.findings.length
   const effort = Number.isFinite(result.effort) ? Math.min(5, Math.max(0, Math.round(result.effort))) : 3
   const effortBar = '●'.repeat(effort) + '○'.repeat(5 - effort)
-  body += `**Review effort:** ${effortBar} (${effort}/5)\n\n`
+  opening += `**Review effort:** ${effortBar} (${effort}/5)\n\n`
 
   if (total === 0) {
-    body += '**Findings:** none.\n\n'
+    opening += '**Findings:** none.\n\n'
   }
   else {
     const parts = (Object.keys(SEVERITY_BADGE) as ReviewFinding['severity'][])
       .filter(severity => counts[severity] > 0)
       .map(severity => `${counts[severity]} ${severity}`)
-    body += `**Findings:** ${total} (${parts.join(', ')}) — see the inline comments.\n\n`
+    opening += `**Findings:** ${total} (${parts.join(', ')}) — see the inline comments.\n\n`
   }
 
+  const stillOpen = (state?.findings.filter(finding => finding.status === 'open').length ?? 0) - total
+  if (stillOpen > 0)
+    opening += `**Still open from earlier reviews:** ${stillOpen}.\n\n`
+
+  let walkthrough = ''
   if (result.walkthrough.length > 0) {
-    body += '<details><summary>Walkthrough</summary>\n\n| File | Change |\n|---|---|\n'
+    walkthrough += '<details><summary>Walkthrough</summary>\n\n| File | Change |\n|---|---|\n'
     for (const entry of result.walkthrough)
-      body += `| \`${escapeCell(entry.path)}\` | ${escapeCell(entry.description)} |\n`
-    body += '\n</details>\n\n'
+      walkthrough += `| \`${escapeCell(entry.path)}\` | ${escapeCell(entry.description)} |\n`
+    walkthrough += '\n</details>\n\n'
   }
 
+  let omitted = ''
   if (result.omittedFiles.length > 0) {
     // Silent truncation reads as "reviewed everything" when it did not.
-    body += `<details><summary>${result.omittedFiles.length} file(s) not reviewed</summary>\n\n`
-    body += `${result.omittedFiles.map(path => `- \`${escapeCell(path)}\``).join('\n')}\n\n</details>\n\n`
+    omitted += `<details><summary>${result.omittedFiles.length} file(s) not reviewed</summary>\n\n`
+    omitted += `${result.omittedFiles.map(path => `- \`${escapeCell(path)}\``).join('\n')}\n\n</details>\n\n`
   }
 
-  body += '---\n\nReply to any comment to discuss it, or comment `@buddy pause` to stop reviewing this PR.\n'
-  body += serializeReviewState({
-    reviewedSha: headSha,
-    fingerprints,
-    reviewedAt: new Date().toISOString(),
-  })
+  const footer = '---\n\nReply to any comment to discuss it, or comment `@buddy pause` to stop reviewing this PR.\n'
+  const marker = state ? serializeReviewState(state) : ''
 
-  return body
+  // The tables are what grows with the size of a pull request, and what a
+  // review can lose without losing its point.
+  const layouts = [
+    [opening, walkthrough, omitted],
+    [opening, omitted],
+    [opening, result.omittedFiles.length > 0 ? `${result.omittedFiles.length} file(s) were not reviewed.\n\n` : ''],
+  ]
+  const bodies = layouts.map(parts => neutralizeMarkers(parts.join('')) + footer + marker)
+  return bodies.find(body => body.length <= MAX_COMMENT_LENGTH) ?? bodies.at(-1)!
 }
 
 function countBySeverity(findings: ReviewFinding[]): Record<ReviewFinding['severity'], number> {
