@@ -22,7 +22,7 @@ function crons(useCase: string): string[] {
 /** The `determine-jobs` script, where a scheduled tick is matched to its jobs. */
 function dispatchScript(useCase: string): string {
   const yaml = generateUnifiedWorkflow(false, getWorkflowPreset(useCase))
-  return yaml.slice(yaml.indexOf('case "${{ github.event.schedule }}"'), yaml.indexOf('# Shared setup job'))
+  return yaml.slice(yaml.indexOf('case "$SCHEDULE" in'), yaml.indexOf('# Shared setup job'))
 }
 
 /**

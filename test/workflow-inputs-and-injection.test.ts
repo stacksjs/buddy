@@ -18,7 +18,7 @@ describe('generated workflow: declared inputs and untrusted values', () => {
     // the Actions UI.
     const inputsBlock = workflow.slice(
       workflow.indexOf('workflow_dispatch:'),
-      workflow.indexOf('env:'),
+      workflow.indexOf('permissions:'),
     )
 
     const read = [...workflow.matchAll(/github\.event\.inputs\.(\w+)/g)].map(m => m[1])

@@ -285,6 +285,8 @@ Generates two workflows:
 - **Events**: `pull_request`, `issues`, `issue_comment`, `pull_request_review_comment` and `workflow_run`, so a ticked rebase box or an `@buddy` comment is acted on immediately rather than waited for
 - **Purpose**: One workflow covering checks, updates, the dashboard, reviews and comment commands
 - **Features**: `workflow_dispatch` with a `job` input to run a single job by hand
+- **Concurrency**: per job. Jobs that write branches queue for each other, and a new push replaces the review of the last one. On GitHub Enterprise Server only one job can wait, so a third replaces the second
+- **Tokens**: only the steps that run Buddy get them, so installing dependencies never sees `BUDDY_TOKEN`
 
 #### 2. Security Audit Workflow (`buddy-security.yml`)
 
@@ -644,7 +646,9 @@ on:
     types: [created]
 
   workflow_run:
+    workflows: ['**', '!Buddy'] # Every workflow but this one
     types: [completed]
+    branches: ['buddy/**']
 
   schedule:
 

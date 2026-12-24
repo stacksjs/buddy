@@ -150,17 +150,22 @@ on:
 
 jobs:
   repair:
-    if: github.event.workflow_run.conclusion == 'failure'
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.pull_requests[0]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-      actions: read
+      actions: write # to re-run a flaky job
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
-      - run: bunx @buddysh/buddy fix-ci
+      - run: bunx @buddysh/buddy fix-ci --run-id "$RUN_ID" --pr "$PR_NUMBER"
         env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```

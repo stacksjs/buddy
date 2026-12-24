@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'bun:test'
+import { auditParsed, parseWorkflow } from '../src/security'
 import { generateUnifiedWorkflow } from '../src/setup'
 
 interface Workflow {
-  on: Record<string, { types?: string[] } | undefined>
-  jobs: Record<string, { if?: string, needs?: string[], steps?: Array<Record<string, unknown>> }>
+  on: Record<string, { types?: string[], workflows?: string[], branches?: string[] } | undefined>
+  concurrency?: unknown
+  permissions: Record<string, string>
+  env?: Record<string, string>
+  jobs: Record<string, Job>
+}
+
+interface Job {
+  if?: string
+  needs?: string[]
+  permissions?: Record<string, string>
+  concurrency?: { 'group': string, 'cancel-in-progress': boolean, 'queue'?: string }
+  steps?: Array<Record<string, unknown> & { run?: string, env?: Record<string, string> }>
 }
 
 function parse(): Workflow {
@@ -45,6 +57,14 @@ describe('generated workflow triggers', () => {
 
   it('success case - listens for completed workflow runs', () => {
     expect(parse().on.workflow_run?.types).toEqual(['completed'])
+  })
+
+  it('success case - names the workflows it listens to, or GitHub never fires it', () => {
+    const { workflows, branches } = parse().on.workflow_run!
+
+    // Everything but itself: a failed repair must not ask for another one.
+    expect(workflows).toEqual(['**', '!Buddy'])
+    expect(branches).toEqual(['buddy/**'])
   })
 })
 
@@ -102,6 +122,90 @@ describe('generated workflow jobs', () => {
       if (name === 'determine-jobs')
         continue
       expect(job.needs).toContain('determine-jobs')
+    }
+  })
+})
+
+describe('generated workflow concurrency', () => {
+  it('failure case - never lets one event discard another\'s queued run', () => {
+    // One group per ref put comments, schedules and issues in the same queue,
+    // where GitHub keeps a single waiting run and cancels the rest.
+    expect(parse().concurrency).toBeUndefined()
+  })
+
+  it.each(['check', 'dependency-update'])('success case - %s waits its turn to write branches', (name) => {
+    expect(parse().jobs[name].concurrency).toEqual({
+      'group': 'buddy-branches',
+      'cancel-in-progress': false,
+      'queue': 'max',
+    })
+  })
+
+  it.each(['review', 'gate'])('success case - a new push replaces the %s of the last one', (name) => {
+    const { concurrency } = parse().jobs[name]
+
+    expect(concurrency?.group).toContain('github.event.pull_request.number')
+    expect(concurrency?.['cancel-in-progress']).toBe(true)
+  })
+
+  it('edge case - leaves out the queue setting Enterprise Server may reject', () => {
+    const workflow = Bun.YAML.parse(generateUnifiedWorkflow(true, undefined, { isGitHubCom: false })) as Workflow
+
+    expect(workflow.jobs.check.concurrency).toEqual({ 'group': 'buddy-branches', 'cancel-in-progress': false })
+  })
+})
+
+describe('generated workflow security', () => {
+  it('success case - passes Buddy\'s own audit', () => {
+    const parsed = parseWorkflow('buddy.yml', generateUnifiedWorkflow(true))!
+    const errors = auditParsed([parsed]).findings.filter(finding => finding.severity === 'error')
+
+    expect(errors).toEqual([])
+  })
+
+  it('success case - gives tokens to steps, not to the whole workflow', () => {
+    const workflow = parse()
+
+    expect(workflow.env).toBeUndefined()
+    for (const [name, job] of Object.entries(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        const isBuddy = /bunx @buddysh\/buddy|\bgh issue /.test(step.run ?? '')
+        expect(Boolean(step.env?.GITHUB_TOKEN), `${name}: ${step.name}`).toBe(isBuddy)
+      }
+    }
+  })
+
+  it('failure case - never holds BUDDY_TOKEN next to a pull request\'s code', () => {
+    for (const [name, job] of Object.entries(parse().jobs)) {
+      const hasToken = job.steps?.some(step => step.env?.BUDDY_TOKEN)
+      const canRunOnPullRequest = !['dependency-update', 'dashboard-update', 'issue-links'].includes(name)
+      if (!hasToken || !canRunOnPullRequest)
+        continue
+
+      const checkout = job.steps?.find(step => String(step.uses).startsWith('actions/checkout'))
+      expect(checkout?.with, name).toMatchObject({ ref: '${{ github.event.repository.default_branch }}' })
+    }
+  })
+
+  it('success case - lets only the repair job restart a run', () => {
+    const { permissions, jobs } = parse()
+    const writers = Object.keys(jobs).filter(name => jobs[name].permissions?.actions === 'write')
+
+    expect(permissions.actions).toBe('read')
+    expect(writers).toEqual(['fix-ci'])
+  })
+
+  it('success case - every script is valid shell that runs no cron expression', () => {
+    for (const [name, job] of Object.entries(parse().jobs)) {
+      for (const step of job.steps ?? []) {
+        if (!step.run)
+          continue
+        const script = step.run.replace(/\$\{\{.*?\}\}/g, 'x')
+        expect(Bun.spawnSync(['bash', '-n', '-c', script]).exitCode, `${name}: ${step.name}`).toBe(0)
+        // An unescaped backtick in a summary runs the cron expression.
+        const commands = script.replace(/^\s*#.*$/gm, '').replaceAll('\\`', '')
+        expect(commands, `${name}: ${step.name}`).not.toContain('`')
+      }
     }
   })
 })

@@ -1142,6 +1142,14 @@ export async function detectRepository(): Promise<RepositoryInfo | null> {
   }
 }
 
+/** Whether `origin` is on github.com; without a remote to tell, it probably will be. */
+async function isHostedOnGitHubCom(): Promise<boolean> {
+  return execAsync('git remote get-url origin').then(
+    ({ stdout }) => /^(?:[a-z+]+:\/\/)?(?:[^@/]*@)?(?:ssh\.)?github\.com[:/]/i.test(stdout.trim()),
+    () => true,
+  )
+}
+
 export async function guideTokenCreation(repoInfo: RepositoryInfo): Promise<void> {
   getDefaultLogger().info(`\n🔑 Personal Access Token Setup Guide:`)
   getDefaultLogger().info(`\n📋 Step 1: Create the Token`)
@@ -1582,7 +1590,7 @@ function renderScheduleDispatch(plan: ScheduleEntry[]): string {
   ].join('\n'))
 
   return [
-    '            case "${{ github.event.schedule }}" in',
+    '            case "$SCHEDULE" in',
     ...branches,
     '            esac',
   ].join('\n')
@@ -1591,8 +1599,12 @@ function renderScheduleDispatch(plan: ScheduleEntry[]): string {
 export function generateUnifiedWorkflow(
   _hasCustomToken: boolean,
   preset: WorkflowPreset = getWorkflowPreset('standard'),
+  options: { isGitHubCom?: boolean } = {},
 ): string {
   const plan = schedulePlan(preset)
+  // Enterprise Server may not know this key, and rejects a workflow with one it
+  // does not. There, a second waiting job still replaces the first.
+  const queue = options.isGitHubCom === false ? '' : '\n      queue: max'
 
   return `name: Buddy
 
@@ -1622,9 +1634,12 @@ on:
   pull_request_review_comment:
     types: [created]
 
-  # Repair a failing run on a buddy pull request.
+  # Repair a failing run on a buddy pull request. GitHub ignores this trigger
+  # unless it names workflows, so it names every one but this.
   workflow_run:
+    workflows: ['**', '!Buddy']
     types: [completed]
+    branches: ['buddy/**']
 
   # Generated from the chosen preset. The matcher in \`determine-jobs\` is built
   # from the same plan, so a cron declared here always has something to run.
@@ -1689,29 +1704,25 @@ ${renderScheduleTriggers(plan)}
         default: true
         type: boolean
 
-env:
-  # Use the built-in GITHUB_TOKEN for commits and PRs — contributions are attributed
-  # to github-actions[bot] instead of a personal account.
-  # BUDDY_TOKEN (a PAT with 'repo' and 'workflow' scopes) is used for
-  # workflow file updates, and to open the PR when the repository does not let
-  # GitHub Actions create pull requests. Create one at: https://github.com/settings/tokens
-  GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-  BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
-
+# Steps get the tokens they need, rather than all of them: a job on a pull
+# request installs dependencies the pull request chose.
+#
+# GITHUB_TOKEN makes commits and PRs, so contributions are attributed to
+# github-actions[bot] instead of a personal account.
+# BUDDY_TOKEN (a PAT with 'repo' and 'workflow' scopes) is used for
+# workflow file updates, and to open the PR when the repository does not let
+# GitHub Actions create pull requests. Create one at: https://github.com/settings/tokens
 permissions:
   contents: write
   pull-requests: write
   issues: write
-  actions: write
+  actions: read
   checks: read
   statuses: read
 
-# Serialize runs per ref so parallel scheduled + manual triggers don't race
-# on the same branches/PRs. cancel-in-progress: false lets the currently
-# running job finish cleanly instead of being killed mid-commit.
-concurrency:
-  group: buddy-\${{ github.ref }}
-  cancel-in-progress: false
+# There is no concurrency group for the whole workflow. GitHub cancels a run that
+# waits in a group as soon as another one arrives, so a comment could discard a
+# scheduled update. The jobs that need one have their own.
 
 jobs:
   # Job to determine which jobs should run based on trigger
@@ -1738,9 +1749,13 @@ jobs:
         # does receive. Passing these through \`env\` keeps them as shell values
         # that are never parsed as script.
         env:
+          EVENT_ACTION: \${{ github.event.action }}
+          SCHEDULE: \${{ github.event.schedule }}
           PR_ACTOR: \${{ github.actor }}
           PR_BRANCH: \${{ github.event.pull_request.head.ref }}
           WORKFLOW_RUN_BRANCH: \${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_RUN_CONCLUSION: \${{ github.event.workflow_run.conclusion }}
+          WORKFLOW_RUN_REPOSITORY: \${{ github.event.workflow_run.head_repository.full_name }}
           ISSUE_TITLE: \${{ github.event.issue.title }}
           COMMENT_BODY: \${{ github.event.comment.body }}
           INPUT_JOB: \${{ github.event.inputs.job || 'all' }}
@@ -1754,12 +1769,12 @@ jobs:
           echo "run_fixci=false" >> \$GITHUB_OUTPUT
           echo "run_report=false" >> \$GITHUB_OUTPUT
 
-          if [ "\${{ github.event_name }}" = "pull_request" ] && ( [ "\${{ github.event.action }}" = "opened" ] || [ "\${{ github.event.action }}" = "ready_for_review" ] || [ "\${{ github.event.action }}" = "synchronize" ] ); then
+          if [ "\${{ github.event_name }}" = "pull_request" ] && ( [ "\$EVENT_ACTION" = "opened" ] || [ "\$EVENT_ACTION" = "ready_for_review" ] || [ "\$EVENT_ACTION" = "synchronize" ] ); then
             # Opened, marked ready, or pushed to — review it. Draft handling and
             # title/author filters live in config, which \`buddy review --auto\` reads.
             echo "run_review=true" >> \$GITHUB_OUTPUT
-            echo "ℹ️ Pull request \${{ github.event.action }} — reviewing"
-          elif [ "\${{ github.event_name }}" = "pull_request" ] && [ "\${{ github.event.action }}" = "edited" ]; then
+            echo "ℹ️ Pull request \$EVENT_ACTION — reviewing"
+          elif [ "\${{ github.event_name }}" = "pull_request" ] && [ "\$EVENT_ACTION" = "edited" ]; then
             # PR body was edited — check if it's a buddy PR with rebase checkbox
             # Only run the check job (lightweight: just scans for the checkbox and rebases)
             ACTOR="\$PR_ACTOR"
@@ -1793,8 +1808,10 @@ jobs:
             fi
           elif [ "\${{ github.event_name }}" = "workflow_run" ]; then
             # Only act on our own failing runs; a green run has nothing to fix.
-            if [ "\${{ github.event.workflow_run.conclusion }}" != "failure" ]; then
+            if [ "\$WORKFLOW_RUN_CONCLUSION" != "failure" ]; then
               echo "ℹ️ Run did not fail — nothing to fix"
+            elif [ "\$WORKFLOW_RUN_REPOSITORY" != "\$GITHUB_REPOSITORY" ]; then
+              echo "ℹ️ Failing run belongs to a fork — skipping"
             elif [[ "\$WORKFLOW_RUN_BRANCH" == buddy/* ]]; then
               echo "run_fixci=true" >> \$GITHUB_OUTPUT
               echo "ℹ️ Failing run on a buddy branch — attempting a fix"
@@ -1884,6 +1901,9 @@ ${composerSetupSteps()}
         with:
           token: \${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
+          # Pinned: for a comment on a line, the default checkout is the pull
+          # request's code, and this job's environment holds BUDDY_TOKEN.
+          ref: \${{ github.event.repository.default_branch }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -1894,6 +1914,7 @@ ${composerSetupSteps()}
       - name: Handle command
         run: bunx @buddysh/buddy handle-comment --verbose
         env:
+          BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
@@ -1906,6 +1927,9 @@ ${composerSetupSteps()}
     timeout-minutes: 15
     needs: [determine-jobs, setup]
     if: \${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}
+    concurrency:
+      group: buddy-gate-\${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: read
@@ -1922,8 +1946,9 @@ ${composerSetupSteps()}
         run: bun install
 
       - name: Run gates
-        run: bunx @buddysh/buddy gate \${{ github.event.pull_request.number }} --verbose
+        run: bunx @buddysh/buddy gate "\$PR_NUMBER" --verbose
         env:
+          PR_NUMBER: \${{ github.event.pull_request.number }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
@@ -1939,6 +1964,9 @@ ${composerSetupSteps()}
     # tick, and \`edited\` is when a tick arrives. Offering only on \`edited\`
     # would mean the checkboxes never appeared at all.
     if: \${{ github.event_name == 'pull_request' && (github.event.action == 'edited' || github.event.action == 'opened' || github.event.action == 'ready_for_review') }}
+    concurrency:
+      group: buddy-touch-\${{ github.event.pull_request.number }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repository
@@ -1958,12 +1986,16 @@ ${composerSetupSteps()}
       # a second set of boxes that tick independently of the first.
       - name: Offer finishing touches
         if: \${{ github.event.action != 'edited' }}
-        run: bunx @buddysh/buddy touch \${{ github.event.pull_request.number }} --offer --verbose
+        run: bunx @buddysh/buddy touch "\$PR_NUMBER" --offer --verbose
+        env:
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 
       - name: Run finishing touches
         if: \${{ github.event.action == 'edited' }}
-        run: bunx @buddysh/buddy touch \${{ github.event.pull_request.number }} --verbose
+        run: bunx @buddysh/buddy touch "\$PR_NUMBER" --verbose
         env:
+          PR_NUMBER: \${{ github.event.pull_request.number }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
@@ -1977,6 +2009,9 @@ ${composerSetupSteps()}
     timeout-minutes: 15
     needs: [determine-jobs, setup]
     if: \${{ github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true }}
+    concurrency:
+      group: buddy-post-merge
+      cancel-in-progress: false${queue}
 
     steps:
       - name: Checkout repository
@@ -1991,7 +2026,10 @@ ${composerSetupSteps()}
         run: bun install
 
       - name: Run post-merge actions
-        run: bunx @buddysh/buddy post-merge \${{ github.event.pull_request.number }} --verbose
+        run: bunx @buddysh/buddy post-merge "\$PR_NUMBER" --verbose
+        env:
+          PR_NUMBER: \${{ github.event.pull_request.number }}
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
 
   # Quick-links on a new issue, and the actions a maintainer ticks there.
   issue-links:
@@ -1999,6 +2037,9 @@ ${composerSetupSteps()}
     timeout-minutes: 20
     needs: [determine-jobs, setup]
     if: \${{ github.event_name == 'issues' }}
+    concurrency:
+      group: buddy-issue-\${{ github.event.issue.number }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repository
@@ -2013,6 +2054,7 @@ ${composerSetupSteps()}
       - name: Handle issue
         run: bunx @buddysh/buddy handle-issue --verbose
         env:
+          BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
@@ -2056,6 +2098,9 @@ ${composerSetupSteps()}
     timeout-minutes: 20
     needs: [determine-jobs, setup]
     if: \${{ needs.determine-jobs.outputs.run_review == 'true' }}
+    concurrency:
+      group: buddy-review-\${{ github.event.pull_request.number }}
+      cancel-in-progress: true
 
     steps:
       - name: Checkout repository
@@ -2075,8 +2120,9 @@ ${composerSetupSteps()}
       # does not turn reviews on by itself, and a draft or WIP pull request
       # costs one API call rather than a full review.
       - name: Review pull request
-        run: bunx @buddysh/buddy review \${{ github.event.pull_request.number }} --auto --verbose
+        run: bunx @buddysh/buddy review "\$PR_NUMBER" --auto --verbose
         env:
+          PR_NUMBER: \${{ github.event.pull_request.number }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
@@ -2089,6 +2135,17 @@ ${composerSetupSteps()}
     timeout-minutes: 30
     needs: [determine-jobs, setup]
     if: \${{ needs.determine-jobs.outputs.run_fixci == 'true' }}
+    concurrency:
+      group: buddy-fix-ci-\${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    # The only job that restarts another workflow's run.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+      checks: read
+      statuses: read
 
     steps:
       # GITHUB_TOKEN deliberately, not BUDDY_TOKEN: it keeps the repair commit
@@ -2115,8 +2172,10 @@ ${composerSetupSteps()}
       # A run triggered from a fork has no entry here, and the step is skipped.
       - name: Attempt a fix
         if: \${{ github.event.workflow_run.pull_requests[0] }}
-        run: bunx @buddysh/buddy fix-ci --run-id \${{ github.event.workflow_run.id }} --pr \${{ github.event.workflow_run.pull_requests[0].number }} --verbose
+        run: bunx @buddysh/buddy fix-ci --run-id "\$RUN_ID" --pr "\$PR_NUMBER" --verbose
         env:
+          RUN_ID: \${{ github.event.workflow_run.id }}
+          PR_NUMBER: \${{ github.event.workflow_run.pull_requests[0].number }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           ANTHROPIC_API_KEY: \${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}
@@ -2129,6 +2188,9 @@ ${composerSetupSteps()}
     timeout-minutes: 30
     needs: [determine-jobs, setup]
     if: \${{ needs.determine-jobs.outputs.run_check == 'true' }}
+    concurrency:
+      group: buddy-branches
+      cancel-in-progress: false${queue}
 
     steps:
       - name: Checkout repository
@@ -2154,8 +2216,10 @@ ${pantrySetupStep()}
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Check token permissions
+        env:
+          HAS_BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN != '' }}
         run: |
-          if [ -z "\${{ secrets.BUDDY_TOKEN }}" ]; then
+          if [ "\$HAS_BUDDY_TOKEN" != "true" ]; then
             echo "⚠️ Using GITHUB_TOKEN (limited permissions)"
             echo "💡 For full workflow file update support:"
             echo "   1. Create a Personal Access Token with 'repo' and 'workflow' scopes"
@@ -2178,7 +2242,7 @@ ${pantrySetupStep()}
           echo "🚀 Running update-check command..."
           set -e  # Exit on any error
 
-          if [ "\${{ github.event.inputs.dry_run }}" = "true" ]; then
+          if [ "\$DRY_RUN" = "true" ]; then
             echo "📋 Running in DRY RUN mode..."
             bunx @buddysh/buddy update-check --dry-run --verbose
           else
@@ -2187,16 +2251,19 @@ ${pantrySetupStep()}
           fi
 
         env:
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           BUDDY_TOKEN: \${{ secrets.BUDDY_TOKEN }}
 
       - name: Create check summary
         if: always()
+        env:
+          DRY_RUN: \${{ github.event.inputs.dry_run || 'false' }}
         run: |
           echo "## 🔍 Check Summary" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
           echo "- **Triggered by**: \${{ github.event_name }}" >> \$GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: \${{ github.event.inputs.dry_run || 'false' }}" >> \$GITHUB_STEP_SUMMARY
+          echo "- **Dry run**: \$DRY_RUN" >> \$GITHUB_STEP_SUMMARY
           echo "- **Time**: \$(date)" >> \$GITHUB_STEP_SUMMARY
           echo "" >> \$GITHUB_STEP_SUMMARY
 
@@ -2215,6 +2282,9 @@ ${pantrySetupStep()}
     timeout-minutes: 30
     needs: [determine-jobs, setup]
     if: \${{ needs.determine-jobs.outputs.run_update == 'true' }}
+    concurrency:
+      group: buddy-branches
+      cancel-in-progress: false${queue}
 
     steps:
       - name: Checkout repository
@@ -2304,11 +2374,11 @@ ${composerSetupSteps()}${pantrySetupStep()}
           echo "" >> \$GITHUB_STEP_SUMMARY
 
           if [ "\${{ github.event_name }}" = "schedule" ]; then
-            echo "⏰ **Scheduled Run**: This was triggered automatically (${preset.name}: \`${preset.schedules.updates}\`)" >> \$GITHUB_STEP_SUMMARY
+            echo "⏰ **Scheduled Run**: This was triggered automatically (${preset.name}: \\\`${preset.schedules.updates}\\\`)" >> \$GITHUB_STEP_SUMMARY
             echo "💡 **Tip**: Use 'Actions' tab to manually trigger with custom settings" >> \$GITHUB_STEP_SUMMARY
           else
             echo "🖱️ **Manual Trigger**: This was triggered manually from the Actions tab" >> \$GITHUB_STEP_SUMMARY
-            echo "⏰ **Auto-Schedule**: This workflow also runs on \`${preset.schedules.updates}\`" >> \$GITHUB_STEP_SUMMARY
+            echo "⏰ **Auto-Schedule**: This workflow also runs on \\\`${preset.schedules.updates}\\\`" >> \$GITHUB_STEP_SUMMARY
           fi
 
           echo "" >> \$GITHUB_STEP_SUMMARY
@@ -2320,6 +2390,9 @@ ${composerSetupSteps()}${pantrySetupStep()}
     timeout-minutes: 15
     needs: [determine-jobs, setup, dependency-update]
     if: \${{ needs.determine-jobs.outputs.run_dashboard == 'true' && always() }}
+    concurrency:
+      group: buddy-dashboard
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repository
@@ -2354,6 +2427,8 @@ ${composerSetupSteps()}${pantrySetupStep()}
 
       - name: Pre-flight dashboard check
         if: \${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "🔍 Pre-flight check: Looking for existing dashboard issues..."
 
@@ -2448,6 +2523,8 @@ ${composerSetupSteps()}${pantrySetupStep()}
 
       - name: Check dashboard status
         if: \${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "✅ Dashboard update completed"
           echo "🔗 Check your repository issues for the updated dependency dashboard"
@@ -2489,7 +2566,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
 
           if [ "\${{ github.event_name }}" = "schedule" ]; then
             echo "⏰ **Scheduled Update**: This was triggered automatically" >> \$GITHUB_STEP_SUMMARY
-            echo "🔄 **Schedule**: \`${preset.schedules.dashboard}\` (${preset.name})" >> \$GITHUB_STEP_SUMMARY
+            echo "🔄 **Schedule**: \\\`${preset.schedules.dashboard}\\\` (${preset.name})" >> \$GITHUB_STEP_SUMMARY
             echo "💡 **Tip**: Use 'Actions' tab to manually trigger with custom settings" >> \$GITHUB_STEP_SUMMARY
           else
             echo "🖱️ **Manual Trigger**: This was triggered manually from the Actions tab" >> \$GITHUB_STEP_SUMMARY
@@ -2498,7 +2575,7 @@ ${composerSetupSteps()}${pantrySetupStep()}
 
           echo "" >> \$GITHUB_STEP_SUMMARY
 
-          if [ "\${{ github.event.inputs.dry_run }}" = "true" ]; then
+          if [ "\$DRY_RUN" = "true" ]; then
             echo "📋 **Dry Run**: No changes were made. Dashboard content was previewed only." >> \$GITHUB_STEP_SUMMARY
           else
             echo "✅ **Dashboard Updated**: Check your repository issues for the updated dependency dashboard." >> \$GITHUB_STEP_SUMMARY
@@ -2535,7 +2612,9 @@ export async function generateCoreWorkflows(preset: WorkflowPreset, _repoInfo: R
   }
 
   // Generate unified workflow that combines all three previous workflows
-  const unifiedWorkflow = generateUnifiedWorkflow(hasCustomToken, preset)
+  const unifiedWorkflow = generateUnifiedWorkflow(hasCustomToken, preset, {
+    isGitHubCom: await isHostedOnGitHubCom(),
+  })
   fs.writeFileSync(path.join(outputDir, 'buddy.yml'), unifiedWorkflow)
   logger.info(`Generated unified buddy workflow for ${preset.name} (combines check, update, and dashboard)`)
 
