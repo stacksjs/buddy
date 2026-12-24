@@ -104,6 +104,10 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
     jsonSchema: MIGRATION_PLAN_SCHEMA,
   })
 
+  // Without a plan there is nothing to say, least of all that nothing breaks.
+  if (response.json === undefined)
+    throw new Error(`The model gave no usable analysis of ${update.name} (${response.stopReason})`)
+
   const plan = normalizePlan(response.json, {
     packageName: update.name,
     fromVersion: update.currentVersion,

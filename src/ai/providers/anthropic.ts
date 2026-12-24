@@ -109,12 +109,13 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
       const stopReason = mapStopReason(response.stop_reason)
       const shouldParseJson = request.jsonSchema !== undefined
         && stopReason !== 'refusal'
+        && stopReason !== 'max_tokens'
         && stopReason !== 'tool_use'
 
       return {
         text,
         toolCalls,
-        json: parseJson(text, shouldParseJson, stopReason),
+        json: shouldParseJson ? parseJson(text) : undefined,
         stopReason,
         usage: {
           // Reported apart from the tokens that were read from the cache or
@@ -169,17 +170,11 @@ function mapStopReason(reason: string | null): AiResponse['stopReason'] {
   }
 }
 
-function parseJson(text: string, expected: boolean, stopReason: AiResponse['stopReason']): unknown {
-  if (!expected)
-    return undefined
-
+function parseJson(text: string): unknown {
   try {
     return JSON.parse(text)
   }
   catch {
-    const detail = stopReason === 'max_tokens'
-      ? 'Model response was truncated at max_tokens before finishing JSON output'
-      : 'Model returned malformed JSON for a schema-constrained request'
-    throw new AiProviderError(detail, 'anthropic')
+    throw new AiProviderError('Model returned malformed JSON for a schema-constrained request', 'anthropic')
   }
 }

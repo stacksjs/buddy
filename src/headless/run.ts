@@ -163,7 +163,9 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
 
     const parsed = response.json !== undefined ? response.json : parseJson(response.text)
     if (parsed === undefined) {
-      lastError = 'the output was not valid JSON'
+      lastError = response.stopReason === 'max_tokens'
+        ? 'the output was cut off before it was complete; answer more briefly'
+        : 'the output was not valid JSON'
       logger.warn(`⚠️ Attempt ${attempt}: ${lastError}`)
       continue
     }

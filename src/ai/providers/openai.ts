@@ -15,6 +15,7 @@ interface ChatCompletionResponse {
     finish_reason?: string
     message?: {
       content?: string | null
+      refusal?: string | null
       tool_calls?: Array<{ id: string, function?: { name?: string, arguments?: string } }>
     }
   }>
@@ -116,8 +117,11 @@ export function createOpenAiProvider(options: {
         input: safeParseArguments(call.function?.arguments, name),
       }))
 
-      const stopReason = mapStopReason(choice?.finish_reason, toolCalls.length > 0)
-      const shouldParseJson = Boolean(request.jsonSchema) && stopReason !== 'refusal' && toolCalls.length === 0
+      const stopReason = choice?.message?.refusal ? 'refusal' : mapStopReason(choice?.finish_reason, toolCalls.length > 0)
+      // An answer that was cut off or refused is not malformed, and the stop reason
+      // tells the caller which it was.
+      const isWhole = stopReason !== 'refusal' && stopReason !== 'max_tokens'
+      const shouldParseJson = Boolean(request.jsonSchema) && isWhole && toolCalls.length === 0
 
       return {
         text,

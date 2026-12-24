@@ -28,6 +28,7 @@ function normalizeGeminiSchema(schema: unknown): unknown {
 
 interface GeminiResponse {
   modelVersion?: string
+  promptFeedback?: { blockReason?: string }
   candidates?: Array<{
     finishReason?: string
     content?: {
@@ -140,8 +141,11 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
         }
       }
 
-      const stopReason = mapStopReason(candidate?.finishReason, toolCalls.length > 0)
-      const shouldParseJson = Boolean(request.jsonSchema) && stopReason !== 'refusal' && toolCalls.length === 0
+      const stopReason = payload.promptFeedback?.blockReason ? 'refusal' : mapStopReason(candidate?.finishReason, toolCalls.length > 0)
+      // An answer that was cut off or refused is not malformed, and the stop reason
+      // tells the caller which it was.
+      const isWhole = stopReason !== 'refusal' && stopReason !== 'max_tokens'
+      const shouldParseJson = Boolean(request.jsonSchema) && isWhole && toolCalls.length === 0
 
       return {
         text,

@@ -216,6 +216,29 @@ describe('openAI-compatible provider', () => {
     expect(response.json).toEqual({ severity: 'major' })
   })
 
+  it('failure case - says when an answer was cut off or refused instead of calling it malformed', async () => {
+    process.env.OPENAI_API_KEY = 'sk-openai-test'
+    process.env.GEMINI_API_KEY = 'g'
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
+    const anthropic = { id: 'm', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'text', text: '{"a":' }], usage: { input_tokens: 1, output_tokens: 1 } }
+    const answers = [
+      ['openai', { choices: [{ finish_reason: 'length', message: { content: '{"a":' } }] }, 'max_tokens'],
+      ['openai', { choices: [{ finish_reason: 'stop', message: { content: null, refusal: 'No.' } }] }, 'refusal'],
+      ['google', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"a":' }] } }] }, 'max_tokens'],
+      ['google', { promptFeedback: { blockReason: 'SAFETY' } }, 'refusal'],
+      ['anthropic', { ...anthropic, stop_reason: 'max_tokens' }, 'max_tokens'],
+    ] as const
+
+    for (const [provider, payload, stopReason] of answers) {
+      stubFetch(payload)
+      const response = await createAiClient({ ai: { provider, model: 'm' } } as BuddyConfig)!.complete({
+        messages: [{ role: 'user', content: 'classify' }],
+        jsonSchema: { type: 'object' },
+      })
+      expect([provider, response.stopReason, response.json]).toEqual([provider, stopReason, undefined])
+    }
+  })
+
   it('failure case - reports malformed structured output', async () => {
     process.env.OPENAI_API_KEY = 'sk-openai-test'
     stubFetch({ choices: [{ finish_reason: 'stop', message: { content: 'not json' } }], usage: {} })
