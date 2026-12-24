@@ -3621,6 +3621,7 @@ cli
     const { diagnose, renderDoctorReport } = await import('../src/doctor')
     const report = await diagnose(config, {
       ...(configLoadError ? { configLoadError } : {}),
+      ...(options.config ? { configFile: options.config } : {}),
     })
 
     process.stdout.write(renderDoctorReport(report))

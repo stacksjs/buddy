@@ -6,7 +6,7 @@ import { BUILTIN_ANALYZERS } from './analysis/engine'
 import { commandExists } from './analysis/analyzers/external'
 import { PROVIDER_KEY_ENV, PROVIDER_PRIORITY } from './ai/aliases'
 import { resolveAiProvider } from './ai/client'
-import { isStacksProject } from './config'
+import { findConfigFile, isStacksProject } from './config'
 import { validateConfig } from './config-validation'
 import { PROVIDER_TOKEN_ENV, resolveProviderToken } from './git/provider'
 
@@ -34,6 +34,8 @@ export interface DoctorEnvironment {
   hasCommand: (command: string) => Promise<boolean>
   /** Optional error captured while loading the config file before `diagnose()` ran. */
   configLoadError?: string
+  /** The config file `--config` named, when it is not the one Buddy finds */
+  configFile?: string
 }
 
 /** Analyzers backed by a binary, and the binary each needs. */
@@ -107,24 +109,28 @@ export async function diagnose(
   // -- Configuration -------------------------------------------------------
 
   const stacksRepo = isStacksProject(cwd)
-  const expectedConfigFile = stacksRepo ? 'config/buddy-bot.ts' : 'buddy.config.ts'
+  const configFile = environment.configFile ?? findConfigFile(cwd)
   if (environment.configLoadError) {
     checks.push({
       name: 'configuration',
       status: 'fail',
       detail: `failed to load: ${environment.configLoadError}`,
-      remediation: `Fix the syntax or schema error in ${expectedConfigFile} (or the path passed to --config).`,
+      remediation: `Fix the syntax or schema error in ${configFile ?? 'your configuration'}.`,
     })
   }
   else {
     const issues = validateConfig(config)
     checks.push(issues.length === 0
-      ? { name: 'configuration', status: 'ok', detail: stacksRepo ? 'valid (Stacks project)' : 'valid' }
+      ? {
+          name: 'configuration',
+          status: 'ok',
+          detail: `${configFile ? `${configFile} is valid` : 'no config file in this project, so the defaults apply'}${stacksRepo ? ' (Stacks project)' : ''}`,
+        }
       : {
           name: 'configuration',
           status: 'fail',
           detail: `${issues.length} problem(s): ${issues.slice(0, 3).map(issue => `${issue.path} ${issue.message}`).join('; ')}`,
-          remediation: `Fix the paths reported above in ${expectedConfigFile}.`,
+          remediation: `Fix the paths reported above in ${configFile ?? 'your configuration'}.`,
         })
   }
 
@@ -193,7 +199,7 @@ export async function diagnose(
             name: 'ai provider',
             status: 'warn',
             detail: `${keyWithoutModel.envVar} is set for ${keyWithoutModel.provider}, but no model is configured`,
-            remediation: `Set ai.model in ${expectedConfigFile} or export BUDDY_MODEL (non-Anthropic providers require an explicit model name).`,
+            remediation: `Set ai.model in ${configFile ?? (stacksRepo ? 'config/buddy-bot.ts' : 'buddy.config.ts')} or export BUDDY_MODEL (non-Anthropic providers require an explicit model name).`,
           }
         : {
             name: 'ai provider',

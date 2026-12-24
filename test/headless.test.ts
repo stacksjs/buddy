@@ -260,6 +260,15 @@ describe('doctor', () => {
     expect(report.checks.find(check => check.name === 'configuration')?.status).toBe('fail')
   })
 
+  it('success case - names the config file it read, or says there is none', async () => {
+    const detail = async (): Promise<string | undefined> =>
+      (await diagnose({}, { ...noTools, env: {}, cwd: dir })).checks.find(check => check.name === 'configuration')?.detail
+
+    expect(await detail()).toBe('no config file in this project, so the defaults apply')
+    await Bun.write(`${dir}/buddy.config.ts`, 'export default {}')
+    expect(await detail()).toBe('buddy.config.ts is valid')
+  })
+
   it('failure case - a non-repository is a failure with a fix', async () => {
     const report = await diagnose({}, { ...noTools, env: {}, cwd: dir })
 

@@ -1,12 +1,14 @@
 import type { NotificationConfig } from './events/sinks'
 import type { BuddyConfig } from './types'
 import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import process from 'node:process'
-import { deepMerge, loadConfig } from 'bunfig'
+import { applyEnvVarsToConfig, deepMerge, getConfigPaths, getLocalConfigPaths } from 'bunfig'
 import { assertValidConfig } from './config-validation'
 import { notificationEnvNames } from './events/sinks'
 import { keepEnvPrivate } from './utils/endpoints'
+import { formatError } from './utils/errors'
 import { getDefaultLogger } from './utils/logger'
 import { resolveRepositoryConfig } from './utils/repository'
 
@@ -66,11 +68,24 @@ export function isStacksProject(cwd: string = process.cwd()): boolean {
   }
 }
 
-/** Where a config is looked for, the pre-0.11 name `buddy-bot` last. */
-const CONFIG_FILES = ['buddy', 'buddy-bot'].flatMap(name => [
-  ...['ts', 'js', 'mjs', 'json'].map(extension => `${name}.config.${extension}`),
-  ...['.config', 'config'].flatMap(directory => ['ts', 'js', 'json'].map(extension => `${directory}/${name}.${extension}`)),
-])
+/** `buddy.ts`, `.buddy.config.json` and so on, as opposed to a bare `config.ts`. */
+const IS_BUDDY_FILE = /^\.?buddy(?:-bot)?\./
+
+/**
+ * Every place a config is looked for, most important first, the pre-0.11 name
+ * `buddy-bot` last.
+ *
+ * bunfig also considers a bare `config.ts`, and a `buddy.ts` next to the
+ * `package.json`. Those are the project's own code: running it to see whether
+ * it is a config is not Buddy's to do.
+ */
+function configPaths(cwd: string): string[] {
+  return ['buddy', 'buddy-bot'].flatMap(name => getLocalConfigPaths({ name, cwd }))
+    .map(path => relative(resolve(cwd), path))
+    .filter((path) => {
+      return IS_BUDDY_FILE.test(basename(path)) && (dirname(path) !== '.' || path.includes('.config.') || path.endsWith('.json'))
+    })
+}
 
 /**
  * Find the config file a repository already has.
@@ -81,21 +96,17 @@ const CONFIG_FILES = ['buddy', 'buddy-bot'].flatMap(name => [
 export function findConfigFile(cwd: string = process.cwd()): string | null {
   const isBuddyConfig = (file: string): boolean =>
     existsSync(join(cwd, file)) && !(file === 'config/buddy.json' && hasOnlyStacksDaemonBuddyJson(cwd))
-  return CONFIG_FILES.find(isBuddyConfig) ?? null
+  return configPaths(cwd).find(isBuddyConfig) ?? null
 }
 
 /**
  * True when `config/buddy.json` is a Stacks background-generation config
  * (e.g. `{ "generation": { "enabled": true } }`) rather than a Buddy config.
  *
- * Without this guard, `bunfig` loads `config/buddy.json` before `config/buddy-bot.ts`
+ * Without this guard, `config/buddy.json` comes before `config/buddy-bot.ts`
  * and silently shadows a Stacks project's entire Buddy configuration.
  */
 function hasOnlyStacksDaemonBuddyJson(cwd: string): boolean {
-  const higherPriorityBuddyFiles = CONFIG_FILES.slice(0, CONFIG_FILES.indexOf('config/buddy.json'))
-  if (higherPriorityBuddyFiles.some(file => existsSync(join(cwd, file))))
-    return false
-
   const stacksBuddyJson = join(cwd, 'config', 'buddy.json')
   if (!existsSync(stacksBuddyJson))
     return false
@@ -151,12 +162,20 @@ export const defaultConfig: BuddyConfig = {
 // Lazy-loaded config to avoid top-level await (enables bun --compile)
 let _config: BuddyConfig | null = null
 
+/** Parse JSON, or import a module for its default (or named `config`) export. */
+async function readConfigObject(path: string): Promise<unknown> {
+  if (path.endsWith('.json'))
+    return await Bun.file(path).json()
+
+  const module = await import(path) as { default?: unknown, config?: unknown }
+  return module.default ?? module.config
+}
+
 /**
  * Load one specific config file, merged over the defaults.
  *
- * bunfig discovers config by name; a `--config` path names an exact file
- * instead, so it is imported directly. JSON is parsed, and TypeScript and
- * JavaScript modules are imported for their default (or named `config`) export.
+ * Not left to bunfig, which falls back to the defaults when a file throws or
+ * exports nothing: a run that ignores the project's rules and says all is well.
  *
  * @param configPath - Path to the config file, relative or absolute
  * @returns The merged configuration
@@ -169,19 +188,37 @@ async function loadConfigFile(configPath: string): Promise<BuddyConfig> {
   if (!(await file.exists()))
     throw new Error(`Config file not found: ${absolute}`)
 
-  let loaded: unknown
-  if (absolute.endsWith('.json')) {
-    loaded = await file.json()
-  }
-  else {
-    const module = await import(absolute)
-    loaded = module.default ?? module.config
-  }
-
+  const loaded = await readConfigObject(absolute).catch((error) => {
+    throw new Error(`Could not load ${configPath}: ${formatError(error)}`, { cause: error })
+  })
   if (typeof loaded !== 'object' || loaded === null || Array.isArray(loaded))
-    throw new Error(`Config file ${absolute} does not export a configuration object`)
+    throw new Error(`Could not load ${configPath}: it does not export a configuration object`)
 
-  return deepMerge(defaultConfig, loaded as Partial<BuddyConfig>) as BuddyConfig
+  return withDefaults(loaded as Partial<BuddyConfig>)
+}
+
+/** Fill in what is not set from `BUDDY_…` variables, then from the defaults. */
+function withDefaults(settings: Partial<BuddyConfig>): BuddyConfig {
+  return deepMerge(applyEnvVarsToConfig('buddy', defaultConfig), settings) as BuddyConfig
+}
+
+/** The config a person keeps for every project of theirs without one. */
+function findHomeConfigFile(): string | null {
+  const home = homedir()
+  const paths = [join(home, '.config', 'buddy'), join(home, '.config')]
+    .flatMap(directory => ['buddy', 'buddy-bot'].flatMap(name => getConfigPaths({ name, directory })))
+  return paths.find(path => IS_BUDDY_FILE.test(basename(path)) && existsSync(path)) ?? null
+}
+
+/** The defaults, under what a `buddy` key in `package.json` sets. */
+async function loadPackageConfig(cwd: string): Promise<BuddyConfig> {
+  const manifest = Bun.file(join(cwd, 'package.json'))
+  const { buddy, 'buddy-bot': legacy } = await manifest.exists()
+    // Reporting a broken package.json is up to whoever scans it.
+    ? await manifest.json().catch(() => ({})) as Record<string, unknown>
+    : {}
+  const settings = buddy ?? legacy
+  return withDefaults(typeof settings === 'object' && settings !== null ? settings as Partial<BuddyConfig> : {})
 }
 
 /**
@@ -209,24 +246,8 @@ export async function getConfig(configPath?: string): Promise<BuddyConfig> {
   }
 
   if (!_config) {
-    const cwd = process.cwd()
-    const skipStacksBuddyJson = hasOnlyStacksDaemonBuddyJson(cwd)
-    const loaded = await loadConfig(skipStacksBuddyJson
-      ? {
-          name: 'buddy-bot',
-          cwd,
-          defaultConfig,
-        }
-      : {
-          name: 'buddy',
-          // The pre-rename name. Every repository set up before 0.11 has a
-          // `buddy-bot.config.ts` or `config/buddy-bot.ts`, and without this the
-          // rename silently ignores it: the run falls back to empty defaults and
-          // reports success. A `buddy` config still wins when both exist.
-          alias: 'buddy-bot',
-          cwd,
-          defaultConfig,
-        })
+    const file = findConfigFile() ?? findHomeConfigFile()
+    const loaded = file ? await loadConfigFile(file) : await loadPackageConfig(process.cwd())
 
     // Reconcile the configured repository with GITHUB_REPOSITORY before any
     // consumer reads it, so the CLI and Buddy always agree on the target repo.

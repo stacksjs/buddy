@@ -71,6 +71,40 @@ describe('config lookup under the pre-rename name', () => {
     expect(config.repository?.name).toBe('json-repo')
   })
 
+  it('failure case - a config that cannot be used stops the run and is named', async () => {
+    const broken = {
+      'throws': 'throw new Error("no such setting")\n',
+      'syntax': 'export default { packages: \n',
+      'nothing': 'const config = { verbose: true }\n',
+      'import': 'import { missing } from "./not-there"\nexport default { verbose: missing }\n',
+    }
+    for (const [name, content] of Object.entries(broken)) {
+      const root = join(dir, name)
+      fs.mkdirSync(root)
+      fs.writeFileSync(join(root, 'buddy.config.ts'), content)
+      process.chdir(root)
+      resetConfigCache()
+      expect(getConfig()).rejects.toThrow('Could not load buddy.config.ts')
+    }
+    process.chdir(dir)
+  })
+
+  it('edge case - leaves the project\'s own config.ts and buddy.ts alone', async () => {
+    fs.writeFileSync(join(dir, 'config.ts'), 'throw new Error("ran")\n')
+    fs.writeFileSync(join(dir, 'buddy.ts'), 'throw new Error("ran")\n')
+    expect((await getConfig()).packages?.strategy).toBe('all')
+  })
+
+  it('success case - reads package.json and BUDDY_ variables', async () => {
+    fs.writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'app', buddy: { packages: { strategy: 'minor' } } }))
+    process.env.BUDDY_PACKAGES_INCLUDEPRERELEASE = 'true'
+    process.env.BUDDY_PACKAGES_STRATEGY = 'patch'
+    const { packages } = await getConfig()
+    delete process.env.BUDDY_PACKAGES_INCLUDEPRERELEASE
+    delete process.env.BUDDY_PACKAGES_STRATEGY
+    expect(packages).toMatchObject({ strategy: 'minor', includePrerelease: true, respectLatest: true })
+  })
+
   it('detects Stacks projects without misclassifying non-Stacks projects', () => {
     expect(isStacksProject(dir)).toBe(false)
     fs.writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'plain-app', dependencies: { react: '^19.0.0' } }))
