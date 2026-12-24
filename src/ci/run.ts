@@ -132,6 +132,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     || Boolean(pullRequest && !options.dryRun && !await isAtHeadOf(provider, pullRequest, workspace, logger))
 
   const { createAiClient } = await import('../ai')
+  const { testCommandOf } = await import('../agent/stacked')
 
   const outcome = await attemptFix({
     log,
@@ -144,6 +145,8 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     // at all rather than run against whatever happens to be checked out.
     ai: analysisOnly ? null : createAiClient(config, logger),
     ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
+    testCommand: testCommandOf(config),
+    ...(options.prNumber ? { repairCommand: `buddy fix-ci --run-id ${runId} --pr ${options.prNumber}` } : {}),
     logger,
     dryRun: Boolean(options.dryRun),
     analysisOnly,
@@ -172,10 +175,12 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   logger.info(`\n${outcome.report}\n`)
 
   if (options.prNumber && !options.dryRun) {
+    // One failure being on the base branch too says nothing about the next one.
+    const notice = outcome.notice && `${outcome.notice} ${outcome.failure.kind}`
     // Somebody who asks gets an answer; a workflow that runs on every failure
     // need not repeat one that has not changed.
-    if (!outcome.notice || options.analysisOnly || !await hasNotice(provider, options.prNumber, outcome.notice, logger)) {
-      const marker = outcome.notice ? `\n${noticeMarker(outcome.notice)}` : ''
+    if (!notice || options.analysisOnly || !await hasNotice(provider, options.prNumber, notice, logger)) {
+      const marker = notice ? `\n${noticeMarker(notice)}` : ''
       await provider.createComment(options.prNumber, `${neutralizeMarkers(outcome.report)}${marker}`)
     }
 

@@ -184,7 +184,21 @@ describe('runFixCi', () => {
 
       expect(status).toBe('reported')
       expect(recorded.comments[0].body).toContain('Regenerating the lock file would fix this')
-      expect(recorded.comments[0].body).toContain('wrong tree')
+      expect(recorded.comments[0].body).toContain('something else checked out')
+    })
+
+    it.each([
+      ['buddy/react-19', 'The `fix-ci` job does that'],
+      ['feature', 'I do not push to this branch on my own'],
+    ])('success case - says who can repair %s, and how', async (head, expected) => {
+      const { provider, recorded } = stub({ runs: [run({ id: 55 })], logs: { 55: TYPE_ERROR_LOG } })
+      const [pullRequest] = await provider.getPullRequests('open')
+      provider.getPullRequests = async () => [{ ...pullRequest!, head }]
+
+      await runFixCi({ ...base, provider, runId: 55, prNumber: 7, analysisOnly: true })
+
+      expect(recorded.comments[0].body).toContain(expected)
+      expect(recorded.comments[0].body).toContain('`buddy fix-ci --run-id 55 --pr 7`')
     })
 
     it('success case - still re-runs a flake, which needs no checkout', async () => {
@@ -289,6 +303,20 @@ describe('runFixCi', () => {
 
       expect(status).toBe('skipped')
       expect(recorded.comments[0].body).toContain('base branch')
+    })
+
+    it('success case - says so once for every kind of failure', async () => {
+      const logs: Record<number, string> = { 55: TYPE_ERROR_LOG, 60: TYPE_ERROR_LOG }
+      const { provider, recorded } = stub({ runs: [run({ id: 55 })], baseRuns: [run({ id: 60, headBranch: 'main' })], logs })
+      provider.listOwnComments = async () => recorded.comments.map(comment => comment.body)
+
+      await runFixCi({ ...base, provider, prNumber: 7 })
+      await runFixCi({ ...base, provider, prNumber: 7 })
+      expect(recorded.comments).toHaveLength(1)
+
+      logs[55] = logs[60] = '(fail) adds up\n1 fail'
+      await runFixCi({ ...base, provider, prNumber: 7 })
+      expect(recorded.comments).toHaveLength(2)
     })
 
     it('success case - a differently-broken base does not excuse this failure', async () => {

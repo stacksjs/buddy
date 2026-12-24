@@ -80,6 +80,17 @@ describe('failure classification', () => {
     expect(failure.evidence.length).toBeGreaterThan(0)
   })
 
+  it('success case - keeps what the log says around a failure', () => {
+    const lines = Array.from({ length: 1000 }, (_, index) => `line ${index}`)
+    lines[500] = 'src/a.ts(1,1): error TS2322: Type is wrong.'
+    const { context } = classifyFailure(lines.join('\n'))
+
+    expect(context).toContain('line 499\nsrc/a.ts(1,1): error TS2322: Type is wrong.\nline 501')
+    expect(context.split('\n').length).toBeWithin(150, 203)
+    expect(context).toStartWith('[…]\n')
+    expect(context).toEndWith('\n[…]')
+  })
+
   it('edge case - an empty log classifies as unknown', () => {
     expect(classifyFailure('').kind).toBe('unknown')
   })

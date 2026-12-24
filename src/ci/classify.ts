@@ -24,6 +24,29 @@ export interface ClassifiedFailure {
   mechanical: boolean
   /** The lines that led to this classification */
   evidence: string[]
+  /** Those lines with the ones around them, where a log says what went wrong */
+  context: string
+}
+
+/** Lines of a log to show whoever has to find the cause. */
+const CONTEXT_LINES = 200
+
+/** The given lines and as many around each as there is room for. */
+function linesAround(lines: string[], matches: number[]): string {
+  const radius = Math.max(1, Math.floor((CONTEXT_LINES / Math.max(1, matches.length) - 1) / 2))
+  const parts: string[] = []
+  let next = 0
+  for (const match of matches) {
+    const start = Math.max(next, match - radius)
+    const end = Math.min(lines.length, match + radius + 1)
+    if (start > next)
+      parts.push('[…]')
+    parts.push(...lines.slice(start, end).map(line => line.length > 500 ? `${line.slice(0, 500)}…` : line))
+    next = Math.max(next, end)
+  }
+  if (next < lines.length)
+    parts.push('[…]')
+  return parts.join('\n')
 }
 
 interface Signature {
@@ -156,30 +179,46 @@ const SIGNATURES: Signature[] = [
  */
 export function classifyFailure(log: string): ClassifiedFailure {
   if (!log.trim())
-    return { kind: 'unknown', mechanical: false, evidence: [] }
+    return { kind: 'unknown', mechanical: false, evidence: [], context: '' }
 
   const lines = log.split('\n').map(cleanLogLine)
 
   for (const signature of SIGNATURES) {
     const evidence: string[] = []
+    const matches: number[] = []
 
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       if (PASSING_TEST_LINE.test(line))
         continue
       if (NAMES_PACKAGES.has(signature.kind) && NETWORK_ERRORS.some(pattern => pattern.test(line)))
         continue
       if (signature.patterns.some(pattern => pattern.test(line))) {
         evidence.push(line.trim())
+        matches.push(index)
         if (evidence.length >= 5)
           break
       }
     }
 
     if (evidence.length > 0)
-      return { kind: signature.kind, mechanical: signature.mechanical, evidence }
+      return { kind: signature.kind, mechanical: signature.mechanical, evidence, context: linesAround(lines, matches) }
   }
 
-  return { kind: 'unknown', mechanical: false, evidence: extractErrorLines(lines) }
+  const errors = errorLines(lines).slice(-10)
+  return {
+    kind: 'unknown',
+    mechanical: false,
+    evidence: extractErrorLines(lines),
+    context: errors.length > 0 ? linesAround(lines, errors) : lines.slice(-CONTEXT_LINES).join('\n').trim(),
+  }
+}
+
+/** Where a log mentions an error, stack traces aside. */
+function errorLines(lines: string[]): number[] {
+  return [...lines.keys()].filter(index =>
+    /\b(?:error|failed|failure|exception|panic|fatal)\b/i.test(lines[index]!)
+    && !/^\s*(?:at\s|\s*\.\.\.)/.test(lines[index]!),
+  )
 }
 
 /**
@@ -192,10 +231,7 @@ export function classifyFailure(log: string): ClassifiedFailure {
  * @param limit - Maximum lines to return
  */
 export function extractErrorLines(lines: string[], limit = 40): string[] {
-  const interesting = lines.filter(line =>
-    /\b(?:error|failed|failure|exception|panic|fatal)\b/i.test(line)
-    && !/^\s*(?:at\s|\s*\.\.\.)/.test(line),
-  )
+  const interesting = errorLines(lines).map(index => lines[index]!)
 
   return (interesting.length > 0 ? interesting : lines.slice(-limit))
     .slice(-limit)
