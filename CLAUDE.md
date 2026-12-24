@@ -1797,7 +1797,7 @@ For more details, see the [GitHub documentation on managing GitHub Actions setti
 ## Testing
 
 ```bash
-bun test
+bun run test
 ```
 
 ## Build From Source
