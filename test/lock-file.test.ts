@@ -13,6 +13,7 @@ import {
   missingLockFiles,
   nestedLockProjects,
   regenerateLockFile,
+  usesModernYarn,
 } from '../src/utils/lock-file'
 
 /**
@@ -228,6 +229,35 @@ describe('lock-file', () => {
       expect(nestedLockProjects(['packages/core/package.json'], dir)).toEqual([])
       expect(missingLockFiles(['packages/core/package.json'], dir)).toEqual(['bun.lock'])
     })
+  })
+
+  it('success case - a nested workspace and a nested Composer project use their own lock files', () => {
+    const dir = tempDir()
+    for (const file of ['bun.lock', 'composer.lock', 'apps/site/yarn.lock', 'services/api/composer.lock']) {
+      mkdirSync(join(dir, file, '..'), { recursive: true })
+      writeFileSync(join(dir, file), '')
+    }
+    const changed = ['apps/site/packages/ui/package.json', 'services/api/composer.json']
+
+    expect(nestedLockProjects(changed, dir)).toEqual([
+      { dir: 'apps/site', manager: 'yarn', lockFile: 'apps/site/yarn.lock' },
+      { dir: 'services/api', manager: 'composer', lockFile: 'services/api/composer.lock' },
+    ])
+    expect(missingLockFiles(changed, dir)).toEqual(['apps/site/yarn.lock', 'services/api/composer.lock'])
+  })
+
+  it('success case - Yarn 2 and later get flags they accept', () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'yarn.lock'), '# yarn lockfile v1\n')
+    expect(usesModernYarn(dir)).toBe(false)
+    writeFileSync(join(dir, 'package.json'), '{ "packageManager": "yarn@1.22.22" }')
+    expect(usesModernYarn(dir)).toBe(false)
+    writeFileSync(join(dir, 'package.json'), '{ "packageManager": "yarn@4.5.0" }')
+    expect(usesModernYarn(dir)).toBe(true)
+    writeFileSync(join(dir, 'package.json'), '{}')
+    writeFileSync(join(dir, 'yarn.lock'), '__metadata:\n  version: 8\n')
+    expect(usesModernYarn(dir)).toBe(true)
+    expect(getInstallCommand('yarn', [], true).args).toEqual(['install', '--mode=update-lockfile'])
   })
 
   describe('regenerateLockFile', () => {
