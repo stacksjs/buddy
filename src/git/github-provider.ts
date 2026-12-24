@@ -17,7 +17,7 @@ import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import process from 'node:process'
-import { inflateRawSync } from 'node:zlib'
+import { readLogArchive } from '../ci/log-archive'
 import { mapWithConcurrency } from '../utils/concurrency'
 import { getGitHubApiUrl } from '../utils/endpoints'
 import { formatError, GitHubApiError } from '../utils/errors'
@@ -85,84 +85,6 @@ function sanitizeStderr(stderr: string, token?: string): string {
 
 function encodePathSegments(path: string): string {
   return path.split('/').map(segment => encodeURIComponent(segment)).join('/')
-}
-
-/**
- * Extract UTF-8 text entries from a GitHub Actions logs ZIP archive.
- * Falls back to UTF-8 text if the payload is not a ZIP (e.g. plain-text test fixtures).
- */
-function extractZipLogText(buffer: Buffer): string {
-  // Plain text or non-ZIP payload
-  if (buffer.length < 22 || buffer.readUInt32LE(0) !== 0x04034B50)
-    return buffer.toString('utf-8').replace(/[^\t\n\r\x20-\x7E]+/g, ' ')
-
-  // Locate End of Central Directory (EOCD) record signature 0x06054b50 from the tail
-  const minOffset = Math.max(0, buffer.length - 65_557)
-  let eocdOffset = -1
-  for (let i = buffer.length - 22; i >= minOffset; i--) {
-    if (buffer.readUInt32LE(i) === 0x06054B50) {
-      eocdOffset = i
-      break
-    }
-  }
-  if (eocdOffset === -1)
-    return buffer.toString('utf-8').replace(/[^\t\n\r\x20-\x7E]+/g, ' ')
-
-  const cdOffset = buffer.readUInt32LE(eocdOffset + 16)
-  const cdSize = buffer.readUInt32LE(eocdOffset + 12)
-  const cdEnd = Math.min(buffer.length, cdOffset + cdSize)
-  const parts: string[] = []
-  let totalChars = 0
-  const MAX_LOG_CHARS = 500_000
-
-  let pos = cdOffset
-  while (pos + 46 <= cdEnd && buffer.readUInt32LE(pos) === 0x02014B50 && totalChars < MAX_LOG_CHARS) {
-    const compressionMethod = buffer.readUInt16LE(pos + 10)
-    const compressedSize = buffer.readUInt32LE(pos + 20)
-    const uncompressedSize = buffer.readUInt32LE(pos + 24)
-    const fileNameLen = buffer.readUInt16LE(pos + 28)
-    const extraLen = buffer.readUInt16LE(pos + 30)
-    const commentLen = buffer.readUInt16LE(pos + 32)
-    const localHeaderOffset = buffer.readUInt32LE(pos + 42)
-    const fileName = buffer.subarray(pos + 46, pos + 46 + fileNameLen).toString('utf-8')
-    pos += 46 + fileNameLen + extraLen + commentLen
-
-    if (fileName.endsWith('/') || compressedSize === 0)
-      continue
-    const maxBytes = Math.max(1, (MAX_LOG_CHARS - totalChars) * 4)
-    if (uncompressedSize > maxBytes)
-      continue
-    if (localHeaderOffset + 30 > buffer.length || buffer.readUInt32LE(localHeaderOffset) !== 0x04034B50)
-      continue
-
-    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26)
-    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28)
-    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen
-    const dataEnd = dataStart + compressedSize
-    if (dataEnd > buffer.length)
-      continue
-
-    try {
-      const slice = buffer.subarray(dataStart, dataEnd)
-      const content = compressionMethod === 0
-        ? slice.subarray(0, maxBytes).toString('utf-8')
-        : compressionMethod === 8
-          ? inflateRawSync(slice, { maxOutputLength: maxBytes }).toString('utf-8')
-          : ''
-      if (content) {
-        const entry = `=== ${fileName} ===\n${content}`
-        parts.push(entry)
-        totalChars += entry.length
-      }
-    }
-    catch {
-      // Skip corrupt or unsupported entry rather than failing the whole log read.
-    }
-  }
-
-  return parts.length > 0
-    ? parts.join('\n').slice(0, MAX_LOG_CHARS)
-    : buffer.toString('utf-8').replace(/[^\t\n\r\x20-\x7E]+/g, ' ')
 }
 
 // Minimal shapes for the GitHub REST responses buddy consumes. These exist
@@ -1420,9 +1342,8 @@ export class GitHubProvider implements GitProvider {
   /**
    * Fetch the logs of a failed workflow run.
    *
-   * Returns the raw log archive as text. The classifier works on log text, so
-   * no per-job parsing is needed here — the whole run's output is what a
-   * failure diagnosis wants anyway.
+   * Holds the end of each failed job's log, or of every job when none can be
+   * told to have failed.
    *
    * @param runId - Workflow run to read
    * @returns Log text, or `null` when the logs are unavailable
@@ -1447,7 +1368,7 @@ export class GitHubProvider implements GitProvider {
 
       // The endpoint returns a ZIP archive containing per-job .txt logs.
       const buffer = Buffer.from(await response.arrayBuffer())
-      return extractZipLogText(buffer)
+      return readLogArchive(buffer)
     }
     catch (error) {
       this.logger.debug(`Could not fetch logs for run ${runId}: ${formatError(error)}`)
@@ -1778,13 +1699,14 @@ export class GitHubProvider implements GitProvider {
     const isOwn = ({ user }: Authored): boolean => Boolean(user?.login)
       && (user!.login === viewer || (user!.type === 'Bot' && bare(user!.login!) === bare(viewer)))
 
-    const [comments, reviews] = await Promise.all([
+    const [comments, inline, reviews] = await Promise.all([
       this.allPages<Authored>(`/repos/${this.owner}/${this.repo}/issues/${prNumber}/comments`),
+      this.allPages<Authored>(`/repos/${this.owner}/${this.repo}/pulls/${prNumber}/comments`),
       this.allPages<Authored>(`/repos/${this.owner}/${this.repo}/pulls/${prNumber}/reviews`),
     ])
 
     const writtenAt = (item: Authored): number => Date.parse(item.submitted_at ?? item.created_at ?? '') || 0
-    return [...comments, ...reviews]
+    return [...comments, ...inline, ...reviews]
       .filter(isOwn)
       .sort((x, y) => writtenAt(x) - writtenAt(y))
       .map(item => item.body ?? '')

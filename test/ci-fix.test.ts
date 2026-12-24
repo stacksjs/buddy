@@ -33,6 +33,22 @@ describe('failure classification', () => {
     expect(failure.mechanical).toBe(true)
   })
 
+  it('success case - a real failure outranks a network error in the same log', () => {
+    const noise = 'warn: ECONNRESET, retrying'
+
+    expect(classifyFailure(`${noise}\nsrc/app.ts(1,1): error TS2322: bad`).kind).toBe('type-error')
+    expect(classifyFailure(`${noise}\n(fail) reports ETIMEDOUT`).kind).toBe('test-failure')
+  })
+
+  it('success case - a download that failed is a flake, whatever it was downloading', () => {
+    expect(classifyFailure('error: eslint failed to download: 503 Service Unavailable').kind).toBe('flake')
+    expect(classifyFailure('fatal: Could not resolve host: github.com').kind).toBe('flake')
+  })
+
+  it('success case - tests cut off by the runner stopping are not test failures', () => {
+    expect(classifyFailure('(fail) adds\n##[error]The runner has received a shutdown signal.').kind).toBe('flake')
+  })
+
   it('success case - recognises a network flake as retryable', () => {
     const failure = classifyFailure(FLAKE_LOG)
 

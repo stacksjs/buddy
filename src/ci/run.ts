@@ -117,7 +117,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     return `Could not read the logs for run ${runId}. They may have expired.`
   }
 
-  const priorAttempts = parseFixAttempts(pullRequest?.body)?.attempts ?? 0
+  const { attempts: priorAttempts = 0, reruns: priorReruns = 0 } = parseFixAttempts(pullRequest?.body) ?? {}
   const baseBranch = pullRequest?.base || config.repository?.baseBranch || 'main'
 
   // Capability-gated rather than assumed: a provider that cannot read a run
@@ -136,6 +136,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   const outcome = await attemptFix({
     log,
     priorAttempts,
+    priorReruns,
     workspace,
     baseBranch,
     ...(pullRequest?.head ? { branch: pullRequest.head } : {}),
@@ -171,29 +172,30 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   logger.info(`\n${outcome.report}\n`)
 
   if (options.prNumber && !options.dryRun) {
-    await provider.createComment(options.prNumber, neutralizeMarkers(outcome.report))
+    // Somebody who asks gets an answer; a workflow that runs on every failure
+    // need not repeat one that has not changed.
+    if (!outcome.notice || options.analysisOnly || !await hasNotice(provider, options.prNumber, outcome.notice, logger)) {
+      const marker = outcome.notice ? `\n${noticeMarker(outcome.notice)}` : ''
+      await provider.createComment(options.prNumber, `${neutralizeMarkers(outcome.report)}${marker}`)
+    }
 
-    // Only a real attempt counts. Recording the ones the guard already refused
-    // would march the counter up without anything being tried.
-    if (outcome.action !== 'skipped' && pullRequest) {
+    // Only what changed something counts. A diagnosis can be asked for as often
+    // as somebody likes without using up the repairs.
+    const isRepair = outcome.action === 'mechanical-fix' || outcome.action === 'agent-fix'
+    if ((isRepair || outcome.reran) && pullRequest) {
       try {
         // Re-fetch the latest PR body before upserting so concurrent edits are not clobbered.
-        let latestBody = pullRequest.body
-        let latestAttempts = priorAttempts
-        try {
-          const freshOpen = await provider.getPullRequests('open')
-          const freshPr = freshOpen.find(candidate => candidate.number === options.prNumber)
-          if (freshPr) {
-            latestBody = freshPr.body
-            latestAttempts = Math.max(priorAttempts, parseFixAttempts(freshPr.body)?.attempts ?? 0)
-          }
-        }
-        catch {
-          // Fall back to the initial PR body if the refresh fails.
-        }
+        const fresh = (await provider.getPullRequests('open').catch(() => []))
+          .find(candidate => candidate.number === options.prNumber)
+        const latestBody = fresh?.body ?? pullRequest.body
+        const latest = parseFixAttempts(latestBody)
 
         await provider.updatePullRequest(options.prNumber, {
-          body: upsertFixAttempts(latestBody, latestAttempts + 1),
+          body: upsertFixAttempts(
+            latestBody,
+            Math.max(priorAttempts, latest?.attempts ?? 0) + (isRepair ? 1 : 0),
+            Math.max(priorReruns, latest?.reruns ?? 0) + (outcome.reran ? 1 : 0),
+          ),
         })
       }
       catch (error) {
@@ -209,6 +211,20 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   })
 
   return `${outcome.action}${outcome.fixed ? ' (fixed)' : ''}`
+}
+
+const noticeMarker = (notice: string): string => `<!-- buddy:fix-ci-notice ${notice} -->`
+
+/** Whether Buddy already said this on the pull request. */
+async function hasNotice(provider: GitProvider, prNumber: number, notice: string, logger: Logger): Promise<boolean> {
+  try {
+    const own = await provider.listOwnComments?.(prNumber) ?? []
+    return own.some(body => body.trimEnd().endsWith(noticeMarker(notice)))
+  }
+  catch (error) {
+    logger.debug(`Could not read earlier comments on #${prNumber}: ${formatError(error)}`)
+    return false
+  }
 }
 
 /** Whether the workspace has the pull request's latest commit checked out. */

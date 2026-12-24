@@ -17,6 +17,8 @@ export const FIX_ATTEMPTS_VERSION = 1
 export interface FixAttemptState {
   /** Repairs attempted so far, successful or not */
   attempts: number
+  /** Times failed jobs were run again; counted apart, so flakes do not use up the repairs */
+  reruns?: number
   /** ISO timestamp of the most recent attempt */
   lastAttemptAt: string
 }
@@ -46,6 +48,7 @@ export function parseFixAttempts(body: string | null | undefined): FixAttemptSta
 
       result = {
         attempts: Math.floor(attempts),
+        ...(Number(parsed.reruns) > 0 ? { reruns: Math.floor(Number(parsed.reruns)) } : {}),
         lastAttemptAt: typeof parsed.lastAttemptAt === 'string' ? parsed.lastAttemptAt : new Date(0).toISOString(),
       }
     }
@@ -65,6 +68,7 @@ export function parseFixAttempts(body: string | null | undefined): FixAttemptSta
  *
  * @param body - Current pull request body
  * @param attempts - Total attempts including the one just made
+ * @param reruns - Total times failed jobs were run again
  * @param now - Timestamp to record
  * @returns The body with exactly one, current, marker
  * @example
@@ -73,8 +77,8 @@ export function parseFixAttempts(body: string | null | undefined): FixAttemptSta
  * await provider.updatePullRequest(number, { body: upsertFixAttempts(pr.body, attempts) })
  * ```
  */
-export function upsertFixAttempts(body: string | null | undefined, attempts: number, now: Date = new Date()): string {
-  const state: FixAttemptState = { attempts, lastAttemptAt: now.toISOString() }
+export function upsertFixAttempts(body: string | null | undefined, attempts: number, reruns: number = 0, now: Date = new Date()): string {
+  const state: FixAttemptState = { attempts, ...(reruns > 0 ? { reruns } : {}), lastAttemptAt: now.toISOString() }
   const marker = `<!-- buddy:fix-ci v${FIX_ATTEMPTS_VERSION}\n${JSON.stringify(state)}\n-->`
   const withoutMarker = (body ?? '').replace(MARKER_REGEX_GLOBAL, '').trimEnd()
 

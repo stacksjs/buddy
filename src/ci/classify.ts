@@ -43,6 +43,18 @@ function cleanLogLine(line: string): string {
 /** Passing-test output lines whose test names may mention error strings like `ECONNRESET` or `503`. */
 const PASSING_TEST_LINE = /^\s*(?:✓|✔|PASS\b|\(pass\)|ok\s+\d+\b)/
 
+/** What a network or service that was briefly unavailable prints. */
+const NETWORK_ERRORS = [
+  /\bECONNRESET\b|\bETIMEDOUT\b|\bENOTFOUND\b|\bEAI_AGAIN\b/,
+  /socket hang up/i,
+  /could not resolve host/i,
+  /502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out/i,
+  /rate limit exceeded/i,
+]
+
+/** Failures whose signatures also match a line saying that a download failed. */
+const NAMES_PACKAGES = new Set<FailureKind>(['install', 'lint'])
+
 /**
  * Failure signatures, most specific first.
  *
@@ -68,22 +80,17 @@ const SIGNATURES: Signature[] = [
       /lockfile .* needs to be updated/i,
     ],
   },
+  // The runner went away, so whatever else failed did because of that.
   {
     kind: 'flake',
     mechanical: true,
-    patterns: [
-      /\bECONNRESET\b|\bETIMEDOUT\b|\bENOTFOUND\b|\bEAI_AGAIN\b/,
-      /socket hang up/i,
-      /502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out/i,
-      /rate limit exceeded/i,
-      /the runner has received a shutdown signal/i,
-    ],
+    patterns: [/the runner has received a shutdown signal/i],
   },
   {
     kind: 'install',
     mechanical: false,
     patterns: [
-      /could not resolve (?:dependency|host)/i,
+      /could not resolve dependency/i,
       /no matching version found for/i,
       /unable to resolve dependency tree/i,
       /peer dep(?:endency)? .* conflict/i,
@@ -122,6 +129,13 @@ const SIGNATURES: Signature[] = [
       /\b(?:eslint|pickier|biome|oxlint|ruff|golangci-lint)\b.*(?:error|problem|violation|failed|exited with code)/i,
     ],
   },
+  // Last of all: a test about a network error prints one, and so does a build
+  // that recovered from one. Neither is why the run is red.
+  {
+    kind: 'flake',
+    mechanical: true,
+    patterns: NETWORK_ERRORS,
+  },
 ]
 
 /**
@@ -151,6 +165,8 @@ export function classifyFailure(log: string): ClassifiedFailure {
 
     for (const line of lines) {
       if (PASSING_TEST_LINE.test(line))
+        continue
+      if (NAMES_PACKAGES.has(signature.kind) && NETWORK_ERRORS.some(pattern => pattern.test(line)))
         continue
       if (signature.patterns.some(pattern => pattern.test(line))) {
         evidence.push(line.trim())

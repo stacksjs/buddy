@@ -1,6 +1,7 @@
 import type { GitProvider, ListWorkflowRunsOptions, WorkflowRun } from '../src/git/provider'
 import type { PullRequest } from '../src/types'
 import { describe, expect, it } from 'bun:test'
+import { parseFixAttempts } from '../src/ci/attempts'
 import { runFixCi } from '../src/ci/run'
 import { NO_CAPABILITIES } from '../src/git/provider'
 import { Logger } from '../src/utils/logger'
@@ -214,12 +215,42 @@ describe('runFixCi', () => {
       expect(recorded.comments[0].body).toContain('CI failure analysis')
     })
 
-    it('success case - records the attempt on the pull request', async () => {
+    it('failure case - a diagnosis does not use up a repair', async () => {
       const { provider, recorded } = stub({ runs: [run({ id: 55 })], logs: { 55: TYPE_ERROR_LOG } })
 
-      await runFixCi({ ...base, provider, prNumber: 7, analysisOnly: true })
+      expect(await runFixCi({ ...base, provider, prNumber: 7, analysisOnly: true })).toBe('reported')
+      expect(recorded.updates).toHaveLength(0)
+    })
 
-      expect(recorded.updates[0].body).toContain('buddy:fix-ci')
+    it('success case - re-runs are limited too, without using up the repairs', async () => {
+      const { provider, recorded } = stub({
+        runs: [run({ id: 55 })],
+        logs: { 55: FLAKE_LOG },
+        prBody: 'desc\n\n<!-- buddy:fix-ci v1\n{"attempts":3,"reruns":2}\n-->',
+      })
+
+      expect(await runFixCi({ ...base, provider, prNumber: 7 })).toBe('retry')
+      expect(parseFixAttempts(recorded.updates[0]!.body)).toMatchObject({ attempts: 3, reruns: 3 })
+
+      const spent = stub({ runs: [run({ id: 55 })], logs: { 55: FLAKE_LOG }, prBody: recorded.updates[0]!.body })
+      expect(await runFixCi({ ...base, provider: spent.provider, prNumber: 7 })).toBe('skipped')
+      expect(spent.recorded.rerun).toEqual([])
+    })
+
+    it('success case - says once that it stopped, unless somebody asks', async () => {
+      const { provider, recorded } = stub({
+        runs: [run({ id: 55 })],
+        logs: { 55: TYPE_ERROR_LOG },
+        prBody: 'desc\n\n<!-- buddy:fix-ci v1\n{"attempts":3}\n-->',
+      })
+      provider.listOwnComments = async () => recorded.comments.map(comment => comment.body)
+
+      await runFixCi({ ...base, provider, prNumber: 7 })
+      await runFixCi({ ...base, provider, prNumber: 7 })
+      expect(recorded.comments).toHaveLength(1)
+
+      await runFixCi({ ...base, provider, prNumber: 7, analysisOnly: true })
+      expect(recorded.comments).toHaveLength(2)
     })
 
     it('failure case - a refused attempt does not spend one', async () => {

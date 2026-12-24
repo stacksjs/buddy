@@ -16,10 +16,14 @@ export interface FixOutcome {
   failure: ClassifiedFailure
   /** What action was taken */
   action: 'mechanical-fix' | 'retry' | 'agent-fix' | 'reported' | 'skipped'
+  /** Whether the failed jobs were asked to run again */
+  reran?: boolean
   /** Whether the failure looks resolved */
   fixed: boolean
   /** Comment body explaining the outcome, ready to post */
   report: string
+  /** Why nothing was tried, when it is the same for every failure that follows */
+  notice?: 'fails-on-base' | 'limit-reached'
 }
 
 /** Inputs to a fix attempt. */
@@ -43,7 +47,9 @@ export interface FixOptions {
   baseBranch: string
   /** How many attempts have already been made on this pull request */
   priorAttempts?: number
-  /** Maximum attempts before giving up */
+  /** How many times failed jobs were already run again on this pull request */
+  priorReruns?: number
+  /** Maximum attempts, and maximum re-runs, before giving up */
   maxAttempts?: number
   /** Client for agent-driven repair; absent means analysis only */
   ai?: AiClient | null
@@ -178,19 +184,22 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
     return {
       failure,
       action: 'skipped',
+      notice: 'fails-on-base',
       fixed: false,
       report: report(failure, 'This failure also occurs on the base branch, so it is not caused by this change. '
         + 'Fixing it here would only mask it.'),
     }
   }
 
-  const priorAttempts = options.priorAttempts ?? 0
+  const isFlake = failure.kind === 'flake'
+  const priorAttempts = (isFlake ? options.priorReruns : options.priorAttempts) ?? 0
   if (priorAttempts >= maxAttempts) {
     return {
       failure,
       action: 'skipped',
+      notice: 'limit-reached',
       fixed: false,
-      report: report(failure, `Already attempted ${priorAttempts} time(s); stopping rather than looping.`),
+      report: report(failure, `${isFlake ? 'Already re-ran the failed jobs' : 'Already attempted a repair'} ${priorAttempts} time(s) on this pull request; stopping rather than looping.`),
     }
   }
 
@@ -261,6 +270,7 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
       // may still fail; reporting that as fixed would be a guess dressed up
       // as a result.
       fixed: false,
+      reran: rerun,
       report: report(failure, rerun
         ? 'This looks transient, so I re-ran the failed jobs. No model was needed.'
         : 'This looks transient, but I could not re-run the failed jobs — `actions: write` is the usual reason. '
