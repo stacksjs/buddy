@@ -123,12 +123,12 @@ describe('Bun deps.yaml Update Tests', () => {
     const buddy = new Buddy(config, testDir)
 
     // Mock the registry client methods to avoid actual command execution
-    const registryClient = (buddy as any).registryClient
+    const registryClient = buddy['context'].registry
     if (registryClient) {
       // Mock all the methods that getOutdatedPackages calls
-      spyOn(registryClient, 'runBunOutdated').mockResolvedValue([])
-      spyOn(registryClient, 'getWorkspaceOutdatedPackages').mockResolvedValue([])
-      spyOn(registryClient, 'getPackageJsonOutdated').mockResolvedValue([])
+      spyOn(registryClient as any, 'runBunOutdated').mockResolvedValue([])
+      spyOn(registryClient as any, 'getWorkspaceOutdatedPackages').mockResolvedValue([])
+      spyOn(registryClient as any, 'getPackageJsonOutdated').mockResolvedValue([])
       spyOn(registryClient, 'getComposerOutdatedPackages').mockResolvedValue([])
     }
 

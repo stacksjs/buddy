@@ -1,6 +1,8 @@
+import type { GitProvider } from '../src/git/provider'
 import type { Issue, IssueOptions } from '../src/types'
 import { describe, expect, it } from 'bun:test'
 import { Buddy } from '../src/buddy'
+import { updateDashboardIssue } from '../src/dashboard/service'
 import { GitHubApiError } from '../src/utils/errors'
 
 function makeIssue(number: number): Issue {
@@ -25,10 +27,9 @@ function makeBuddy() {
   })
 }
 
-/** Reach the private helper without loosening its visibility in src. */
-function updateDashboardIssue(buddy: Buddy, provider: unknown, number: number): Promise<Issue | null> {
+function updateIssue(buddy: Buddy, provider: unknown, number: number): Promise<Issue | null> {
   const options: IssueOptions = { title: 'Dependency Dashboard', body: 'body' }
-  return (buddy as any).updateDashboardIssue(provider, makeIssue(number), options)
+  return updateDashboardIssue(buddy['context'], provider as GitProvider, makeIssue(number), options)
 }
 
 function apiError(status: number) {
@@ -44,7 +45,7 @@ function apiError(status: number) {
 describe('dashboard issue update', () => {
   it('success case - returns the updated issue', async () => {
     const provider = { updateIssue: async () => makeIssue(7) }
-    const result = await updateDashboardIssue(makeBuddy(), provider, 7)
+    const result = await updateIssue(makeBuddy(), provider, 7)
 
     expect(result?.number).toBe(7)
   })
@@ -59,7 +60,7 @@ describe('dashboard issue update', () => {
     }
     const waiting = '<!-- buddy:waiting -->\n## Waiting\n<!-- /buddy:waiting -->'
     const existing = { ...makeIssue(7), labels: ['dashboard', 'pinned'], assignees: ['ana'], body: `old\n\n${waiting}\n` }
-    await (makeBuddy() as any).updateDashboardIssue(provider, existing, { title: 't', body: 'new', labels: ['dashboard', 'dependencies'], assignees: ['bo'] })
+    await updateDashboardIssue(makeBuddy()['context'], provider as unknown as GitProvider, existing, { title: 't', body: 'new', labels: ['dashboard', 'dependencies'], assignees: ['bo'] })
 
     expect(sent.labels).toEqual(['dashboard', 'pinned', 'dependencies'])
     expect(sent.assignees).toEqual(['ana', 'bo'])
@@ -75,7 +76,7 @@ describe('dashboard issue update', () => {
       },
     }
 
-    const result = await updateDashboardIssue(makeBuddy(), provider, 1911)
+    const result = await updateIssue(makeBuddy(), provider, 1911)
     expect(result).toBeNull()
   })
 
@@ -86,7 +87,7 @@ describe('dashboard issue update', () => {
       },
     }
 
-    expect(await updateDashboardIssue(makeBuddy(), provider, 1911)).toBeNull()
+    expect(await updateIssue(makeBuddy(), provider, 1911)).toBeNull()
   })
 
   it('failure case - rethrows a permission error rather than masking it', async () => {
@@ -98,7 +99,7 @@ describe('dashboard issue update', () => {
       },
     }
 
-    await expect(updateDashboardIssue(makeBuddy(), provider, 1911)).rejects.toThrow('403')
+    await expect(updateIssue(makeBuddy(), provider, 1911)).rejects.toThrow('403')
   })
 
   it('failure case - rethrows non-API errors', async () => {
@@ -108,6 +109,6 @@ describe('dashboard issue update', () => {
       },
     }
 
-    await expect(updateDashboardIssue(makeBuddy(), provider, 1911)).rejects.toThrow('network down')
+    await expect(updateIssue(makeBuddy(), provider, 1911)).rejects.toThrow('network down')
   })
 })

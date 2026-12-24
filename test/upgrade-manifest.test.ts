@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Buddy } from '../src/buddy'
+import { migrateMajors } from '../src/pr/describe'
 import { mergeManifest } from '../src/upgrades/manifest'
 import * as wire from '../src/upgrades/wire'
 
@@ -49,10 +50,8 @@ describe('what a migration contributes', () => {
     await Bun.write(join(root, 'Dockerfile'), 'FROM node:24\nRUN something\n')
     await Bun.write(join(root, 'eslint.config.js'), 'export default []\n')
 
-    const buddy = new Buddy({ verbose: false, repository: { provider: 'github', owner: 'o', name: 'r', baseBranch: 'main' } }, root) as unknown as {
-      migrateMajors: (updates: never[], manifests: FileChange[], snapshot: BaseSnapshot) => Promise<{ report: string, draft: boolean, migrated: FileChange[] }>
-    }
-    const result = await buddy.migrateMajors([], [
+    const buddy = new Buddy({ verbose: false, repository: { provider: 'github', owner: 'o', name: 'r', baseBranch: 'main' } }, root)
+    const result = await migrateMajors(buddy['context'], [], [
       { path: 'package.json', content: generated, type: 'update' },
       { path: 'Dockerfile', content: 'FROM node:24\n', type: 'update' },
     ], { path: root, isolated: true, reset: async () => {} })

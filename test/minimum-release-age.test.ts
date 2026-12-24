@@ -1,8 +1,12 @@
 import type { BuddyConfig, PackageUpdate } from '../src/types'
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Buddy } from '../src/buddy'
+import * as dependencyFiles from '../src/scanner/checks/dependency-files'
+import * as dockerfiles from '../src/scanner/checks/dockerfiles'
+import * as githubActions from '../src/scanner/checks/github-actions'
+import { applyVersionPolicy } from '../src/rules/policy'
 import { RegistryClient } from '../src/registry/registry-client'
 import { Logger } from '../src/utils/logger'
 
@@ -213,8 +217,8 @@ describe('Minimum Release Age Functionality', () => {
       const buddy = new Buddy(config, testDir)
 
       // Mock the registry client's meetsMinimumReleaseAge method
-      const originalMethod = (buddy as any).registryClient.meetsMinimumReleaseAge
-      ;(buddy as any).registryClient.meetsMinimumReleaseAge = mock(async (packageName: string, _version: string, _dependencyType?: string) => {
+      const originalMethod = buddy['context'].registry.meetsMinimumReleaseAge
+      buddy['context'].registry.meetsMinimumReleaseAge = mock(async (packageName: string, _version: string, _dependencyType?: string) => {
         // Simulate different packages with different ages
         if (packageName === 'old-package')
           return true
@@ -253,14 +257,14 @@ describe('Minimum Release Age Functionality', () => {
       ]
 
       // Call the private method using bracket notation
-      const filteredUpdates = await (buddy as any).applyVersionPolicy(mockUpdates)
+      const filteredUpdates = await applyVersionPolicy(buddy['context'], mockUpdates)
 
       // Should only include old-package and trusted-package
       expect(filteredUpdates).toHaveLength(2)
       expect(filteredUpdates.map((u: PackageUpdate) => u.name)).toEqual(['old-package', 'trusted-package'])
 
       // Restore original method
-      ;(buddy as any).registryClient.meetsMinimumReleaseAge = originalMethod
+      buddy['context'].registry.meetsMinimumReleaseAge = originalMethod
     })
 
     it('should return all updates when minimumReleaseAge is 0', async () => {
@@ -292,7 +296,7 @@ describe('Minimum Release Age Functionality', () => {
         },
       ]
 
-      const filteredUpdates = await (buddy as any).applyVersionPolicy(mockUpdates)
+      const filteredUpdates = await applyVersionPolicy(buddy['context'], mockUpdates)
 
       // Should return all updates when disabled
       expect(filteredUpdates).toHaveLength(2)
@@ -310,7 +314,7 @@ describe('Minimum Release Age Functionality', () => {
       const buddy = new Buddy(config, testDir)
 
       // Mock the registry client to simulate different behaviors for different types
-      ;(buddy as any).registryClient.meetsMinimumReleaseAge = mock(async (packageName: string, version: string, dependencyType?: string) => {
+      buddy['context'].registry.meetsMinimumReleaseAge = mock(async (packageName: string, version: string, dependencyType?: string) => {
         // Simulate that npm packages are too new, but GitHub Actions are old enough
         if (dependencyType === 'dependencies')
           return false
@@ -348,7 +352,7 @@ describe('Minimum Release Age Functionality', () => {
         },
       ]
 
-      const filteredUpdates = await (buddy as any).applyVersionPolicy(mockUpdates)
+      const filteredUpdates = await applyVersionPolicy(buddy['context'], mockUpdates)
 
       // Should only include GitHub Actions and Composer packages
       expect(filteredUpdates).toHaveLength(2)
@@ -383,7 +387,7 @@ describe('Minimum Release Age Functionality', () => {
       const buddy = new Buddy(config, testDir)
 
       // Mock the registry client methods to avoid actual network calls
-      ;(buddy as any).registryClient.getOutdatedPackages = mock(async () => [
+      buddy['context'].registry.getOutdatedPackages = mock(async () => [
         {
           name: 'react',
           currentVersion: '17.0.0',
@@ -403,17 +407,20 @@ describe('Minimum Release Age Functionality', () => {
       ])
 
       // Mock other update checking methods to return empty arrays
-      ;(buddy as any).checkDependencyFilesForUpdates = mock(async () => [])
-      ;(buddy as any).checkGitHubActionsForUpdates = mock(async () => [])
-      ;(buddy as any).checkDockerfilesForUpdates = mock(async () => [])
+      const others = [
+        spyOn(dependencyFiles, 'checkDependencyFilesForUpdates').mockResolvedValue([]),
+        spyOn(githubActions, 'checkGitHubActionsForUpdates').mockResolvedValue([]),
+        spyOn(dockerfiles, 'checkDockerfilesForUpdates').mockResolvedValue([]),
+      ]
 
       // Mock minimum release age checking
-      ;(buddy as any).registryClient.meetsMinimumReleaseAge = mock(async (packageName: string) => {
+      buddy['context'].registry.meetsMinimumReleaseAge = mock(async (packageName: string) => {
         // Only allow typescript (simulate react being too new)
         return packageName === 'typescript'
       })
 
       const scanResult = await buddy.scanForUpdates()
+      others.forEach(spy => spy.mockRestore())
 
       // Should only include typescript update (react filtered out)
       expect(scanResult.updates).toHaveLength(1)

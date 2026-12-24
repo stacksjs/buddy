@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Buddy } from '../src/buddy'
+import { generateAdapterFileUpdates } from '../src/updates/files'
 import { regenerateLockfiles } from '../src/ecosystems/scan'
 
 /** An adapter that records what it was asked to do. */
@@ -100,9 +101,7 @@ describe('adapter updates carry their lockfile', () => {
       file: 'Cargo.toml',
     } as PackageUpdate
 
-    const changes = await (buddy as never as {
-      generateAdapterFileUpdates: (u: PackageUpdate[], root: string) => Promise<Array<{ path: string, content: string }>>
-    }).generateAdapterFileUpdates([update], testDir)
+    const changes = await generateAdapterFileUpdates(buddy['context'], [update], testDir)
 
     const manifest = changes.find(change => change.path === 'Cargo.toml')
     expect(manifest?.content).toContain('1.0.200')
@@ -114,9 +113,7 @@ describe('adapter updates carry their lockfile', () => {
   it('edge case - no adapter updates means nothing is written', async () => {
     const buddy = new Buddy({ packages: { strategy: 'all' } }, testDir)
 
-    const changes = await (buddy as never as {
-      generateAdapterFileUpdates: (u: PackageUpdate[], root: string) => Promise<unknown[]>
-    }).generateAdapterFileUpdates([
+    const changes = await generateAdapterFileUpdates(buddy['context'], [
       { name: 'react', currentVersion: '1', newVersion: '2', updateType: 'major', dependencyType: 'dependencies', file: 'package.json' } as PackageUpdate,
     ], testDir)
 

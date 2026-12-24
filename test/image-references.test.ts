@@ -163,7 +163,7 @@ describe('updating images across a project', () => {
       '.github/workflows/ci.yml node 24',
       'a/Dockerfile node 24',
     ])
-    expect([...buddy['unchecked']]).toEqual(['gone'])
+    expect([...buddy['context'].unchecked]).toEqual(['gone'])
     expect(asked.filter(url => url.includes('/library/node/tags'))).toHaveLength(1)
     expect(asked.filter(url => url.includes('/releases/latest'))).toHaveLength(1)
 

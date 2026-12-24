@@ -3,6 +3,7 @@ import type { BuddyConfig, PackageUpdate } from '../src/types'
 import { describe, expect, it, mock } from 'bun:test'
 import os from 'node:os'
 import { Buddy } from '../src/buddy'
+import { applyVersionPolicy } from '../src/rules/policy'
 import { applyPins } from '../src/rules/pins'
 import { settleVersion } from '../src/rules/version-policy'
 import { Logger } from '../src/utils/logger'
@@ -32,10 +33,8 @@ function candidate(overrides: Partial<UpdateCandidate> = {}): UpdateCandidate {
 }
 
 async function settle(packages: NonNullable<BuddyConfig['packages']>, update = candidate()): Promise<string | undefined> {
-  const buddy = new Buddy({ packages, security: { enabled: false } } as BuddyConfig, os.tmpdir()) as unknown as {
-    applyVersionPolicy: (updates: UpdateCandidate[]) => Promise<PackageUpdate[]>
-  }
-  return (await buddy.applyVersionPolicy([update]))[0]?.newVersion
+  const buddy = new Buddy({ packages, security: { enabled: false } } as BuddyConfig, os.tmpdir())
+  return (await applyVersionPolicy(buddy['context'], [update]))[0]?.newVersion
 }
 
 describe('version policy', () => {
@@ -61,8 +60,8 @@ describe('version policy', () => {
   })
 
   it('holds a pin even where older versions would satisfy the policy', async () => {
-    const buddy = new Buddy({ packages: { strategy: 'patch', pin: { lib: '1.4.0' } }, security: { enabled: false } } as BuddyConfig, os.tmpdir()) as any
-    expect(await buddy.applyVersionPolicy(await applyPins([candidate()], { pins: { lib: '1.4.0' }, logger: Logger.silent() }))).toEqual([])
+    const buddy = new Buddy({ packages: { strategy: 'patch', pin: { lib: '1.4.0' } }, security: { enabled: false } } as BuddyConfig, os.tmpdir())
+    expect(await applyVersionPolicy(buddy['context'], await applyPins([candidate()], { pins: { lib: '1.4.0' }, logger: Logger.silent() }))).toEqual([])
   })
 
   it('drops the package when no version qualifies', async () => {

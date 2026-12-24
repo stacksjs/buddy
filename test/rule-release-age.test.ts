@@ -1,6 +1,7 @@
 import type { BuddyConfig, PackageUpdate } from '../src/types'
 import { describe, expect, it } from 'bun:test'
 import { Buddy } from '../src/buddy'
+import { applyVersionPolicy } from '../src/rules/policy'
 
 /** An update, with only the fields the age filter reads. */
 function update(name: string): PackageUpdate {
@@ -30,7 +31,7 @@ function filter(config: BuddyConfig, updates: PackageUpdate[], agedMinutes: Reco
   const buddy = new Buddy(config, process.cwd())
   const asked: Asked[] = []
 
-  ;(buddy as any).registryClient.meetsMinimumReleaseAge = async (
+  buddy['context'].registry.meetsMinimumReleaseAge = async (
     name: string,
     _version: string,
     _type?: string,
@@ -40,7 +41,7 @@ function filter(config: BuddyConfig, updates: PackageUpdate[], agedMinutes: Reco
     return (agedMinutes[name] ?? 0) >= (required ?? 0)
   }
 
-  return (buddy as any).applyVersionPolicy(updates)
+  return applyVersionPolicy(buddy['context'], updates)
     .then((kept: PackageUpdate[]) => ({ kept: kept.map(u => u.name), asked }))
 }
 

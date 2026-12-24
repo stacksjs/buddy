@@ -1,6 +1,7 @@
 import type { PackageUpdate } from '../src/types'
 import { describe, expect, it } from 'bun:test'
 import { Buddy } from '../src/buddy'
+import { extractFilePathsFromPRBody, extractPackageUpdatesFromPRBody } from '../src/pr/body'
 import { serializeManifest } from '../src/pr/pr-manifest'
 import { extractPackageNamesFromPRBody } from '../src/utils/helpers'
 
@@ -73,13 +74,13 @@ describe('manifest-first PR body consumers', () => {
     it('success case - reads updates from the manifest', () => {
       const body = `prose${serializeManifest([makeUpdate()])}`
 
-      expect(buddy.extractPackageUpdatesFromPRBody(body)).toEqual([
+      expect(extractPackageUpdatesFromPRBody(body)).toEqual([
         { name: 'typescript', currentVersion: '^5.8.2', newVersion: '^5.8.3' },
       ])
     })
 
     it('success case - falls back to table scraping for legacy bodies', () => {
-      const updates = buddy.extractPackageUpdatesFromPRBody(LEGACY_BODY)
+      const updates = extractPackageUpdatesFromPRBody(LEGACY_BODY)
 
       expect(updates).toHaveLength(2)
       expect(updates[0]).toEqual({ name: 'typescript', currentVersion: '5.8.2', newVersion: '5.8.3' })
@@ -91,7 +92,7 @@ describe('manifest-first PR body consumers', () => {
         makeUpdate({ name: 'laravel/framework', file: 'composer.json' }),
       ])
 
-      expect(buddy.extractFilePathsFromPRBody(body)).toEqual(['package.json', 'composer.json'])
+      expect(extractFilePathsFromPRBody(body)).toEqual(['package.json', 'composer.json'])
     })
 
     it('edge case - a manifest survives prose that would confuse the regex', () => {
@@ -99,7 +100,7 @@ describe('manifest-first PR body consumers', () => {
       // scraped as a bogus update row.
       const body = `### Release Notes\n\nRenamed \`old\` -> \`new\` in the API.${serializeManifest([makeUpdate()])}`
 
-      expect(buddy.extractPackageUpdatesFromPRBody(body)).toEqual([
+      expect(extractPackageUpdatesFromPRBody(body)).toEqual([
         { name: 'typescript', currentVersion: '^5.8.2', newVersion: '^5.8.3' },
       ])
     })

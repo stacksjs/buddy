@@ -4,6 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Buddy } from '../src/buddy'
+import { extractFilePathsFromPRBody } from '../src/pr/body'
+import { shouldAutoCloseForIgnorePaths, shouldAutoClosePR } from '../src/pr/close'
 import { checkForAutoClose } from '../src/utils/helpers'
 import { Logger } from '../src/utils/logger'
 
@@ -39,8 +41,8 @@ describe('IgnorePaths Auto-Close Functionality', () => {
         author: 'github-actions[bot]',
       }
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(false)
     })
 
@@ -63,8 +65,8 @@ describe('IgnorePaths Auto-Close Functionality', () => {
         author: 'github-actions[bot]',
       }
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(false)
     })
 
@@ -94,8 +96,8 @@ describe('IgnorePaths Auto-Close Functionality', () => {
         author: 'github-actions[bot]',
       }
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(true)
     })
 
@@ -125,8 +127,8 @@ describe('IgnorePaths Auto-Close Functionality', () => {
         author: 'github-actions[bot]',
       }
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(false)
     })
 
@@ -157,8 +159,8 @@ describe('IgnorePaths Auto-Close Functionality', () => {
         author: 'github-actions[bot]',
       }
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(true)
     })
 
@@ -188,8 +190,8 @@ describe('IgnorePaths Auto-Close Functionality', () => {
         author: 'github-actions[bot]',
       }
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(true) // Should close if ANY file matches
     })
   })
@@ -212,8 +214,7 @@ describe('IgnorePaths Auto-Close Functionality', () => {
 | [react](https://github.com/facebook/react) | \`^17.0.0\` → \`^18.0.0\` | **src/package.json** | ✅ |
 `
 
-      // @ts-expect-error - accessing private method for testing
-      const filePaths = buddy.extractFilePathsFromPRBody(prBody)
+      const filePaths = extractFilePathsFromPRBody(prBody)
       expect(filePaths).toContain('packages/test-envs/package.json')
       expect(filePaths).toContain('src/package.json')
       expect(filePaths.length).toBeGreaterThanOrEqual(2)
@@ -232,8 +233,7 @@ describe('IgnorePaths Auto-Close Functionality', () => {
 | react | ^17.0.0 → ^18.0.0 | composer.json | ✅ |
 `
 
-      // @ts-expect-error - accessing private method for testing
-      const filePaths = buddy.extractFilePathsFromPRBody(prBody)
+      const filePaths = extractFilePathsFromPRBody(prBody)
       expect(filePaths).toEqual([
         'packages/test-envs/package.json',
         'composer.json',
@@ -253,8 +253,7 @@ This PR updates dependencies in packages/launchpad/test-envs/env1/package.json a
 also modifies apps/legacy/deps.yaml for better compatibility.
 `
 
-      // @ts-expect-error - accessing private method for testing
-      const filePaths = buddy.extractFilePathsFromPRBody(prBody)
+      const filePaths = extractFilePathsFromPRBody(prBody)
       expect(filePaths).toEqual([
         'packages/launchpad/test-envs/env1/package.json',
         'apps/legacy/deps.yaml',
@@ -269,12 +268,9 @@ also modifies apps/legacy/deps.yaml for better compatibility.
 
       const buddy = new Buddy(config, testDir)
 
-      // @ts-expect-error - accessing private method for testing
-      expect(buddy.extractFilePathsFromPRBody('')).toEqual([])
-      // @ts-expect-error - accessing private method for testing
-      expect(buddy.extractFilePathsFromPRBody('No file paths here')).toEqual([])
-      // @ts-expect-error - accessing private method for testing
-      expect(buddy.extractFilePathsFromPRBody('| invalid | table | format |')).toEqual([])
+      expect(extractFilePathsFromPRBody('')).toEqual([])
+      expect(extractFilePathsFromPRBody('No file paths here')).toEqual([])
+      expect(extractFilePathsFromPRBody('| invalid | table | format |')).toEqual([])
     })
   })
 
@@ -388,8 +384,8 @@ also modifies apps/legacy/deps.yaml for better compatibility.
         { name: 'react', currentVersion: '^17.0.0', newVersion: '^18.0.0', updateType: 'major' as const },
       ]
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoClosePR(mockPR, mockUpdates)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoClosePR(buddy['context'], mockPR, mockUpdates)
       expect(shouldClose).toBe(true)
     })
 
@@ -424,8 +420,8 @@ also modifies apps/legacy/deps.yaml for better compatibility.
         { name: 'react', currentVersion: '^17.0.0', newVersion: '^18.0.0', updateType: 'major' as const },
       ]
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoClosePR(mockPR, mockUpdates)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoClosePR(buddy['context'], mockPR, mockUpdates)
       expect(shouldClose).toBe(false)
     })
   })
@@ -453,8 +449,8 @@ also modifies apps/legacy/deps.yaml for better compatibility.
       }
 
       // Should not throw and should return false
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(false)
     })
 
@@ -488,8 +484,8 @@ Updates in multiple formats:
         author: 'github-actions[bot]',
       }
 
-      // @ts-expect-error - accessing private method for testing
-      const shouldClose = buddy.shouldAutoCloseForIgnorePaths(mockPR)
+      // @ts-expect-error - only what the check reads
+      const shouldClose = shouldAutoCloseForIgnorePaths(buddy['context'], mockPR)
       expect(shouldClose).toBe(true)
     })
   })

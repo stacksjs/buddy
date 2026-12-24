@@ -1,6 +1,7 @@
 import type { BuddyConfig, PackageUpdate, UpdateGroup } from '../src/types'
 import { describe, expect, it } from 'bun:test'
 import { Buddy } from '../src/buddy'
+import { commitMessageFor, prTitleFor } from '../src/pr/describe'
 import { PullRequestGenerator } from '../src/pr/pr-generator'
 import { stripManifest } from '../src/pr/pr-manifest'
 import { applyTemplate, templateTokensForGroup } from '../src/pr/templates'
@@ -42,7 +43,7 @@ describe('previously unread configuration options', () => {
         pullRequest: { titleFormat: '[deps] {title}' },
       }) as any
 
-      expect(buddy.prTitleFor(makeGroup())).toBe('[deps] chore(deps): update all non-major dependencies')
+      expect(prTitleFor(buddy['context'], makeGroup())).toBe('[deps] chore(deps): update all non-major dependencies')
     })
 
     it('success case - exposes group metadata as tokens', () => {
@@ -51,13 +52,13 @@ describe('previously unread configuration options', () => {
         pullRequest: { titleFormat: '{group}: {count} package(s) [{strategy}]' },
       }) as any
 
-      expect(buddy.prTitleFor(makeGroup())).toBe('Non-Major Updates: 1 package(s) [patch]')
+      expect(prTitleFor(buddy['context'], makeGroup())).toBe('Non-Major Updates: 1 package(s) [patch]')
     })
 
     it('edge case - falls back to the generated title with no template', () => {
       const buddy = new Buddy({ packages: { strategy: 'all' } }) as any
 
-      expect(buddy.prTitleFor(makeGroup())).toBe('chore(deps): update all non-major dependencies')
+      expect(prTitleFor(buddy['context'], makeGroup())).toBe('chore(deps): update all non-major dependencies')
     })
   })
 
@@ -68,14 +69,14 @@ describe('previously unread configuration options', () => {
         pullRequest: { commitMessageFormat: 'deps: {message}' },
       }) as any
 
-      expect(buddy.commitMessageFor(makeGroup(), '(rebased)'))
+      expect(commitMessageFor(buddy['context'], makeGroup(), '(rebased)'))
         .toBe('deps: chore(deps): update all non-major dependencies (rebased)')
     })
 
     it('edge case - falls back to the group title', () => {
       const buddy = new Buddy({ packages: { strategy: 'all' } }) as any
 
-      expect(buddy.commitMessageFor(makeGroup())).toBe('chore(deps): update all non-major dependencies')
+      expect(commitMessageFor(buddy['context'], makeGroup())).toBe('chore(deps): update all non-major dependencies')
     })
   })
 

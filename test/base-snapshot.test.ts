@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Buddy } from '../src/buddy'
+import * as scanning from '../src/scanner/scan'
 import { GitHubProvider } from '../src/git/github-provider'
 import { serializeManifest } from '../src/pr/pr-manifest'
 import { Logger } from '../src/utils/logger'
@@ -302,8 +303,8 @@ describe('pull requests built from the base branch', () => {
     fixture.git(fixture.checkout, 'switch', '--quiet', '-c', 'buddy/update-lodash')
     writeFileSync(join(fixture.checkout, 'package.json'), '{"dependencies":{"lodash":"4.17.21","react":"18.0.0"}}')
     const scanned: string[] = []
-    const scanSpy = spyOn(Buddy.prototype, 'scanForUpdates').mockImplementation(async function (this: Buddy) {
-      scanned.push(readFileSync(join(this.getProjectPath(), 'package.json'), 'utf8'))
+    const scanSpy = spyOn(scanning, 'scanForUpdates').mockImplementation(async ({ projectPath }) => {
+      scanned.push(readFileSync(join(projectPath, 'package.json'), 'utf8'))
       return scan([{ ...lodash, name: 'react', currentVersion: '18.0.0', newVersion: '19.0.0' }])
     })
 

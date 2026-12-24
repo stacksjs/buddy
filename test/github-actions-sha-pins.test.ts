@@ -1,6 +1,7 @@
 import type { BuddyConfig, PackageFile } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { Buddy } from '../src/buddy'
+import { checkGitHubActionsForUpdates } from '../src/scanner/checks/github-actions'
 import { parseGitHubActionsFile, updateGitHubActionsFile } from '../src/utils/github-actions-parser'
 
 /**
@@ -63,13 +64,13 @@ describe('SHA-pinned GitHub Actions', () => {
 
   it('proposes nothing when the pin already names the latest release', async () => {
     const buddy = new Buddy(config)
-    const updates = await (buddy as any).checkGitHubActionsForUpdates([await parsed(`${OLD_SHA} # v0.11.65`)])
+    const updates = await checkGitHubActionsForUpdates(buddy['context'], [await parsed(`${OLD_SHA} # v0.11.65`)])
     expect(updates).toEqual([])
   })
 
   it('moves an outdated pin to the new release commit, keeping it a SHA', async () => {
     const buddy = new Buddy(config)
-    const updates = await (buddy as any).checkGitHubActionsForUpdates([await parsed(`${OLD_SHA} # v0.11.64`)])
+    const updates = await checkGitHubActionsForUpdates(buddy['context'], [await parsed(`${OLD_SHA} # v0.11.64`)])
 
     expect(updates).toHaveLength(1)
     expect(updates[0]).toMatchObject({ currentVersion: OLD_SHA, newVersion: 'v0.11.65', resolved: { sha: NEW_SHA }, updateType: 'patch' })
@@ -81,7 +82,7 @@ describe('SHA-pinned GitHub Actions', () => {
 
   it('leaves a pin without a version comment alone rather than guessing', async () => {
     const buddy = new Buddy(config)
-    const updates = await (buddy as any).checkGitHubActionsForUpdates([await parsed(OLD_SHA)])
+    const updates = await checkGitHubActionsForUpdates(buddy['context'], [await parsed(OLD_SHA)])
     expect(updates).toEqual([])
   })
 
@@ -94,7 +95,7 @@ describe('SHA-pinned GitHub Actions', () => {
     }) as typeof fetch)
 
     const buddy = new Buddy(config)
-    const updates = await (buddy as any).checkGitHubActionsForUpdates([await parsed(`${OLD_SHA} # v0.11.64`)])
+    const updates = await checkGitHubActionsForUpdates(buddy['context'], [await parsed(`${OLD_SHA} # v0.11.64`)])
     expect(updates).toEqual([])
   })
 })

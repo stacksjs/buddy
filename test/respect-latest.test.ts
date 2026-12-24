@@ -1,9 +1,10 @@
 /* eslint-disable no-console */
-import type { BuddyConfig } from '../src/types'
+import type { PullRequest, BuddyConfig } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Buddy } from '../src/buddy'
+import { shouldAutoClosePR } from '../src/pr/close'
 import { RegistryClient } from '../src/registry/registry-client'
 import { Logger } from '../src/utils/logger'
 
@@ -215,7 +216,7 @@ python.org
     ]
 
     // Test the auto-close logic
-    const shouldAutoClose = (buddy as any).shouldAutoClosePR(existingPR, newUpdates)
+    const shouldAutoClose = shouldAutoClosePR(buddy['context'], existingPR as unknown as PullRequest, newUpdates)
     expect(shouldAutoClose).toBe(true)
   })
 
@@ -257,43 +258,7 @@ python.org
     ]
 
     // Test the auto-close logic
-    const shouldAutoClose = (buddy as any).shouldAutoClosePR(existingPR, newUpdates)
+    const shouldAutoClose = shouldAutoClosePR(buddy['context'], existingPR as unknown as PullRequest, newUpdates)
     expect(shouldAutoClose).toBe(false)
-  })
-
-  it('should extract packages from PR body correctly', async () => {
-    const config: BuddyConfig = {
-      packages: {
-        strategy: 'all',
-        respectLatest: true,
-      },
-    }
-
-    const _logger = new Logger(false)
-    const buddy = new Buddy(config, testDir)
-
-    const prBody = `This PR contains the following updates:
-
-| Package | Change | Type | File |
-|---------|--------|------|------|
-| [python.org](https://pkgx.com/pkg/python.org) | * → 3.13.5 | 🔴 major | pkgx.yml |
-| [typescript](https://github.com/microsoft/TypeScript) | ^5.0.0 → ^5.1.0 | 🟡 minor | package.json |
-
-### Release Notes
-
-<details>
-<summary>python.org</summary>
-*** → _3.13.5_***
-</details>
-
-<details>
-<summary>typescript</summary>
-**^5.0.0 → ^5.1.0**
-</details>`
-
-    const packages = (buddy as any).extractPackagesFromPRBody(prBody)
-    expect(packages).toContain('python.org')
-    expect(packages).toContain('typescript')
-    expect(packages).toHaveLength(2)
   })
 })

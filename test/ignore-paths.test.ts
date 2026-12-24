@@ -205,8 +205,7 @@ describe('IgnorePaths Functionality', () => {
       const buddy = new Buddy(config, testDir)
 
       // Test just the scanner part to avoid bun outdated errors
-      // @ts-expect-error - accessing private property for testing
-      const scanner = buddy.scanner
+      const scanner = buddy['context'].scanner
 
       // Verify that the scanner was initialized with ignore patterns
       // @ts-expect-error - accessing private property for testing
@@ -228,8 +227,7 @@ describe('IgnorePaths Functionality', () => {
 
       const buddy = new Buddy(config, testDir)
 
-      // @ts-expect-error - accessing private property for testing
-      const scanner = buddy.scanner
+      const scanner = buddy['context'].scanner
 
       // @ts-expect-error - accessing private property for testing
       expect(scanner.ignoreGlobs.length).toBe(0)
@@ -250,8 +248,7 @@ describe('IgnorePaths Functionality', () => {
 
       const buddy = new Buddy(config, testDir)
 
-      // @ts-expect-error - accessing private property for testing
-      const scanner = buddy.scanner
+      const scanner = buddy['context'].scanner
 
       // @ts-expect-error - accessing private property for testing
       expect(scanner.ignoreGlobs.length).toBe(0)

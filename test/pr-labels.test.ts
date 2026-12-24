@@ -1,6 +1,7 @@
 import type { BuddyConfig, PackageUpdate, UpdateGroup } from '../src/types'
 import { describe, expect, it } from 'bun:test'
 import { Buddy } from '../src/buddy'
+import { labelsFor } from '../src/pr/describe'
 import { PullRequestGenerator } from '../src/pr/pr-generator'
 
 /**
@@ -32,14 +33,13 @@ describe('pull request labels', () => {
   }
 
   /** Resolve labels the way every pull-request path now does. */
-  function labelsFor(config: BuddyConfig): string[] {
+  function labelsWith(config: BuddyConfig): string[] {
     const buddy = new Buddy(config)
-    // @ts-expect-error - accessing private method for testing
-    return buddy.labelsFor(group, new PullRequestGenerator(config))
+        return labelsFor(buddy['context'], group, new PullRequestGenerator(config))
   }
 
   it('success case - always includes the automatic set', () => {
-    const labels = labelsFor(baseConfig)
+    const labels = labelsWith(baseConfig)
     expect(labels).toContain('dependencies')
     expect(labels).toContain('patch')
     expect(labels).toContain('npm')
@@ -48,14 +48,14 @@ describe('pull request labels', () => {
   it('success case - includes labels declared in pullRequest.labels', () => {
     // This key was declared, validated and documented, but the live path never
     // read it, so a configured label silently never reached a pull request.
-    const labels = labelsFor({ ...baseConfig, pullRequest: { labels: ['deps', 'automated'] } })
+    const labels = labelsWith({ ...baseConfig, pullRequest: { labels: ['deps', 'automated'] } })
     expect(labels).toContain('deps')
     expect(labels).toContain('automated')
     expect(labels).toContain('dependencies')
   })
 
   it('success case - includes labels a matching rule asked for', () => {
-    const labels = labelsFor({
+    const labels = labelsWith({
       ...baseConfig,
       packages: { strategy: 'all', rules: [{ matchPackages: ['react'], labels: ['frontend'] }] },
     })
@@ -63,7 +63,7 @@ describe('pull request labels', () => {
   })
 
   it('success case - unions all three sources without duplicating', () => {
-    const labels = labelsFor({
+    const labels = labelsWith({
       ...baseConfig,
       pullRequest: { labels: ['dependencies', 'deps'] },
       packages: { strategy: 'all', rules: [{ matchPackages: ['react'], labels: ['deps', 'frontend'] }] },
@@ -92,8 +92,7 @@ describe('pull request labels', () => {
     /** Resolve labels for a group carrying the advisory. */
     function labelsForVulnerable(config: BuddyConfig): string[] {
       const buddy = new Buddy(config)
-      // @ts-expect-error - accessing private method for testing
-      return buddy.labelsFor({ ...group, updates: [vulnerable] }, new PullRequestGenerator(config))
+            return labelsFor(buddy['context'], { ...group, updates: [vulnerable] }, new PullRequestGenerator(config))
     }
 
     it('success case - labels a group that resolves an advisory', () => {
@@ -112,12 +111,12 @@ describe('pull request labels', () => {
     it('failure case - a routine update is not labelled security', () => {
       // The old implementation matched package names that merely sounded
       // security-related, which mislabelled routine updates.
-      expect(labelsFor(baseConfig)).not.toContain('security')
+      expect(labelsWith(baseConfig)).not.toContain('security')
     })
   })
 
   it('edge case - a rule that does not match contributes nothing', () => {
-    const labels = labelsFor({
+    const labels = labelsWith({
       ...baseConfig,
       packages: { strategy: 'all', rules: [{ matchPackages: ['vue'], labels: ['should-not-appear'] }] },
     })

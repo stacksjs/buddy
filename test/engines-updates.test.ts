@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Buddy } from '../src/buddy'
 import { validateConfig } from '../src/config-validation'
+import { checkEnginesForUpdates } from '../src/scanner/checks/engines'
 import { applyEngineUpdates, engineUpdateType } from '../src/scanner/package-json-extras'
 
 const realFetch = globalThis.fetch
@@ -107,14 +108,12 @@ describe('checking engines for updates', () => {
 
   function buddyWithRegistry(latest: Record<string, string | null>): Buddy {
     const buddy = new Buddy({ packages: { strategy: 'all', engines: true } }, process.cwd())
-    ;(buddy as never as { registryClient: { getLatestVersion: (n: string) => Promise<string | null> } })
-      .registryClient.getLatestVersion = async name => latest[name] ?? null
+    buddy['context'].registry.getLatestVersion = async name => latest[name] ?? null
     return buddy
   }
 
   async function check(buddy: Buddy, files: PackageFile[]): Promise<PackageUpdate[]> {
-    return (buddy as never as { checkEnginesForUpdates: (f: PackageFile[]) => Promise<PackageUpdate[]> })
-      .checkEnginesForUpdates(files)
+    return checkEnginesForUpdates(buddy['context'], files)
   }
 
   it('success case - an npm-published runtime is resolved through the registry', async () => {
@@ -154,7 +153,7 @@ describe('checking engines for updates', () => {
     const buddy = buddyWithRegistry({})
 
     expect(await check(buddy, [manifestWith({ node: '>=20' })])).toEqual([])
-    expect([...(buddy as never as { unchecked: Set<string> }).unchecked]).toEqual(['node'])
+    expect([...buddy['context'].unchecked]).toEqual(['node'])
   })
 
   it('edge case - a constraint already at the latest yields nothing', async () => {
@@ -183,8 +182,7 @@ describe('checking engines for updates', () => {
   it('edge case - a manifest with no engines makes no lookups', async () => {
     let looked = false
     const buddy = buddyWithRegistry({})
-    ;(buddy as never as { registryClient: { getLatestVersion: () => Promise<null> } })
-      .registryClient.getLatestVersion = async () => {
+    buddy['context'].registry.getLatestVersion = async () => {
         looked = true
         return null
       }

@@ -21,7 +21,7 @@ function update(name: string, updateType: PackageUpdate['updateType']): PackageU
 describe('strategy on targeted checks', () => {
   function buddyWith(strategy: 'all' | 'major' | 'minor' | 'patch' | undefined) {
     const buddy = new Buddy({ packages: strategy ? { strategy } : ({} as never) }, process.cwd())
-    const client = (buddy as never as { registryClient: Record<string, unknown> }).registryClient
+    const client = buddy['context'].registry
     client.getUpdatesForPackages = async () => [update('react', 'major'), update('lodash', 'patch')]
     client.getUpdatesWithPattern = async () => [update('@types/node', 'minor'), update('@types/bun', 'patch')]
     return buddy

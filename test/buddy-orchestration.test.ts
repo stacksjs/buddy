@@ -1,3 +1,4 @@
+import type { GitProvider } from '../src/git/provider'
 import type { BuddyConfig, PackageFile, PackageUpdate, PullRequest, UpdateScanResult } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import fs from 'node:fs'
@@ -5,6 +6,15 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { Buddy } from '../src/buddy'
+import * as configuredProvider from '../src/git/configured-provider'
+import * as scan from '../src/scanner/scan'
+import * as files from '../src/updates/files'
+import { extractFilePathsFromPRBody, isSimilarPRTitle } from '../src/pr/body'
+import { analyzeMajors } from '../src/pr/describe'
+import { queueAutoMerge } from '../src/pr/merge'
+import { groupUpdatesByConfig } from '../src/rules/grouping'
+import { checkDockerfilesForUpdates } from '../src/scanner/checks/dockerfiles'
+import { compareVersionsSafe } from '../src/scanner/checks/versions'
 import { CLOSED_BY_BUDDY } from '../src/pr/lifecycle'
 import { GitHubProvider } from '../src/git/github-provider'
 import { serializeManifest } from '../src/pr/pr-manifest'
@@ -120,14 +130,20 @@ function autoMergeConfig(overrides: Record<string, unknown> = {}): BuddyConfig {
 
 /** Spy on the private logger without letting output reach the console. */
 function loggerSpy(buddy: Buddy, method: 'error' | 'warn' | 'info'): any {
-  const spy = spyOn((buddy as any).logger, method).mockImplementation(() => {})
+  const spy = spyOn(buddy['context'].logger, method).mockImplementation(() => {})
   restorers.push(() => spy.mockRestore())
   return spy
 }
 
+/** Give auto-merge a provider of the test's own, restorably. */
+function useProvider(build: () => Promise<GitProvider | null>): void {
+  const spy = spyOn(configuredProvider, 'createGitProvider').mockImplementation(build)
+  restorers.push(() => spy.mockRestore())
+}
+
 /** Mock the inner scan `checkAndCloseSatisfiedPRs` performs, restorably. */
 function stubScan(updates: PackageUpdate[]): void {
-  const spy = spyOn(Buddy.prototype, 'scanForUpdates').mockResolvedValue(makeScanResult(updates))
+  const spy = spyOn(scan, 'scanForUpdates').mockResolvedValue(makeScanResult(updates))
   restorers.push(() => spy.mockRestore())
 }
 
@@ -195,7 +211,7 @@ describe('buddy orchestration', () => {
     it('success case - merges a green patch-only buddy PR and reports its number', async () => {
       const provider = makeMergeProvider([makePR()], 'success')
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
 
       const merged = await buddy.mergeEligiblePullRequests()
 
@@ -206,7 +222,7 @@ describe('buddy orchestration', () => {
     it('failure case - refuses a PR whose checks are failing', async () => {
       const provider = makeMergeProvider([makePR()], 'failure')
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
 
       expect(await buddy.mergeEligiblePullRequests()).toEqual([])
       expect(provider.mergePullRequest).not.toHaveBeenCalled()
@@ -215,7 +231,7 @@ describe('buddy orchestration', () => {
     it('failure case - refuses a PR whose checks are still pending', async () => {
       const provider = makeMergeProvider([makePR()], 'pending')
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
 
       expect(await buddy.mergeEligiblePullRequests()).toEqual([])
       expect(provider.mergePullRequest).not.toHaveBeenCalled()
@@ -226,7 +242,7 @@ describe('buddy orchestration', () => {
       // also what a repository with failing CI looks like.
       const provider = makeMergeProvider([makePR()], 'none')
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
 
       expect(await buddy.mergeEligiblePullRequests()).toEqual([])
       expect(provider.mergePullRequest).not.toHaveBeenCalled()
@@ -237,7 +253,7 @@ describe('buddy orchestration', () => {
       const config = autoMergeConfig()
       config.pullRequest!.autoMerge!.requireGreenCI = false
       const buddy = new Buddy(config)
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
 
       expect(await buddy.mergeEligiblePullRequests()).toEqual([101])
     })
@@ -245,7 +261,7 @@ describe('buddy orchestration', () => {
     it('success case - dry run lists would-merge PRs without touching the provider', async () => {
       const provider = makeMergeProvider([makePR()], 'success')
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
 
       expect(await buddy.mergeEligiblePullRequests(true)).toEqual([101])
       expect(provider.mergePullRequest).not.toHaveBeenCalled()
@@ -260,7 +276,7 @@ describe('buddy orchestration', () => {
       provider.mergePullRequest = mock((prNumber: number) =>
         prNumber === 101 ? Promise.reject(new Error('merge conflict')) : Promise.resolve())
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
       loggerSpy(buddy, 'warn')
 
       const merged = await buddy.mergeEligiblePullRequests()
@@ -274,7 +290,7 @@ describe('buddy orchestration', () => {
       const provider = makeMergeProvider([makePR()], 'success')
       provider.getPullRequestHeadSha = mock(() => Promise.resolve(''))
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
       loggerSpy(buddy, 'warn')
 
       expect(await buddy.mergeEligiblePullRequests()).toEqual([])
@@ -287,7 +303,7 @@ describe('buddy orchestration', () => {
       const config = autoMergeConfig()
       config.pullRequest!.autoMerge!.optOutLabel = 'do-not-merge'
       const buddy = new Buddy(config)
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
       loggerSpy(buddy, 'warn')
 
       expect(await buddy.mergeEligiblePullRequests()).toEqual([])
@@ -298,7 +314,7 @@ describe('buddy orchestration', () => {
       const provider = makeMergeProvider([makePR()], 'pending')
       provider.cancelAutoMerge = mock(() => Promise.resolve(true))
       const buddy = new Buddy(autoMergeConfig())
-      ;(buddy as any).createGitProvider = async () => provider
+      useProvider(async () => provider)
 
       await buddy.mergeEligiblePullRequests()
       expect(provider.cancelAutoMerge).not.toHaveBeenCalled()
@@ -307,7 +323,7 @@ describe('buddy orchestration', () => {
     it('edge case - returns empty when auto-merge is disabled, without building a provider', async () => {
       const buddy = new Buddy(baseConfig())
       const factory = mock(() => Promise.resolve(makeMergeProvider([makePR()], 'success')))
-      ;(buddy as any).createGitProvider = factory
+      useProvider(factory)
 
       expect(await buddy.mergeEligiblePullRequests()).toEqual([])
       expect(factory).not.toHaveBeenCalled()
@@ -324,7 +340,7 @@ describe('buddy orchestration', () => {
   })
 
   describe('queueAutoMerge', () => {
-    const pr = { number: 7, title: 't', body: 'b', head: 'buddy/update-x', labels: [], draft: false }
+    const pr = { number: 7, title: 't', body: 'b', head: 'buddy/update-x', labels: [], draft: false } as unknown as PullRequest
 
     it('failure case - respects the nativeAutoMerge capability gate', async () => {
       const provider: any = {
@@ -333,7 +349,7 @@ describe('buddy orchestration', () => {
       }
       const buddy = new Buddy(autoMergeConfig())
 
-      await (buddy as any).queueAutoMerge(provider, pr, [makeUpdate()], [])
+      await queueAutoMerge(buddy['context'], provider, pr, [makeUpdate()], [])
 
       expect(provider.enableAutoMerge).not.toHaveBeenCalled()
     })
@@ -345,7 +361,7 @@ describe('buddy orchestration', () => {
       }
       const buddy = new Buddy(autoMergeConfig())
 
-      await (buddy as any).queueAutoMerge(provider, pr, [makeUpdate()], [])
+      await queueAutoMerge(buddy['context'], provider, pr, [makeUpdate()], [])
 
       expect(provider.enableAutoMerge).toHaveBeenCalledWith(7, 'squash')
     })
@@ -359,7 +375,7 @@ describe('buddy orchestration', () => {
       const buddy = new Buddy(autoMergeConfig())
       loggerSpy(buddy, 'warn')
 
-      await (buddy as any).queueAutoMerge(provider, pr, [makeUpdate()], [])
+      await queueAutoMerge(buddy['context'], provider, pr, [makeUpdate()], [])
 
       expect(provider.enableAutoMerge).toHaveBeenCalledTimes(1)
     })
@@ -389,7 +405,7 @@ describe('buddy orchestration', () => {
       const provider = makeCloseProvider([lodashPR()])
       const buddy = new Buddy(baseConfig(), os.tmpdir())
       const emitted: Array<[string, unknown]> = []
-      ;(buddy as any).eventBus = { emit: async (event: string, payload: unknown) => { emitted.push([event, payload]) } }
+      Object.defineProperty(buddy['context'], 'events', { value: { emit: async (event: string, payload: unknown) => { emitted.push([event, payload]) } } })
 
       await buddy.checkAndCloseSatisfiedPRs(provider, false)
 
@@ -519,7 +535,7 @@ describe('buddy orchestration', () => {
         '| [typescript](https://github.com/microsoft/TypeScript/tree/master) | [`6.0.3` -> `7.0.2`](https://renovatebot.com/diffs/npm/typescript/6.0.3/7.0.2) | [![age](https://developer.mend.io/api/mc/badges/age/npm/typescript/7.0.2?slim=true)](https://docs.renovatebot.com/merge-confidence/) | [![adoption](https://developer.mend.io/api/mc/badges/adoption/npm/typescript/7.0.2?slim=true)](https://docs.renovatebot.com/merge-confidence/) | ok | ok |',
       ].join('\n')
 
-      expect(buddy.extractFilePathsFromPRBody(body)).toEqual([])
+      expect(extractFilePathsFromPRBody(body)).toEqual([])
     })
 
     it('success case - real file cells and bold paths still extract', () => {
@@ -529,7 +545,7 @@ describe('buddy orchestration', () => {
         'Also touches **.github/workflows/ci.yml** along the way.',
       ].join('\n')
 
-      const paths = buddy.extractFilePathsFromPRBody(body)
+      const paths = extractFilePathsFromPRBody(body)
       expect(paths).toContain('package.json')
       expect(paths).toContain('.github/workflows/ci.yml')
     })
@@ -539,13 +555,13 @@ describe('buddy orchestration', () => {
     it('distinguishes at-or-beyond, behind, and failed', () => {
       const buddy = new Buddy(baseConfig()) as any
 
-      expect(buddy.compareVersionsSafe('4.17.21', '4.17.21')).toBe('at-or-beyond')
-      expect(buddy.compareVersionsSafe('4.17.22', '4.17.21')).toBe('at-or-beyond')
-      expect(buddy.compareVersionsSafe('4.17.20', '4.17.21')).toBe('behind')
+      expect(compareVersionsSafe('4.17.21', '4.17.21')).toBe('at-or-beyond')
+      expect(compareVersionsSafe('4.17.22', '4.17.21')).toBe('at-or-beyond')
+      expect(compareVersionsSafe('4.17.20', '4.17.21')).toBe('behind')
       // GH-Actions-style short versions must fail the comparison rather than
       // report a verdict — a false 'at-or-beyond' would close a live PR.
-      expect(buddy.compareVersionsSafe('v4', '4.2.2')).toBe('failed')
-      expect(buddy.compareVersionsSafe('garbage', '1.0.0')).toBe('failed')
+      expect(compareVersionsSafe('v4', '4.2.2')).toBe('failed')
+      expect(compareVersionsSafe('garbage', '1.0.0')).toBe('failed')
     })
   })
 
@@ -588,7 +604,7 @@ describe('buddy orchestration', () => {
 
       const buddy = new Buddy(dashboardConfig(), projectDir)
       const emitted: Array<[string, unknown]> = []
-      ;(buddy as any).eventBus = { emit: async (event: string, payload: unknown) => { emitted.push([event, payload]) } }
+      Object.defineProperty(buddy['context'], 'events', { value: { emit: async (event: string, payload: unknown) => { emitted.push([event, payload]) } } })
       const issue = await buddy.createOrUpdateDashboard()
 
       expect(issue.number).toBe(42)
@@ -623,7 +639,7 @@ describe('buddy orchestration', () => {
         return undefined
       })
       const buddy = new Buddy(dashboardConfig({ security: { enabled: true } }), projectDir)
-      const scanner = spyOn(buddy['scanner'], 'scanProject').mockResolvedValue([
+      const scanner = spyOn(buddy['context'].scanner, 'scanProject').mockResolvedValue([
         { path: 'package.json', type: 'package.json', content: '{}', dependencies: dependencies(['declared']) },
         { path: 'yarn.lock', type: 'yarn.lock', content: '', dependencies: dependencies(['transitive']) },
       ] as unknown as PackageFile[])
@@ -670,7 +686,7 @@ describe('buddy orchestration', () => {
       })
 
       const buddy = new Buddy(dashboardConfig({ security: { enabled: true } }), projectDir)
-      const scanner = spyOn(buddy['scanner'], 'scanProject').mockResolvedValue(fixtures)
+      const scanner = spyOn(buddy['context'].scanner, 'scanProject').mockResolvedValue(fixtures)
       restorers.push(() => scanner.mockRestore())
       await buddy.createOrUpdateDashboard()
 
@@ -774,7 +790,7 @@ describe('buddy orchestration', () => {
       const head = 'buddy/update-non-major-updates'
       const closed = makePR({ head, state: 'closed', updatedAt: new Date(), body: `${CLOSED_BY_BUDDY}\nold` })
       let branchExists = initiallyExists
-      const generate = spyOn(buddy as any, 'generateAllFileUpdates').mockResolvedValue([
+      const generate = spyOn(files, 'generateAllFileUpdates').mockResolvedValue([
         { path: 'package.json', content: '{"changed":true}\n', type: 'update' },
       ])
       const pulls = spyOn(GitHubProvider.prototype, 'getPullRequests').mockImplementation(async state => state === 'closed' ? [closed] : [])
@@ -842,9 +858,10 @@ describe('buddy orchestration', () => {
       // and a repository silently out of date.
       process.env.GITHUB_TOKEN = 'test-token'
       const buddy = new Buddy(baseConfig(), os.tmpdir())
-      spyOn(buddy as any, 'generateAllFileUpdates').mockResolvedValue([
+      const generate = spyOn(files, 'generateAllFileUpdates').mockResolvedValue([
         { path: 'package.json', content: '{"changed":true}\n', type: 'update' },
       ])
+      restorers.push(() => generate.mockRestore())
       globalThis.fetch = (async (_input: string | URL, init?: RequestInit) => {
         if ((init?.method ?? 'GET') === 'GET')
           return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } })
@@ -897,7 +914,7 @@ describe('buddy orchestration', () => {
   describe('run', () => {
     it('edge case - does not create PRs when no updates exist', async () => {
       const buddy = new Buddy(baseConfig({ pullRequest: {} }), os.tmpdir())
-      const scanSpy = spyOn(buddy, 'scanForUpdates').mockResolvedValue(makeScanResult([]))
+      const scanSpy = spyOn(scan, 'scanForUpdates').mockResolvedValue(makeScanResult([]))
       const createSpy = spyOn(buddy, 'createPullRequests').mockResolvedValue(undefined)
       restorers.push(() => scanSpy.mockRestore(), () => createSpy.mockRestore())
 
@@ -910,7 +927,7 @@ describe('buddy orchestration', () => {
     it('success case - creates PRs when updates exist and pullRequest is configured', async () => {
       const buddy = new Buddy(baseConfig({ pullRequest: {} }), os.tmpdir())
       const scanResult = makeScanResult([makeUpdate()])
-      const scanSpy = spyOn(buddy, 'scanForUpdates').mockResolvedValue(scanResult)
+      const scanSpy = spyOn(scan, 'scanForUpdates').mockResolvedValue(scanResult)
       const createSpy = spyOn(buddy, 'createPullRequests').mockResolvedValue(undefined)
       restorers.push(() => scanSpy.mockRestore(), () => createSpy.mockRestore())
 
@@ -923,7 +940,7 @@ describe('buddy orchestration', () => {
 
     it('edge case - skips PR creation when pullRequest is not configured', async () => {
       const buddy = new Buddy(baseConfig(), os.tmpdir())
-      const scanSpy = spyOn(buddy, 'scanForUpdates').mockResolvedValue(makeScanResult([makeUpdate()]))
+      const scanSpy = spyOn(scan, 'scanForUpdates').mockResolvedValue(makeScanResult([makeUpdate()]))
       const createSpy = spyOn(buddy, 'createPullRequests').mockResolvedValue(undefined)
       restorers.push(() => scanSpy.mockRestore(), () => createSpy.mockRestore())
 
@@ -952,7 +969,7 @@ describe('buddy orchestration', () => {
         makeUpdate({ name: 'react', updateType: 'patch' }),
       ]
 
-      const groups = buddy.groupUpdatesByConfig(updates)
+      const groups = groupUpdatesByConfig(buddy['context'], updates)
 
       const fooTypes = groups.find((group: { name: string }) => group.name === 'FooTypes')
       expect(fooTypes?.updates.map((update: PackageUpdate) => update.name)).toEqual(['@types/bun-foo'])
@@ -973,7 +990,7 @@ describe('buddy orchestration', () => {
       const buddy = new Buddy(config) as any
       const updates = [makeUpdate({ name: 'react', updateType: 'patch' })]
 
-      const groups = buddy.groupUpdatesByConfig(updates)
+      const groups = groupUpdatesByConfig(buddy['context'], updates)
 
       expect(groups.find((group: { name: string }) => group.name === 'Bad')).toBeUndefined()
       const nonMajor = groups.find((group: { name: string }) => group.name === 'Non-Major Updates')
@@ -993,7 +1010,7 @@ describe('buddy orchestration', () => {
         makeUpdate({ name: 'lodash', updateType: 'patch' }),
       ]
 
-      const groups = buddy.groupUpdatesByConfig(updates)
+      const groups = groupUpdatesByConfig(buddy['context'], updates)
 
       const reactGroup = groups.find((group: { name: string }) => group.name === 'React')
       expect(reactGroup?.updates.map((update: PackageUpdate) => update.name).sort()).toEqual(['react', 'react-dom'])
@@ -1007,7 +1024,7 @@ describe('buddy orchestration', () => {
   describe('isSimilarPRTitle', () => {
     function similar(existingTitle: string, newTitle: string): boolean {
       const buddy = new Buddy(baseConfig()) as any
-      return buddy.isSimilarPRTitle(existingTitle, newTitle)
+      return isSimilarPRTitle(existingTitle, newTitle)
     }
 
     it('separates ecosystems and major vs non-major groups', () => {
@@ -1039,18 +1056,18 @@ describe('buddy orchestration', () => {
     it('edge case - respects wildcard tags without touching the registry', async () => {
       // 'latest' short-circuits before any fetch; the preload guard proves no
       // network call happened by failing the test loudly if one did.
-      const buddy = new Buddy(baseConfig()) as any
+      const buddy = new Buddy(baseConfig())
 
-      const result = await buddy.checkDockerfilesForUpdates([dockerFile('latest')])
+      const result = await checkDockerfilesForUpdates(buddy['context'], [dockerFile('latest')])
 
       expect(result).toEqual([])
     })
 
     it('failure case - tolerates registry failures per-image instead of failing the scan', async () => {
       stubFetch(() => undefined) // every registry request comes back 400
-      const buddy = new Buddy(baseConfig()) as any
+      const buddy = new Buddy(baseConfig())
 
-      const result = await buddy.checkDockerfilesForUpdates([dockerFile('20.11.1')])
+      const result = await checkDockerfilesForUpdates(buddy['context'], [dockerFile('20.11.1')])
 
       expect(result).toEqual([])
     })
@@ -1061,9 +1078,9 @@ describe('buddy orchestration', () => {
       // The contract that keeps PRs byte-identical when the feature is off:
       // no report, no draft, and no AI client constructed (the preload fetch
       // guard would catch any network attempt).
-      const buddy = new Buddy({ logLevel: 'silent' } as BuddyConfig) as any
+      const buddy = new Buddy({ logLevel: 'silent' } as BuddyConfig)
 
-      const result = await buddy.analyzeMajors([makeUpdate({ updateType: 'major', newVersion: '5.0.0' })], [])
+      const result = await analyzeMajors(buddy['context'], [makeUpdate({ updateType: 'major', newVersion: '5.0.0' })], [])
 
       expect(result).toEqual({ report: '', draft: false, migrated: [] })
     })
