@@ -20,6 +20,15 @@ function command(name: string): any {
 }
 
 describe('cli wiring', () => {
+  it('success case - no command loads the application before it runs', async () => {
+    // `buddy --version` took five times as long as it needs to.
+    for await (const file of new Bun.Glob('*.ts').scan('bin/commands')) {
+      const heavy = (await Bun.file(`bin/commands/${file}`).text()).split('\n')
+        .filter(line => /^import (?!type).*src\/(?:setup|buddy|scanner|registry|agent)\b/.test(line))
+      expect(heavy, file).toEqual([])
+    }
+  })
+
   describe('command surface', () => {
     it('success case - registers exactly the documented commands', () => {
       const names = (cli as any).commands.map((c: any) => c.name).sort()

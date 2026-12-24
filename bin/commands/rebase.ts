@@ -1,6 +1,7 @@
 import type { CLI } from '@stacksjs/clapp'
 import type { CLIOptions } from './shared'
-import type { UpdateScanResult } from '../../src/types'
+import type { GitProvider } from '../../src/git/provider'
+import type { BuddyConfig, UpdateScanResult } from '../../src/types'
 import process from 'node:process'
 import { version } from '../../package.json'
 import { hasDashboardActions, parseDashboardActions, uncheckDashboardActions } from '../../src/dashboard/dashboard-actions'
@@ -21,6 +22,34 @@ function checkRebaseCheckbox(body: string): boolean {
   return checkedPattern.test(body)
 }
 
+/** What to say about each way a rebase can end. */
+export const REBASE_OUTCOMES = {
+  refreshed: 'Rebased, and brought the updates in it up to date.',
+  current: 'Already up to date, so there was nothing to rebase.',
+  unchanged: 'Rebasing would change no files, so the branch was left alone.',
+} as const
+
+/**
+ * Bring one of Buddy's pull requests up to date.
+ *
+ * @param config - Resolved configuration
+ * @param provider - Where the pull request is
+ * @param number - The pull request
+ * @param force - Go ahead even if its branch looks current
+ * @returns How it ended
+ * @throws {Error} When there is no such pull request, or it is not Buddy's
+ */
+export async function rebasePullRequest(config: BuddyConfig, provider: GitProvider, number: number, force = false): Promise<keyof typeof REBASE_OUTCOMES> {
+  const pullRequest = await findPullRequest(provider, number)
+  if (!pullRequest)
+    throw new Error(`Could not find open pull request #${number}`)
+  if (!isBuddyBranch(pullRequest.head))
+    throw new Error(`#${number} is not a pull request of Buddy's (branch: ${pullRequest.head})`)
+
+  const { Buddy } = await import('../../src/buddy')
+  return await new Buddy(config).refreshPullRequest(provider, pullRequest, { force })
+}
+
 /** Commands that bring open pull requests up to date. */
 export function registerRebaseCommands(cli: CLI): void {
   cli
@@ -31,7 +60,6 @@ export function registerRebaseCommands(cli: CLI): void {
     .example('buddy rebase 17 --verbose')
     .example('buddy rebase 17 --force')
     .action(async (prNumber: string, options: CLIOptions & { force?: boolean }) => {
-      const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
       const config = await resolveConfig(options)
 
@@ -46,38 +74,10 @@ export function registerRebaseCommands(cli: CLI): void {
         }
 
         const gitProvider = await providerFor(config, 'PR operations', logger)
-
-        const prNum = Number(prNumber)
-
-        // Get the PR to rebase
-        const pr = await findPullRequest(gitProvider, prNum)
-
-        if (!pr) {
-          logger.error(`❌ Could not find open PR #${prNum}`)
-          process.exit(1)
-        }
-
-        if (!isBuddyBranch(pr.head)) {
-          logger.error(`❌ PR #${prNum} is not a buddy PR (branch: ${pr.head})`)
-          process.exit(1)
-        }
-
-        logger.info(`📋 Found PR: ${pr.title}`)
-        logger.info(`🌿 Branch: ${pr.head}`)
-
-        const buddy = new Buddy(config)
-        const outcome = await buddy.refreshPullRequest(gitProvider, pr, { force: options.force })
-
-        if (outcome === 'refreshed') {
-          logger.success('🔄 PR rebase completed! Updated existing PR in place.')
-        }
-        else if (outcome === 'current') {
-          logger.success('✅ PR is already up to date, no rebase needed')
+        const outcome = await rebasePullRequest(config, gitProvider, Number(prNumber), options.force)
+        logger.success(REBASE_OUTCOMES[outcome])
+        if (outcome === 'current')
           logger.info('💡 Use --force to rebase anyway')
-        }
-        else {
-          logger.info(`ℹ️ No file changes generated for PR #${prNum}; left its branch alone.`)
-        }
       }
       catch (error) {
         logger.error('Rebase failed:', error)

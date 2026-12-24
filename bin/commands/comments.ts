@@ -9,6 +9,7 @@ import { baseBranchOf } from '../../src/utils/base-branch'
 import { formatError } from '../../src/utils/errors'
 import { Logger } from '../../src/utils/logger'
 import { inertText } from '../../src/utils/markdown'
+import { REBASE_OUTCOMES, rebasePullRequest } from './rebase'
 import { resolveConfig, providerFor } from './shared'
 
 /**
@@ -158,20 +159,7 @@ export function registerCommentsCommands(cli: CLI): void {
             provider,
             review: async (prNumber, reviewOptions) =>
               await runReviewForPR({ config, provider, prNumber, logger, ...reviewOptions }),
-            rebase: async (prNumber) => {
-              const { spawn } = await import('node:child_process')
-              const rebaseArgs = ['@buddysh/buddy', 'rebase', String(prNumber)]
-              if (options.config)
-                rebaseArgs.push('--config', options.config)
-              if (options.verbose)
-                rebaseArgs.push('--verbose')
-              await new Promise<void>((resolve, reject) => {
-                const child = spawn('bunx', rebaseArgs, { stdio: 'inherit' })
-                child.on('error', reject)
-                child.on('close', code => (code === 0 ? resolve() : reject(new Error(`rebase exited ${code}`))))
-              })
-              return 'Rebased.'
-            },
+            rebase: async prNumber => REBASE_OUTCOMES[await rebasePullRequest(config, provider, prNumber)],
             merge: async (prNumber) => await new Buddy(config).mergeEligiblePullRequests(false, prNumber),
             // `analysisOnly` because this job checks out the default branch, not
             // the pull request's. A lock-file rewrite or an agent edit here would
