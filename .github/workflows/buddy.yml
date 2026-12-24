@@ -55,6 +55,11 @@ on:
         description: Specific issue number to update
         required: false
         type: string
+      pin:
+        description: Pin the dashboard issue
+        required: false
+        default: true
+        type: boolean
       # Common inputs
       dry_run:
         description: Dry run (preview only)
@@ -67,29 +72,25 @@ on:
         default: true
         type: boolean
 
-env:
-  # Use the built-in GITHUB_TOKEN for commits and PRs — contributions are attributed
-  # to github-actions[bot] instead of a personal account.
-  # BUDDY_TOKEN (a PAT with 'repo' and 'workflow' scopes) is used for
-  # workflow file updates, and to open the PR when the repository does not let
-  # GitHub Actions create pull requests. Create one at: https://github.com/settings/tokens
-  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  BUDDY_TOKEN: ${{ secrets.BUDDY_TOKEN }}
-
+# Steps get the tokens they need, rather than all of them: a job on a pull
+# request installs dependencies the pull request chose.
+#
+# GITHUB_TOKEN makes commits and PRs, so contributions are attributed to
+# github-actions[bot] instead of a personal account.
+# BUDDY_TOKEN (a PAT with 'repo' and 'workflow' scopes) is used for
+# workflow file updates, and to open the PR when the repository does not let
+# GitHub Actions create pull requests. Create one at: https://github.com/settings/tokens
 permissions:
   contents: write
   pull-requests: write
   issues: write
-  actions: write
+  actions: read
   checks: read
   statuses: read
 
-# Serialize runs per ref so parallel scheduled + manual triggers don't race
-# on the same branches/PRs. cancel-in-progress: false lets the currently
-# running job finish cleanly instead of being killed mid-commit.
-concurrency:
-  group: buddy-${{ github.ref }}
-  cancel-in-progress: false
+# There is no concurrency group for the whole workflow. GitHub cancels a run that
+# waits in a group as soon as another one arrives, so an edited pull request could
+# discard a scheduled update. The jobs that need one have their own.
 
 jobs:
   # Job to determine which jobs should run based on trigger
@@ -103,6 +104,13 @@ jobs:
     steps:
       - name: Determine which jobs to run
         id: determine
+        # Text somebody else chose, such as a branch name, reaches the script as
+        # an environment variable: written into it, it would be run.
+        env:
+          PR_ACTOR: ${{ github.actor }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          INPUT_JOB: ${{ github.event.inputs.job || 'all' }}
+          SCHEDULE: ${{ github.event.schedule }}
         run: |
           # Default to not running any jobs
           echo "run_check=false" >> $GITHUB_OUTPUT
@@ -112,8 +120,8 @@ jobs:
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             # PR body was edited — check if it's a buddy PR with rebase checkbox
             # Only run the check job (lightweight: just scans for the checkbox and rebases)
-            ACTOR="${{ github.actor }}"
-            BRANCH="${{ github.event.pull_request.head.ref }}"
+            ACTOR="$PR_ACTOR"
+            BRANCH="$PR_BRANCH"
 
             # Skip if the edit was made by a bot (prevents cascade loops where
             # buddy updates a PR body → fires edited event → re-triggers workflow)
@@ -126,7 +134,7 @@ jobs:
               echo "ℹ️ Non-buddy PR edited — skipping (branch: $BRANCH)"
             fi
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            JOB="${{ github.event.inputs.job || 'all' }}"
+            JOB="$INPUT_JOB"
             if [ "$JOB" = "all" ] || [ "$JOB" = "check" ]; then
               echo "run_check=true" >> $GITHUB_OUTPUT
             fi
@@ -138,11 +146,11 @@ jobs:
             fi
           elif [ "${{ github.event_name }}" = "schedule" ]; then
             # Determine based on cron schedule
-            if [ "${{ github.event.schedule }}" = "0 */2 * * *" ]; then
+            if [ "$SCHEDULE" = "0 */2 * * *" ]; then
               echo "run_update=true" >> $GITHUB_OUTPUT
-            elif [ "${{ github.event.schedule }}" = "15 */2 * * *" ]; then
+            elif [ "$SCHEDULE" = "15 */2 * * *" ]; then
               echo "run_dashboard=true" >> $GITHUB_OUTPUT
-            elif [ "${{ github.event.schedule }}" = "0 4 * * *" ]; then
+            elif [ "$SCHEDULE" = "0 4 * * *" ]; then
               echo "run_check=true" >> $GITHUB_OUTPUT
             fi
           fi
@@ -194,6 +202,10 @@ jobs:
     timeout-minutes: 30
     needs: [determine-jobs, setup]
     if: ${{ needs.determine-jobs.outputs.run_check == 'true' }}
+    concurrency:
+      group: buddy-branches
+      cancel-in-progress: false
+      queue: max
 
     steps:
       - name: Checkout repository
@@ -201,16 +213,15 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
-          # Pinned: this job also runs on pull_request:edited, where the default
-          # checkout is the PR merge commit — never run PR-modified code in a
+          # Pinned: this job also runs when somebody edits a pull request, where
+          # the default checkout is that pull request's code. Never run it in a
           # job whose environment holds BUDDY_TOKEN.
-          ref: main
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      # Buddy regenerates pantry.lock when it exists, and needs the tool to do so.
       - name: Setup Pantry (if needed)
         if: ${{ hashFiles('**/pantry.lock') != '' }}
         uses: pantry-pm/pantry/packages/action@v0.11.26
@@ -226,8 +237,10 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Check token permissions
+        env:
+          HAS_BUDDY_TOKEN: ${{ secrets.BUDDY_TOKEN != '' }}
         run: |
-          if [ -z "${{ secrets.BUDDY_TOKEN }}" ]; then
+          if [ "$HAS_BUDDY_TOKEN" != "true" ]; then
             echo "⚠️ Using GITHUB_TOKEN (limited permissions)"
             echo "💡 For full workflow file update support:"
             echo "   1. Create a Personal Access Token with 'repo' and 'workflow' scopes"
@@ -250,7 +263,7 @@ jobs:
           echo "🚀 Running update-check command..."
           set -e  # Exit on any error
 
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             echo "📋 Running in DRY RUN mode..."
             bun ./bin/cli.ts update-check --dry-run --verbose
           else
@@ -259,16 +272,19 @@ jobs:
           fi
 
         env:
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUDDY_TOKEN: ${{ secrets.BUDDY_TOKEN }}
 
       - name: Create check summary
         if: always()
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
         run: |
           echo "## 🔍 Check Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "- **Triggered by**: ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: ${{ github.event.inputs.dry_run || 'false' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Dry run**: $DRY_RUN" >> $GITHUB_STEP_SUMMARY
           echo "- **Time**: $(date)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -287,6 +303,10 @@ jobs:
     timeout-minutes: 30
     needs: [determine-jobs, setup]
     if: ${{ needs.determine-jobs.outputs.run_update == 'true' }}
+    concurrency:
+      group: buddy-branches
+      cancel-in-progress: false
+      queue: max
 
     steps:
       - name: Checkout repository
@@ -311,7 +331,6 @@ jobs:
         if: ${{ hashFiles('composer.json') != '' }}
         run: composer install --prefer-dist --optimize-autoloader
 
-      # Buddy regenerates pantry.lock when it exists, and needs the tool to do so.
       - name: Setup Pantry (if needed)
         if: ${{ hashFiles('**/pantry.lock') != '' }}
         uses: pantry-pm/pantry/packages/action@v0.11.26
@@ -327,44 +346,46 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Display update configuration
+        env:
+          STRATEGY: ${{ github.event.inputs.strategy || 'patch' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          PACKAGES: ${{ github.event.inputs.packages || 'all' }}
+          VERBOSE: ${{ github.event.inputs.verbose || 'true' }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           echo "🧪 **Buddy Update Mode**"
-          echo "Strategy: ${{ github.event.inputs.strategy || 'patch' }}"
-          echo "Dry Run: ${{ github.event.inputs.dry_run || 'false' }}"
-          echo "Packages: ${{ github.event.inputs.packages || 'all' }}"
-          echo "Verbose: ${{ github.event.inputs.verbose || 'true' }}"
+          echo "Strategy: $STRATEGY"
+          echo "Dry Run: $DRY_RUN"
+          echo "Packages: $PACKAGES"
+          echo "Verbose: $VERBOSE"
           echo "Triggered by: ${{ github.event_name }}"
           echo "Repository: ${{ github.repository }}"
-          echo "Branch: ${{ github.ref_name }}"
+          echo "Branch: $REF_NAME"
 
       - name: Run Buddy dependency updates
         if: ${{ github.event.inputs.dry_run != 'true' }}
         run: |
-          STRATEGY="${{ github.event.inputs.strategy || 'patch' }}"
-          PACKAGES="${{ github.event.inputs.packages }}"
-          VERBOSE="${{ github.event.inputs.verbose || 'true' }}"
-
           echo "🚀 Running dependency updates..."
           echo "This will create/update PRs if outdated dependencies are found"
           echo ""
 
           set -e  # Exit on any error
 
-          if [ "$PACKAGES" != "" ]; then
-            if [ "$VERBOSE" = "true" ]; then
-              bun ./bin/cli.ts update --packages "$PACKAGES" --verbose
-            else
-              bun ./bin/cli.ts update --packages "$PACKAGES"
-            fi
+          CMD=(bun ./bin/cli.ts update)
+          if [ -n "$PACKAGES" ]; then
+            CMD+=(--packages "$PACKAGES")
           else
-            if [ "$VERBOSE" = "true" ]; then
-              bun ./bin/cli.ts update --strategy "$STRATEGY" --verbose
-            else
-              bun ./bin/cli.ts update --strategy "$STRATEGY"
-            fi
+            CMD+=(--strategy "$STRATEGY")
           fi
+          if [ "$VERBOSE" = "true" ]; then
+            CMD+=(--verbose)
+          fi
+          "${CMD[@]}"
 
         env:
+          STRATEGY: ${{ github.event.inputs.strategy || 'patch' }}
+          PACKAGES: ${{ github.event.inputs.packages }}
+          VERBOSE: ${{ github.event.inputs.verbose || 'true' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUDDY_TOKEN: ${{ secrets.BUDDY_TOKEN }}
 
@@ -376,14 +397,19 @@ jobs:
 
       - name: Create update summary
         if: always()
+        env:
+          STRATEGY: ${{ github.event.inputs.strategy || 'patch' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          PACKAGES: ${{ github.event.inputs.packages || 'all' }}
+          VERBOSE: ${{ github.event.inputs.verbose || 'true' }}
         run: |
           echo "## 🚀 Dependency Update Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Strategy**: ${{ github.event.inputs.strategy || 'patch' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Strategy**: $STRATEGY" >> $GITHUB_STEP_SUMMARY
           echo "- **Triggered by**: ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: ${{ github.event.inputs.dry_run || 'false' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Packages**: ${{ github.event.inputs.packages || 'all' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Verbose**: ${{ github.event.inputs.verbose || 'true' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Dry run**: $DRY_RUN" >> $GITHUB_STEP_SUMMARY
+          echo "- **Packages**: $PACKAGES" >> $GITHUB_STEP_SUMMARY
+          echo "- **Verbose**: $VERBOSE" >> $GITHUB_STEP_SUMMARY
           echo "- **Time**: $(date)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -404,6 +430,9 @@ jobs:
     timeout-minutes: 15
     needs: [determine-jobs, setup, dependency-update]
     if: ${{ needs.determine-jobs.outputs.run_dashboard == 'true' && always() }}
+    concurrency:
+      group: buddy-dashboard
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repository
@@ -418,19 +447,28 @@ jobs:
         run: bun install
 
       - name: Display dashboard configuration
+        env:
+          PIN: ${{ github.event.inputs.pin || 'true' }}
+          TITLE: ${{ github.event.inputs.title || 'default' }}
+          ISSUE_NUMBER: ${{ github.event.inputs.issue_number || 'auto-detect' }}
+          VERBOSE: ${{ github.event.inputs.verbose || 'true' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           echo "📊 **Buddy Dashboard Management**"
-          echo "Pin Dashboard: ${{ github.event.inputs.pin || 'true' }}"
-          echo "Custom Title: ${{ github.event.inputs.title || 'default' }}"
-          echo "Issue Number: ${{ github.event.inputs.issue_number || 'auto-detect' }}"
-          echo "Verbose: ${{ github.event.inputs.verbose || 'true' }}"
-          echo "Dry Run: ${{ github.event.inputs.dry_run || 'false' }}"
+          echo "Pin Dashboard: $PIN"
+          echo "Custom Title: $TITLE"
+          echo "Issue Number: $ISSUE_NUMBER"
+          echo "Verbose: $VERBOSE"
+          echo "Dry Run: $DRY_RUN"
           echo "Triggered by: ${{ github.event_name }}"
           echo "Repository: ${{ github.repository }}"
-          echo "Branch: ${{ github.ref_name }}"
+          echo "Branch: $REF_NAME"
 
       - name: Pre-flight dashboard check
         if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "🔍 Pre-flight check: Looking for existing dashboard issues..."
 
@@ -456,12 +494,6 @@ jobs:
 
       - name: Update Dependency Dashboard
         run: |
-          PIN="${{ github.event.inputs.pin || 'true' }}"
-          TITLE="${{ github.event.inputs.title }}"
-          ISSUE_NUMBER="${{ github.event.inputs.issue_number }}"
-          VERBOSE="${{ github.event.inputs.verbose || 'true' }}"
-          DRY_RUN="${{ github.event.inputs.dry_run || 'false' }}"
-
           echo "📊 Updating dependency dashboard..."
           echo "Pin: $PIN"
           echo "Title: ${TITLE:-default}"
@@ -472,24 +504,30 @@ jobs:
 
           set -e  # Exit on any error
 
-          # Build the command
-          COMMAND="bun ./bin/cli.ts dashboard"
+          CMD=(bun ./bin/cli.ts dashboard)
 
-          if [ "$TITLE" != "" ]; then
-            COMMAND="$COMMAND --title \"$TITLE\""
+          if [ -n "$TITLE" ]; then
+            CMD+=(--title "$TITLE")
           fi
 
-          if [ "$ISSUE_NUMBER" != "" ]; then
-            COMMAND="$COMMAND --issue-number \"$ISSUE_NUMBER\""
+          if [ -n "$ISSUE_NUMBER" ]; then
+            CMD+=(--issue-number "$ISSUE_NUMBER")
+          fi
+
+          if [ "$PIN" = "true" ]; then
+            CMD+=(--pin)
+          else
+            CMD+=(--no-pin)
           fi
 
           if [ "$VERBOSE" = "true" ]; then
-            COMMAND="$COMMAND --verbose"
+            CMD+=(--verbose)
           fi
 
           if [ "$DRY_RUN" = "true" ]; then
             echo "📋 DRY RUN MODE - Command that would be executed:"
-            echo "$COMMAND"
+            printf '%q ' "${CMD[@]}"
+            echo ""
             echo ""
             echo "ℹ️ In dry run mode, dashboard content would be generated but no issue would be created/updated"
 
@@ -502,12 +540,18 @@ jobs:
             fi
           else
             echo "🚀 Executing dashboard update:"
-            echo "$COMMAND"
+            printf '%q ' "${CMD[@]}"
             echo ""
-            eval "$COMMAND"
+            echo ""
+            "${CMD[@]}"
           fi
 
         env:
+          PIN: ${{ github.event.inputs.pin || 'true' }}
+          TITLE: ${{ github.event.inputs.title }}
+          ISSUE_NUMBER: ${{ github.event.inputs.issue_number }}
+          VERBOSE: ${{ github.event.inputs.verbose || 'true' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUDDY_TOKEN: ${{ secrets.BUDDY_TOKEN }}
 
@@ -519,6 +563,8 @@ jobs:
 
       - name: Check dashboard status
         if: ${{ github.event.inputs.dry_run != 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "✅ Dashboard update completed"
           echo "🔗 Check your repository issues for the updated dependency dashboard"
@@ -540,15 +586,21 @@ jobs:
 
       - name: Create dashboard summary
         if: always()
+        env:
+          PIN: ${{ github.event.inputs.pin || 'true' }}
+          TITLE: ${{ github.event.inputs.title || 'default' }}
+          ISSUE_NUMBER: ${{ github.event.inputs.issue_number || 'auto-detect' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+          VERBOSE: ${{ github.event.inputs.verbose || 'true' }}
         run: |
           echo "## 📊 Dependency Dashboard Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- **Pin Dashboard**: ${{ github.event.inputs.pin || 'true' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Custom Title**: ${{ github.event.inputs.title || 'default' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Issue Number**: ${{ github.event.inputs.issue_number || 'auto-detect' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Pin Dashboard**: $PIN" >> $GITHUB_STEP_SUMMARY
+          echo "- **Custom Title**: $TITLE" >> $GITHUB_STEP_SUMMARY
+          echo "- **Issue Number**: $ISSUE_NUMBER" >> $GITHUB_STEP_SUMMARY
           echo "- **Triggered by**: ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Dry run**: ${{ github.event.inputs.dry_run || 'false' }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Verbose**: ${{ github.event.inputs.verbose || 'true' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Dry run**: $DRY_RUN" >> $GITHUB_STEP_SUMMARY
+          echo "- **Verbose**: $VERBOSE" >> $GITHUB_STEP_SUMMARY
           echo "- **Time**: $(date)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
@@ -563,7 +615,7 @@ jobs:
 
           echo "" >> $GITHUB_STEP_SUMMARY
 
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+          if [ "$DRY_RUN" = "true" ]; then
             echo "📋 **Dry Run**: No changes were made. Dashboard content was previewed only." >> $GITHUB_STEP_SUMMARY
           else
             echo "✅ **Dashboard Updated**: Check your repository issues for the updated dependency dashboard." >> $GITHUB_STEP_SUMMARY
