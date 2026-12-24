@@ -11,12 +11,12 @@ import { rewriteComposerConstraint } from '../utils/composer-parser'
 import { AsyncMemo, DEFAULT_CONCURRENCY, mapWithConcurrency } from '../utils/concurrency'
 import { isLocationRange } from '../utils/dependency-file-parser'
 import { formatError } from '../utils/errors'
-import { getComposerRegistryUrl, getGitHubApiUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
-import { getGitHubReadToken } from '../utils/github-auth'
+import { getComposerRegistryUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
 import { getUpdateType } from '../utils/helpers'
-import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
+import { fetchWithTimeout } from '../utils/http'
 import { npmUpgrades } from '../utils/npm-range'
 import { OciClient, parseImageRef } from './oci-client'
+import { readGitHub } from '../utils/github-read'
 import { createPathMatcher } from '../utils/globs'
 import { listProjectFiles } from '../utils/project-files'
 
@@ -130,27 +130,6 @@ function assertSafePkgArg(arg: string, label: string): void {
       `Refusing to pass untrusted ${label} to bun: ${JSON.stringify(arg)}`,
     )
   }
-}
-
-/**
- * Build headers for a GitHub API request, including auth when a token is
- * available.
- *
- * Anonymous requests are capped at 60 per hour and cannot see private repos,
- * which silently degrades release-date and action-version lookups on any busy
- * runner.
- */
-function githubHeaders(config?: BuddyConfig): Record<string, string> {
-  const headers: Record<string, string> = {
-    'Accept': 'application/vnd.github.v3+json',
-    'User-Agent': 'buddy',
-  }
-
-  const token = getGitHubReadToken(config)
-  if (token)
-    headers.Authorization = `Bearer ${token}`
-
-  return headers
 }
 
 /** One row of `composer outdated`. */
@@ -1525,10 +1504,8 @@ export class RegistryClient {
       if (!owner || !repo)
         return null
 
-      const apiUrl = `${getGitHubApiUrl(this.config)}/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(version)}`
-      const releaseData = await fetchJsonOrNull<{ published_at?: string }>(apiUrl, {
-        headers: githubHeaders(this.config),
-      })
+      const response = await readGitHub(`/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(version)}`, { config: this.config })
+      const releaseData = response.ok ? await response.json() as { published_at?: string } : null
 
       if (!releaseData?.published_at)
         return null

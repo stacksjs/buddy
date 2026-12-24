@@ -1,6 +1,5 @@
-import { getGitHubApiUrl } from './endpoints'
 import { getGitHubReadToken } from './github-auth'
-import { fetchWithTimeout } from './http'
+import { readGitHub } from './github-read'
 import { getDefaultLogger } from './logger'
 
 /** A stable release of a GitHub repository. */
@@ -15,24 +14,17 @@ export interface GitHubRelease {
  * @param owner - Repository owner
  * @param repo - Repository name
  * @param token - Token to authenticate with (default: the ambient one)
+ * @param isPublic - Whether the repository is known to be on github.com
  * @returns Up to 100 releases, or an empty list when they cannot be read
  */
 export async function fetchGitHubReleases(
   owner: string,
   repo: string,
   token: string | undefined = getGitHubReadToken(),
+  isPublic = false,
 ): Promise<GitHubRelease[]> {
   try {
-    const response = await fetchWithTimeout(
-      `${getGitHubApiUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases?per_page=100`,
-      {
-        headers: {
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'buddy',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-      },
-    )
+    const response = await readGitHub(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases?per_page=100`, { token, isPublic })
     const releases = response.ok
       ? await response.json() as Array<{ tag_name?: string, draft?: boolean, prerelease?: boolean, published_at?: string }>
       : []

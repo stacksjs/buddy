@@ -146,6 +146,7 @@ function isOwnGitLab(host: string): boolean {
  */
 export const PRIVATE_ENV_KEYS: ReadonlySet<string> = new Set([
   'GITHUB_TOKEN',
+  'GITHUB_COM_TOKEN',
   'GH_TOKEN',
   'BUDDY_TOKEN',
   'BUDDY_BOT_TOKEN',

@@ -225,6 +225,8 @@ describe('platform-neutrality', () => {
     // Reporters and helpers that build links into the host repository.
     'src/security/reporters/github.ts',
     'src/utils/helpers.ts',
+    'src/utils/github-read.ts',
+    'src/utils/github-releases.ts',
     'src/types.ts',
     // Documentation links to buddy's own repository.
     'src/ai/providers/openai.ts',

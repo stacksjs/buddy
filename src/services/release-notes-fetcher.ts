@@ -2,8 +2,8 @@ import type { BuddyConfig } from '../types'
 import type { Logger } from '../utils/logger'
 import { semver } from 'bun'
 import process from 'node:process'
-import { getComposerRegistryUrl, getGitHubApiUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
-import { getGitHubReadToken } from '../utils/github-auth'
+import { DEFAULT_GITHUB_SERVER_URL, getComposerRegistryUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
+import { readGitHub } from '../utils/github-read'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
 
@@ -43,10 +43,6 @@ interface GitHubReleaseResponse {
   assets?: GitHubReleaseAsset[]
 }
 
-interface GitHubContentsResponse {
-  content?: string
-}
-
 interface PackagistServiceVersion {
   description?: string
   homepage?: string
@@ -83,20 +79,6 @@ export interface ReleaseAsset {
   contentType: string
 }
 
-export interface ChangelogEntry {
-  version: string
-  date: string
-  changes: {
-    added?: string[]
-    changed?: string[]
-    deprecated?: string[]
-    removed?: string[]
-    fixed?: string[]
-    security?: string[]
-  }
-  notes?: string
-}
-
 export interface PackageInfo {
   name: string
   description?: string
@@ -112,6 +94,61 @@ export interface PackageInfo {
   weeklyDownloads?: number
   lastPublish?: string
   maintainers?: Array<{ name: string, email?: string }>
+}
+
+interface GitHubRepository {
+  owner: string
+  repo: string
+}
+
+const RELEASES_PER_PAGE = 100
+
+/** `v1.2.3`, `name@1.2.3`, `name-v1.2.3` or `name/v1.2.3`: what is released, and its version. */
+const RELEASE_TAG = /^(?:(.+?)[@/_-])?(v?\d+(?:\.\d+)*(?:-[0-9A-Z.-]+)?(?:\+[0-9A-Z.-]+)?)$/i
+
+/** Prefixes that say a tag is a release and not of what. */
+const GENERIC_TAG_PREFIXES = new Set(['release', 'releases', 'rel', 'version', 'ver', 'v'])
+
+/**
+ * The releases that belong to one package.
+ *
+ * A monorepo publishes all of its packages from one list. Where any tag names
+ * the package, the others are about something else.
+ */
+function releasesOf<T>(
+  releases: T[],
+  packageName: string,
+  repo: string,
+  tagOf: (release: T) => string,
+): Array<{ version: string, release: T }> {
+  const names = new Set([packageName, packageName.split('/').at(-1)!].map(name => name.toLowerCase()))
+  const parsed = releases.flatMap((release) => {
+    const match = RELEASE_TAG.exec(tagOf(release))
+    return match ? [{ name: match[1]?.toLowerCase(), version: match[2]!, release }] : []
+  })
+  const named = parsed.filter(({ name }) => name !== undefined && names.has(name))
+  const own = named.length > 0
+    ? named
+    : parsed.filter(({ name }) => name === undefined || GENERIC_TAG_PREFIXES.has(name) || name === repo.toLowerCase())
+  return own.map(({ version, release }) => ({ version, release }))
+}
+
+function toReleaseNote({ version, release }: { version: string, release: GitHubReleaseResponse }): ReleaseNote {
+  return {
+    version,
+    date: release.published_at,
+    title: release.name ?? release.tag_name,
+    body: release.body ?? '',
+    htmlUrl: release.html_url,
+    ...(release.author?.login ? { author: release.author.login } : {}),
+    isPrerelease: release.prerelease,
+    assets: release.assets?.map(asset => ({
+      name: asset.name,
+      downloadUrl: asset.browser_download_url,
+      size: asset.size,
+      contentType: asset.content_type,
+    })) ?? [],
+  }
 }
 
 export class ReleaseNotesFetcher {
@@ -130,32 +167,11 @@ export class ReleaseNotesFetcher {
   }
 
   /**
-   * Headers for GitHub API reads, authenticated when a token is available.
-   *
-   * Release notes are fetched for every package in a PR, so running anonymous
-   * exhausts the 60 requests/hour limit on the first sizeable update batch and
-   * silently produces PRs with no changelogs.
-   */
-  private githubHeaders(): Record<string, string> {
-    const headers: Record<string, string> = {
-      'User-Agent': this.userAgent,
-      'Accept': 'application/vnd.github.v3+json',
-    }
-
-    const token = getGitHubReadToken(this.config)
-    if (token)
-      headers.Authorization = `Bearer ${token}`
-
-    return headers
-  }
-
-  /**
    * Fetch comprehensive package information including release notes
    */
   async fetchPackageInfo(packageName: string, currentVersion: string, newVersion: string): Promise<{
     packageInfo: PackageInfo
     releaseNotes: ReleaseNote[]
-    changelog: ChangelogEntry[]
     compareUrl?: string
   }> {
     // Return mock data in test mode to avoid network calls
@@ -176,7 +192,6 @@ export class ReleaseNotesFetcher {
           repository: { type: 'git', url: `https://github.com/${repoInfo.owner}/${repoInfo.repo}` },
         },
         releaseNotes: [],
-        changelog: [],
         compareUrl: this.generateCompareUrl(repoInfo.owner, repoInfo.repo, currentVersion, newVersion),
       }
     }
@@ -187,24 +202,22 @@ export class ReleaseNotesFetcher {
 
       // Try to get release notes from GitHub if repository is available
       let releaseNotes: ReleaseNote[] = []
-      let changelog: ChangelogEntry[] = []
       let compareUrl: string | undefined
 
       if (packageInfo.repository?.url) {
         const githubInfo = this.parseGitHubUrl(packageInfo.repository.url)
         if (githubInfo) {
-          releaseNotes = await this.fetchGitHubReleases(githubInfo.owner, githubInfo.repo, currentVersion, newVersion)
-          compareUrl = this.generateCompareUrl(githubInfo.owner, githubInfo.repo, currentVersion, newVersion)
-
-          // Try to fetch changelog from repository
-          changelog = await this.fetchChangelog(githubInfo.owner, githubInfo.repo)
+          const published = await this.fetchReleasePage(githubInfo, 1)
+          releaseNotes = releasesOf(published, packageName, githubInfo.repo, release => release.tag_name)
+            .filter(({ version }) => this.isVersionBetween(version, currentVersion, newVersion))
+            .map(toReleaseNote)
+          compareUrl = await this.findCompareUrl(githubInfo, packageName, currentVersion, newVersion, published.map(release => release.tag_name))
         }
       }
 
       return {
         packageInfo,
         releaseNotes,
-        changelog,
         compareUrl,
       }
     }
@@ -218,7 +231,6 @@ export class ReleaseNotesFetcher {
           repository: { type: 'git', url: `https://github.com/search?q=${encodeURIComponent(packageName)}&type=repositories` },
         },
         releaseNotes: [],
-        changelog: [],
       }
     }
   }
@@ -338,60 +350,49 @@ export class ReleaseNotesFetcher {
       return []
     }
 
-    const collected: ReleaseNote[] = []
+    const collected: GitHubReleaseResponse[] = []
 
     for (let page = 1; page <= maxPages; page++) {
-      const response = await fetchWithTimeout(
-        `${getGitHubApiUrl()}/repos/${repoInfo.owner}/${repoInfo.repo}/releases?per_page=100&page=${page}`,
-        { headers: this.githubHeaders() },
-      ).catch(() => null)
-
-      if (!response?.ok)
-        break
-
-      const releases = await response.json().catch(() => null) as GitHubReleaseResponse[] | null
-      if (!Array.isArray(releases) || releases.length === 0)
-        break
-
-      for (const release of releases) {
-        collected.push({
-          version: release.tag_name,
-          date: release.published_at,
-          title: release.name ?? release.tag_name,
-          body: release.body ?? '',
-          htmlUrl: release.html_url,
-          isPrerelease: release.prerelease,
-        })
-      }
+      const releases = await this.fetchReleasePage(repoInfo, page)
+      collected.push(...releases)
 
       // Releases come back newest-first, though an LTS backport can appear on
-      // an earlier page. Only stop early when every parseable release on the
-      // page is at or below the installed version.
-      const parsedVersions = releases
-        .map(release => this.getComparableVersion(release.tag_name.replace(/^v/, '')))
-        .filter((version): version is string => version !== null)
-      const cleanCurrent = this.getComparableVersion(currentVersion)
-      const allAtOrBelowFloor = parsedVersions.length > 0 && cleanCurrent !== null && parsedVersions.every((version) => {
-        try {
-          return semver.order(version, cleanCurrent) <= 0
-        }
-        catch {
-          return version <= cleanCurrent
-        }
-      })
-      if (allAtOrBelowFloor || releases.length < 100)
+      // an earlier page. Only stop early when every release of this package on
+      // the page is at or below the installed version.
+      const versions = releasesOf(releases, packageName, repoInfo.repo, release => release.tag_name)
+        .map(({ version }) => this.getComparableVersion(version))
+        .filter(version => version !== null)
+      const floor = this.getComparableVersion(currentVersion)
+      if (releases.length < RELEASES_PER_PAGE || (floor !== null && versions.length > 0 && versions.every(version => semver.order(version, floor) <= 0)))
         break
     }
 
-    return collected.filter(release =>
-      this.isVersionBetween(release.version.replace(/^v/, ''), currentVersion, newVersion),
-    )
+    return releasesOf(collected, packageName, repoInfo.repo, release => release.tag_name)
+      .filter(({ version }) => this.isVersionBetween(version, currentVersion, newVersion))
+      .map(toReleaseNote)
+  }
+
+  /** One page of a repository's releases, newest first; empty when it cannot be read. */
+  private async fetchReleasePage({ owner, repo }: GitHubRepository, page: number): Promise<GitHubReleaseResponse[]> {
+    const releases = await this.readPublicGitHub<GitHubReleaseResponse[]>(`/repos/${owner}/${repo}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`)
+    return Array.isArray(releases) ? releases : []
+  }
+
+  private async readPublicGitHub<T>(path: string): Promise<T | null> {
+    try {
+      const response = await readGitHub(path, { config: this.config, isPublic: true })
+      return response.ok ? await response.json() as T : null
+    }
+    catch (error) {
+      this.logger.debug(`Could not read ${path} from GitHub: ${error}`)
+      return null
+    }
   }
 
   /**
    * Parse GitHub repository URL
    */
-  private parseGitHubUrl(repositoryUrl: string): { owner: string, repo: string } | null {
+  private parseGitHubUrl(repositoryUrl: string): GitHubRepository | null {
     try {
       // Handle different URL formats, including npm `github:owner/repo` shorthand.
       const cleanUrl = repositoryUrl
@@ -428,148 +429,44 @@ export class ReleaseNotesFetcher {
   }
 
   /**
-   * Fetch GitHub releases between versions
+   * Link to the changes between two versions, using tags that exist.
+   *
+   * @returns The link, or undefined when either version has no tag
    */
-  private async fetchGitHubReleases(
-    owner: string,
-    repo: string,
-    currentVersion: string,
-    newVersion: string,
-  ): Promise<ReleaseNote[]> {
-    try {
-      const response = await fetchWithTimeout(
-        `${getGitHubApiUrl()}/repos/${owner}/${repo}/releases?per_page=50`,
-        { headers: this.githubHeaders() },
-      )
+  private async findCompareUrl(
+    { owner, repo }: GitHubRepository,
+    packageName: string,
+    fromVersion: string,
+    toVersion: string,
+    releaseTags: string[],
+  ): Promise<string | undefined> {
+    const from = this.getComparableVersion(fromVersion)
+    const to = this.getComparableVersion(toVersion)
+    if (!from || !to)
+      return undefined
 
-      if (!response.ok) {
-        return []
-      }
+    const tagFor = (tags: string[], version: string): string | undefined =>
+      releasesOf(tags, packageName, repo, tag => tag).find(entry => this.getComparableVersion(entry.version) === version)?.release
+    let fromTag = tagFor(releaseTags, from)
+    let toTag = tagFor(releaseTags, to)
 
-      const releases = await response.json() as GitHubReleaseResponse[]
-
-      // Filter releases between current and new version
-      return releases
-        .filter((release) => {
-          const releaseVersion = release.tag_name.replace(/^v/, '')
-          return this.isVersionBetween(releaseVersion, currentVersion, newVersion)
-        })
-        .map(release => ({
-          version: release.tag_name,
-          date: release.published_at,
-          title: release.name ?? release.tag_name,
-          body: release.body ?? '',
-          htmlUrl: release.html_url,
-          compareUrl: this.generateCompareUrl(owner, repo, currentVersion, release.tag_name),
-          author: release.author?.login,
-          isPrerelease: release.prerelease,
-          assets: release.assets?.map(asset => ({
-            name: asset.name,
-            downloadUrl: asset.browser_download_url,
-            size: asset.size,
-            contentType: asset.content_type,
-          })) ?? [],
-        }))
+    if (!toTag || !fromTag) {
+      // Many projects tag without publishing a release. The tags around a
+      // version are found by the form of the one that is known.
+      const listed = await this.readPublicGitHub<Array<{ name: string }>>(`/repos/${owner}/${repo}/tags?per_page=${RELEASES_PER_PAGE}`)
+      const tags = Array.isArray(listed) ? listed.map(tag => tag.name) : []
+      toTag ??= tagFor(tags, to)
+      fromTag ??= tagFor(tags, from)
     }
-    catch (error) {
-      this.logger.warn(`Failed to fetch GitHub releases for ${owner}/${repo}:`, error)
-      return []
-    }
-  }
-
-  /**
-   * Fetch changelog from repository
-   */
-  private async fetchChangelog(owner: string, repo: string): Promise<ChangelogEntry[]> {
-    // Try common changelog file names
-    const changelogFiles = ['CHANGELOG.md', 'CHANGELOG.rst', 'HISTORY.md', 'RELEASES.md']
-
-    for (const filename of changelogFiles) {
-      try {
-        const response = await fetchWithTimeout(
-          `${getGitHubApiUrl()}/repos/${owner}/${repo}/contents/${filename}`,
-          { headers: this.githubHeaders() },
-        )
-
-        if (response.ok) {
-          const data = await response.json() as GitHubContentsResponse
-          if (data.content) {
-            const content = Buffer.from(data.content, 'base64').toString('utf-8')
-            return this.parseChangelog(content)
-          }
-        }
-      }
-      catch {
-        // Continue to next file
-      }
+    if (!fromTag && toTag?.endsWith(to)) {
+      const expected = `${toTag.slice(0, -to.length)}${from}`
+      const ref = await this.readPublicGitHub<{ ref?: string }>(`/repos/${owner}/${repo}/git/ref/tags/${expected.split('/').map(encodeURIComponent).join('/')}`)
+      fromTag = ref?.ref ? expected : undefined
     }
 
-    return []
-  }
-
-  /**
-   * Parse changelog content (basic markdown parsing)
-   */
-  private parseChangelog(content: string): ChangelogEntry[] {
-    const entries: ChangelogEntry[] = []
-    const lines = content.split('\n')
-
-    const VALID_SECTIONS: Record<string, keyof ChangelogEntry['changes']> = {
-      added: 'added',
-      changed: 'changed',
-      deprecated: 'deprecated',
-      removed: 'removed',
-      fixed: 'fixed',
-      security: 'security',
-    }
-
-    let currentEntry: Partial<ChangelogEntry> | null = null
-    let currentSection: keyof ChangelogEntry['changes'] | null = null
-
-    for (const line of lines) {
-      // Check H3 section headers (### Added, ### Fixed, etc.) BEFORE H2 so
-      // `### Added` is not misparsed as a `##` version header.
-      const sectionMatch = line.match(/^###\s+(.+)/)
-      if (sectionMatch && currentEntry) {
-        const normalized = sectionMatch[1].trim().toLowerCase()
-        currentSection = Object.hasOwn(VALID_SECTIONS, normalized)
-          ? VALID_SECTIONS[normalized]
-          : null
-        continue
-      }
-
-      // Version headers (`## [1.0.0] - 2023-01-01` or `## 1.0.0 - 2023-01-01`)
-      const versionMatch = line.match(/^##\s+(?:\[([^\]]+)\]|([^\s-]+))(?:\s*[-–—]\s*|\s+)?(.*)/)
-      if (versionMatch) {
-        if (currentEntry) {
-          entries.push(currentEntry as ChangelogEntry)
-        }
-        currentEntry = {
-          version: (versionMatch[1] ?? versionMatch[2]).trim(),
-          date: (versionMatch[3] ?? '').trim(),
-          changes: {},
-        }
-        currentSection = null
-        continue
-      }
-
-      // List items
-      const itemMatch = line.match(/^[-*]\s+(.+)/)
-      if (itemMatch && currentEntry && currentSection) {
-        if (!currentEntry.changes)
-          currentEntry.changes = {}
-        if (!Object.hasOwn(currentEntry.changes, currentSection)) {
-          currentEntry.changes[currentSection] = []
-        }
-        currentEntry.changes[currentSection]!.push(itemMatch[1])
-      }
-    }
-
-    if (currentEntry) {
-      entries.push(currentEntry as ChangelogEntry)
-    }
-
-    return entries.slice(0, 10) // Limit to recent entries
+    return fromTag && toTag
+      ? `${DEFAULT_GITHUB_SERVER_URL}/${owner}/${repo}/compare/${encodeURIComponent(fromTag)}...${encodeURIComponent(toTag)}`
+      : undefined
   }
 
   /**

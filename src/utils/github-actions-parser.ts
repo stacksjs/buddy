@@ -1,7 +1,6 @@
 import type { Dependency, PackageFile, PackageUpdate } from '../types'
-import { getGitHubApiUrl } from './endpoints'
 import { getGitHubReadToken } from './github-auth'
-import { fetchWithTimeout } from './http'
+import { readGitHub } from './github-read'
 import { getDefaultLogger } from './logger'
 
 /**
@@ -238,15 +237,8 @@ export async function fetchActionTagCommit(
   if (!owner || !repo)
     return null
 
-  const headers: Record<string, string> = {
-    'Accept': 'application/vnd.github.v3+json',
-    'User-Agent': 'buddy',
-  }
-  if (token)
-    headers.Authorization = `Bearer ${token}`
-
   try {
-    const response = await fetchWithTimeout(`${getGitHubApiUrl()}/repos/${owner}/${repo}/commits/${encodeURIComponent(tag)}`, { headers })
+    const response = await readGitHub(`/repos/${owner}/${repo}/commits/${encodeURIComponent(tag)}`, { token })
     if (!response.ok)
       return null
     const commit = await response.json() as { sha?: string }
@@ -274,25 +266,9 @@ export async function fetchLatestActionVersion(
     const [owner, repo] = actionName.split('/')
     getDefaultLogger().info(`🔍 Fetching latest version for ${owner}/${repo}`)
 
-    // Prepare headers with authentication if available
-    const headers: Record<string, string> = {
-      'Accept': 'application/vnd.github.v3+json',
-      'User-Agent': 'buddy',
-    }
-
-    // Authenticate when possible: anonymous GitHub API access is capped at 60
-    // requests/hour, which a workflow scanning many actions exhausts quickly.
-    if (token) {
-      headers.Authorization = `Bearer ${token}`
-    }
-
-    const apiUrl = getGitHubApiUrl()
-
     // First try to get the latest release
     getDefaultLogger().info(`📡 Trying latest release for ${owner}/${repo}`)
-    const latestResponse = await fetchWithTimeout(`${apiUrl}/repos/${owner}/${repo}/releases/latest`, {
-      headers,
-    })
+    const latestResponse = await readGitHub(`/repos/${owner}/${repo}/releases/latest`, { token })
 
     if (latestResponse.ok) {
       const release = await latestResponse.json() as { tag_name?: string }
@@ -308,9 +284,7 @@ export async function fetchLatestActionVersion(
     // If latest release fails or doesn't exist, try to get all releases
     // This helps with actions that don't use the latest tag or have different versioning
     getDefaultLogger().info(`📡 Trying all releases for ${owner}/${repo}`)
-    const releasesResponse = await fetchWithTimeout(`${apiUrl}/repos/${owner}/${repo}/releases?per_page=10`, {
-      headers,
-    })
+    const releasesResponse = await readGitHub(`/repos/${owner}/${repo}/releases?per_page=10`, { token })
 
     if (releasesResponse.ok) {
       const releases = await releasesResponse.json()
@@ -348,9 +322,7 @@ export async function fetchLatestActionVersion(
 
     // If we still can't find a release, try to get tags
     getDefaultLogger().info(`📡 Trying tags for ${owner}/${repo}`)
-    const tagsResponse = await fetchWithTimeout(`${apiUrl}/repos/${owner}/${repo}/tags?per_page=10`, {
-      headers,
-    })
+    const tagsResponse = await readGitHub(`/repos/${owner}/${repo}/tags?per_page=10`, { token })
 
     if (tagsResponse.ok) {
       const tags = await tagsResponse.json()

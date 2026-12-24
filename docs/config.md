@@ -541,6 +541,11 @@ const config: BuddyConfig = {
 }
 ```
 
+Release notes and Zig packages on github.com are read from github.com, and so is
+any action your server does not have. Your Enterprise token is never sent there.
+Those requests are anonymous, which GitHub limits to 60 an hour; set
+`GITHUB_COM_TOKEN` to a github.com token without any scopes to raise that.
+
 ## Configuration Validation
 
 Buddy validates your configuration when it loads, before any network or git

@@ -1,6 +1,5 @@
 import process from 'node:process'
-import { getGitHubApiUrl } from './endpoints'
-import { fetchWithTimeout } from './http'
+import { readGitHub } from './github-read'
 import { getDefaultLogger } from './logger'
 
 /** A GitHub-hosted Zig dependency, parsed out of its tarball URL. */
@@ -75,20 +74,10 @@ export async function fetchLatestZigVersion(source: ZigSource, token?: string): 
   const logger = getDefaultLogger()
 
   try {
-    const headers: Record<string, string> = {
-      'Accept': 'application/vnd.github.v3+json',
-      'User-Agent': 'buddy',
-    }
-    if (token)
-      headers.Authorization = `Bearer ${token}`
-
     if (!GITHUB_SEGMENT_RE.test(source.owner) || !GITHUB_SEGMENT_RE.test(source.repo))
       return null
 
-    const response = await fetchWithTimeout(
-      `${getGitHubApiUrl()}/repos/${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}/releases/latest`,
-      { headers },
-    )
+    const response = await readGitHub(`/repos/${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}/releases/latest`, { token, isPublic: true })
 
     if (!response.ok) {
       logger.debug(`No latest release for ${source.owner}/${source.repo}: ${response.status}`)
