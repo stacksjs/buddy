@@ -61,7 +61,9 @@ describe('RegistryClient - Composer Integration', () => {
     }))
 
     // Mock the runCommand method
+    // A call no test expected must fail, not run the Composer installed here.
     runCommandSpy = spyOn(registryClient as any, 'runCommand')
+      .mockImplementation(async (...args: unknown[]) => { throw new Error(`Unexpected command: ${JSON.stringify(args)}`) })
 
     // Mock global fetch
     fetchSpy = spyOn(globalThis, 'fetch')
@@ -125,6 +127,9 @@ describe('RegistryClient - Composer Integration', () => {
       runCommandSpy.mockResolvedValueOnce('Composer version 2.5.8')
       // Mock composer outdated call
       runCommandSpy.mockResolvedValueOnce(JSON.stringify(mockOutdatedOutput))
+      // Mock the composer show call of each package
+      runCommandSpy.mockResolvedValueOnce(JSON.stringify({ versions: ['10.16.0', '10.15.0', '10.0.0'] }))
+      runCommandSpy.mockResolvedValueOnce(JSON.stringify({ versions: ['10.3.0', '10.0.0'] }))
 
       // Mock package metadata calls
       const mockMetadata = {
