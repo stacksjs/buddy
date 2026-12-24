@@ -247,6 +247,8 @@ async function publishFix(
     }
 
     if (missingLockFiles(paths, workspace).length > 0) {
+      const { assertSafeToInstall } = await import('../agent/changes')
+      await assertSafeToInstall(workspace, changes.commit, changes.entries)
       const { lockFiles, failures } = await regenerateLockFiles(paths, workspace)
       if (failures.length > 0)
         throw new Error(`Could not regenerate the lock files: ${failures.join('; ')}`)

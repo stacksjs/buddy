@@ -5,7 +5,7 @@ import type { Logger } from '../utils/logger'
 import type { FinishingTouch } from './tasks'
 import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
-import { changedSince, readChangedFiles, takeBaseline } from './changes'
+import { assertSafeToInstall, changedSince, readChangedFiles, takeBaseline } from './changes'
 import { runAgent, wrapUntrusted } from './runner'
 import { IsolationUnavailableError, runIsolated } from './sandbox'
 import { buildShellEnv } from './tools/shell'
@@ -237,6 +237,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
   const branch = stackedBranchName(pullRequest, touch.name)
 
   try {
+    await assertSafeToInstall(options.workspace, baseline.commit, changedEntries)
     // Branched from the pull request's head, and targeting it: the stack sits
     // on top of the contributor's work rather than beside it.
     await provider.createBranch(branch, pullRequest.head)

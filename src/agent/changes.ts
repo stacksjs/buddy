@@ -1,8 +1,9 @@
 import type { FileChange } from '../types'
 import { Buffer } from 'node:buffer'
 import { lstat, realpath } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
+import { basename, resolve, sep } from 'node:path'
 import { runGit } from '../utils/git'
+import { isLockfileManifest } from '../utils/lock-file'
 
 /** A file that differs from where the workspace started. */
 export interface ChangedEntry {
@@ -94,4 +95,65 @@ export async function readChangedFiles(workspace: string, entries: ChangedEntry[
   }
 
   return files
+}
+
+/** Files that tell a package manager what to run or where to fetch from. */
+const INSTALLER_SETTINGS = /^(?:\.npmrc|\.yarnrc(?:\.yml)?|\.pnpmfile\.[cm]?js|bunfig\.toml|pnpm-workspace\.ya?ml|auth\.json|pantry\.(?:jsonc?|toml))$/
+
+/** Raised when bringing lock files up to date could run code an agent chose. */
+export class UnsafeInstallError extends Error {
+  constructor(reason: string) {
+    super(`The lock files cannot be updated automatically, because the change ${reason}. A person has to review that part and commit it.`)
+    this.name = 'UnsafeInstallError'
+  }
+}
+
+/**
+ * Refuse changes that would steer the package manager Buddy runs next.
+ *
+ * Lock files are regenerated with Buddy's own privileges, outside the isolation
+ * the agent's commands get. Skipping install scripts is not enough there: a
+ * setting can name a program to run, and a dependency fetched from a repository
+ * can bring settings of its own.
+ *
+ * @param workspace - Repository directory
+ * @param commit - Commit the workspace started from
+ * @param entries - Files the agent changed
+ * @throws {UnsafeInstallError} When a manifest changed along with such a setting
+ */
+export async function assertSafeToInstall(workspace: string, commit: string, entries: ChangedEntry[]): Promise<void> {
+  const manifests = entries.filter(entry => isLockfileManifest(entry.path) && entry.type !== 'delete')
+  if (manifests.length === 0)
+    return
+
+  const settings = entries.find(({ path }) => INSTALLER_SETTINGS.test(basename(path)) || /(?:^|\/)\.yarn\//.test(path))
+  if (settings)
+    throw new UnsafeInstallError(`also edits package manager settings (\`${settings.path}\`)`)
+
+  for (const { path } of manifests.filter(entry => entry.path.endsWith('.json'))) {
+    const before = installSources(await runGit(['show', `${commit}:./${path}`], workspace).catch(() => '{}'))
+    const added = [...installSources(await Bun.file(resolve(workspace, path)).text())].find(source => !before.has(source))
+    if (added)
+      throw new UnsafeInstallError(`makes \`${path}\` install from \`${added}\``)
+  }
+}
+
+/** Everything in a manifest that says where to install from, other than a registry version. */
+function installSources(manifest: string): Set<string> {
+  const { packageManager, repositories, ...fields } = JSON.parse(manifest) as Record<string, unknown>
+  const sources = new Set([packageManager, repositories].filter(Boolean).map(value => typeof value === 'string' ? value : JSON.stringify(value)))
+
+  const collect = (value: unknown): void => {
+    if (typeof value === 'string' && /[/:]/.test(value) && !/^(?:catalog|npm|workspace):/.test(value))
+      sources.add(value)
+    else if (typeof value === 'object' && value !== null)
+      Object.values(value).forEach(collect)
+  }
+  for (const key of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides', 'resolutions', 'pnpm', 'catalog', 'catalogs'])
+    collect(fields[key])
+  // Bun also keeps catalogs under `workspaces`, beside a list of globs.
+  const { catalog, catalogs } = (fields.workspaces ?? {}) as Record<string, unknown>
+  collect(catalog)
+  collect(catalogs)
+  return sources
 }

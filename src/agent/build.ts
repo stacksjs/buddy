@@ -7,7 +7,7 @@ import { redact } from '../ai/redact'
 import { formatError } from '../utils/errors'
 import { runGit } from '../utils/git'
 import { getDefaultLogger } from '../utils/logger'
-import { readChangedFiles, takeBaseline } from './changes'
+import { assertSafeToInstall, readChangedFiles, takeBaseline, UnsafeInstallError } from './changes'
 import { implementMode } from './modes'
 import { runAgent } from './runner'
 import { unverifiedReason, verifyChanges } from './stacked'
@@ -106,6 +106,15 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
       changedFiles,
       comment: `${baseBranch} changed ${moved.map(path => `\`${path}\``).join(', ')} while I was working on the same files, so I opened no pull request over it. Tick the box again to start from the current state.`,
     }
+  }
+
+  try {
+    await assertSafeToInstall(workspace, baseline.commit, entries)
+  }
+  catch (error) {
+    if (!(error instanceof UnsafeInstallError))
+      throw error
+    return { changedFiles, comment: `I opened no pull request. ${error.message}` }
   }
 
   const verification = await verifyChanges(workspace, options.testCommand, options)

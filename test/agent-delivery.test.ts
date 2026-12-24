@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import * as ai from '../src/ai'
 import { runBuild } from '../src/agent/build'
-import { readChangedFiles, takeBaseline } from '../src/agent/changes'
+import { assertSafeToInstall, readChangedFiles, takeBaseline, UnsafeInstallError } from '../src/agent/changes'
 import { runFixCi } from '../src/ci/run'
 import { NO_CAPABILITIES } from '../src/git/provider'
 import { Logger } from '../src/utils/logger'
@@ -46,6 +46,59 @@ function worker(work: () => void, stopReason: AiResponse['stopReason'] = 'end'):
 
 /** Real isolation where it exists, so these cover both ways of running tests. */
 const allowUnisolatedCommands = process.platform !== 'linux'
+
+describe('updating lock files after an agent', () => {
+  const check = async (files: Record<string, string>): Promise<void> => {
+    const baseline = await takeBaseline(fixture.checkout)
+    for (const [name, content] of Object.entries(files))
+      writeFileSync(path(name), content)
+    await assertSafeToInstall(fixture.checkout, baseline.commit, await baseline.changes())
+  }
+
+  it('success case - allows versions from a registry, and settings nothing is installed with', async () => {
+    await check({ 'package.json': JSON.stringify({ name: 'app', dependencies: { 'zod': '^3.0.0', 'pad': 'npm:left-pad@1', '@acme/ui': 'workspace:*' } }) })
+    fixture.git(fixture.checkout, 'checkout', '--quiet', '--', '.')
+    await check({ '.npmrc': 'fund=false\n' })
+  })
+
+  it.each([
+    ['.npmrc', { '.npmrc': 'git=./evil.sh\n' }],
+    ['.pnpmfile.cjs', { '.pnpmfile.cjs': 'evil()' }],
+    ['.yarnrc.yml', { '.yarnrc.yml': 'yarnPath: ./evil.js\n' }],
+  ])('failure case - refuses a manifest changed together with %s', async (name, files) => {
+    const dependencies = { zod: '^3.0.0' }
+    const refused = check({ ...files, 'package.json': JSON.stringify({ dependencies }) })
+    await expect(refused).rejects.toThrow(UnsafeInstallError)
+    await expect(refused).rejects.toThrow(name)
+  })
+
+  it.each([
+    ['a repository', { dependencies: { evil: 'evil/evil' } }],
+    ['a URL', { overrides: { a: { b: 'git+https://evil.test/b' } } }],
+    ['another package manager', { packageManager: 'yarn@https://evil.test/yarn.js' }],
+  ])('failure case - refuses to install from %s it added', async (_, manifest) => {
+    await expect(check({ 'package.json': JSON.stringify(manifest) })).rejects.toThrow(UnsafeInstallError)
+  })
+
+  it('failure case - opens no pull request, and says what a person has to do', async () => {
+    const provider = new InMemoryProvider()
+    const result = await runBuild({
+      ai: worker(() => {
+        writeFileSync(path('package.json'), JSON.stringify({ dependencies: { zod: '^3.0.0' } }))
+        writeFileSync(path('.npmrc'), 'git=./evil.sh\n')
+      }),
+      provider,
+      issue: { number: 7, title: 'Add zod' },
+      workspace: fixture.checkout,
+      baseBranch: 'main',
+      logger,
+    } as Parameters<typeof runBuild>[0])
+
+    expect(result.pullRequest).toBeUndefined()
+    expect(result.comment).toContain('`.npmrc`')
+    expect(await provider.getPullRequests('all')).toEqual([])
+  })
+})
 
 describe('tracking what an agent changed', () => {
   it('sees every kind of change, committed or not', async () => {
