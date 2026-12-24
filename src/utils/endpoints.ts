@@ -1,4 +1,5 @@
 import type { BuddyConfig } from '../types'
+import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -129,10 +130,12 @@ export const PRIVATE_ENV_KEYS: ReadonlySet<string> = new Set([
   'BITBUCKET_APP_PASSWORD',
   'ANTHROPIC_API_KEY',
   'OPENAI_API_KEY',
+  'OPENAI_COMPATIBLE_API_KEY',
   'GOOGLE_API_KEY',
   'GEMINI_API_KEY',
   'OPENROUTER_API_KEY',
   'DISCORD_BOT_TOKEN',
+  'JIRA_API_TOKEN',
   'PANTRY_TOKEN',
   'ACTIONS_RUNTIME_TOKEN',
   'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
@@ -250,6 +253,16 @@ function readNpmrc(cwd: string): NpmrcSettings {
 /** A registry as `bunfig.toml` may declare one. */
 type BunfigRegistry = string | { url?: string, token?: string, username?: string, password?: string }
 
+/** Read a username or password out of a URL, where a bare `%` may stand for itself. */
+function decodeUserInfo(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  }
+  catch {
+    return value
+  }
+}
+
 /**
  * Add the registries a project's `bunfig.toml` declares, which win over
  * `.npmrc` as they do for Bun itself.
@@ -273,13 +286,13 @@ function readBunfig(cwd: string, settings: NpmrcSettings): void {
     const read = (value: string | undefined): string =>
       expandCredential((value ?? '').replace(/\$(\w+)/g, '${$1}'), url.host, settings.serviceTokens)
     const token = read(entry.token)
-    const username = read(entry.username) || decodeURIComponent(url.username)
-    const password = read(entry.password) || decodeURIComponent(url.password)
+    const username = read(entry.username) || decodeUserInfo(url.username)
+    const password = read(entry.password) || decodeUserInfo(url.password)
     const key = `//${url.host}${url.pathname.replace(/\/+$/, '')}/`
     if (token)
       settings.credentials.set(key, { _authToken: token })
     else if (username && password)
-      settings.credentials.set(key, { username, _password: btoa(password) })
+      settings.credentials.set(key, { username, _password: Buffer.from(password).toString('base64') })
 
     // `fetch` refuses a URL that carries credentials.
     url.username = ''

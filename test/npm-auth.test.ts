@@ -119,6 +119,19 @@ acme = { token = "$NPM_TOKEN", url = "https://npm.acme.test/npm/" }
     expect(getNpmAuthHeaders('https://evil.test', root)).toEqual({})
   })
 
+  it('takes a password with any character in it', async () => {
+    const authorization = async (password: string): Promise<string | undefined> => {
+      await Bun.write(join(root, 'bunfig.toml'), `[install]\nregistry = { url = "https://npm.any.test/", username = "ann", password = "${password}" }\n`)
+      clearNpmrcCache()
+      return getNpmAuthHeaders('https://npm.any.test', root).Authorization
+    }
+    expect(await authorization('pässwörd€')).toBe(`Basic ${Buffer.from('ann:pässwörd€').toString('base64')}`)
+
+    await Bun.write(join(root, 'bunfig.toml'), '[install]\nregistry = "https://ann:50%off@npm.any.test/"\n')
+    clearNpmrcCache()
+    expect(getNpmAuthHeaders('https://npm.any.test', root)).toEqual({ Authorization: `Basic ${btoa('ann:50%off')}` })
+  })
+
   it('ignores a bunfig.toml it cannot parse', async () => {
     await Bun.write(join(root, 'bunfig.toml'), '[install\nregistry = ')
     expect(getNpmRegistryUrl('react', undefined, root)).toBe('https://registry.npmjs.org')
