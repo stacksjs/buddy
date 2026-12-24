@@ -13,6 +13,8 @@ export interface FinishingTouch {
   mode: AgentMode
   /** Default destination for the result */
   defaultOutput: TouchOutput
+  /** Whether the task is about what the review found, rather than the pull request as a whole */
+  needsFindings?: true
   /** Build the task text for a specific pull request */
   buildTask: (context: { summary?: string, files?: string[] }) => string
 }
@@ -68,6 +70,7 @@ export const autofixTouch: FinishingTouch = {
   description: 'Apply the committable suggestions from the review',
   mode: implementMode,
   defaultOutput: 'commit',
+  needsFindings: true,
   buildTask: ({ summary }) => [
     'Apply the fixes identified by the review on this pull request.',
     '',

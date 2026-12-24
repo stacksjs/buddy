@@ -2,10 +2,16 @@ import type { AiClient } from '../ai/types'
 import type { GitProvider } from '../git/provider'
 import type { PullRequest } from '../types'
 import type { Logger } from '../utils/logger'
+import type { WorkspaceBaseline } from './changes'
 import type { FinishingTouch } from './tasks'
+import type { AgentRunResult } from './types'
 import { redact } from '../ai/redact'
+import { parseFindingMarker } from '../review/marker'
+import { loadReviewState } from '../review/tracking'
+import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
-import { assertSafeToInstall, changedSince, readChangedFiles, takeBaseline } from './changes'
+import { assertSafeToInstall, changedSince, readChangedFiles, renderChanges, setAside, takeBaseline } from './changes'
+import { proposeChange } from './publish'
 import { runAgent, wrapUntrusted } from './runner'
 import { IsolationUnavailableError, runIsolated } from './sandbox'
 import { buildShellEnv } from './tools/shell'
@@ -138,7 +144,33 @@ export interface StackedOptions {
   allowUnisolatedCommands?: boolean
   /** Files the agent may consider, for context */
   files?: string[]
+  /** Whether another touch follows in the same workspace, which must not see this one's changes */
+  hasNext?: boolean
   logger?: Logger
+}
+
+/** Room for the diff in a comment, which GitHub limits to 65,536 characters in all. */
+const MAX_DIFF_CHARS = 45_000
+
+/** Room for what the agent says. */
+const MAX_ANSWER_CHARS = 60_000
+
+/**
+ * What the review found and nobody has fixed or dismissed yet.
+ *
+ * Read from Buddy's own comments, in full where the finding has one.
+ *
+ * @returns The findings as text, or null when there are none
+ */
+async function openFindings(provider: GitProvider, prNumber: number): Promise<string | null> {
+  const findings = (await loadReviewState(provider, prNumber))?.findings.filter(finding => finding.status === 'open') ?? []
+  if (findings.length === 0)
+    return null
+
+  const comments = new Map((await provider.listOwnComments?.(prNumber) ?? []).map(body => [parseFindingMarker(body), body]))
+  return findings
+    .map(({ id, path, severity, category, message }) => `- ${path} (${severity}, ${category}): ${comments.get(id) ?? message}`)
+    .join('\n\n')
 }
 
 /**
@@ -178,13 +210,23 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
   const logger = options.logger ?? getDefaultLogger()
   const { provider, pullRequest, touch } = options
 
+  const findings = touch.needsFindings ? await openFindings(provider, pullRequest.number) : undefined
+  if (findings === null) {
+    return {
+      mode: 'none',
+      changedFiles: [],
+      verified: false,
+      comment: `**${touch.description}** — my review has no open findings on this pull request. Ask for one with \`@buddy review\`.`,
+    }
+  }
+
   logger.info(`✨ Running finishing touch '${touch.name}' on PR #${pullRequest.number}`)
 
   const baseline = await takeBaseline(options.workspace)
   const agentResult = await runAgent(options.ai, {
     mode: touch.mode,
     task: touch.buildTask({
-      summary: wrapUntrusted(pullRequest.title),
+      summary: wrapUntrusted(findings ?? `${pullRequest.title}\n\n${pullRequest.body}`.trim()),
       files: options.files ?? [],
     }),
     context: {
@@ -196,10 +238,31 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
     logger,
   })
 
+  try {
+    return await deliver(options, agentResult, baseline, logger)
+  }
+  finally {
+    if (options.hasNext)
+      await setAside(options.workspace, baseline.commit, await baseline.changes(), `buddy ${touch.name} on #${pullRequest.number}`)
+  }
+}
+
+/** Turn what the agent left in the workspace into a pull request or a comment. */
+async function deliver(
+  options: StackedOptions,
+  agentResult: AgentRunResult,
+  baseline: WorkspaceBaseline,
+  logger: Logger,
+): Promise<StackedResult> {
+  const { provider, pullRequest, touch } = options
+
   // A stacked pull request that removes a contributor's file is a much larger
   // claim than one that edits it, so deletions are left out.
   const changedEntries = (await baseline.changes()).filter(entry => entry.type !== 'delete')
   const changedFiles = changedEntries.map(entry => entry.path)
+
+  const text = redact(agentResult.output).trim()
+  const answer = text.length > MAX_ANSWER_CHARS ? `${text.slice(0, MAX_ANSWER_CHARS)}…` : text
 
   if (changedFiles.length === 0) {
     return {
@@ -207,8 +270,9 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
       changedFiles: [],
       verified: false,
       comment: agentResult.stopReason === 'completed'
-        ? `**${touch.description}** — nothing to change.`
-        : `**${touch.description}** — stopped before finishing (${agentResult.stopReason}), and left nothing behind.`,
+        // The answer is the result of a plan, and the reason when nothing changed.
+        ? answer ? `**${touch.description}**\n\n${answer}` : `**${touch.description}** — nothing to change.`
+        : [`**${touch.description}** — stopped before finishing (${agentResult.stopReason}), and left nothing behind.`, answer].filter(Boolean).join('\n\n'),
     }
   }
 
@@ -225,14 +289,25 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
     && touch.defaultOutput !== 'suggestion'
     && (verification.passed || !verification.ran)
 
-  if (!shouldStack) {
-    return {
-      mode: 'suggestions',
+  const suggest = async (reason?: string): Promise<StackedResult> => ({
+    mode: 'suggestions',
+    changedFiles,
+    verified: verification.passed,
+    comment: renderSuggestionComment(touch, {
       changedFiles,
-      verified: verification.passed,
-      comment: renderSuggestionComment(touch, changedFiles, verification, agentResult.stopReason),
-    }
-  }
+      verification,
+      stopReason: agentResult.stopReason,
+      diff: await renderChanges(options.workspace, baseline.commit, changedEntries),
+      reason,
+    }),
+  })
+
+  if (!shouldStack)
+    return await suggest()
+  // The branch is in somebody else's repository, and the same name here is
+  // some other branch.
+  if (pullRequest.isFromFork)
+    return await suggest('This pull request comes from a fork, where I cannot open a branch.')
 
   const branch = stackedBranchName(pullRequest, touch.name)
 
@@ -240,20 +315,16 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
     await assertSafeToInstall(options.workspace, baseline.commit, changedEntries)
     // Branched from the pull request's head, and targeting it: the stack sits
     // on top of the contributor's work rather than beside it.
-    await provider.createBranch(branch, pullRequest.head)
-    await provider.commitChanges(
+    const { pullRequest: stacked, updated } = await proposeChange(provider, {
       branch,
-      `chore: ${touch.description.toLowerCase()} for #${pullRequest.number}`,
-      await readChangedFiles(options.workspace, changedEntries),
-      pullRequest.head,
-    )
-
-    const stacked = await provider.createPullRequest({
-      title: `${touch.description} for #${pullRequest.number}`,
-      body: renderStackedBody(touch, pullRequest, changedFiles, verification),
-      head: branch,
       base: pullRequest.head,
-      labels: ['buddy', 'finishing-touch'],
+      message: `chore: ${touch.description.toLowerCase()} for #${pullRequest.number}`,
+      files: await readChangedFiles(options.workspace, changedEntries),
+      pullRequest: {
+        title: `${touch.description} for #${pullRequest.number}`,
+        body: renderStackedBody(touch, pullRequest, changedFiles, verification),
+        labels: ['buddy', 'finishing-touch'],
+      },
     })
 
     return {
@@ -261,7 +332,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
       pullRequest: stacked,
       changedFiles,
       verified: verification.passed,
-      comment: `**${touch.description}** — opened [#${stacked.number}](${stacked.url}) targeting this branch.`
+      comment: `**${touch.description}** — ${updated ? 'updated' : 'opened'} [#${stacked.number}](${stacked.url}) targeting this branch.`
         + (verification.ran ? '' : ` ${unverifiedReason(verification)}, so this is unverified.`),
     }
   }
@@ -269,13 +340,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
     // Falling back to suggestions rather than failing: the work is done, and
     // losing it because a branch could not be pushed would waste it.
     logger.warn(`⚠️ Could not open a stacked pull request: ${error}`)
-
-    return {
-      mode: 'suggestions',
-      changedFiles,
-      verified: verification.passed,
-      comment: renderSuggestionComment(touch, changedFiles, verification, agentResult.stopReason),
-    }
+    return await suggest(`I could not open a pull request for this: ${redact(formatError(error)).split('\n')[0]}`)
   }
 }
 
@@ -318,13 +383,21 @@ function renderStackedBody(
 /** Comment for a touch delivered as suggestions rather than a branch. */
 function renderSuggestionComment(
   touch: FinishingTouch,
-  changedFiles: string[],
-  verification: Verification,
-  stopReason?: string,
+  { changedFiles, verification, stopReason, diff, reason }: {
+    changedFiles: string[]
+    verification: Verification
+    stopReason: string
+    diff: string
+    /** Why this is not a pull request, when it would normally be one */
+    reason?: string
+  },
 ): string {
   const lines = [`**${touch.description}**`, '']
 
-  if (stopReason && stopReason !== 'completed') {
+  if (reason)
+    lines.push(reason, '')
+
+  if (stopReason !== 'completed') {
     lines.push(
       `The agent stopped before finishing (${stopReason}), so what follows is`,
       'partial work rather than a complete change.',
@@ -342,14 +415,28 @@ function renderSuggestionComment(
     )
   }
 
-  lines.push('Files that would change:', '', ...changedFiles.map(file => `- \`${file}\``))
+  const safeDiff = redact(diff)
+  // Cut at the end of a line; a reader can at least see where it stops.
+  const shown = safeDiff.length > MAX_DIFF_CHARS ? safeDiff.slice(0, safeDiff.lastIndexOf('\n', MAX_DIFF_CHARS)) : safeDiff.trimEnd()
+
+  lines.push('Files that would change:', '', ...changedFiles.slice(0, 100).map(file => `- \`${file}\``))
+  if (changedFiles.length > 100)
+    lines.push(`- … and ${changedFiles.length - 100} more`)
+  lines.push('', '<details><summary>The change</summary>', '', ...fenced(shown, 'diff'), '')
+  if (safeDiff.length > MAX_DIFF_CHARS)
+    lines.push('The rest is too long for a comment.', '')
+  lines.push('</details>')
 
   if (verification.output) {
-    const safeOutput = redact(verification.output)
-    const backtickRuns = safeOutput.match(/`{3,}/g)
-    const fence = '`'.repeat((backtickRuns ? Math.max(...backtickRuns.map(m => m.length)) : 2) + 1)
-    lines.push('', '<details><summary>Test output</summary>', '', fence, safeOutput, fence, '', '</details>')
+    lines.push('', '<details><summary>Test output</summary>', '', ...fenced(redact(verification.output)), '', '</details>')
   }
 
   return lines.join('\n')
+}
+
+/** A code block whose fence is longer than any inside it. */
+function fenced(text: string, language = ''): string[] {
+  const longest = Math.max(2, ...(text.match(/`{3,}/g) ?? []).map(run => run.length))
+  const fence = '`'.repeat(longest + 1)
+  return [`${fence}${language}`, text, fence]
 }

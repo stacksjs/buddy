@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { detectChangedFiles, runStackedTouch, stackedBranchName, verifyChanges } from '../src/agent/stacked'
 import { FINISHING_TOUCHES } from '../src/agent/tasks'
+import { emptyReviewState, findingMarker, serializeReviewState } from '../src/review/marker'
 import { InMemoryProvider } from './git/in-memory-provider'
 import { Logger } from '../src/utils/logger'
 
@@ -318,5 +319,166 @@ describe('stacked delivery', () => {
     })
 
     expect(await memory.getFileContent('seed.txt', 'contributor/feature')).toBe(before)
+  })
+
+  const defaults = {
+    pullRequest: pr(),
+    testCommand: ['true'],
+    allowUnisolatedCommands: true,
+    logger: Logger.silent(),
+  }
+
+  /** A client that remembers its first instructions and answers with `text`. */
+  function answering(text: string, tasks: string[] = []): AiClient {
+    return {
+      ...stubClient(),
+      async complete({ messages }): Promise<AiResponse> {
+        tasks.push(JSON.stringify(messages))
+        return { text, toolCalls: [], stopReason: 'end', usage: { inputTokens: 1, outputTokens: 1 }, model: 'test' }
+      },
+    }
+  }
+
+  it('success case - a plan is posted', async () => {
+    const result = await runStackedTouch({
+      ...defaults,
+      provider: await provider(),
+      touch: FINISHING_TOUCHES.plan,
+      ai: answering('1. Split the parser.'),
+      workspace: root,
+    })
+
+    expect(result.mode).toBe('none')
+    expect(result.comment).toContain('1. Split the parser.')
+  })
+
+  it('success case - a suggestion shows the change itself', async () => {
+    await writeFile(join(root, 'mine.txt'), 'work in progress\n')
+    const ai = stubClient('end', 'simpler\n')
+    const result = await runStackedTouch({
+      ...defaults,
+      provider: await provider(),
+      touch: FINISHING_TOUCHES.simplify,
+      ai: {
+        ...ai,
+        async complete(request): Promise<AiResponse> {
+          await writeFile(join(root, 'helper.ts'), 'export const x = 1\n')
+          return await ai.complete(request)
+        },
+      },
+      workspace: root,
+    })
+
+    expect(result.mode).toBe('suggestions')
+    expect(result.comment).toContain('-seed\n+simpler')
+    expect(result.comment).toContain('+++ b/helper.ts\n@@ -0,0 +1,1 @@\n+export const x = 1')
+    expect(result.comment).not.toContain('work in progress')
+  })
+
+  it('edge case - a change too long for a comment is cut, and says so', async () => {
+    const result = await runStackedTouch({
+      ...defaults,
+      provider: await provider(),
+      touch: FINISHING_TOUCHES.simplify,
+      ai: stubClient('end', 'a line of code\n'.repeat(10_000)),
+      workspace: root,
+    })
+
+    expect(result.comment.length).toBeLessThan(65_536)
+    expect(result.comment).toContain('too long for a comment')
+  })
+
+  it('success case - autofix is given what the review found', async () => {
+    const memory = await provider()
+    const finding = { path: 'seed.txt', severity: 'major', category: 'bug', anchor: 'x', status: 'open' } as const
+    memory.listOwnComments = async () => [
+      `Use a Set here, because the list can hold thousands.\n\n${findingMarker('f1')}`,
+      `Review\n\n${serializeReviewState({
+        ...emptyReviewState(),
+        reviewedSha: 'abc',
+        findings: [
+          { ...finding, id: 'f1', message: 'Use a Set here' },
+          { ...finding, id: 'f2', message: 'Handles no empty input' },
+          { ...finding, id: 'f3', message: 'Already dealt with', status: 'resolved' },
+        ],
+      })}`,
+    ]
+    const tasks: string[] = []
+
+    await runStackedTouch({ ...defaults, provider: memory, touch: FINISHING_TOUCHES.autofix, ai: answering('done', tasks), workspace: root })
+
+    expect(tasks[0]).toContain('because the list can hold thousands')
+    expect(tasks[0]).toContain('Handles no empty input')
+    expect(tasks[0]).not.toContain('Already dealt with')
+  })
+
+  it('failure case - autofix does not run when the review found nothing', async () => {
+    const tasks: string[] = []
+    const result = await runStackedTouch({ ...defaults, provider: await provider(), touch: FINISHING_TOUCHES.autofix, ai: answering('done', tasks), workspace: root })
+
+    expect(result.comment).toContain('no open findings')
+    expect(tasks).toEqual([])
+  })
+
+  it('success case - asking again updates the pull request', async () => {
+    const memory = await provider()
+    const touch = async (edit: string) => await runStackedTouch({
+      ...defaults,
+      provider: memory,
+      touch: FINISHING_TOUCHES.docstrings,
+      ai: stubClient('end', edit),
+      workspace: root,
+      hasNext: true,
+    })
+
+    const first = await touch('first\n')
+    const second = await touch('second\n')
+
+    expect(second.pullRequest?.number).toBe(first.pullRequest!.number)
+    expect(second.comment).toContain('updated')
+    expect(await memory.getFileContent('seed.txt', 'contributor/feature-buddy-docstrings')).toBe('second\n')
+    expect(await memory.getPullRequests('open')).toHaveLength(1)
+  })
+
+  it('success case - the next touch does not see what this one did', async () => {
+    await writeFile(join(root, 'mine.txt'), 'work in progress\n')
+    await runStackedTouch({
+      ...defaults,
+      provider: await provider(),
+      touch: FINISHING_TOUCHES.docstrings,
+      ai: {
+        ...stubClient(),
+        async complete(request): Promise<AiResponse> {
+          await writeFile(join(root, 'new [a].ts'), 'export {}\n')
+          await writeFile(join(root, 'seed.txt'), 'edited\n')
+          await run(['git', 'commit', '-qam', 'by the agent'], root)
+          return await stubClient().complete(request)
+        },
+      },
+      workspace: root,
+      hasNext: true,
+    })
+
+    // Only what was already different is left, and nothing is lost.
+    expect(await detectChangedFiles(root)).toEqual(['mine.txt'])
+    expect(await Bun.file(join(root, 'seed.txt')).text()).toBe('seed\n')
+    const stash = Bun.spawnSync(['git', 'stash', 'list'], { cwd: root }).stdout.toString()
+    expect(stash).toContain('buddy docstrings on #42')
+  })
+
+  it('failure case - a fork gets the change as a comment', async () => {
+    const memory = await provider()
+    const result = await runStackedTouch({
+      ...defaults,
+      pullRequest: pr({ isFromFork: true, head: 'main' }),
+      provider: memory,
+      touch: FINISHING_TOUCHES.docstrings,
+      ai: stubClient('end', 'edited\n'),
+      workspace: root,
+    })
+
+    expect(result.mode).toBe('suggestions')
+    expect(result.comment).toContain('fork')
+    expect(await memory.branchExists('main-buddy-docstrings')).toBe(false)
   })
 })

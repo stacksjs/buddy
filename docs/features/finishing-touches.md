@@ -57,7 +57,7 @@ hero:
           → verifying: bun test
             214 pass, 0 fail
 
-          branch  buddy/update-queue/buddy-unit-tests
+          branch  buddy/update-queue-buddy-unit-tests
           opened  #129 → buddy/update-queue
 
         $ buddy touch 128 --dry-run
@@ -87,7 +87,7 @@ features:
 
 ## Delivered as a stacked pull request {#stacked}
 
-A touch never appends a quiet commit to the branch you are reviewing. It opens a branch of its own — `<your-branch>/buddy-<touch>` — and a pull request targeting your branch, labelled `buddy` and `finishing-touch`.
+A touch never appends a quiet commit to the branch you are reviewing. It opens a branch of its own — `<your-branch>-buddy-<touch>` — and a pull request targeting your branch, labelled `buddy` and `finishing-touch`.
 
 That shape is the whole point:
 
@@ -95,7 +95,9 @@ That shape is the whole point:
 - **Refusing is a close.** Nothing to revert, nothing to force-push.
 - **Your branch is unchanged** until you say otherwise, so a touch cannot invalidate the review already in flight.
 
-Touches whose output is a *suggestion* rather than a commit — `simplify` and `plan` — never open a branch at all. They post what they would do and stop.
+Touches whose output is a *suggestion* rather than a commit — `simplify` and `plan` — never open a branch at all. They post the plan, or the change as a diff, and stop. The same happens when the tests fail, and on a pull request from a fork, where Buddy cannot open a branch.
+
+Asking for a touch again replaces what the first run delivered, in the same pull request. `autofix` works from the review's open findings, so it needs a review to have found something.
 
 ## Running one
 
@@ -112,6 +114,8 @@ buddy touch 128 --name unit-tests    # run one directly
 buddy touch 128 --test-command "bun test"
 buddy touch 128 --dry-run            # report what would run
 ```
+
+Only boxes ticked by the edit that started the run count, so one left ticked by an earlier run is not run twice. Several ticked together each start from the same code: what one changed is put in a `git stash` before the next begins.
 
 `--test-command` names the command that verifies the change. Without it Buddy uses what it can discover in the project, and a repository with no test command gets a touch that says so rather than one that claims a green run it never had.
 

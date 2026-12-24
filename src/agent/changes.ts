@@ -97,6 +97,47 @@ export async function readChangedFiles(workspace: string, entries: ChangedEntry[
   return files
 }
 
+/**
+ * Render changes as a unified diff.
+ *
+ * @param workspace - Repository directory
+ * @param commit - Commit to compare with
+ * @param entries - Files to show
+ */
+export async function renderChanges(workspace: string, commit: string, entries: ChangedEntry[]): Promise<string> {
+  const existing = entries.filter(entry => entry.type !== 'create').map(entry => entry.path)
+  const parts = existing.length > 0
+    ? [await runGit(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--relative', commit, '--', ...existing], workspace)]
+    : []
+
+  // Written out by hand, because git only shows files it knows about.
+  for (const { path, content, encoding } of await readChangedFiles(workspace, entries.filter(entry => entry.type === 'create'))) {
+    const lines = content.replace(/\n$/, '').split('\n')
+    parts.push(encoding === 'base64'
+      ? `new binary file ${path}\n`
+      : `--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}`).join('\n')}\n`)
+  }
+  return parts.join('')
+}
+
+/**
+ * Take changes out of the workspace, so the next task starts where this did.
+ *
+ * Stashed rather than deleted: this can be somebody's own checkout.
+ *
+ * @param workspace - Repository directory
+ * @param commit - Commit the workspace started from
+ * @param entries - Files to put back
+ * @param label - What the stash is called
+ */
+export async function setAside(workspace: string, commit: string, entries: ChangedEntry[], label: string): Promise<void> {
+  // Work the agent committed itself becomes ordinary changes again.
+  if ((await runGit(['rev-parse', 'HEAD'], workspace)).trim() !== commit)
+    await runGit(['reset', '--quiet', commit], workspace)
+  if (entries.length > 0)
+    await runGit(['stash', 'push', '--quiet', '--include-untracked', '--message', label, '--', ...entries.map(entry => `:(top,literal)${entry.path}`)], workspace)
+}
+
 /** Files that tell a package manager what to run or where to fetch from. */
 const INSTALLER_SETTINGS = /^(?:\.npmrc|\.yarnrc(?:\.yml)?|\.pnpmfile\.[cm]?js|bunfig\.toml|pnpm-workspace\.ya?ml|auth\.json|pantry\.(?:jsonc?|toml))$/
 

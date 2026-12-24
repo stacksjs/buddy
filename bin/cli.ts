@@ -3079,7 +3079,7 @@ cli
       const { runStackedTouch } = await import('../src/agent/stacked')
       const testCommandArgs = options.testCommand?.trim().split(/\s+/).filter(Boolean)
 
-      for (const name of selected) {
+      for (const [index, name] of selected.entries()) {
         if (!FINISHING_TOUCHES[name]) {
           logger.warn(`⚠️ Unknown finishing touch '${name}', skipping`)
           continue
@@ -3091,6 +3091,7 @@ cli
           touch: getFinishingTouch(name),
           ai,
           workspace: process.cwd(),
+          hasNext: index < selected.length - 1,
           ...(testCommandArgs?.length ? { testCommand: testCommandArgs } : {}),
           ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
           logger,

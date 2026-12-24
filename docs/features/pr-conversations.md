@@ -63,7 +63,7 @@ features:
     details: "@buddy review reads only what changed since the last run. @buddy full-review starts over, for when the branch has moved far enough that incremental is the wrong answer."
   - title: "Ask it anything"
     icon: "❓"
-    details: "Anything that is not a command is treated as a question about this diff, and answered in the thread with the code in front of it."
+    details: "Anything that is not a command is treated as a question about this diff, and answered in the thread with the diff, the lines you commented on and the conversation in front of it."
   - title: "Quiet when you need it"
     icon: "🔕"
     details: "@buddy pause stops the reviewer on a noisy pull request without disabling it repository-wide. @buddy resume starts it again."
@@ -76,7 +76,7 @@ features:
   - title: "Permission-checked"
     icon: "🔐"
     span: 2
-    details: "A command is dispatched only after the commenter's write access is verified. On a public repository a contributor without write access lands in restricted mode, which draws from read-only tools — so the worst a hostile comment can do is ask Buddy to read something it can already read."
+    details: "Commands and questions are answered only after the commenter's write access is verified. On a public repository, anyone else can ask for the help table and nothing more."
 ---
 
 ## How it is wired
@@ -110,6 +110,14 @@ jobs:
 
 `buddy setup` generates this for you. The command reads the event payload from the environment, so there is nothing to wire by hand.
 
+## What counts as a command
+
+A command is the mention, the command word and at most a few polite words: `@buddy review this again please`. Anything longer is a question, so `@buddy merge conflicts keep coming back, why?` is answered and merges nothing.
+
+`plan`, `remember` and questions take text, which can continue on the lines below and quote code. `remember` records the first paragraph.
+
+A comment on a line of the diff is answered in its thread. If a command fails, Buddy replies with the reason.
+
 ## Issues answer too
 
 `buddy handle-issue` posts Buddy's quick-links on a new issue — a set of checkboxes that turn an issue into an action without anyone having to remember the command names. Tick "Make a plan" and Buddy replies with an implementation plan; plan mode draws only from read tools, so it can propose work it cannot perform.
@@ -118,12 +126,13 @@ Either way — the checkbox or `@buddy plan` — Buddy reads the issue through a
 
 ## Permissions {#permissions}
 
-Buddy classifies the actor before it classifies the request:
+Buddy checks who is asking before it looks at what they ask:
 
-| Actor | Mode | Can it change the repository? |
-| --- | --- | --- |
-| Write access or above | The mode the command asks for | Yes, where the command is a writing one |
-| No write access | `restricted` | No — read tools only |
+| Actor | What Buddy does |
+| --- | --- |
+| Write access or above | Runs the command, or answers the question |
+| No write access | Answers `@buddy help`, and ignores everything else |
+| A bot, Buddy included | Nothing |
 
 Public repositories accept input from anyone, so the actor is gated exactly as tightly as the task. An unknown mode name raises an error rather than falling back to a permissive default, because silently landing in `implement` on a typo would be the worst possible failure.
 

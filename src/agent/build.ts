@@ -9,6 +9,7 @@ import { runGit } from '../utils/git'
 import { getDefaultLogger } from '../utils/logger'
 import { assertSafeToInstall, readChangedFiles, takeBaseline, UnsafeInstallError } from './changes'
 import { implementMode } from './modes'
+import { proposeChange } from './publish'
 import { runAgent } from './runner'
 import { unverifiedReason, verifyChanges } from './stacked'
 import { BUILTIN_TOOLS } from './toolbelt'
@@ -129,20 +130,19 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
     'Written by Buddy at a maintainer\'s request. It is a draft because nobody has reviewed it yet.',
   ].join('\n')
 
-  if (!(await provider.branchExists(branch)))
-    await provider.createBranch(branch, baseBranch)
-  await provider.commitChanges(branch, title, await readChangedFiles(workspace, entries), baseBranch)
-
-  const open = (await provider.getPullRequests('open')).find(pr => pr.head === branch && !pr.isFromFork)
-  const pullRequest = open
-    ? await provider.updatePullRequest(open.number, { body })
-    : await provider.createPullRequest({ title, body, head: branch, base: baseBranch, draft: true })
-  logger.success(`✅ ${open ? 'Updated' : 'Opened'} draft PR #${pullRequest.number} for issue #${issue.number}`)
+  const { pullRequest, updated } = await proposeChange(provider, {
+    branch,
+    base: baseBranch,
+    message: title,
+    files: await readChangedFiles(workspace, entries),
+    pullRequest: { title, body, draft: true },
+  })
+  logger.success(`✅ ${updated ? 'Updated' : 'Opened'} draft PR #${pullRequest.number} for issue #${issue.number}`)
 
   return {
     pullRequest,
     changedFiles,
-    comment: `I ${open ? 'updated' : 'opened'} a draft pull request for this: [#${pullRequest.number}](${pullRequest.url}). ${describeVerification(verification)}`,
+    comment: `I ${updated ? 'updated' : 'opened'} a draft pull request for this: [#${pullRequest.number}](${pullRequest.url}). ${describeVerification(verification)}`,
   }
 }
 
