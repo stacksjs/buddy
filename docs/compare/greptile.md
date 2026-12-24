@@ -81,11 +81,11 @@ Product capabilities change; check Greptile's own documentation before deciding 
 
 Be honest about this one, because the architectural difference is real:
 
-- **Findings that need the whole codebase.** "This duplicates a helper three packages away", "this breaks a caller you did not touch", "this contradicts a convention used everywhere else". A diff-scoped reviewer will miss some of those. If that class of finding is the one you are buying, an index-backed reviewer is the design that produces it.
+- **Findings that need the whole codebase.** "This duplicates a helper three packages away", "this breaks a caller you did not touch", "this contradicts a convention used everywhere else". Buddy can search the repository while it reviews, which finds the callers of what a change touches, but it only finds what it thinks to look for. If that class of finding is the one you are buying, an index-backed reviewer is the design that produces it.
 - **Large, old, unfamiliar codebases** where the context that matters is rarely adjacent to the change.
 - **You want a hosted product**, with a dashboard, support and no CI work.
 
-Buddy narrows the gap with repository guidelines and remembered notes, but it does not close it, and pretending otherwise would not help you choose.
+Buddy narrows the gap with repository search, guidelines and remembered notes, but it does not close it, and pretending otherwise would not help you choose.
 
 ## Where Buddy is different
 

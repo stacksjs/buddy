@@ -19,8 +19,17 @@ answers:
 4. **Registry metadata** — description, homepage, license and publish dates —
    which is always available and is what the summary table is built from.
 
-Composer packages resolve through Packagist to the same underlying repository,
-so a PHP dependency hosted on GitHub gets the same treatment as an npm one.
+Every ecosystem gets the same treatment, as long as the package is developed on
+GitHub. What differs is how Buddy finds the
+repository of a package:
+
+| Dependency | Where the repository comes from |
+| --- | --- |
+| npm | The registry the project uses, private ones included |
+| Composer | Packagist |
+| Python, Rust, Go, Ruby | [deps.dev](https://deps.dev), which is sent the package name |
+| Docker images | The `org.opencontainers.image.source` label of the image |
+| GitHub Actions, Zig | The dependency names it itself |
 
 Because every version between the current and the target is fetched, a bump
 that skips several patches shows each one. Where the source repository is
