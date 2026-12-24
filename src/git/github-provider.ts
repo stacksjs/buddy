@@ -2071,13 +2071,6 @@ export class GitHubProvider implements GitProvider {
   }
 
   /**
-   * Tracks whether the most recent open-PR detection succeeded authoritatively
-   * (via the GitHub API). Consumed by cleanupStaleBranches to decide between
-   * "delete every orphan" and "fall back to age-based protection".
-   */
-  private prDetectionSuccessful = false
-
-  /**
    * Get the set of buddy branches that currently have open PRs.
    *
    * Uses the GitHub REST API as the authoritative source. Earlier versions
@@ -2087,8 +2080,6 @@ export class GitHubProvider implements GitProvider {
    * (which in turn auto-closed the PR).
    */
   private async getOpenPRBranches(): Promise<Set<string>> {
-    this.prDetectionSuccessful = false
-
     try {
       const openPRs = await this.getPullRequests('open')
       const protectedBranches = new Set<string>(
@@ -2099,7 +2090,6 @@ export class GitHubProvider implements GitProvider {
 
       this.logger.info(`🔍 GitHub API reports ${openPRs.length} open PR(s); ${protectedBranches.size} are buddy branches`)
       this.logger.info(`🛡️ Protecting ${protectedBranches.size} branches with confirmed open PRs`)
-      this.prDetectionSuccessful = true
       return protectedBranches
     }
     catch (error) {
@@ -2122,8 +2112,7 @@ export class GitHubProvider implements GitProvider {
         return conservativeBranches
       }
       catch {
-        // Ultimate fallback: leave prDetectionSuccessful=false so cleanupStaleBranches
-        // applies its age-based filter against whatever branches it can enumerate.
+        // Nothing to protect by name; the age limit of the cleanup still holds.
         this.logger.info('⚠️ Could not enumerate branches for age-based fallback')
         return new Set<string>()
       }
@@ -2131,7 +2120,10 @@ export class GitHubProvider implements GitProvider {
   }
 
   /**
-   * Clean up orphaned buddy branches (with optional age filter for fallback scenarios)
+   * Delete buddy branches without an open pull request.
+   *
+   * @param olderThanDays - Leave branches with a more recent commit alone
+   * @param dryRun - Report what would be deleted without deleting it
    */
   async cleanupStaleBranches(olderThanDays = 7, dryRun = false): Promise<{ deleted: string[], failed: string[] }> {
     this.logger.info(`🔍 Looking for buddy branches without open PRs...`)
@@ -2139,22 +2131,9 @@ export class GitHubProvider implements GitProvider {
     const orphanedBranches = await this.getOrphanedBuddyBranches()
     this.logger.info(`🔍 Found ${orphanedBranches.length} orphaned buddy branches (no associated open PRs)`)
 
-    // When PR detection succeeded authoritatively, every orphan is a true orphan.
-    // If detection fell back to age-based protection, only delete branches older
-    // than the configured threshold to avoid wiping out branches whose live PRs
-    // we couldn't verify.
-    let branchesToDelete = orphanedBranches
-
-    if (this.prDetectionSuccessful) {
-      this.logger.info(`🎯 PR detection successful - cleaning up ALL ${branchesToDelete.length} orphaned branches (any age)`)
-    }
-    else {
-      const cutoffDate = new Date()
-      cutoffDate.setDate(cutoffDate.getDate() - olderThanDays)
-      branchesToDelete = orphanedBranches.filter(branch => branch.lastCommitDate < cutoffDate)
-      this.logger.info(`⚠️ PR detection failed - only deleting branches older than ${olderThanDays} days`)
-      this.logger.info(`🔍 Found ${branchesToDelete.length} stale buddy branches (older than ${olderThanDays} days)`)
-    }
+    const cutoff = Date.now() - olderThanDays * 24 * 60 * 60 * 1000
+    const branchesToDelete = orphanedBranches.filter(branch => branch.lastCommitDate.getTime() < cutoff)
+    this.logger.info(`🔍 ${branchesToDelete.length} of them are older than ${olderThanDays} days`)
 
     // Show some examples of what we found
     if (branchesToDelete.length > 0) {

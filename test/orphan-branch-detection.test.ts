@@ -124,10 +124,14 @@ describe('Orphan branch detection (regression: PR-page scraping bug)', () => {
     expect(orphans.map((b: any) => b.name)).toEqual(['buddy/update-typescript'])
   })
 
-  it('cleanupStaleBranches with API success deletes ALL orphans regardless of age', async () => {
+  it('cleanupStaleBranches deletes only the orphans past the age it was given', async () => {
     const prov = makeProvider({
       openPRHeadRefs: [],
-      buddyBranches: [{ name: 'buddy/update-react', daysOld: 0 }], // freshly created
+      buddyBranches: [
+        { name: 'buddy/update-react', daysOld: 0 },
+        { name: 'buddy/update-vue', daysOld: 6 },
+        { name: 'buddy/update-svelte', daysOld: 8 },
+      ],
     })
     const deleted: string[] = []
     prov.deleteBranch = async (name: string) => {
@@ -136,8 +140,8 @@ describe('Orphan branch detection (regression: PR-page scraping bug)', () => {
 
     const result = await prov.cleanupStaleBranches(7, false)
 
-    expect(deleted).toEqual(['buddy/update-react'])
-    expect(result.deleted).toEqual(['buddy/update-react'])
+    expect(deleted).toEqual(['buddy/update-svelte'])
+    expect(result.deleted).toEqual(['buddy/update-svelte'])
   })
 
   it('cleanupStaleBranches with API failure spares branches younger than the age threshold', async () => {
