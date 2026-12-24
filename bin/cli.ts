@@ -65,6 +65,20 @@ async function resolveConfig(configPath?: string): Promise<BuddyConfig> {
 }
 
 /**
+ * Say that there is nothing to update, unless nobody knows.
+ *
+ * @param logger - Where to say it
+ * @param message - What to say when every lookup got an answer
+ * @param unchecked - Dependencies whose latest version could not be looked up
+ */
+function reportNoUpdates(logger: Logger, message: string, unchecked: string[] = []): void {
+  if (unchecked.length === 0)
+    logger.success(message)
+  else
+    logger.warn(`⚠️ No updates found, but ${unchecked.length} dependencies could not be checked: ${unchecked.join(', ')}`)
+}
+
+/**
  * Build the git provider for a command, or exit with a usable message.
  *
  * Every provider-backed command needs the same three things — repository
@@ -642,6 +656,7 @@ cli
 
       if (!validationPassed) {
         console.log('\n⚠️  Some workflows have validation issues. Please review the warnings above.')
+        process.exitCode = 1
       }
 
       // Step 8: Final Setup Instructions & Plugin Execution
@@ -726,7 +741,7 @@ cli
         const updates = await buddy.checkPackages(packages)
 
         if (updates.length === 0) {
-          logger.success('All specified packages are up to date!')
+          reportNoUpdates(logger, 'All specified packages are up to date!', buddy.uncheckedDependencies)
         }
         else {
           logger.info(`Found ${updates.length} updates:`)
@@ -742,7 +757,7 @@ cli
         const updates = await buddy.checkPackagesWithPattern(options.pattern)
 
         if (updates.length === 0) {
-          logger.success('All matching packages are up to date!')
+          reportNoUpdates(logger, 'All matching packages are up to date!', buddy.uncheckedDependencies)
         }
         else {
           logger.info(`Found ${updates.length} updates:`)
@@ -757,7 +772,7 @@ cli
       const scanResult = await buddy.scanForUpdates()
 
       if (scanResult.updates.length === 0) {
-        logger.success('All dependencies are up to date!')
+        reportNoUpdates(logger, 'All dependencies are up to date!', scanResult.unchecked)
         return
       }
 
@@ -936,7 +951,7 @@ cli
       })
 
       if (scanResult.updates.length === 0) {
-        logger.success('All dependencies are up to date!')
+        reportNoUpdates(logger, 'All dependencies are up to date!', scanResult.unchecked)
         return
       }
 
@@ -1068,6 +1083,13 @@ cli
       let scan: UpdateScanResult | undefined
       let rebasedCount = 0
       let checkedPRs = 0
+      // One step failing must not stop the others, and must not pass for
+      // success either: the run fails once they have all had their turn.
+      const failures: string[] = []
+      const recordFailure = (step: string, error: unknown): void => {
+        logger.error(`❌ Could not ${step}:`, error)
+        failures.push(`${step}: ${formatError(error)}`)
+      }
 
       try {
         // Get all open PRs via GitHub API to access the raw body
@@ -1104,7 +1126,7 @@ cli
                 logger.success(`✅ Successfully rebased PR #${pr.number}`)
               }
               catch (rebaseError) {
-                logger.error(`❌ Failed to rebase PR #${pr.number}:`, rebaseError)
+                recordFailure(`rebase PR #${pr.number}`, rebaseError)
               }
             }
           }
@@ -1118,7 +1140,7 @@ cli
         }
       }
       catch (error) {
-        logger.warn('⚠️ Could not check for rebase requests:', error)
+        recordFailure('check for rebase requests', error)
       }
 
       // Step 1b: Clear the dashboard checkboxes and honour a manual run
@@ -1136,7 +1158,7 @@ cli
             logger.success('✅ Cleared dashboard checkboxes')
           }
           catch (error) {
-            logger.warn('⚠️ Could not clear dashboard checkboxes:', error)
+            recordFailure('clear the dashboard checkboxes', error)
           }
         }
 
@@ -1154,7 +1176,7 @@ cli
                 logger.info('✅ No updates found during the requested run')
             }
             catch (error) {
-              logger.error('❌ Requested update run failed:', error)
+              recordFailure('run the requested update', error)
             }
           }
         }
@@ -1166,7 +1188,7 @@ cli
         await buddy.checkAndCloseSatisfiedPRs(gitProvider, !!options.dryRun)
       }
       catch (error) {
-        logger.error('⚠️ Could not check for satisfied PRs:', error)
+        recordFailure('check for satisfied PRs', error)
       }
 
       // Step 3: Check for obsolete PRs (composer files removed, etc.)
@@ -1175,7 +1197,7 @@ cli
         await buddy.checkAndCloseObsoletePRs(gitProvider, !!options.dryRun)
       }
       catch (error) {
-        logger.error('⚠️ Could not check for obsolete PRs:', error)
+        recordFailure('check for obsolete PRs', error)
       }
 
       // Step 4: Merge PRs that qualify for auto-merge and have green checks.
@@ -1190,7 +1212,7 @@ cli
           logger.success(`🔀 ${options.dryRun ? 'Would merge' : 'Merged'} ${mergedCount} PR(s)`)
       }
       catch (error) {
-        logger.warn('⚠️ Could not process auto-merge:', error)
+        recordFailure('process auto-merge', error)
       }
 
       // Step 5: Run branch cleanup (uses local git commands, no API calls)
@@ -1209,6 +1231,11 @@ cli
       if (rebasedCount > 0 || mergedCount > 0 || result.deleted.length > 0) {
         logger.success(`\n🎉 Update-check complete: ${rebasedCount} PR(s) rebased, ${mergedCount} merged, ${result.deleted.length} branches cleaned`)
       }
+
+      if (result.failed.length > 0)
+        failures.push(`delete ${result.failed.length} stale branch(es): ${result.failed.join(', ')}`)
+      if (failures.length > 0)
+        throw new Error(`${failures.length} step(s) failed:\n  ${failures.join('\n  ')}`)
     }
     catch (error) {
       logger.error('update-check failed:', error)
@@ -1742,7 +1769,7 @@ cli
       const updates = await buddy.checkPackages(packages)
 
       if (updates.length === 0) {
-        checkLogger.success('All specified packages are up to date!')
+        reportNoUpdates(checkLogger, 'All specified packages are up to date!', buddy.uncheckedDependencies)
       }
       else {
         checkLogger.info(`Found ${updates.length} updates:`)
@@ -1819,6 +1846,8 @@ cli
       }
 
       scheduler.addJob(job)
+      if (!job.nextRun)
+        throw new Error(`The schedule '${job.schedule.cron}' never runs. Expected a five-field cron expression`)
       scheduler.start()
 
       logger.success(`✅ Scheduler started with cron: ${job.schedule.cron}`)
@@ -2474,6 +2503,9 @@ cli
       logger.info(`  ✅ Deleted: ${result.deleted.length}`)
       logger.info(`  ❌ Failed: ${result.failed.length}`)
       logger.info(`  📊 Total processed: ${staleBranches.length}`)
+
+      if (result.failed.length > 0)
+        process.exit(1)
     }
     catch (error) {
       logger.error('Branch cleanup failed:', error)
@@ -2701,6 +2733,7 @@ cli
       logger.info('\n📋 Manual Setup:')
       logger.info('🔗 Repository: https://github.com/YOUR_ORG/YOUR_REPO/settings/actions')
       logger.info('🔗 Organization: https://github.com/organizations/YOUR_ORG/settings/actions')
+      process.exit(1)
     }
   })
 
@@ -3316,17 +3349,21 @@ cli
         logger,
         // Supplied here because refreshing means a full scan, which is
         // `Buddy`'s job rather than the gate module's.
-        refreshDashboard: async () => {
-          if (config.dashboard?.enabled === false)
-            throw new Error('dashboard.enabled is false')
-          await new Buddy(config).createOrUpdateDashboard()
-        },
+        ...(config.dashboard?.enabled === false
+          ? {}
+          : {
+              refreshDashboard: async () => {
+                await new Buddy(config).createOrUpdateDashboard()
+              },
+            }),
       })
 
       for (const action of outcome.performed)
         logger.success(`✅ ${action}`)
       for (const entry of outcome.skipped)
         logger.info(`⏭️  ${entry.action}: ${entry.reason}`)
+      if (outcome.failed.length > 0)
+        throw new Error(`${outcome.failed.length} action(s) failed: ${outcome.failed.join(', ')}`)
     }
     catch (error) {
       logger.error('Post-merge actions failed:', error)

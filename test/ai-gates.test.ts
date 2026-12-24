@@ -341,6 +341,7 @@ describe('post-merge actions', () => {
 
     expect(outcome.performed).not.toContain('refresh-dashboard')
     expect(outcome.skipped).toContainEqual({ action: 'refresh-dashboard', reason: 'refresh failed' })
+    expect(outcome.failed).toEqual(['refresh-dashboard'])
   })
 
   it('edge case - a refresher is not called when the action is off', async () => {
@@ -405,7 +406,7 @@ describe('post-merge actions', () => {
 
   it('edge case - nothing configured does nothing', async () => {
     expect(await runPostMerge(fakeProvider(), merged, {}))
-      .toEqual({ performed: [], skipped: [] })
+      .toEqual({ performed: [], skipped: [], failed: [] })
   })
 })
 

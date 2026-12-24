@@ -20,6 +20,8 @@ export interface PostMergeOutcome {
   performed: string[]
   /** Actions that were skipped, and why — never silently dropped */
   skipped: Array<{ action: string, reason: string }>
+  /** The skipped actions that were tried and did not work, named */
+  failed: string[]
 }
 
 /** Where the changelog's unreleased section heading ends (including optional link targets). */
@@ -110,6 +112,11 @@ export async function runPostMerge(
 
   const performed: string[] = []
   const skipped: PostMergeOutcome['skipped'] = []
+  const failed: string[] = []
+  const fail = (action: string, reason: string): void => {
+    skipped.push({ action, reason })
+    failed.push(action)
+  }
 
   if (config.changelog?.enabled) {
     const path = config.changelog.path ?? 'CHANGELOG.md'
@@ -133,7 +140,7 @@ export async function runPostMerge(
     }
     catch (error) {
       logger.warn(`⚠️ Could not update the changelog: ${error}`)
-      skipped.push({ action: 'changelog', reason: 'write failed' })
+      fail('changelog', 'write failed')
     }
   }
 
@@ -156,7 +163,7 @@ export async function runPostMerge(
         }
         catch (error) {
           logger.warn(`⚠️ Could not comment on #${number}: ${error}`)
-          skipped.push({ action: `comment-on-issue-${number}`, reason: 'comment failed' })
+          fail(`comment-on-issue-${number}`, 'comment failed')
         }
       }
     }
@@ -176,12 +183,12 @@ export async function runPostMerge(
       }
       catch (error) {
         logger.warn(`⚠️ Could not refresh the dashboard: ${error}`)
-        skipped.push({ action: 'refresh-dashboard', reason: 'refresh failed' })
+        fail('refresh-dashboard', 'refresh failed')
       }
     }
   }
 
-  return { performed, skipped }
+  return { performed, skipped, failed }
 }
 
 /**
