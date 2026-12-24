@@ -232,6 +232,11 @@ export class InMemoryProvider implements GitProvider {
     return this.pinned.delete(issueNumber)
   }
 
+  /** Nothing is ever queued here, so there is nothing to take back. */
+  async cancelAutoMerge(_prNumber: number): Promise<boolean> {
+    return false
+  }
+
   async pinIssue(issueNumber: number): Promise<boolean> {
     if (!this.capabilities().pinIssues)
       return false

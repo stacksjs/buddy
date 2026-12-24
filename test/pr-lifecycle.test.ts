@@ -23,6 +23,7 @@ const DELEGATED = [
   'createComment',
   'listOwnComments',
   'commitChanges',
+  'cancelAutoMerge',
   'createBranch',
   'deleteBranch',
   'branchExists',

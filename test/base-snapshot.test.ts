@@ -241,6 +241,7 @@ describe('pull requests built from the base branch', () => {
       closePullRequest: async () => { calls.push('close') },
       deleteBranch: async () => { calls.push('delete') },
       isBranchBehind: async () => false,
+      cancelAutoMerge: async () => false,
       updatePullRequest: async (_number: number, changes: { body?: string }) => {
         calls.push(changes.body?.includes('[x] <!-- rebase-check -->') ? 'update:ticked' : 'update')
       },

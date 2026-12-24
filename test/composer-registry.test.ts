@@ -2,10 +2,13 @@ import type { BuddyConfig } from '../src/types'
 import type { Logger } from '../src/utils/logger'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import fs from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { RegistryClient } from '../src/registry/registry-client'
 
 describe('RegistryClient - Composer Integration', () => {
   let registryClient: RegistryClient
+  let projectPath: string
   let mockLogger: Logger
   let runCommandSpy: any
   let fetchSpy: any
@@ -29,7 +32,10 @@ describe('RegistryClient - Composer Integration', () => {
       debug: mock(),
     } as unknown as Logger
 
-    registryClient = new RegistryClient('/test/project', mockLogger, mockConfig)
+    // Found by walking the project, so it has to be there. Its content is mocked below.
+    projectPath = fs.mkdtempSync(path.join(tmpdir(), 'buddy-composer-'))
+    fs.writeFileSync(path.join(projectPath, 'composer.json'), '{}')
+    registryClient = new RegistryClient(projectPath, mockLogger, mockConfig)
 
     // Mock file system operations. Track the spies so afterEach can restore
     // them — without restoration these leaks bleed into later test files
@@ -66,6 +72,7 @@ describe('RegistryClient - Composer Integration', () => {
     fetchSpy?.mockRestore?.()
     beforeEachExistsSpy?.mockRestore?.()
     beforeEachReadFileSpy?.mockRestore?.()
+    fs.rmSync(projectPath, { recursive: true, force: true })
   })
 
   describe('getComposerOutdatedPackages', () => {
@@ -135,7 +142,7 @@ describe('RegistryClient - Composer Integration', () => {
       const updates = await registryClient.getComposerOutdatedPackages()
 
       expect(runCommandSpy).toHaveBeenCalledWith('composer', ['--version'])
-      expect(runCommandSpy).toHaveBeenCalledWith('composer', ['outdated', '--locked', '--format=json'])
+      expect(runCommandSpy).toHaveBeenCalledWith('composer', ['outdated', '--locked', '--format=json'], '.')
       expect(updates).toHaveLength(2)
 
       const laravelUpdate = updates.find(u => u.name === 'laravel/framework')
@@ -174,7 +181,7 @@ describe('RegistryClient - Composer Integration', () => {
 
       const updates = await registryClient.getComposerOutdatedPackages()
 
-      expect(mockLogger.warn).toHaveBeenCalledWith('Failed to check for outdated Composer packages:', expect.any(Error))
+      expect(mockLogger.warn).toHaveBeenCalledWith('Failed to check for outdated Composer packages in composer.json:', expect.any(Error))
       expect(updates).toHaveLength(0)
     })
 
@@ -220,7 +227,7 @@ describe('RegistryClient - Composer Integration', () => {
         },
       }
 
-      const registryWithExcludeMajor = new RegistryClient('/test/project', mockLogger, configWithExcludeMajor)
+      const registryWithExcludeMajor = new RegistryClient(projectPath, mockLogger, configWithExcludeMajor)
 
       // Mock the simpler approach: just test the filtering logic works
       // by mocking the method to bypass the complex composer logic
@@ -385,7 +392,7 @@ describe('RegistryClient - Composer Integration', () => {
   describe('Integration with main getOutdatedPackages', () => {
     it('should include Composer packages when composer.json exists', async () => {
       // Create a fresh registry client for this test to avoid interference
-      const testRegistryClient = new RegistryClient('/test/project', mockLogger, mockConfig)
+      const testRegistryClient = new RegistryClient(projectPath, mockLogger, mockConfig)
 
       // Mock file system
       const existsSyncSpy = spyOn(fs, 'existsSync')
