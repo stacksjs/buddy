@@ -16,7 +16,7 @@ import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
 import { npmUpgrades } from '../utils/npm-range'
 import { OciClient, parseImageRef } from './oci-client'
-import { shouldSkipPackageDirectory, shouldSkipRelativePackagePath } from '../utils/package-paths'
+import { listProjectFiles } from '../utils/project-files'
 
 export interface BunOutdatedResult {
   name: string
@@ -704,9 +704,9 @@ export class RegistryClient {
             latest,
           }
 
-          if (workspace && workspace !== 'Workspace') {
-            result.workspace = workspace
-          }
+          // A version from a catalog is reported as `catalog (workspace)`.
+          if (workspace)
+            result.workspace = workspace.match(/^catalog\S* \((.+)\)$/)?.[1] ?? workspace
 
           results.push(result)
         }
@@ -1247,16 +1247,8 @@ export class RegistryClient {
 
       this.logger.info(`Found ${workspaceNames.length} workspace packages to check`)
 
-      // Check by workspace name (if bun supports it)
-      for (const workspaceName of workspaceNames) {
-        try {
-          const results = await this.runBunOutdatedForWorkspace(workspaceName)
-          allResults.push(...results)
-        }
-        catch (error) {
-          this.logger.warn(`Failed to check workspace ${workspaceName}:`, error)
-        }
-      }
+      if (workspaceNames.length > 0)
+        allResults.push(...await this.runBunOutdatedForWorkspaces(workspaceNames))
 
       // Also directly check packages in each package.json for better coverage
       this.logger.info(`Checking ${packageJsonFiles.length} package.json files directly`)
@@ -1374,49 +1366,8 @@ export class RegistryClient {
    * Find all package.json files in the project
    */
   private async findPackageJsonFiles(): Promise<string[]> {
-    const files: string[] = []
-
-    const findFiles = async (dir: string, currentPath = ''): Promise<void> => {
-      try {
-        const entries = await fs.promises.readdir(dir)
-
-        for (const entry of entries) {
-          const fullPath = path.join(dir, entry)
-          const relativePath = (currentPath ? `${currentPath}/${entry}` : entry).replace(/\\/g, '/')
-          let stats: fs.Stats
-          try {
-            stats = await fs.promises.lstat(fullPath)
-          }
-          catch {
-            // Skip broken symlinks or unreadable entries without aborting the directory
-            continue
-          }
-
-          if (stats.isDirectory()) {
-            // Skip node_modules, generated output trees, and Stacks runtime caches
-            if (!this.shouldSkipDirectory(entry) && !shouldSkipRelativePackagePath(relativePath)) {
-              await findFiles(fullPath, relativePath)
-            }
-          }
-          else if (stats.isFile() && entry === 'package.json') {
-            files.push(relativePath)
-          }
-        }
-      }
-      catch {
-        // Ignore permission errors and continue
-      }
-    }
-
-    await findFiles(this.projectPath)
-    return files
-  }
-
-  /**
-   * Check if a directory is safe to descend into during package discovery.
-   */
-  private shouldSkipDirectory(dirName: string): boolean {
-    return shouldSkipPackageDirectory(dirName)
+    const files = await listProjectFiles(this.projectPath)
+    return files.filter(file => path.posix.basename(file) === 'package.json')
   }
 
   /**
@@ -1633,22 +1584,18 @@ export class RegistryClient {
   }
 
   /**
-   * Run bun outdated for a specific workspace
+   * Run `bun outdated` once for every workspace.
+   *
+   * @param workspaceNames - Packages to report on; the root is checked separately
    */
-  private async runBunOutdatedForWorkspace(workspaceName: string): Promise<BunOutdatedResult[]> {
+  private async runBunOutdatedForWorkspaces(workspaceNames: string[]): Promise<BunOutdatedResult[]> {
     try {
-      assertSafePkgArg(workspaceName, 'workspace name')
-      const output = await this.runCommand('bun', ['outdated', '--filter', workspaceName])
-      const results = this.parseBunOutdatedOutput(output)
-
-      // Add workspace information to results
-      return results.map(result => ({
-        ...result,
-        workspace: workspaceName,
-      }))
+      const output = await this.runCommand('bun', ['outdated', '--filter', '*'])
+      const known = new Set(workspaceNames)
+      return this.parseBunOutdatedOutput(output).filter(({ workspace }) => workspace && known.has(workspace))
     }
     catch (error) {
-      this.logger.warn(`Failed to run bun outdated for workspace ${workspaceName}:`, error)
+      this.logger.warn('Failed to run bun outdated for the workspaces:', error)
       return []
     }
   }

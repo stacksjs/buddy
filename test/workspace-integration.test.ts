@@ -245,7 +245,7 @@ describe('RegistryClient - Workspace Integration', () => {
 
       runCommandSpy.mockResolvedValue(mockBunOutput)
 
-      const results = await (registryClient as any).runBunOutdatedForWorkspace('@stacksjs/ai')
+      const results = await (registryClient as any).runBunOutdatedForWorkspaces(['@stacksjs/ai'])
 
       expect(results).toHaveLength(2)
       expect(results[0]).toEqual({
@@ -265,13 +265,13 @@ describe('RegistryClient - Workspace Integration', () => {
 
       runCommandSpy.mockResolvedValue(mockBunOutput)
 
-      const results = await (registryClient as any).runBunOutdatedForWorkspace('@stacksjs/ai')
+      const results = await (registryClient as any).runBunOutdatedForWorkspaces(['@stacksjs/ai'])
 
       expect(results).toHaveLength(1)
       expect(results[0].workspace).toBe('@stacksjs/ai')
     })
 
-    it('should handle output without workspace column (fallback)', async () => {
+    it('should not guess the workspace when the column is missing', async () => {
       const mockBunOutput = `
 ┌─────────────────────────────────────┬─────────┬─────────┬─────────┐
 │ Package                             │ Current │ Update  │ Latest  │
@@ -282,16 +282,9 @@ describe('RegistryClient - Workspace Integration', () => {
 
       runCommandSpy.mockResolvedValue(mockBunOutput)
 
-      const results = await (registryClient as any).runBunOutdatedForWorkspace('@stacksjs/ai')
+      const results = await (registryClient as any).runBunOutdatedForWorkspaces(['@stacksjs/ai'])
 
-      expect(results).toHaveLength(1)
-      expect(results[0]).toEqual({
-        name: '@aws-sdk/client-bedrock-runtime',
-        current: '3.848.0',
-        update: '3.857.0',
-        latest: '3.857.0',
-        workspace: '@stacksjs/ai', // Added by runBunOutdatedForWorkspace
-      })
+      expect(results).toEqual([])
     })
   })
 
@@ -301,22 +294,13 @@ describe('RegistryClient - Workspace Integration', () => {
 
       spyOn(registryClient as any, 'getWorkspaceNames').mockResolvedValue(workspaces)
 
-      // Mock each workspace returning one outdated package
-      const runWorkspaceSpy = spyOn(registryClient as any, 'runBunOutdatedForWorkspace')
-      workspaces.forEach((workspace, i) => {
-        runWorkspaceSpy.mockResolvedValueOnce([
-          {
-            name: `package-${i}`,
-            current: '1.0.0',
-            update: '1.1.0',
-            latest: '1.1.0',
-            workspace,
-          },
-        ])
-      })
+      const runSpy = spyOn(registryClient as any, 'runBunOutdatedForWorkspaces').mockResolvedValue(
+        workspaces.map((workspace, i) => ({ name: `package-${i}`, current: '1.0.0', update: '1.1.0', latest: '1.1.0', workspace })),
+      )
 
       const results = await (registryClient as any).getWorkspaceOutdatedPackages()
 
+      expect(runSpy).toHaveBeenCalledTimes(1)
       expect(results).toHaveLength(50)
       expect(mockLogger.info).toHaveBeenCalledWith('Found 50 workspace packages to check')
       expect(mockLogger.info).toHaveBeenCalledWith('Found 50 outdated packages across workspaces')
@@ -325,46 +309,12 @@ describe('RegistryClient - Workspace Integration', () => {
     it('should handle workspaces with no outdated packages', async () => {
       spyOn(registryClient as any, 'getWorkspaceNames').mockResolvedValue(['@stacksjs/ai', '@stacksjs/cloud'])
 
-      spyOn(registryClient as any, 'runBunOutdatedForWorkspace')
-        .mockResolvedValueOnce([]) // No updates in first workspace
-        .mockResolvedValueOnce([]) // No updates in second workspace
+      spyOn(registryClient as any, 'runBunOutdatedForWorkspaces').mockResolvedValue([])
 
       const results = await (registryClient as any).getWorkspaceOutdatedPackages()
 
       expect(results).toHaveLength(0)
       expect(mockLogger.info).toHaveBeenCalledWith('Found 0 outdated packages across workspaces')
-    })
-
-    it('should handle mixed success and failure across workspaces', async () => {
-      spyOn(registryClient as any, 'getWorkspaceNames').mockResolvedValue(['@stacksjs/working', '@stacksjs/broken', '@stacksjs/empty'])
-
-      // Mock findPackageJsonFiles to return empty for the direct scanning part
-      spyOn(registryClient as any, 'findPackageJsonFiles').mockResolvedValue([])
-
-      const runWorkspaceSpy = spyOn(registryClient as any, 'runBunOutdatedForWorkspace')
-
-      // First workspace succeeds
-      runWorkspaceSpy.mockResolvedValueOnce([
-        {
-          name: 'working-package',
-          current: '1.0.0',
-          update: '1.1.0',
-          latest: '1.1.0',
-          workspace: '@stacksjs/working',
-        },
-      ])
-
-      // Second workspace fails
-      runWorkspaceSpy.mockRejectedValueOnce(new Error('Workspace error'))
-
-      // Third workspace succeeds but empty
-      runWorkspaceSpy.mockResolvedValueOnce([])
-
-      const results = await (registryClient as any).getWorkspaceOutdatedPackages()
-
-      expect(results).toHaveLength(1)
-      expect(results[0].workspace).toBe('@stacksjs/working')
-      expect(mockLogger.warn).toHaveBeenCalledWith('Failed to check workspace @stacksjs/broken:', expect.any(Error))
     })
   })
 })

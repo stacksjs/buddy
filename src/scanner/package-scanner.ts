@@ -4,16 +4,19 @@ import type {
   PackageFile,
 } from '../types'
 import { Glob } from 'bun'
-import { lstat, readdir, readFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { BuddyError } from '../types'
 import { isDependencyFile, parseDependencyFile as parseDepFile } from '../utils/dependency-file-parser'
 import { isDockerfile, parseDockerfile as parseDockerfileUtil } from '../utils/dockerfile-parser'
 import { isGitHubActionsFile, parseGitHubActionsFile } from '../utils/github-actions-parser'
 import { packageJsonDependencies } from './package-json'
-import { shouldSkipPackageDirectory, shouldSkipRelativePackagePath } from '../utils/package-paths'
 import { parsePantryLockFile } from '../utils/pantry-parser'
+import { listProjectFiles, listWorkflowFiles } from '../utils/project-files'
 import { parseZigManifest } from '../utils/zig-parser'
+
+/** Lock files whose resolved versions are read. */
+const LOCK_FILES = ['bun.lock', 'bun.lockb', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml']
 
 export class PackageScanner {
   private ignoreGlobs: Glob[] = []
@@ -40,106 +43,38 @@ export class PackageScanner {
     const packageFiles: PackageFile[] = []
 
     try {
-      // Look for package.json files
-      const packageJsonFiles = await this.findFiles('package.json')
-      for (const filePath of packageJsonFiles) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parsePackageJsonFile(filePath)
-        if (packageFile) {
+      const files = await this.findProjectFiles()
+      const named = (...names: string[]): string[] => files.filter(file => names.includes(posix.basename(file)))
+      const parseAll = async (
+        paths: string[],
+        parse: (filePath: string) => Promise<PackageFile | null>,
+        label?: string,
+      ): Promise<void> => {
+        for (const filePath of paths) {
+          const packageFile = await parse.call(this, filePath)
+          if (!packageFile)
+            continue
           packageFiles.push(packageFile)
+          if (label)
+            this.logger.info(`📦 Parsed ${label}: ${filePath} with ${packageFile.dependencies.length} dependencies`)
         }
       }
 
-      // Look for dependency files (deps.yaml, dependencies.yaml, etc.)
-      const dependencyFiles = await this.findDependencyFiles()
-      for (const filePath of dependencyFiles) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parseDependencyFile(filePath)
-        if (packageFile) {
-          packageFiles.push(packageFile)
-        }
-      }
+      await parseAll(named('package.json'), this.parsePackageJsonFile)
+      await parseAll(files.filter(isDependencyFile), this.parseDependencyFile)
+      await parseAll(named(...LOCK_FILES), this.parseLockFile)
+      await parseAll(named('composer.json', 'composer.lock'), this.parseComposerFile)
+      await parseAll(files.filter(isGitHubActionsFile), this.parseGitHubActionsFile)
 
-      // Look for lock files
-      const lockFiles = await this.findLockFiles()
-      for (const filePath of lockFiles) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parseLockFile(filePath)
-        if (packageFile) {
-          packageFiles.push(packageFile)
-        }
-      }
-
-      // Look for Composer files
-      const composerFiles = await this.findComposerFiles()
-      for (const filePath of composerFiles) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parseComposerFile(filePath)
-        if (packageFile) {
-          packageFiles.push(packageFile)
-        }
-      }
-
-      // Look for GitHub Actions workflows
-      const githubActionsFiles = await this.findGitHubActionsFiles()
-      for (const filePath of githubActionsFiles) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parseGitHubActionsFile(filePath)
-        if (packageFile) {
-          packageFiles.push(packageFile)
-        }
-      }
-
-      // Look for Dockerfiles
-      const dockerfiles = await this.findDockerfiles()
+      const dockerfiles = files.filter(file => isDockerfile(posix.basename(file)))
       this.logger.info(`🔍 Found ${dockerfiles.length} Dockerfile(s): ${dockerfiles.join(', ')}`)
-      for (const filePath of dockerfiles) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parseDockerfile(filePath)
-        if (packageFile) {
-          packageFiles.push(packageFile)
-          this.logger.info(`📦 Parsed Dockerfile: ${filePath} with ${packageFile.dependencies.length} dependencies`)
-        }
-      }
+      await parseAll(dockerfiles, this.parseDockerfile, 'Dockerfile')
 
-      // Look for Zig manifest files (build.zig.zon)
-      const zigManifests = await this.findZigManifests()
+      const zigManifests = named('build.zig.zon')
       this.logger.info(`🔍 Found ${zigManifests.length} Zig manifest(s): ${zigManifests.join(', ')}`)
-      for (const filePath of zigManifests) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parseZigManifestFile(filePath)
-        if (packageFile) {
-          packageFiles.push(packageFile)
-          this.logger.info(`📦 Parsed Zig manifest: ${filePath} with ${packageFile.dependencies.length} dependencies`)
-        }
-      }
+      await parseAll(zigManifests, this.parseZigManifestFile, 'Zig manifest')
 
-      // Look for pantry.lock files
-      const pantryLockFiles = await this.findFiles('pantry.lock')
-      for (const filePath of pantryLockFiles) {
-        if (this.shouldIgnorePath(filePath)) {
-          continue
-        }
-        const packageFile = await this.parsePantryLockFile(filePath)
-        if (packageFile) {
-          packageFiles.push(packageFile)
-          this.logger.info(`📦 Parsed pantry.lock: ${filePath} with ${packageFile.dependencies.length} dependencies`)
-        }
-      }
+      await parseAll(named('pantry.lock'), this.parsePantryLockFile, 'pantry.lock')
 
       const duration = Date.now() - startTime
       this.logger.success(`Found ${packageFiles.length} package files in ${duration}ms`)
@@ -235,125 +170,13 @@ export class PackageScanner {
     }
   }
 
-  /**
-   * Find all dependency files in the project
-   */
-  private async findDependencyFiles(): Promise<string[]> {
-    const dependencyFiles: string[] = []
-    const dependencyFileNames = ['deps.yaml', 'deps.yml', 'dependencies.yaml', 'dependencies.yml', 'pkgx.yaml', 'pkgx.yml', '.deps.yaml', '.deps.yml']
-
-    for (const fileName of dependencyFileNames) {
-      const files = await this.findFiles(fileName)
-      dependencyFiles.push(...files)
-    }
-
-    // Also check for files that might match our pattern but with different names
-    const allYamlFiles = await this.findFilesByPattern('*.yaml')
-    const allYmlFiles = await this.findFilesByPattern('*.yml')
-
-    for (const file of [...allYamlFiles, ...allYmlFiles]) {
-      if (isDependencyFile(file) && !dependencyFiles.includes(file)) {
-        dependencyFiles.push(file)
-      }
-    }
-
-    return dependencyFiles
-  }
-
-  /**
-   * Find GitHub Actions workflow files
-   */
-  private async findGitHubActionsFiles(): Promise<string[]> {
-    const workflowFiles: string[] = []
-
-    try {
-      // Look for .github/workflows directory
-      const githubDir = '.github'
-      // A generated link is not an owned source directory, even when its
-      // target contains otherwise valid manifests. Check both path components.
-      const githubStats = await lstat(join(this.projectPath, githubDir)).catch(() => null)
-      if (!githubStats?.isDirectory())
-        return workflowFiles
-      const workflowsDir = join(this.projectPath, githubDir, 'workflows')
-
-      const stats = await lstat(workflowsDir).catch(() => null)
-      if (stats?.isDirectory()) {
-        const allYamlFiles = await this.findFilesByPatternInDir('*.yaml', workflowsDir)
-        const allYmlFiles = await this.findFilesByPatternInDir('*.yml', workflowsDir)
-
-        for (const file of [...allYamlFiles, ...allYmlFiles]) {
-          if (isGitHubActionsFile(file)) {
-            workflowFiles.push(file)
-          }
-        }
-      }
-    }
-    catch {
-      // Ignore if .github/workflows doesn't exist
-    }
-
-    return workflowFiles
-  }
-
-  /**
-   * Find container build files anywhere in the project.
-   *
-   * Walks the tree once and tests each basename with {@link isDockerfile},
-   * which covers `Dockerfile`, `Dockerfile.<suffix>`, `<prefix>.dockerfile`
-   * and `Containerfile`. The previous implementation enumerated eight literal
-   * names and paired them with a `Dockerfile*` glob that the extension-based
-   * matcher could never satisfy, so anything named `api.dockerfile` or living
-   * under a `docker/` directory went undetected.
-   *
-   * @returns Repository-relative paths, forward-slash separated
-   */
-  private async findDockerfiles(): Promise<string[]> {
-    return this.findFilesMatching(isDockerfile)
-  }
-
-  /**
-   * Walk the project tree collecting files whose basename satisfies a predicate.
-   *
-   * @param matches - Predicate applied to each file's basename
-   * @param dir - Directory to search, defaulting to the project root
-   * @returns Repository-relative paths, forward-slash separated
-   */
-  private async findFilesMatching(
-    matches: (fileName: string) => boolean,
-    dir: string = this.projectPath,
-  ): Promise<string[]> {
-    const files: string[] = []
-
-    try {
-      const entries = await readdir(dir)
-
-      for (const entry of entries) {
-        const fullPath = join(dir, entry)
-
-        try {
-          const stats = await lstat(fullPath)
-
-          if (stats.isFile()) {
-            if (matches(entry))
-              files.push(relative(this.projectPath, fullPath).split(sep).join('/'))
-          }
-          else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
-            const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
-            if (!shouldSkipRelativePackagePath(relDir))
-              files.push(...await this.findFilesMatching(matches, fullPath))
-          }
-        }
-        catch {
-          // Skip broken symlinks or permission errors on individual entries
-          continue
-        }
-      }
-    }
-    catch {
-      // Ignore permission errors and continue
-    }
-
-    return files
+  /** Every file in the project that is not ignored, from a single walk. */
+  private async findProjectFiles(): Promise<string[]> {
+    const files = [
+      ...await listProjectFiles(this.projectPath),
+      ...await listWorkflowFiles(this.projectPath),
+    ]
+    return files.filter(file => !this.shouldIgnorePath(file))
   }
 
   /**
@@ -389,24 +212,6 @@ export class PackageScanner {
   }
 
   /**
-   * Find Zig manifest files (build.zig.zon) in the project
-   */
-  private async findZigManifests(): Promise<string[]> {
-    const zigManifests: string[] = []
-
-    try {
-      // Look for build.zig.zon files
-      const manifestFiles = await this.findFiles('build.zig.zon')
-      zigManifests.push(...manifestFiles)
-    }
-    catch {
-      // Ignore if no Zig manifests exist
-    }
-
-    return zigManifests
-  }
-
-  /**
    * Parse a Zig manifest file (build.zig.zon)
    */
   async parseZigManifestFile(filePath: string): Promise<PackageFile | null> {
@@ -420,28 +225,6 @@ export class PackageScanner {
       this.logger.warn(`Failed to parse Zig manifest ${filePath}:`, _error)
       return null
     }
-  }
-
-  /**
-   * Find Composer files in the project
-   */
-  private async findComposerFiles(): Promise<string[]> {
-    const composerFiles: string[] = []
-
-    try {
-      // Look for composer.json files
-      const composerJsonFiles = await this.findFiles('composer.json')
-      composerFiles.push(...composerJsonFiles)
-
-      // Look for composer.lock files
-      const composerLockFiles = await this.findFiles('composer.lock')
-      composerFiles.push(...composerLockFiles)
-    }
-    catch {
-      // Ignore if composer files don't exist
-    }
-
-    return composerFiles
   }
 
   /**
@@ -525,153 +308,6 @@ export class PackageScanner {
     // Add more lock file parsers as needed
 
     return dependencies
-  }
-
-  /**
-   * Find all files with a specific name recursively
-   */
-  private async findFiles(fileName: string, dir = this.projectPath): Promise<string[]> {
-    const files: string[] = []
-
-    try {
-      const entries = await readdir(dir)
-
-      for (const entry of entries) {
-        const fullPath = join(dir, entry)
-
-        try {
-          const stats = await lstat(fullPath)
-
-          if (stats.isDirectory()) {
-            // lstat excludes file/directory aliases without following their targets.
-            // Real vendored or workspace directories remain eligible.
-            // Skip node_modules and other common ignored directories
-            if (!shouldSkipPackageDirectory(entry)) {
-              const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
-              if (!shouldSkipRelativePackagePath(relDir)) {
-                const subFiles = await this.findFiles(fileName, fullPath)
-                files.push(...subFiles)
-              }
-            }
-          }
-          else if (stats.isFile() && entry === fileName) {
-            // Convert absolute path to relative path from project root
-            const relativePath = relative(this.projectPath, fullPath)
-            // Normalize path separators to forward slashes for consistency
-            files.push(relativePath.split(sep).join('/'))
-          }
-        }
-        catch {
-          // Skip broken symlinks or permission errors on individual files
-          continue
-        }
-      }
-    }
-    catch {
-      // Ignore permission errors and continue
-    }
-
-    return files
-  }
-
-  /**
-   * Find lock files in the project
-   */
-  private async findLockFiles(): Promise<string[]> {
-    const lockFileNames = ['bun.lock', 'bun.lockb', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml']
-    const files: string[] = []
-
-    for (const fileName of lockFileNames) {
-      const found = await this.findFiles(fileName)
-      files.push(...found)
-    }
-
-    return files
-  }
-
-  /**
-   * Find files matching a pattern (simplified implementation)
-   */
-  private async findFilesByPattern(pattern: string): Promise<string[]> {
-    const files: string[] = []
-    const extension = pattern.replace('*.', '')
-
-    try {
-      const entries = await readdir(this.projectPath)
-
-      for (const entry of entries) {
-        const fullPath = join(this.projectPath, entry)
-        try {
-          const stats = await lstat(fullPath)
-
-          if (stats.isFile() && entry.endsWith(`.${extension}`)) {
-            // Convert absolute path to relative path from project root
-            const relativePath = relative(this.projectPath, fullPath)
-            // Normalize path separators to forward slashes for consistency
-            files.push(relativePath.split(sep).join('/'))
-          }
-          else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
-            const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
-            if (!shouldSkipRelativePackagePath(relDir)) {
-              // Recursively search subdirectories
-              const subFiles = await this.findFilesByPatternInDir(pattern, fullPath)
-              files.push(...subFiles)
-            }
-          }
-        }
-        catch {
-          // Skip broken symlinks or permission errors on individual entries
-          continue
-        }
-      }
-    }
-    catch {
-      // Ignore permission errors and continue
-    }
-
-    return files
-  }
-
-  /**
-   * Find files matching a pattern in a specific directory
-   */
-  private async findFilesByPatternInDir(pattern: string, dir: string): Promise<string[]> {
-    const files: string[] = []
-    const extension = pattern.replace('*.', '')
-
-    try {
-      const entries = await readdir(dir)
-
-      for (const entry of entries) {
-        const fullPath = join(dir, entry)
-        try {
-          const stats = await lstat(fullPath)
-
-          if (stats.isFile() && entry.endsWith(`.${extension}`)) {
-            // Convert absolute path to relative path from project root
-            const relativePath = relative(this.projectPath, fullPath)
-            // Normalize path separators to forward slashes for consistency
-            files.push(relativePath.split(sep).join('/'))
-          }
-          else if (stats.isDirectory() && !shouldSkipPackageDirectory(entry)) {
-            const relDir = relative(this.projectPath, fullPath).split(sep).join('/')
-            if (!shouldSkipRelativePackagePath(relDir)) {
-              const subFiles = await this.findFilesByPatternInDir(pattern, fullPath)
-              files.push(...subFiles)
-            }
-          }
-        }
-        catch {
-          // Skip broken symlinks or permission errors on individual entries
-          continue
-        }
-      }
-    }
-    catch {
-      // Ignore permission errors and continue
-    }
-
-    return files
   }
 
   /**

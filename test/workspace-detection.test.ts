@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:te
 import fs from 'node:fs'
 import path from 'node:path'
 import { RegistryClient } from '../src/registry/registry-client'
+import { shouldSkipPackageDirectory } from '../src/utils/package-paths'
 
 // Walks a wrapper object created via `{ readFileSync: spyOn(fs, 'readFileSync'), ... }`
 // (sometimes nested, e.g. `{ promises: { readdir: spyOn(...) } }`) and restores
@@ -140,8 +141,8 @@ describe('RegistryClient - Workspace Detection', () => {
     })
   })
 
-  describe('runBunOutdatedForWorkspace', () => {
-    it('should run bun outdated with --filter and parse results', async () => {
+  describe('runBunOutdatedForWorkspaces', () => {
+    it('should cover every workspace with one bun outdated run', async () => {
       const mockBunOutput = `
 ┌───────────────────────────────────────┬─────────┬─────────┬─────────┬──────────────┐
 │ Package                               │ Current │ Update  │ Latest  │ Workspace    │
@@ -154,9 +155,9 @@ describe('RegistryClient - Workspace Detection', () => {
 
       runCommandSpy.mockResolvedValueOnce(mockBunOutput)
 
-      const results = await (registryClient as any).runBunOutdatedForWorkspace('@stacksjs/ai')
+      const results = await (registryClient as any).runBunOutdatedForWorkspaces(['@stacksjs/ai'])
 
-      expect(runCommandSpy).toHaveBeenCalledWith('bun', ['outdated', '--filter', '@stacksjs/ai'])
+      expect(runCommandSpy).toHaveBeenCalledWith('bun', ['outdated', '--filter', '*'])
       expect(results).toHaveLength(2)
       expect(results[0]).toEqual({
         name: '@aws-sdk/client-bedrock-runtime',
@@ -174,19 +175,34 @@ describe('RegistryClient - Workspace Detection', () => {
       })
     })
 
+    it('should read catalog entries and leave out the root and unknown packages', async () => {
+      runCommandSpy.mockResolvedValueOnce(`
+| Package       | Current | Update | Latest | Workspace              |
+| is-number     | 6.0.0   | 6.0.0  | 7.0.0  | root                   |
+| is-odd (dev)  | 3.0.0   | 3.0.0  | 3.0.1  | catalog (@stacksjs/ai) |
+| is-even       | 0.1.0   | 0.1.0  | 1.0.0  | fixture                |
+`)
+
+      const results = await (registryClient as any).runBunOutdatedForWorkspaces(['@stacksjs/ai'])
+
+      expect(results).toEqual([
+        { name: 'is-odd', current: '3.0.0', update: '3.0.0', latest: '3.0.1', workspace: '@stacksjs/ai' },
+      ])
+    })
+
     it('should handle bun outdated command failures gracefully', async () => {
       runCommandSpy.mockRejectedValueOnce(new Error('Command failed'))
 
-      const results = await (registryClient as any).runBunOutdatedForWorkspace('@stacksjs/ai')
+      const results = await (registryClient as any).runBunOutdatedForWorkspaces(['@stacksjs/ai'])
 
       expect(results).toEqual([])
-      expect(mockLogger.warn).toHaveBeenCalledWith('Failed to run bun outdated for workspace @stacksjs/ai:', expect.any(Error))
+      expect(mockLogger.warn).toHaveBeenCalledWith('Failed to run bun outdated for the workspaces:', expect.any(Error))
     })
 
     it('should handle empty bun outdated output', async () => {
       runCommandSpy.mockResolvedValueOnce('')
 
-      const results = await (registryClient as any).runBunOutdatedForWorkspace('@stacksjs/ai')
+      const results = await (registryClient as any).runBunOutdatedForWorkspaces(['@stacksjs/ai'])
 
       expect(results).toEqual([])
     })
@@ -197,36 +213,15 @@ describe('RegistryClient - Workspace Detection', () => {
       // Mock getWorkspaceNames to return test workspaces
       spyOn(registryClient as any, 'getWorkspaceNames').mockResolvedValue(['@stacksjs/ai', '@stacksjs/cloud'])
 
-      // Mock runBunOutdatedForWorkspace for each workspace
-      spyOn(registryClient as any, 'runBunOutdatedForWorkspace')
-        .mockResolvedValueOnce([
-          {
-            name: '@aws-sdk/client-bedrock-runtime',
-            current: '3.848.0',
-            update: '3.857.0',
-            latest: '3.857.0',
-            workspace: '@stacksjs/ai',
-          },
-        ])
-        .mockResolvedValueOnce([
-          {
-            name: '@aws-sdk/client-s3',
-            current: '3.850.0',
-            update: '3.857.0',
-            latest: '3.857.0',
-            workspace: '@stacksjs/cloud',
-          },
-          {
-            name: '@aws-sdk/client-cloudformation',
-            current: '3.848.0',
-            update: '3.857.0',
-            latest: '3.857.0',
-            workspace: '@stacksjs/cloud',
-          },
-        ])
+      const runSpy = spyOn(registryClient as any, 'runBunOutdatedForWorkspaces').mockResolvedValue([
+        { name: '@aws-sdk/client-bedrock-runtime', current: '3.848.0', update: '3.857.0', latest: '3.857.0', workspace: '@stacksjs/ai' },
+        { name: '@aws-sdk/client-s3', current: '3.850.0', update: '3.857.0', latest: '3.857.0', workspace: '@stacksjs/cloud' },
+        { name: '@aws-sdk/client-cloudformation', current: '3.848.0', update: '3.857.0', latest: '3.857.0', workspace: '@stacksjs/cloud' },
+      ])
 
       const results = await (registryClient as any).getWorkspaceOutdatedPackages()
 
+      expect(runSpy).toHaveBeenCalledTimes(1)
       expect(results).toHaveLength(3)
       expect(results[0].workspace).toBe('@stacksjs/ai')
       expect(results[1].workspace).toBe('@stacksjs/cloud')
@@ -235,20 +230,21 @@ describe('RegistryClient - Workspace Detection', () => {
       expect(mockLogger.info).toHaveBeenCalledWith('Found 3 outdated packages across workspaces')
     })
 
-    it('should handle workspace scanning failures gracefully', async () => {
-      spyOn(registryClient as any, 'getWorkspaceNames').mockResolvedValue(['@stacksjs/ai', '@stacksjs/cloud'])
-
-      // Mock findPackageJsonFiles to return empty for the direct scanning part
+    it('should not run bun outdated for workspaces when there are none', async () => {
+      spyOn(registryClient as any, 'getWorkspaceNames').mockResolvedValue([])
       spyOn(registryClient as any, 'findPackageJsonFiles').mockResolvedValue([])
 
-      spyOn(registryClient as any, 'runBunOutdatedForWorkspace')
-        .mockResolvedValueOnce([{ name: 'package1', current: '1.0.0', update: '1.1.0', latest: '1.1.0', workspace: '@stacksjs/ai' }])
-        .mockRejectedValueOnce(new Error('Workspace scan failed'))
+      expect(await (registryClient as any).getWorkspaceOutdatedPackages()).toEqual([])
+      expect(runCommandSpy).not.toHaveBeenCalled()
+    })
 
-      const results = await (registryClient as any).getWorkspaceOutdatedPackages()
+    it('should keep checking manifests when bun outdated fails', async () => {
+      spyOn(registryClient as any, 'getWorkspaceNames').mockResolvedValue(['@stacksjs/ai'])
+      spyOn(registryClient as any, 'findPackageJsonFiles').mockResolvedValue([])
+      runCommandSpy.mockRejectedValueOnce(new Error('Command failed'))
 
-      expect(results).toHaveLength(1)
-      expect(mockLogger.warn).toHaveBeenCalledWith('Failed to check workspace @stacksjs/cloud:', expect.any(Error))
+      expect(await (registryClient as any).getWorkspaceOutdatedPackages()).toEqual([])
+      expect(mockLogger.info).toHaveBeenCalledWith('Checking 0 package.json files directly')
     })
 
     it('should handle getWorkspaceNames failure', async () => {
@@ -264,9 +260,9 @@ describe('RegistryClient - Workspace Detection', () => {
   // Owned recursive discovery and generated-directory exclusions are exercised
   // through the real public API in registry-owned-manifests.test.ts.
 
-  describe('shouldSkipDirectory', () => {
+  describe('shouldSkipPackageDirectory', () => {
     it('should skip common directories', () => {
-      const shouldSkip = (registryClient as any).shouldSkipDirectory
+      const shouldSkip = shouldSkipPackageDirectory
 
       expect(shouldSkip('node_modules')).toBe(true)
       expect(shouldSkip('.git')).toBe(true)
@@ -280,7 +276,7 @@ describe('RegistryClient - Workspace Detection', () => {
     })
 
     it('should skip directories starting with dot', () => {
-      const shouldSkip = (registryClient as any).shouldSkipDirectory
+      const shouldSkip = shouldSkipPackageDirectory
 
       expect(shouldSkip('.env')).toBe(true)
       expect(shouldSkip('.custom')).toBe(true)
@@ -288,7 +284,7 @@ describe('RegistryClient - Workspace Detection', () => {
     })
 
     it('should not skip regular directories', () => {
-      const shouldSkip = (registryClient as any).shouldSkipDirectory
+      const shouldSkip = shouldSkipPackageDirectory
 
       expect(shouldSkip('src')).toBe(false)
       expect(shouldSkip('lib')).toBe(false)
