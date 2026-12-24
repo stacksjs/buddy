@@ -1,4 +1,5 @@
 import type { BuddyConfig } from '../src/types'
+import type { StubbedMessage } from './fixtures/anthropic-stream'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import process from 'node:process'
 import { dropUnsetOptionals } from '../src/ai/strict-schema'
@@ -8,6 +9,7 @@ import { createGoogleProvider } from '../src/ai/providers/google'
 import { createOpenAiProvider } from '../src/ai/providers/openai'
 import { redact, redactDeep, redactError } from '../src/ai/redact'
 import { AiBudgetExceededError, AiProviderError } from '../src/ai/types'
+import { anthropicStream } from './fixtures/anthropic-stream'
 
 /** Env vars the resolver reads, cleared between tests so runs are isolated. */
 const KEY_VARS = [
@@ -29,6 +31,8 @@ function stubFetch(payload: unknown, init: { status?: number } = {}): Array<{ ur
   globalThis.fetch = (async (input: RequestInfo | URL, req?: RequestInit) => {
     const rawBody = typeof req?.body === 'string' ? JSON.parse(req.body) : req?.body
     calls.push({ url: String(input), body: rawBody })
+    if ((payload as { type?: string }).type === 'message')
+      return anthropicStream(payload as StubbedMessage)
     return new Response(JSON.stringify(payload), {
       status: init.status ?? 200,
       headers: { 'Content-Type': 'application/json' },
@@ -236,6 +240,27 @@ describe('openAI-compatible provider', () => {
         jsonSchema: { type: 'object' },
       })
       expect([provider, response.stopReason, response.json]).toEqual([provider, stopReason, undefined])
+    }
+  })
+
+  it('failure case - never passes off a cut-off tool call as one to run', async () => {
+    process.env.OPENAI_API_KEY = 'sk-openai-test'
+    process.env.GEMINI_API_KEY = 'g'
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-test'
+    const call = { type: 'tool_use', id: 't', name: 'write_file' }
+    const answers = [
+      ['openai', { choices: [{ finish_reason: 'length', message: { tool_calls: [{ id: 't', function: { name: 'write_file', arguments: '{"path":"a.ts"}' } }] } }] }, 'max_tokens'],
+      ['google', { candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ functionCall: { name: 'write_file', args: {} } }] } }] }, 'max_tokens'],
+      ['anthropic', { type: 'message', content: [{ ...call, input: '{"path":"a.ts","content":"const a' }], stop_reason: 'max_tokens' }, 'max_tokens'],
+      ['anthropic', { type: 'message', content: [{ ...call, input: { path: 'a.ts' } }], stop_reason: 'model_context_window_exceeded' }, 'max_tokens'],
+      ['anthropic', { type: 'message', content: [{ ...call, input: { path: 'a.ts' } }], stop_reason: 'schema_enforcement_failed' }, 'other'],
+      ['anthropic', { type: 'message', content: [{ ...call, input: { path: 'a.ts' } }], stop_reason: 'tool_use' }, 'tool_use'],
+    ] as const
+
+    for (const [provider, payload, stopReason] of answers) {
+      stubFetch(payload)
+      const response = await createAiClient({ ai: { provider, model: 'm' } } as BuddyConfig)!.complete({ messages: [{ role: 'user', content: 'go' }] })
+      expect([provider, response.stopReason, response.toolCalls.length]).toEqual([provider, stopReason, 1])
     }
   })
 
@@ -584,7 +609,7 @@ describe('anthropic provider', () => {
     globalThis.fetch = (async (input: unknown, init?: { body?: unknown }) => {
       const raw = init?.body ?? (input instanceof Request ? await input.clone().text() : undefined)
       body = raw ? JSON.parse(String(raw)) : undefined
-      return new Response(JSON.stringify({
+      return anthropicStream({
         id: 'msg',
         type: 'message',
         role: 'assistant',
@@ -592,7 +617,7 @@ describe('anthropic provider', () => {
         content: [{ type: 'text', text: '{}' }],
         stop_reason: 'end_turn',
         usage: { input_tokens: 1, output_tokens: 1 },
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      })
     }) as unknown as typeof fetch
 
     await createAiClient({})!.complete({
@@ -605,8 +630,7 @@ describe('anthropic provider', () => {
 
     expect(body.model).toBe('claude-opus-5')
     expect(body.system).toBe('be brief')
-    // The default ceiling is sized to stay under the SDK's HTTP timeout.
-    expect(body.max_tokens).toBe(16000)
+    expect(body).toMatchObject({ stream: true, max_tokens: 64_000 })
     expect(body.tools).toEqual([{ name: 'grep', description: 'search', input_schema: { type: 'object' } }])
     expect(body.output_config).toEqual({ effort: 'low', format: { type: 'json_schema', schema: { type: 'object', additionalProperties: false } } })
   })

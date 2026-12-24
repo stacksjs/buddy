@@ -9,6 +9,9 @@ import { Toolbelt } from './toolbelt'
 /** Default wall-clock ceiling for a whole run. */
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000
 
+/** Cut-off answers in a row a run recovers from. */
+const MAX_CUT_OFFS = 2
+
 /** How untrusted tool output is framed when handed to the model. */
 const UNTRUSTED_OPEN = '<untrusted-content source="third-party">'
 const UNTRUSTED_CLOSE = '</untrusted-content>'
@@ -94,6 +97,7 @@ export async function runAgent(ai: AiClient, options: AgentRunOptions): Promise<
   const messages: AiMessage[] = [{ role: 'user', content: options.task }]
   let outputTokens = 0
   let toolCalls = 0
+  let cutOffs = 0
 
   logger.info(`🤖 Agent run started (${options.mode.name}, tools: ${belt.names().join(', ') || 'none'})`)
 
@@ -135,14 +139,33 @@ export async function runAgent(ai: AiClient, options: AgentRunOptions): Promise<
       outputTokens: response.usage.outputTokens,
     })
 
-    if (response.toolCalls.length === 0) {
-      messages.push({ role: 'assistant', content: response.text })
-      if (response.stopReason === 'refusal' || response.stopReason === 'max_tokens') {
-        record({ type: 'error', detail: `model stopped with ${response.stopReason}` })
-        return finish('error', response.text)
-      }
-      return finish('completed', response.text)
+    // Half a file or half a command is not what the model meant to ask for, and
+    // the calls before it may only make sense together with it.
+    if (response.stopReason === 'max_tokens' && cutOffs < MAX_CUT_OFFS) {
+      cutOffs++
+      const unrun = response.toolCalls.map(call => call.name)
+      record({ type: 'note', detail: `answer cut off${unrun.length > 0 ? `; not run: ${unrun.join(', ')}` : ''}` })
+      messages.push(
+        { role: 'assistant', content: response.text.trim() || '[cut off]' },
+        {
+          role: 'user',
+          content: `Your answer reached the output limit and was cut off.${unrun.length > 0 ? ` None of its tool calls ran (${unrun.join(', ')}).` : ''}`
+            + ' Go on in smaller steps, for example by writing a long file in several edits.',
+        },
+      )
+      continue
     }
+
+    const isUnusable = response.toolCalls.length > 0
+      ? response.stopReason !== 'tool_use'
+      : response.stopReason === 'refusal' || response.stopReason === 'max_tokens'
+    if (isUnusable) {
+      record({ type: 'error', detail: `model stopped with ${response.stopReason}` })
+      return finish('error', response.text)
+    }
+    if (response.toolCalls.length === 0)
+      return finish('completed', response.text)
+    cutOffs = 0
 
     // The model's own turn is replayed as text: the provider-neutral message
     // shape carries no tool-call blocks, so the transcript keeps the loop

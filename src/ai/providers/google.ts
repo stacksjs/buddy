@@ -169,12 +169,9 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
 }
 
 function mapStopReason(reason: string | undefined, hasToolCalls: boolean): AiResponse['stopReason'] {
-  if (hasToolCalls)
-    return 'tool_use'
-
   switch (reason) {
     case 'STOP':
-      return 'end'
+      return hasToolCalls ? 'tool_use' : 'end'
     case 'MAX_TOKENS':
       return 'max_tokens'
     case 'SAFETY':
@@ -182,6 +179,6 @@ function mapStopReason(reason: string | undefined, hasToolCalls: boolean): AiRes
     case 'BLOCKLIST':
       return 'refusal'
     default:
-      return 'other'
+      return hasToolCalls ? 'tool_use' : 'other'
   }
 }

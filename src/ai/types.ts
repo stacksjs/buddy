@@ -44,7 +44,7 @@ export interface AiUsage {
 export interface AiResponse {
   /** Concatenated text content, empty when the model only called tools */
   text: string
-  /** Tool calls the model requested */
+  /** Tool calls the model requested, to run only when `stopReason` is `tool_use` */
   toolCalls: AiToolCall[]
   /**
    * Parsed object when the request asked for structured output. Absent when the
@@ -64,7 +64,7 @@ export interface AiCompletionRequest {
   system?: string
   messages: AiMessage[]
   tools?: AiTool[]
-  /** Maximum tokens to generate (default: 16000) */
+  /** Maximum tokens to generate (default: 64000 for Anthropic, 16000 for others) */
   maxTokens?: number
   /** Reasoning depth; falls back to the configured default */
   effort?: AiEffort

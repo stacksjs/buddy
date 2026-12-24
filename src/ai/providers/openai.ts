@@ -149,18 +149,18 @@ function defaultBaseUrl(provider: AiProviderName): string {
 }
 
 function mapStopReason(reason: string | undefined, hasToolCalls: boolean): AiResponse['stopReason'] {
-  if (hasToolCalls || reason === 'tool_calls')
-    return 'tool_use'
-
   switch (reason) {
-    case 'stop':
-      return 'end'
+    // First, because the arguments of a call may be what was cut off.
     case 'length':
       return 'max_tokens'
     case 'content_filter':
       return 'refusal'
+    case 'tool_calls':
+      return 'tool_use'
+    case 'stop':
+      return hasToolCalls ? 'tool_use' : 'end'
     default:
-      return 'other'
+      return hasToolCalls ? 'tool_use' : 'other'
   }
 }
 

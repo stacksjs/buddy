@@ -4,8 +4,14 @@ import { toAnthropicSchema } from '../anthropic-schema'
 import { parseJsonAnswer } from '../json'
 import { AiProviderError } from '../types'
 
-/** Default output ceiling, sized to stay under the SDK's HTTP timeout. */
-const DEFAULT_MAX_TOKENS = 16000
+/**
+ * Default output ceiling, which covers the model's thinking as well as its
+ * answer. Every model since Claude 4.5 allows this much.
+ */
+const DEFAULT_MAX_TOKENS = 64_000
+
+/** Ceiling on one request, from sending it to the last of the answer. */
+const REQUEST_TIMEOUT_MS = 15 * 60 * 1000
 
 /**
  * Anthropic provider, backed by the official SDK.
@@ -65,7 +71,9 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
 
       let response: Anthropic.Message
       try {
-        response = await (await getClient()).messages.create({
+        // Streamed because a long answer outlasts the time a proxy, or the SDK,
+        // waits for a response that has sent nothing yet.
+        response = await (await getClient()).messages.stream({
           model,
           max_tokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
           ...(request.system ? { system: cacheable(request.system, request.willContinue) } : {}),
@@ -83,7 +91,7 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
               }
             : {}),
           ...(Object.keys(outputConfig).length > 0 ? { output_config: outputConfig } : {}),
-        } as Anthropic.MessageCreateParamsNonStreaming)
+        } as Anthropic.MessageStreamParams, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }).finalMessage()
       }
       catch (error) {
         if (error instanceof AiProviderError)
@@ -109,10 +117,7 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
       }
 
       const stopReason = mapStopReason(response.stop_reason)
-      const shouldParseJson = request.jsonSchema !== undefined
-        && stopReason !== 'refusal'
-        && stopReason !== 'max_tokens'
-        && stopReason !== 'tool_use'
+      const shouldParseJson = request.jsonSchema !== undefined && stopReason === 'end'
 
       return {
         text,
@@ -154,7 +159,8 @@ function cacheable(text: string, isMarked: boolean | undefined): string | Anthro
  *
  * `refusal` is preserved rather than folded into `other`: a refusal returns a
  * successful HTTP response with empty or partial content, so a caller that
- * cannot tell it apart will read the empty content as a valid answer.
+ * cannot tell it apart will read the empty content as a valid answer. The rest,
+ * such as `schema_enforcement_failed`, are answers to discard.
  */
 function mapStopReason(reason: string | null): AiResponse['stopReason'] {
   switch (reason) {
@@ -164,6 +170,7 @@ function mapStopReason(reason: string | null): AiResponse['stopReason'] {
     case 'tool_use':
       return 'tool_use'
     case 'max_tokens':
+    case 'model_context_window_exceeded':
       return 'max_tokens'
     case 'refusal':
       return 'refusal'

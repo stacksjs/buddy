@@ -10,6 +10,7 @@ import { Toolbelt } from '../src/agent/toolbelt'
 import { listDirTool, resolveWorkspacePath, writeFileTool } from '../src/agent/tools/fs'
 import { buildShellEnv, shellTool } from '../src/agent/tools/shell'
 import { ToolPermissionError } from '../src/agent/types'
+import { Logger } from '../src/utils/logger'
 
 let workspace: string
 
@@ -351,6 +352,36 @@ describe('run limits', () => {
     expect(result.stopReason).toBe('error')
     // The transcript is an artifact; a key must not survive into it.
     expect(JSON.stringify(result.transcript)).not.toContain('secretvaluehere')
+  })
+})
+
+describe('answers that were cut off', () => {
+  const write = (content: string) => ({ id: 't', name: 'write_file', input: { path: 'a.ts', content } })
+  const run = (ai: AiClient) => runAgent(ai, { mode: implementMode, task: 'go', context: { workspace, baseBranch: 'main', branch: 'b' }, logger: Logger.silent() })
+
+  it('failure case - runs none of the calls and asks for smaller steps', async () => {
+    const ai = scriptedClient([
+      { toolCalls: [write('const half = ')], stopReason: 'max_tokens' },
+      { toolCalls: [write('const whole = 1\n')], stopReason: 'tool_use' },
+      { text: 'Done.' },
+    ])
+    const result = await run(ai)
+
+    expect(result).toMatchObject({ stopReason: 'completed', toolCalls: 1 })
+    expect(await Bun.file(join(workspace, 'a.ts')).text()).toBe('const whole = 1\n')
+    expect(ai.requests[1]!.messages.some(message => message.content.includes('None of its tool calls ran (write_file)'))).toBe(true)
+  })
+
+  it('failure case - gives up when it keeps happening', async () => {
+    const result = await run(scriptedClient([{ toolCalls: [write('half')], stopReason: 'max_tokens' }]))
+
+    expect(result).toMatchObject({ stopReason: 'error', toolCalls: 0 })
+    expect(await Bun.file(join(workspace, 'a.ts')).exists()).toBe(false)
+  })
+
+  it('failure case - runs no call of an answer to discard', async () => {
+    for (const stopReason of ['other', 'refusal'] as const)
+      expect(await run(scriptedClient([{ toolCalls: [write('x')], stopReason }]))).toMatchObject({ stopReason: 'error', toolCalls: 0 })
   })
 })
 
