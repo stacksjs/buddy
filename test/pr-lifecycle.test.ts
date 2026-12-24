@@ -21,6 +21,7 @@ const DELEGATED = [
   'reopenPullRequest',
   'createPullRequest',
   'createComment',
+  'listOwnComments',
   'commitChanges',
   'createBranch',
   'deleteBranch',
@@ -165,6 +166,32 @@ describe('closing a pull request', () => {
     const [again] = await open()
     expect(again!.number).toBe(first!.number)
     expect(wasClosedByBuddy(again!)).toBe(false)
+  })
+})
+
+describe('a pull request an older buddy closed', () => {
+  const closeAsBefore = async (comment: string): Promise<void> => {
+    await run()
+    const [first] = await open()
+    await provider.createComment(first!.number, comment)
+    await provider.closePullRequest(first!.number)
+  }
+
+  it('does not decline its updates', async () => {
+    await closeAsBefore('🤖 **Auto-closing satisfied PR**\n\nAll done.')
+    await run()
+
+    expect((await open()).map(contents)).toEqual([{ 'left-pad': '1.0.1', 'react': '1.2.0' }])
+  })
+
+  it('is taken as declined when buddy said nothing about it, or nobody can tell', async () => {
+    await closeAsBefore('A comment about something else')
+    await run()
+    expect(await open()).toEqual([])
+
+    spyOn(provider, 'listOwnComments').mockRejectedValue(new Error('down'))
+    await run()
+    expect(await open()).toEqual([])
   })
 })
 

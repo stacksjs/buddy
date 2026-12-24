@@ -23,7 +23,8 @@ import { createProvider, resolveProviderToken, supports } from './git/provider'
 import { BuddyError } from './types'
 import { formatError } from './utils/errors'
 import { evaluateAutoMerge, evaluateAutoMergeForUpdates, resolveAutoMergeConfig } from './pr/auto-merge'
-import { belongsToGroup, carriedUpdates, CLOSED_BY_BUDDY, completeGroup, declinedPullRequests, isDeclined, refreshedLabels, wasClosedByBuddy, withUpdates } from './pr/lifecycle'
+import type { CarriedUpdate } from './pr/lifecycle'
+import { belongsToGroup, carriedUpdates, CLOSED_BY_BUDDY, completeGroup, declinedPullRequests, isDeclined, refreshedLabels, saysClosedByBuddy, wasClosedByBuddy, withUpdates } from './pr/lifecycle'
 import { AUTOMATIC_LABELS, PullRequestGenerator } from './pr/pr-generator'
 import { findGroupForPullRequest, manifestFiles, manifestUpdates, parseManifest } from './pr/pr-manifest'
 import { appendUpgradeReport } from './upgrades/wire'
@@ -187,8 +188,8 @@ export class Buddy {
     const group = found && await this.settleGroup(found, scan, gitProvider, pr)
     if (!group) {
       throw new Error(
-        `No current update group matches PR #${pr.number}. Its updates may have landed already, or the grouping changed; `
-        + `close it and Buddy will open new ones. Available groups: ${scan.groups.map(candidate => candidate.name).join(', ') || 'none'}`,
+        `No current update group matches PR #${pr.number}. Its updates may have landed already, or the grouping changed. `
+        + `Run 'buddy update' to open whatever is still needed, then close this one. Available groups: ${scan.groups.map(candidate => candidate.name).join(', ') || 'none'}`,
       )
     }
 
@@ -243,7 +244,7 @@ export class Buddy {
     if (openPR && this.checkIfUpdatesMatch(openPR.body, complete.updates))
       return complete
 
-    const declined = declinedPullRequests(await gitProvider.getPullRequests('closed')).flatMap(pr => this.carriedBy(pr))
+    const declined = await this.declinedAmong(complete.updates, gitProvider)
     const updates = complete.updates.filter((update) => {
       // One reopened later is wanted again, whatever was closed before it.
       if (!isDeclined(update, declined) || isDeclined(update, carried))
@@ -255,6 +256,32 @@ export class Buddy {
     if (updates.length === 0)
       return null
     return updates.length === complete.updates.length ? complete : withUpdates(complete, updates)
+  }
+
+  /** Updates that people turned down by closing a pull request that had one of these. */
+  private async declinedAmong(updates: PackageUpdate[], gitProvider: GitProvider): Promise<CarriedUpdate[]> {
+    const declined: CarriedUpdate[] = []
+    for (const pr of declinedPullRequests(await gitProvider.getPullRequests('closed'))) {
+      const carried = this.carriedBy(pr)
+      if (updates.some(update => isDeclined(update, carried)) && !await this.closedByOlderBuddy(pr.number, gitProvider))
+        declined.push(...carried)
+    }
+    return declined
+  }
+
+  /** Answers of {@link closedByOlderBuddy}, which several groups can ask for. */
+  private readonly olderClosures = new Map<number, Promise<boolean>>()
+
+  private closedByOlderBuddy(prNumber: number, gitProvider: GitProvider): Promise<boolean> {
+    const known = this.olderClosures.get(prNumber)
+    if (known)
+      return known
+    const answer = (gitProvider.listOwnComments?.(prNumber) ?? Promise.resolve([])).then(saysClosedByBuddy, (error) => {
+      this.logger.warn(`⚠️ Could not tell who closed PR #${prNumber}; taking it as declined: ${formatError(error)}`)
+      return false
+    })
+    this.olderClosures.set(prNumber, answer)
+    return answer
   }
 
   private carriedBy(pr: PullRequest): ReturnType<typeof carriedUpdates> {

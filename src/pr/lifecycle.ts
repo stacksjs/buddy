@@ -22,6 +22,20 @@ export function wasClosedByBuddy(pr: Pick<PullRequest, 'body'>): boolean {
   return pr.body.startsWith(CLOSED_BY_BUDDY)
 }
 
+/** How the comments began that older versions left when they closed a pull request. */
+const OLD_CLOSE_COMMENT = '🤖 **Auto-closing '
+
+/**
+ * Whether one of buddy's comments says that buddy closed the pull request.
+ *
+ * Versions before the marker left only this behind.
+ *
+ * @param comments - Buddy's own comments on the pull request
+ */
+export function saysClosedByBuddy(comments: readonly string[]): boolean {
+  return comments.some(comment => comment.startsWith(OLD_CLOSE_COMMENT))
+}
+
 /**
  * Labels for a pull request that is being refreshed.
  *

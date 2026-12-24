@@ -218,9 +218,9 @@ group it refreshes the PR in place, rewriting its labels to the automatically
 derived set and its reviewers and assignees to the repository-wide
 `pullRequest` names. A label added
 by hand on an open PR is therefore not guaranteed to survive the next refresh,
-and neither is one a rule contributed when the PR was opened. Close the PR and
-let the next run open it again when you need the current rules applied from
-scratch.
+and neither is one a rule contributed when the PR was opened. Closing the PR to
+get a new one does not help: that
+[declines its updates](/features/pull-requests#closing-a-pull-request).
 
 See [Package Rules](/config#package-rules) for the full effect list and
 [Pull Request Generation](/features/pull-requests) for how labelling fits into
