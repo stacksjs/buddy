@@ -927,6 +927,8 @@ export interface DashboardData {
   deprecatedDependencies?: DeprecatedDependency[]
   /** Dependencies with known, unresolved security advisories */
   vulnerableDependencies?: VulnerableDependency[]
+  /** Why the security check could not finish; nothing listed then means nothing */
+  securityCheckIncomplete?: string
   /**
    * Packages held below their latest version by a range declared elsewhere in
    * the dependency tree. Reported rather than turned into pull requests: the

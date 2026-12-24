@@ -2,7 +2,11 @@ import type { Drift } from '../scanner/resolution-drift'
 import type { DashboardData, DeprecatedDependency, PackageFile, PullRequest, VulnerableDependency } from '../types'
 import { parseManifest } from '../pr/pr-manifest'
 import { DASHBOARD_MARKER } from './find-dashboard'
+import { truncateMarkdown } from '../utils/markdown'
 import { buildSuggestedOverrides, formatVulnerableDependenciesTable } from '../utils/security-format'
+
+/** GitHub refuses an issue over 65,536 characters. This leaves room for the waiting updates. */
+const MAX_BODY_LENGTH = 58_000
 
 export class DashboardGenerator {
   /**
@@ -47,6 +51,9 @@ export class DashboardGenerator {
 
     // Vulnerabilities outrank everything else on the dashboard — they are the
     // one item a maintainer may need to act on today.
+    if (showVulnerableDependencies && data.securityCheckIncomplete)
+      body += `> [!WARNING]\n> The security check could not finish, so vulnerabilities may be missing here: ${this.quote(data.securityCheckIncomplete)}\n\n`
+
     if (showVulnerableDependencies && data.vulnerableDependencies && data.vulnerableDependencies.length > 0) {
       body += this.generateVulnerableDependenciesSection(data.vulnerableDependencies)
     }
@@ -69,16 +76,19 @@ export class DashboardGenerator {
     if (showDetectedDependencies) {
       // The three `include*` toggles were declared, documented in the defaults
       // table, and read by nothing — every ecosystem was always listed.
-      body += this.generateDetectedDependenciesSection({
+      const detected = this.generateDetectedDependenciesSection({
         packageJson: includePackageJson ? data.detectedDependencies.packageJson : [],
         dependencyFiles: includeDependencyFiles ? data.detectedDependencies.dependencyFiles : [],
         githubActions: includeGitHubActions ? data.detectedDependencies.githubActions : [],
       })
+      // The long, least urgent part gives way first. A section cut to nothing says nothing.
+      const room = Math.max(2000, MAX_BODY_LENGTH - body.length)
+      body += truncateMarkdown(detected, room, '*Shortened: an issue has no room for the whole list.*\n\n')
     }
 
-    body += this.generateFooter()
-
-    return { title, body }
+    // The boxes and the marker at the end are how the dashboard works.
+    body = truncateMarkdown(body, MAX_BODY_LENGTH, '*Shortened to fit an issue. `buddy audit` and `buddy scan` list everything.*\n\n')
+    return { title, body: `${body}${this.generateFooter()}` }
   }
 
   /**
@@ -475,16 +485,15 @@ The following updates have all been created. To force a retry/rebase of any, cli
     let section = `> [!WARNING]
 > These dependencies are deprecated and should be updated to avoid potential security risks and compatibility issues.
 
-| Datasource | Name | Replacement PR? |
-|------------|------|-----------------|
+| Datasource | Name | What to do |
+|------------|------|------------|
 `
 
     for (const dep of deprecatedDependencies) {
       const nameDisplay = `\`${this.escapeTableCell(dep.name)}\``
-      const replacementStatus = dep.replacementAvailable ? 'available' : 'unavailable'
-      const replacementBadge = replacementStatus === 'available' ? '![available](https://img.shields.io/badge/available-green)' : '![unavailable](https://img.shields.io/badge/unavailable-orange)'
+      const advice = dep.deprecationMessage ?? (dep.suggestedReplacement ? `Use ${dep.suggestedReplacement} instead` : 'Look for a maintained alternative')
 
-      section += `| ${this.escapeTableCell(dep.datasource)} | ${nameDisplay} | ${replacementBadge} |\n`
+      section += `| ${this.escapeTableCell(dep.datasource)} | ${nameDisplay} | ${this.quote(advice)} |\n`
     }
 
     section += '\n'
@@ -501,6 +510,12 @@ The following updates have all been created. To force a retry/rebase of any, cli
 
 ${DASHBOARD_MARKER}
 `
+  }
+
+  /** Text from a registry or an error, on one line and without effect as Markdown. */
+  private quote(text: string): string {
+    const line = text.replace(/\s+/g, ' ').replace(/`/g, '\'').trim()
+    return `\`${this.escapeTableCell(line.length > 300 ? `${line.slice(0, 299)}…` : line)}\``
   }
 
   private escapeTableCell(value: string): string {

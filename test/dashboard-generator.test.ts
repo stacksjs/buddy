@@ -149,16 +149,43 @@ describe('DashboardGenerator', () => {
 
       expect(result.body).toContain('> [!WARNING]')
       expect(result.body).toContain('> These dependencies are deprecated and should be updated to avoid potential security risks and compatibility issues.')
-      expect(result.body).toContain('| Datasource | Name | Replacement PR? |')
-      expect(result.body).toContain('| bun | `@types/minimatch` | ![unavailable](https://img.shields.io/badge/unavailable-orange) |')
-      expect(result.body).toContain('| npm | `lodash` | ![available](https://img.shields.io/badge/available-green) |')
+      expect(result.body).toContain('| Datasource | Name | What to do |')
+      expect(result.body).toContain('| bun | `@types/minimatch` | `This package is deprecated, use minimatch instead` |')
+      expect(result.body).toContain('| npm | `lodash` | `This package is deprecated, use lodash-es instead` |')
     })
 
     it('should not include deprecated dependencies section when no deprecated dependencies exist', () => {
       const result = generator.generateDashboard(mockDashboardData)
 
       expect(result.body).not.toContain('> [!WARNING]')
-      expect(result.body).not.toContain('| Datasource | Name | Replacement PR? |')
+      expect(result.body).not.toContain('| Datasource | Name | What to do |')
+    })
+
+    it('edge case - a registry\'s message stays one cell of the table', () => {
+      const { body } = generator.generateDashboard({
+        ...mockDashboardData,
+        deprecatedDependencies: [{ name: 'x', currentVersion: '1.0.0', datasource: 'npm', file: 'package.json', type: 'dependencies', replacementAvailable: false, deprecationMessage: 'gone | see `y`\nor ask @somebody' }],
+      })
+      expect(body).toContain('| npm | `x` | `gone \\| see \'y\' or ask @somebody` |')
+    })
+
+    it('failure case - says that the security check did not finish', () => {
+      const { body } = generator.generateDashboard({ ...mockDashboardData, vulnerableDependencies: [], securityCheckIncomplete: 'OSV answered 503' })
+      expect(body).toContain('The security check could not finish, so vulnerabilities may be missing here: `OSV answered 503`')
+    })
+
+    it('edge case - fits an issue however much there is to list', () => {
+      const dependencies = Array.from({ length: 5000 }, (_, i) => ({ name: `package-${i}`, currentVersion: '1.0.0', type: 'dependencies' as const, file: 'package.json' }))
+      const packageJson = [{ path: 'package.json', type: 'package.json' as const, content: '', dependencies }]
+      const openPRs = Array.from({ length: 900 }, (_, i) => ({ number: i, title: `chore(deps): update dependency package-${i} to v2`, body: '', head: `buddy/update-package-${i}`, url: `https://github.com/o/r/pull/${i}` }) as unknown as PullRequest)
+      for (const data of [{ ...mockDashboardData, detectedDependencies: { ...mockDashboardData.detectedDependencies, packageJson } }, { ...mockDashboardData, openPRs }]) {
+        const { body } = generator.generateDashboard(data)
+        expect(body.length).toBeLessThan(65_536)
+        expect(body).toContain('Shortened')
+        expect(body).toContain('<!-- manual job -->')
+        expect(body).toContain('<!-- buddy:dashboard -->')
+        expect(body.match(/<details>/g)?.length).toBe(body.match(/<\/details>/g)?.length)
+      }
     })
   })
 

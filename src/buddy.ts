@@ -20,6 +20,8 @@ import { basename, isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { DashboardGenerator } from './dashboard/dashboard-generator'
 import { findDashboard } from './dashboard/find-dashboard'
+import { renderWaiting, waitingSection, withWaitingSection } from './dashboard/waiting'
+import { lockfileEcosystem } from './services/lockfile-graph'
 import { createProvider, resolveProviderToken, supports } from './git/provider'
 import { BuddyError } from './types'
 import { formatError } from './utils/errors'
@@ -1015,6 +1017,7 @@ export class Buddy {
       // Rate limiting: cap the number of PRs created per run to prevent flooding
       const maxPRsPerRun = this.config.maxPRsPerRun ?? 10
       let prsCreatedThisRun = 0
+      const waiting: UpdateGroup[] = []
 
       // Ordered before the cap, not after: a `prPriority` that only reordered
       // the PRs that already fit would not do the one thing it is for.
@@ -1149,8 +1152,10 @@ export class Buddy {
 
             // Rate limit: stop creating new PRs if we've hit the cap for this run
             if (prsCreatedThisRun >= maxPRsPerRun) {
-              this.logger.warn(`⚠️ Rate limit reached: already created ${prsCreatedThisRun} PRs this run (max: ${maxPRsPerRun}). Skipping remaining groups.`)
-              break
+              // Only opening is limited: what comes after may be open already.
+              this.logger.warn(`⏳ ${group.name} waits for the next run: this one opened ${prsCreatedThisRun} pull request(s), the most maxPRsPerRun allows`)
+              waiting.push(settled)
+              continue
             }
 
             // One buddy closed itself, because the update looked done or the
@@ -1236,6 +1241,8 @@ export class Buddy {
         }
       })
 
+      await this.recordWaiting(gitProvider, waiting, maxPRsPerRun)
+
       const totalPRDuration = Date.now() - prStartTime
 
       // One group failing should not stop the others, but it must not end in a
@@ -1251,6 +1258,24 @@ export class Buddy {
     catch (error) {
       this.logger.error('Failed to create pull requests:', error)
       throw error
+    }
+  }
+
+  /** Show on the dashboard, when there is one, which updates a run had no room for. */
+  private async recordWaiting(gitProvider: GitProvider, waiting: UpdateGroup[], limit: number): Promise<void> {
+    if (this.config.dashboard?.enabled === false || !gitProvider.capabilities().issues)
+      return
+
+    try {
+      const dashboard = await findDashboard(gitProvider, this.config, this.logger)
+      if (!dashboard)
+        return
+      const body = withWaitingSection(dashboard.body, renderWaiting(waiting, limit))
+      if (body !== dashboard.body)
+        await gitProvider.updateIssue(dashboard.number, { body })
+    }
+    catch (error) {
+      this.logger.warn(`⚠️ Could not list the waiting updates on the dashboard: ${formatError(error)}`)
     }
   }
 
@@ -3675,7 +3700,7 @@ export class Buddy {
 
       if (existingIssue) {
         this.logger.info(`Updating existing dashboard issue #${existingIssue.number}`)
-        issue = await this.updateDashboardIssue(gitProvider, existingIssue.number, issueOptions)
+        issue = await this.updateDashboardIssue(gitProvider, existingIssue, issueOptions)
 
         if (issue)
           this.logger.success(`✅ Successfully updated dashboard issue #${issue.number}`)
@@ -3692,7 +3717,7 @@ export class Buddy {
         // Skip the race-check result if it is the issue we just found to be missing
         if (raceCheckIssue && raceCheckIssue.number !== existingIssue?.number) {
           this.logger.info(`Race condition detected! Found existing dashboard #${raceCheckIssue.number} during final check`)
-          issue = await this.updateDashboardIssue(gitProvider, raceCheckIssue.number, issueOptions)
+          issue = await this.updateDashboardIssue(gitProvider, raceCheckIssue, issueOptions)
 
           if (issue)
             this.logger.success(`✅ Updated existing dashboard issue #${issue.number} (race condition avoided)`)
@@ -3735,43 +3760,29 @@ export class Buddy {
       gitProvider.getPullRequests('open'),
     ])
 
-    // Filter PRs to include all dependency updates (from any source: buddy, renovate, etc.)
-    // eslint-disable-next-line pickier/no-unused-vars -- pr IS used in the multi-line filter
-    const dependencyPRs = openPRs.filter(pr =>
-      // Include any PR that appears to be a dependency update
-      pr.labels.includes('dependencies')
-      || pr.labels.includes('dependency')
-      || pr.labels.includes('deps')
-      || pr.title.toLowerCase().includes('update')
-      || pr.title.toLowerCase().includes('chore(deps)')
-      || pr.title.toLowerCase().includes('bump')
-      || pr.title.toLowerCase().includes('upgrade')
-      || pr.title.toLowerCase().includes('renovate')
-      || pr.head.includes('renovate/')
-      || pr.head.includes('dependabot/')
-      || pr.head.includes('buddy/')
-      || isBuddyBranch(pr.head)
-      || pr.head.includes('update-')
-      || pr.head.includes('bump-'),
-    )
+    // By branch, not by title or label: somebody's own "update the docs" is not
+    // a dependency update, and ticking its box would do nothing.
+    const dependencyPRs = openPRs.filter(pr => isBuddyBranch(pr.head) || /^(?:renovate|dependabot)\//.test(pr.head))
 
     // Categorize package files
-    const packageJson = packageFiles.filter(file => file.type === 'package.json')
-    const githubActions = packageFiles.filter(file =>
+    // A lock file lists everything anything depends on, which nobody here declared.
+    const declared = packageFiles.filter(file => !lockfileEcosystem(file.path) && !getAllLockFilePaths().includes(basename(file.path)))
+    const packageJson = declared.filter(file => file.type === 'package.json')
+    const githubActions = declared.filter(file =>
       file.path.includes('.github/workflows/')
       && (file.path.endsWith('.yml') || file.path.endsWith('.yaml')),
     )
-    const dependencyFiles = packageFiles.filter(file =>
+    const dependencyFiles = declared.filter(file =>
       !file.path.includes('.github/workflows/')
       && file.type !== 'package.json',
     )
 
     // Check for deprecated dependencies
     const deprecatedChecker = new DeprecatedDependenciesChecker(this.logger, this.config, this.projectPath)
-    const deprecatedDependencies = await deprecatedChecker.checkDeprecatedDependencies(packageFiles)
+    const deprecatedDependencies = await deprecatedChecker.checkDeprecatedDependencies(declared)
 
     // Check for known vulnerabilities in what is currently declared
-    const vulnerableDependencies = await this.findVulnerableDependencies(packageFiles)
+    const { vulnerable: vulnerableDependencies, incomplete: securityCheckIncomplete } = await this.findVulnerableDependencies(packageFiles)
 
     // Report packages a dependant's range is holding back
     const cappedDependencies = await this.findCappedDependencies(packageFiles)
@@ -3785,6 +3796,7 @@ export class Buddy {
       },
       deprecatedDependencies,
       vulnerableDependencies,
+      ...(securityCheckIncomplete ? { securityCheckIncomplete } : {}),
       cappedDependencies,
       repository: {
         owner: this.config.repository!.owner,
@@ -3838,11 +3850,11 @@ export class Buddy {
    * maintainer needs to know about.
    *
    * @param packageFiles - Parsed dependency files from the scan
-   * @returns Vulnerable dependencies, empty when advisory checks are disabled
+   * @returns Vulnerable dependencies, and why the answer is not the whole one
    */
-  private async findVulnerableDependencies(packageFiles: PackageFile[]): Promise<VulnerableDependency[]> {
+  private async findVulnerableDependencies(packageFiles: PackageFile[]): Promise<{ vulnerable: VulnerableDependency[], incomplete?: string }> {
     if (this.config.security?.enabled === false)
-      return []
+      return { vulnerable: [] }
 
     try {
       const report = await auditRepositoryVulnerabilities({
@@ -3853,11 +3865,11 @@ export class Buddy {
         ignorePaths: this.config.packages?.ignorePaths ?? [],
         logger: this.logger,
       })
-      return report.vulnerabilities
+      return { vulnerable: report.vulnerabilities }
     }
     catch (error) {
-      this.logger.warn('Vulnerability check failed, dashboard will omit it:', error)
-      return []
+      this.logger.warn('Vulnerability check failed, and the dashboard will say so:', error)
+      return { vulnerable: [], incomplete: formatError(error) }
     }
   }
 
@@ -3874,11 +3886,19 @@ export class Buddy {
    */
   private async updateDashboardIssue(
     gitProvider: GitProvider,
-    issueNumber: number,
+    existing: Issue,
     options: IssueOptions,
   ): Promise<Issue | null> {
+    const issueNumber = existing.number
+    const both = (current: string[] = [], configured: string[] = []): string[] => [...new Set([...current, ...configured])]
     try {
-      return await gitProvider.updateIssue(issueNumber, options)
+      return await gitProvider.updateIssue(issueNumber, {
+        ...options,
+        body: withWaitingSection(options.body, waitingSection(existing.body)),
+        // Setting these replaces them, and people add their own.
+        labels: both(existing.labels, options.labels),
+        ...(options.assignees ? { assignees: both(existing.assignees, options.assignees) } : {}),
+      })
     }
     catch (error) {
       const isGone = error instanceof GitHubApiError

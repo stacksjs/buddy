@@ -28,7 +28,7 @@ function makeBuddy() {
 /** Reach the private helper without loosening its visibility in src. */
 function updateDashboardIssue(buddy: Buddy, provider: unknown, number: number): Promise<Issue | null> {
   const options: IssueOptions = { title: 'Dependency Dashboard', body: 'body' }
-  return (buddy as any).updateDashboardIssue(provider, number, options)
+  return (buddy as any).updateDashboardIssue(provider, makeIssue(number), options)
 }
 
 function apiError(status: number) {
@@ -47,6 +47,23 @@ describe('dashboard issue update', () => {
     const result = await updateDashboardIssue(makeBuddy(), provider, 7)
 
     expect(result?.number).toBe(7)
+  })
+
+  it('success case - keeps labels, assignees and waiting updates that are there', async () => {
+    let sent: Partial<IssueOptions> = {}
+    const provider = {
+      updateIssue: async (_number: number, options: Partial<IssueOptions>) => {
+        sent = options
+        return makeIssue(7)
+      },
+    }
+    const waiting = '<!-- buddy:waiting -->\n## Waiting\n<!-- /buddy:waiting -->'
+    const existing = { ...makeIssue(7), labels: ['dashboard', 'pinned'], assignees: ['ana'], body: `old\n\n${waiting}\n` }
+    await (makeBuddy() as any).updateDashboardIssue(provider, existing, { title: 't', body: 'new', labels: ['dashboard', 'dependencies'], assignees: ['bo'] })
+
+    expect(sent.labels).toEqual(['dashboard', 'pinned', 'dependencies'])
+    expect(sent.assignees).toEqual(['ana', 'bo'])
+    expect(sent.body).toBe(`new\n\n${waiting}\n`)
   })
 
   it('returns null when the issue is gone, so the caller can recreate it', async () => {

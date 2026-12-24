@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { Buddy } from '../src/buddy'
+import { DASHBOARD_MARKER } from '../src/dashboard/find-dashboard'
 import { GitHubProvider } from '../src/git/github-provider'
 import { belongsToGroup, isDeclined, refreshedLabels, wasClosedByBuddy } from '../src/pr/lifecycle'
 import { parseManifest } from '../src/pr/pr-manifest'
@@ -28,6 +29,9 @@ const DELEGATED = [
   'createBranch',
   'deleteBranch',
   'branchExists',
+  'getIssues',
+  'createIssue',
+  'updateIssue',
 ] as const
 
 let root: string
@@ -384,5 +388,38 @@ describe('telling groups apart', () => {
     expect(matches(pr('buddy/update-node-types'))).toBe(false)
     expect(matches(pr('buddy/update-node', { isFromFork: true }))).toBe(false)
     expect(matches(pr('renovate/node', { title: group.title }))).toBe(false)
+  })
+})
+
+describe('more updates than a run may open', () => {
+  const apart: BuddyConfig = {
+    maxPRsPerRun: 1,
+    packages: { strategy: 'all', groups: ['left-pad', 'react', 'vue'].map(name => ({ name, patterns: [name] })) },
+  }
+
+  it('still refreshes what is open already, and opens the rest later', async () => {
+    published = { vue: ['1.1.0'] }
+    await run(undefined, apart)
+    published = { 'left-pad': ['1.0.1'], 'react': ['1.2.0'], 'vue': ['1.1.1'] }
+    await run(undefined, apart)
+
+    const names = async (): Promise<string[]> => (await open()).flatMap(pr => Object.keys(contents(pr))).sort()
+    expect(await names()).toHaveLength(2)
+    // The limit came first, and the pull request behind it was left on 1.1.0.
+    expect((await open()).map(contents)).toContainEqual({ vue: '1.1.1' })
+
+    await run(undefined, apart)
+    expect(await names()).toEqual(['left-pad', 'react', 'vue'])
+  })
+
+  it('says on the dashboard what waits, until nothing does', async () => {
+    const issue = await provider.createIssue({ title: 'Dependency Dashboard', body: `Hello\n\n---\n\n- [ ] <!-- manual job -->Run\n\n${DASHBOARD_MARKER}\n`, labels: ['dashboard'] })
+    const body = async (): Promise<string> => (await provider.getIssues('open')).find(({ number }) => number === issue.number)!.body
+    published = { 'left-pad': ['1.0.1'], 'react': ['1.2.0'] }
+
+    await run(undefined, { ...apart, dashboard: { issueNumber: issue.number } })
+    expect(await body()).toMatch(/Hello\n\n<!-- buddy:waiting -->\n## Waiting[\s\S]+`(?:react|left-pad)`[\s\S]+<!-- manual job -->/)
+    await run(undefined, { ...apart, dashboard: { issueNumber: issue.number } })
+    expect(await body()).toBe(`Hello\n\n---\n\n- [ ] <!-- manual job -->Run\n\n${DASHBOARD_MARKER}\n`)
   })
 })

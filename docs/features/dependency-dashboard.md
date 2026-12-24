@@ -116,6 +116,10 @@ Categorized view of all detected dependencies:
 - Package manager agnostic dependencies
 - Custom dependency file formats
 
+### Waiting
+
+Updates a run had no room for under `maxPRsPerRun`. The update job writes this section, and removes it once nothing waits.
+
 ### Capped Dependencies
 
 When a package is already at the newest version every declared range allows, updating this repository cannot move it — a dependant declared the ceiling, and it has to be widened where it is declared. These are listed separately rather than offered as updates:
@@ -129,6 +133,10 @@ When a package is already at the newest version every declared range allows, upd
 ```
 
 Disable with `packages.detectResolutionDrift: false`. The analysis reads `node_modules`, so it reports nothing before an install.
+
+## What a refresh keeps
+
+Labels and assignees people add to the issue stay. When the security check cannot finish, the dashboard says so instead of showing nothing. An issue holds 65,536 characters, so a very long list of detected dependencies is shortened.
 
 ## Interactive Features
 

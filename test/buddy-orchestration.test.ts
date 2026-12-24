@@ -606,6 +606,40 @@ describe('buddy orchestration', () => {
       expect(fetchCalls.some(call => call.url.includes('/graphql'))).toBe(false)
     })
 
+    it('lists what the project declares and the updates that are updates', async () => {
+      const dependencies = (names: string[]) => names.map(name => ({ name, currentVersion: '1.0.0', type: 'dependencies', file: 'x' }))
+      const pull = (number: number, title: string, ref: string) => ({
+        number, title, body: '', state: 'open', html_url: `https://github.com/test-owner/test-repo/pull/${number}`, created_at: '2024-01-01', updated_at: '2024-01-01', labels: [{ name: 'dependencies' }], user: { login: 'ana' }, head: { ref, repo: { full_name: 'test-owner/test-repo' } }, base: { ref: 'main', repo: { full_name: 'test-owner/test-repo' } }, assignees: [], requested_reviewers: [],
+      })
+      stubFetch((method, url) => {
+        if (method === 'GET' && url.includes('/pulls?'))
+          return [pull(1, 'Update the docs', 'docs'), pull(2, 'chore(deps): update a', 'buddy/update-a'), pull(3, 'Bump b', 'dependabot/npm/b')]
+        if (method === 'GET' && url.includes('/issues?'))
+          return []
+        if (method === 'POST' && url.includes('/v1/querybatch'))
+          return undefined
+        if (method === 'POST' && url.endsWith('/issues'))
+          return issueJson(42)
+        return undefined
+      })
+      const buddy = new Buddy(dashboardConfig({ security: { enabled: true } }), projectDir)
+      const scanner = spyOn(buddy['scanner'], 'scanProject').mockResolvedValue([
+        { path: 'package.json', type: 'package.json', content: '{}', dependencies: dependencies(['declared']) },
+        { path: 'yarn.lock', type: 'yarn.lock', content: '', dependencies: dependencies(['transitive']) },
+      ] as unknown as PackageFile[])
+      restorers.push(() => scanner.mockRestore())
+      await buddy.createOrUpdateDashboard()
+
+      const { body } = JSON.parse(fetchCalls.find(call => call.method === 'POST' && call.url.endsWith('/issues'))?.body ?? '{}')
+      expect(body).toContain('`declared 1.0.0`')
+      expect(body).not.toContain('transitive 1.0.0')
+      expect(fetchCalls.some(call => call.url.includes('transitive'))).toBe(false)
+      expect(body).toContain('rebase-branch=buddy/update-a')
+      expect(body).toContain('rebase-branch=dependabot/npm/b')
+      expect(body).not.toContain('Update the docs')
+      expect(body).toContain('The security check could not finish')
+    })
+
     it('queries the installed Bun version and keeps only active advisories on the dashboard', async () => {
       const fixtures: PackageFile[] = ['1.4.4', '1.1.25'].map((version) => {
         const file = `${version}/deps.yaml`
