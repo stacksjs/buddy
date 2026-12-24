@@ -177,7 +177,7 @@ export const rubyAdapter: EcosystemAdapter = {
   rewriteConstraint: (constraint, version) => rewriteConstraint(constraint, version, compareNumeric),
 
   applyUpdate(content: string, update: EcosystemUpdate): string {
-    const replacement = rewriteConstraint(update.currentVersion, floorOf(update.newVersion) ?? update.newVersion, compareNumeric)
+    const replacement = update.constraint ?? rewriteConstraint(update.currentVersion, floorOf(update.newVersion) ?? update.newVersion, compareNumeric)
     if (!replacement)
       return content
 
@@ -190,6 +190,9 @@ export const rubyAdapter: EcosystemAdapter = {
     return content.replace(declaration, (line, declared: string, constraints: string) => {
       if (joinConstraints(constraints) !== update.currentVersion)
         return line
+
+      if (update.constraint)
+        return `${declared}, ${constraints.match(/["']/)![0]}${update.constraint}${constraints.at(-1)}`
 
       const clauses = replacement.split(',').map(clause => clause.trim())
       return `${declared}${constraints.replace(/([\u0022\u0027])[^\u0022\u0027]+\1/g, (_, quote) => `${quote}${clauses.shift()}${quote}`)}`

@@ -53,6 +53,8 @@ export interface EcosystemUpdate {
   newVersion: string
   section: string
   metadata?: Record<string, string>
+  /** Constraint to write as it is, instead of moving the declared one */
+  constraint?: string
   /** Hashes of {@link newVersion}'s artifacts, for manifests that pin them */
   hashes?: string[]
 }

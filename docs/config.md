@@ -457,7 +457,7 @@ A custom `bodyTemplate` replaces the generated prose, but the rebase checkbox an
 
 ### Pinning Packages
 
-`packages.pin` holds a package at an exact version. A pin is both a ceiling and a floor: updates past the pin are dropped, and a package sitting somewhere else has an update proposed that brings it back to the pin.
+`packages.pin` holds a package at an exact version. Every declaration is compared with the pin, whether or not a newer release is out. One that says anything else, `^5.8.2` included, gets an update to exactly the pinned version: `5.8.2` in a `package.json`, `==5.8.2` for Python, `=5.8.2` for Cargo. Peer ranges stay as they are, and so do requirements with hashes and Zig dependencies, which Buddy asks you to move by hand.
 
 ```ts
 packages: {

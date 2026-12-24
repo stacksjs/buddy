@@ -21,7 +21,7 @@ export const BUN_CATALOG_FILE = 'package.json'
 /** What a catalog scan found. */
 export interface CatalogScanResult {
   updates: UpdateCandidate[]
-  entries: CatalogEntry[]
+  entries: Array<CatalogEntry & { file: string }>
   /** The first file found to declare catalogs, absent when there is none */
   file?: string
 }
@@ -107,7 +107,7 @@ export async function scanCatalogs(
       }
     }))
 
-    result.entries.push(...entries)
+    result.entries.push(...entries.map(entry => ({ ...entry, file: candidate })))
     result.updates.push(...updates.filter(update => update !== null))
   }
 
@@ -147,7 +147,7 @@ export function applyCatalogUpdates(
     if (update.dependencyType !== 'catalog')
       continue
 
-    const range = rewriteNpmRange(update.currentVersion, update.newVersion)
+    const range = update.resolved?.constraint ?? rewriteNpmRange(update.currentVersion, update.newVersion)
     if (!range)
       continue
 

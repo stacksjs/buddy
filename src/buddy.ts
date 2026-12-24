@@ -544,7 +544,14 @@ export class Buddy {
         candidates = candidates.filter(update => !this.config.packages!.ignore!.includes(update.name))
       }
 
-      const pinned = this.applyPins(candidates)
+      const pinned = await applyPins(candidates, {
+        pins: this.config.packages?.pin ?? {},
+        ...(this.config.packages?.ignore ? { ignore: this.config.packages.ignore } : {}),
+        packageFiles,
+        catalogs: catalogScan.entries,
+        commitOf: async (action, tag) => (await import('./utils/github-actions-parser')).fetchActionTagCommit(action, tag, getGitHubReadToken(this.config)),
+        logger: this.logger,
+      })
       const names = selection.packages?.length ? new Set(selection.packages) : null
       const { updates, groups } = await this.settleUpdates(
         names ? pinned.filter(update => names.has(update.name)) : pinned,
@@ -1945,11 +1952,14 @@ export class Buddy {
 
                 packageFound = true
 
-                // A pin is written exactly as configured, operator included.
+                // A pin is written exactly as configured. What others may bring is not
+                // for this project to pin down, so peer ranges only widen.
                 const isRange = /^(?:[\^~>=<]|v\d)/i.test(update.newVersion)
-                const newVersion = isRange
-                  ? update.newVersion
-                  : rewriteNpmRange(currentVersionInFile, update.newVersion, { widen: section === 'peerDependencies' })
+                const newVersion = section !== 'peerDependencies' && update.resolved?.constraint
+                  ? update.resolved.constraint
+                  : isRange
+                    ? update.newVersion
+                    : rewriteNpmRange(currentVersionInFile, update.newVersion, { widen: section === 'peerDependencies' })
                 if (newVersion)
                   packageJsonContent = setJsonString(packageJsonContent, [section, cleanPackageName], newVersion)
               }
@@ -2159,6 +2169,7 @@ export class Buddy {
             newVersion: update.newVersion,
             section: update.dependencyType,
             ...(update.resolved?.hashes ? { hashes: update.resolved.hashes } : {}),
+            ...(update.resolved?.constraint ? { constraint: update.resolved.constraint } : {}),
           })
         }
 

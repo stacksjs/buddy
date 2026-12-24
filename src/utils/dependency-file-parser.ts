@@ -246,7 +246,7 @@ export async function updateDependencyFile(filePath: string, content: string, up
             const newVersionHasPrefix = /^(?:[\^~>=<]|v\d)/i.test(update.newVersion)
 
             // Use newVersion as-is if it already has a prefix, otherwise preserve original prefix
-            const finalVersion = newVersionHasPrefix ? update.newVersion : `${originalPrefix}${update.newVersion}`
+            const finalVersion = update.resolved?.constraint ? update.resolved.constraint : newVersionHasPrefix ? update.newVersion : `${originalPrefix}${update.newVersion}`
 
             return `${indent}${key}${separator}${quote}${finalVersion}${quote}${commentPart ?? ''}${trailingCr ?? ''}`
           },

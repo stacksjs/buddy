@@ -612,6 +612,8 @@ export interface PackageUpdate {
     sha?: string
     /** Artifact hashes of {@link newVersion}, for requirements that pin them */
     hashes?: string[]
+    /** What to write as it is, for `packages.pin`, in place of keeping the declared operator */
+    constraint?: string
   }
   /** Release notes URL */
   releaseNotesUrl?: string

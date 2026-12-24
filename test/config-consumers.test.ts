@@ -35,38 +35,6 @@ function makeGenerator(config: BuddyConfig): PullRequestGenerator {
 }
 
 describe('previously unread configuration options', () => {
-  describe('packages.pin', () => {
-    it('success case - drops updates for a package already at its pin', () => {
-      const buddy = new Buddy({ packages: { strategy: 'all', pin: { typescript: '5.8.2' } } }) as any
-
-      const result = buddy.applyPins([makeUpdate()])
-
-      expect(result).toEqual([])
-    })
-
-    it('success case - retargets a package that drifted off its pin', () => {
-      const buddy = new Buddy({ packages: { strategy: 'all', pin: { typescript: '5.8.2' } } }) as any
-
-      const result = buddy.applyPins([makeUpdate({ currentVersion: '5.7.0', newVersion: '5.9.0' })])
-
-      expect(result).toHaveLength(1)
-      expect(result[0].newVersion).toBe('5.8.2')
-      expect(result[0].updateType).toBe('minor')
-    })
-
-    it('success case - leaves unpinned packages untouched', () => {
-      const buddy = new Buddy({ packages: { strategy: 'all', pin: { other: '1.0.0' } } }) as any
-
-      expect(buddy.applyPins([makeUpdate()])).toHaveLength(1)
-    })
-
-    it('edge case - no pins configured is a pass-through', () => {
-      const buddy = new Buddy({ packages: { strategy: 'all' } }) as any
-
-      expect(buddy.applyPins([makeUpdate()])).toHaveLength(1)
-    })
-  })
-
   describe('pullRequest.titleFormat', () => {
     it('success case - wraps the generated title', () => {
       const buddy = new Buddy({

@@ -1,4 +1,4 @@
-import type { Dependency, PackageFile } from '../types'
+import type { Dependency, PackageFile, PackageUpdate } from '../types'
 import { readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { getDefaultLogger } from './logger'
@@ -283,7 +283,7 @@ function replaceInComposerSection(
  * Generate updated composer.json content with new dependency versions
  */
 export async function generateComposerUpdates(
-  updates: Array<{ name: string, newVersion: string, file: string }>,
+  updates: Array<Pick<PackageUpdate, 'name' | 'newVersion' | 'file'> & Partial<Pick<PackageUpdate, 'resolved'>>>,
   projectPath?: string,
 ): Promise<Array<{ path: string, content: string, type: 'update' }>> {
   const fileUpdates: Array<{ path: string, content: string, type: 'update' }> = []
@@ -294,7 +294,7 @@ export async function generateComposerUpdates(
   }
 
   // Group updates by file
-  const updatesByFile = new Map<string, Array<{ name: string, newVersion: string }>>()
+  const updatesByFile = new Map<string, Array<{ name: string, newVersion: string, constraint?: string }>>()
 
   for (const update of composerUpdates) {
     if (!updatesByFile.has(update.file)) {
@@ -303,6 +303,7 @@ export async function generateComposerUpdates(
     updatesByFile.get(update.file)!.push({
       name: update.name,
       newVersion: update.newVersion,
+      ...(update.resolved?.constraint ? { constraint: update.resolved.constraint } : {}),
     })
   }
 
@@ -326,7 +327,7 @@ export async function generateComposerUpdates(
           if (!sectionMap || !sectionMap[update.name])
             continue
 
-          const nextVersion = rewriteComposerConstraint(sectionMap[update.name], update.newVersion)
+          const nextVersion = update.constraint ?? rewriteComposerConstraint(sectionMap[update.name], update.newVersion)
           if (nextVersion !== null) {
             composerContent = replaceInComposerSection(composerContent, section, update.name, nextVersion)
           }
