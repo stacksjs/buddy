@@ -42,19 +42,57 @@ const SECRET_ASSIGNMENT = /\b([\w-]*(?:token|secret|password|api[_-]?key|credent
 /** Longer than any name worth keeping. */
 const MAX_REFERENCE_LENGTH = 80
 
-/** Values that point at a secret however they are written: `$TOKEN`, `process.env.TOKEN`, `getToken()`. */
-const REFERENCE = /^(?:\$[a-z_{(]|process\.env\b|(?:secrets|env)\.\w+[;)\]`.]*$|[a-z_$][\w$.]*\([^)]*\))/i
-
 /**
- * Values that do so in code or prose, where a space follows the separator: a
- * call, a member of an object, or another variable named after a secret.
+ * Values that point at a secret however they are written: `$TOKEN`,
+ * `process.env.TOKEN`, `secrets.TOKEN`, `getToken()`.
+ *
+ * A shell variable has to be nothing but its name, because a password may well
+ * start with a dollar sign.
  */
-const SPACED_REFERENCE = /^(?:[a-z_$][\w$.]*\(|[a-z_$]+(?:\??\.[a-z_$]+)+[;)\]`.]*$|[a-z_$]*(?:token|secret|password|api_?key|credential)[a-z_$]*[;)\]`.]*$|(?:undefined|required|optional)\b)/i
+const REFERENCE = [
+  /^\$[A-Z_][A-Z0-9_]*[;)\]`.]*$/,
+  /^\$\{[a-z_$][\w$.]*$/i,
+  /^(?:process\.env|import\.meta\.env|Bun\.env|os\.environ)(?:[.[]|$)/,
+  /^(?:secrets|env)\.\w+[;)\]`.]*$/,
+  /^[a-z_$][\w$.]*\((?:[^()]*\)(?:\.\w+\([^()]*\))*[;)\]`.]*)?$/i,
+]
+
+/** Where the members of an object usually hold a setting, rather than being a dotted phrase. */
+const RECEIVER = /^(?:this|self|config|options|opts|settings|env|process|secrets|props|params|args|req|request|ctx|context|input|state|user|account|auth|client|session|data|response|result|event|body)(?:\??\.[a-z_$]+)+[;)\]`.]*$/i
+
+/** `undefined`, and what a schema says about a field instead of its value. */
+const PLACEHOLDER = /^(?:undefined|required|optional)\b/
+
+/** A path of names, or one name that says it holds a secret. No digits: a name rarely has one, a password often does. */
+const NAME_IN_CODE = /^(?:\$?[a-z_]+(?:(?:\??\.|->)[a-z_$]+)+|\$?[a-z_]*(?:token|secret|password|api_?key|credential)[a-z_]*)[;)\]`]*$/i
+
+/** `authToken`, but neither `my_password` nor `Mypassword`. */
+const CAMEL_CASE = /^[a-z]+(?:[A-Z][a-z]+)+[;)\]`]*$/
+
+/** Whether the text around an assignment shows that it is code, where a bare word is a variable. */
+function isCode(before: string, value: string, after: string): boolean {
+  const line = before.slice(before.lastIndexOf('\n') + 1)
+  return value.endsWith(';')
+    || /(?:\b(?:const|let|var|return|readonly|private|public)\s+|\b(?:this|self)\.)$/.test(line)
+    || (CAMEL_CASE.test(value) && (line.includes('{') || /^ (?:is|was|are|may|can|could|should|has|must|never)\b/.test(after)))
+}
 
 /** Whether an assignment names where a secret comes from, rather than giving it. */
-function isReference(name: string, value: string): boolean {
-  return value.length <= MAX_REFERENCE_LENGTH
-    && (REFERENCE.test(value) || (/\s$/.test(name) && SPACED_REFERENCE.test(value)))
+function isReference(name: string, value: string, before: string, after: string): boolean {
+  if (value.length > MAX_REFERENCE_LENGTH)
+    return false
+  if (REFERENCE.some(pattern => pattern.test(value)))
+    return true
+  // `KEY=value` is how an environment file writes a secret. Code has a space.
+  return /\s$/.test(name)
+    && (/^[a-z_$][\w$.]*\(/i.test(value) || RECEIVER.test(value) || PLACEHOLDER.test(value)
+      || (NAME_IN_CODE.test(value) && isCode(before, value, after)))
+}
+
+/** Settings that are named like a secret and cannot hold one. */
+function isHarmless(name: string, value: string): boolean {
+  return (/tokens\W*$/i.test(name) && /^\d[\d_]*$/.test(value))
+    || (/credentials\W*$/i.test(name) && value === 'same-origin')
 }
 
 /** Replacement written in place of a detected secret. */
@@ -94,8 +132,13 @@ export function redact(value: string): string {
     })
   }
 
-  return masked.replace(SECRET_ASSIGNMENT, (match: string, name: string, quote: string, secret: string) =>
-    !quote && isReference(name, secret) ? match : `${name}${quote}${REDACTED}${quote}`)
+  return masked.replace(SECRET_ASSIGNMENT, (match: string, name: string, quote: string, secret: string, offset: number, text: string) => {
+    // In quotes, only a shell variable still stands for something else.
+    const isKept = isHarmless(name, secret) || (quote
+      ? REFERENCE[0]!.test(secret)
+      : isReference(name, secret, text.slice(0, offset), text.slice(offset + match.length)))
+    return isKept ? match : `${name}${quote}${REDACTED}${quote}`
+  })
 }
 
 /**

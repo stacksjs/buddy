@@ -684,6 +684,13 @@ describe('secret redaction', () => {
       'password = config.database.password;',
       'GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}',
       'run with API_KEY=$OPENAI_KEY',
+      'GH_TOKEN="$GITHUB_TOKEN" gh pr list',
+      'const headers = { token: authToken }',
+      'this.password = userPassword;',
+      '$password = $request->password;',
+      'api_key=os.environ["OPENAI_KEY"]',
+      `fetch(url, { credentials: 'same-origin' })`,
+      'maxTokens: 1000000000',
     ])
       expect(redact(text)).toBe(text)
   })
@@ -691,6 +698,22 @@ describe('secret redaction', () => {
   it('failure case - still masks values that only resemble code', () => {
     for (const text of ['password=correcthorse', 'password: correcthorse', 'TOKEN=abc.def.ghi', 'secret: "refreshToken"', 'api_key = a1b2c3d4e5f6', `token: ${'token'.repeat(30)}`])
       expect(redact(text)).toContain('[redacted]')
+  })
+
+  it('failure case - masks a password however much it reads like a name', () => {
+    for (const [text, secret] of [
+      ['password: supersecretpassword', 'supersecretpassword'],
+      ['DB_PASSWORD: my_password', 'my_password'],
+      ['DB_PASSWORD=$ecretP4ssw0rd!', 'ecretP4ssw0rd'],
+      ['password: $ecretpassword', 'ecretpassword'],
+      ['login failed (password: my_password, user: bob)', 'my_password'],
+      ['password: correct.horse.battery', 'horse'],
+      ['Server=db;Password=my_password;', 'my_password'],
+      ['  admin_password: "$ecretPassword"', 'ecretPassword'],
+      ['DB_PASSWORD=${DB_PASSWORD:-hunter2hunter2}', 'hunter2'],
+      ['pin_password: 1234567890', '1234567890'],
+    ])
+      expect(redact(text!)).not.toContain(secret!)
   })
 
   it('success case - walks nested structures', () => {
