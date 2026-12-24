@@ -107,6 +107,42 @@ describe('collecting a local diff', () => {
     expect(parseUnifiedDiff(await collectLocalDiff('working', 'main', join(root, 'src'))).files).toHaveLength(1)
   })
 
+  const review = (...flags: string[]) => {
+    const { code, stdout } = run([process.execPath, cli, 'review', '--light', '--format', 'json', ...flags])
+    return { code, findings: (JSON.parse(stdout) as { findings: Array<{ path: string }> }).findings.map(finding => finding.path) }
+  }
+
+  it('success case - reviews what is staged, not what is on disk', async () => {
+    await Bun.write(join(root, 'src/staged.ts'), SECRET)
+    git('add', '.')
+    // Cleaned up on disk, but the commit would still have it.
+    await Bun.write(join(root, 'src/staged.ts'), 'export const clean = 1\n')
+    expect(review('--staged', '--fail-on', 'major')).toEqual({ code: 1, findings: ['src/staged.ts'] })
+
+    git('add', '.')
+    await Bun.write(join(root, 'src/staged.ts'), SECRET)
+    expect(review('--staged', '--fail-on', 'major')).toEqual({ code: 0, findings: [] })
+  }, 20_000)
+
+  it('success case - reviews what a branch has committed', async () => {
+    git('checkout', '-qb', 'feature')
+    await Bun.write(join(root, 'src/committed.ts'), SECRET)
+    git('add', '.')
+    git('commit', '-qm', 'second')
+    await rm(join(root, 'src/committed.ts'))
+
+    expect(review('--branch', '--base', 'main')).toEqual({ code: 0, findings: ['src/committed.ts'] })
+  }, 20_000)
+
+  it('failure case - does not blame a change for what was there before', async () => {
+    await Bun.write(join(root, 'src/old.ts'), `${SECRET}${'\n'.repeat(20)}`)
+    git('add', '.')
+    git('commit', '-qm', 'old secret')
+    await Bun.write(join(root, 'src/old.ts'), `${SECRET}${'\n'.repeat(20)}export const b = 1\n`)
+
+    expect(review('--fail-on', 'major')).toEqual({ code: 0, findings: [] })
+  }, 20_000)
+
   it('edge case - works before the first commit', async () => {
     await rm(join(root, '.git'), { recursive: true })
     git('init', '-q')

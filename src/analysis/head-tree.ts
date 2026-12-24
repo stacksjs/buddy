@@ -39,16 +39,48 @@ export interface AnalyzeHeadOptions extends AnalysisOptions {
  * @returns Findings, plus which analyzers ran and which were skipped
  */
 export async function analyzeHead(options: AnalyzeHeadOptions): Promise<AnalysisResult> {
-  const { root, logger } = options
   if (options.files.length === 0)
     return { findings: [], ran: [], skipped: [] }
+  return analyzeContents(await readHeadFiles(options), 'the pull request', options)
+}
 
-  const contents = await readHeadFiles(options)
+/**
+ * Run the analyzers over one version of the files in a local repository.
+ *
+ * `git commit` records what is staged, and a branch is what it has committed.
+ * Neither has to match the files on disk.
+ *
+ * @param options - Files, repository root, and which version to read: `index`
+ * for what is staged, or a commit
+ * @returns Findings, plus which analyzers ran and which were skipped
+ */
+export async function analyzeRevision(
+  options: AnalysisOptions & { revision: string, logger: Logger },
+): Promise<AnalysisResult> {
+  const { root, revision, logger } = options
+  const contents = new Map<string, Uint8Array>()
+  await mapWithConcurrency(options.files, async (path) => {
+    const content = await git(root, ['cat-file', 'blob', `${revision === 'index' ? ':0' : revision}:${path}`])
+    if (content)
+      contents.set(path, content)
+    else
+      logger.warn(`⚠️ Could not read ${path} at ${revision}, so it was not analyzed`)
+  }, READ_CONCURRENCY)
+  return analyzeContents(contents, revision === 'index' ? 'the staged version' : revision, options)
+}
+
+/** Analyze files in place when the checkout holds them, or else in a copy. */
+async function analyzeContents(
+  contents: Map<string, Uint8Array>,
+  source: string,
+  options: AnalysisOptions & { logger: Logger },
+): Promise<AnalysisResult> {
+  const { root, logger } = options
   if (await isCheckedOut(root, contents))
-    return runAnalyzers(options)
+    return runAnalyzers({ ...options, files: [...contents.keys()] })
 
   const analyzers = options.analyzers ?? BUILTIN_ANALYZERS
-  const tree = await realpath(await mkdtemp(join(tmpdir(), 'buddy-head-')))
+  const tree = await realpath(await mkdtemp(join(tmpdir(), 'buddy-tree-')))
   try {
     for (const config of DATA_CONFIGS) {
       const file = Bun.file(join(root, config))
@@ -67,7 +99,7 @@ export async function analyzeHead(options: AnalyzeHeadOptions): Promise<Analysis
 
     const skipped = analyzers
       .filter(analyzer => analyzer.runsRepositoryCode && options.enabled?.[analyzer.name] !== false)
-      .map(({ name }) => ({ name, reason: 'needs the pull request checked out, because it runs repository code' }))
+      .map(({ name }) => ({ name, reason: `needs ${source} checked out, because it runs repository code` }))
     return { ...result, skipped: [...result.skipped, ...skipped] }
   }
   finally {

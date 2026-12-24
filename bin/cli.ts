@@ -3,6 +3,7 @@
 import type { MigrationResult } from '../src/setup'
 import type { FailureKind } from '../src/ci/classify'
 import type { GitProvider } from '../src/git/provider'
+import type { DiffFile } from '../src/review/diff'
 import type { ReviewFinding } from '../src/review/findings'
 import type { ReviewFormat } from '../src/review/local'
 import type { BuddyConfig, PullRequest, UpdateScanResult } from '../src/types'
@@ -41,6 +42,7 @@ import {
   validateRepositoryAccess,
   validateWorkflowGeneration,
 } from '../src/setup'
+import { headLineText } from '../src/review/diff'
 import { applySuggestion, REVIEW_FORMATS } from '../src/review/local'
 import { getGitHubServerUrl } from '../src/utils/endpoints'
 import { formatError } from '../src/utils/errors'
@@ -125,11 +127,17 @@ async function providerFor(config: BuddyConfig, purpose: string, logger: Logger)
  * cannot shift the line numbers of the ones still to be applied.
  *
  * @param findings - Findings from the review
+ * @param reviewed - The diff they are about
  * @param assumeYes - Apply without asking
  * @param logger - Where to report progress
  * @returns How many suggestions were applied
  */
-async function applyFixes(findings: ReviewFinding[], assumeYes: boolean, logger: Logger): Promise<number> {
+async function applyFixes(
+  findings: ReviewFinding[],
+  reviewed: DiffFile[],
+  assumeYes: boolean,
+  logger: Logger,
+): Promise<number> {
   const fixable = findings.filter(finding => finding.suggestion)
   if (fixable.length === 0) {
     logger.info('No committable suggestions in this review')
@@ -155,9 +163,18 @@ async function applyFixes(findings: ReviewFinding[], assumeYes: boolean, logger:
     }
 
     const original = await file.text()
+    const originalLines = original.split(/\r?\n/)
+    const diffFile = reviewed.find(candidate => candidate.path === path)
     let content = original
 
     for (const finding of [...fileFindings].sort((a, b) => b.line - a.line)) {
+      // The review may have been of what is staged or committed.
+      const reviewedLine = diffFile && headLineText(diffFile, finding.line)
+      if (reviewedLine !== undefined && originalLines[finding.line - 1] !== reviewedLine) {
+        logger.warn(`⚠️ Skipping ${path}:${finding.line}: that line is different in the working tree`)
+        continue
+      }
+
       if (!assumeYes) {
         const apply = await confirm({
           message: `${path}:${finding.line} — ${finding.message}\n  ${finding.suggestion}\nApply?`,
@@ -1574,9 +1591,9 @@ cli
         log.warn('⚠️ No AI provider is available, so only the analyzers run. See https://buddy.sh/ai/providers')
       }
 
-      const { composeInstructions, reviewDiff } = await import('../src/review')
+      const { composeInstructions, findingsAboutChange, reviewDiff } = await import('../src/review')
       const { collectLocalDiff, formatReview, isValidSeverity, repositoryRoot, shouldFail } = await import('../src/review/local')
-      const { runAnalyzers } = await import('../src/analysis')
+      const { analyzeRevision, runAnalyzers } = await import('../src/analysis')
 
       if (options.failOn && !isValidSeverity(options.failOn)) {
         logger.error(`❌ Unknown --fail-on severity: "${options.failOn}". Use one of: critical, major, minor, nit.`)
@@ -1619,7 +1636,7 @@ cli
         if (!dryRun && !options.light) {
           await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'review.completed', {
             number: Number.parseInt(prNumber, 10),
-            findings: result?.findings.length ?? 0,
+            findings: (result?.findings.length ?? 0) + (result?.unplaced?.length ?? 0),
           })
         }
 
@@ -1658,17 +1675,21 @@ cli
       // no token. The `|| prNumber` that used to sit in this condition is why
       // a pull request review got none of it.
       const { parseUnifiedDiff } = await import('../src/review/diff')
-      const changedFiles = parseUnifiedDiff(diff).files.map(file => file.path)
+      const changedFiles = parseUnifiedDiff(diff).files
       if (changedFiles.length === 0)
         throw new Error('git reported changes in a format this version cannot read')
+      const analysisOptions = {
+        files: changedFiles.filter(file => file.status !== 'deleted').map(file => file.path),
+        root: process.cwd(),
+        ...(config.analysis?.tools ? { enabled: config.analysis.tools } : {}),
+        logger: log,
+      }
       const analysis = config.analysis?.enabled === false
         ? { findings: [], ran: [], skipped: [] }
-        : await runAnalyzers({
-            files: changedFiles,
-            root: process.cwd(),
-            ...(config.analysis?.tools ? { enabled: config.analysis.tools } : {}),
-            logger: log,
-          })
+        : mode === 'working'
+          ? await runAnalyzers(analysisOptions)
+          : await analyzeRevision({ ...analysisOptions, revision: mode === 'staged' ? 'index' : 'HEAD' })
+      const analyzed = findingsAboutChange(analysis.findings, changedFiles, config.ai?.review?.pathFilters)
 
       const isSummaryOnly = options.summaryOnly ?? config.ai?.review?.summaryOnly
 
@@ -1696,7 +1717,8 @@ cli
         const result = {
           summary: `${ai ? 'The AI review could not run. ' : ''}Static analysis of ${changedFiles.length} changed file(s).`,
           walkthrough: [],
-          findings: analysis.findings,
+          findings: analyzed.anchored,
+          unplaced: analyzed.unplaced,
           effort: 1,
           omittedFiles: analysis.skipped.map(entry => `${entry.name} (${entry.reason})`),
         }
@@ -1707,11 +1729,11 @@ cli
         // returned before the block that applies suggestions, so the flag
         // worked everywhere except the one mode fast enough for a hook.
         if (options.fix) {
-          const applied = await applyFixes(result.findings, Boolean(options.yes), logger)
+          const applied = await applyFixes(result.findings, changedFiles, Boolean(options.yes), logger)
           logger.success(`\u{1f527} Applied ${applied} suggestion(s)`)
         }
 
-        if (options.failOn && shouldFail(result.findings, options.failOn as 'critical'))
+        if (options.failOn && shouldFail([...result.findings, ...result.unplaced], options.failOn as 'critical'))
           process.exit(1)
         return
       }
@@ -1720,18 +1742,19 @@ cli
       // rather than the user having to run two commands and merge them.
       const result = {
         ...reviewed,
-        findings: [...analysis.findings, ...reviewed.findings],
+        findings: [...analyzed.anchored, ...reviewed.findings],
+        unplaced: [...analyzed.unplaced, ...reviewed.unplaced],
         omittedFiles: [...reviewed.omittedFiles, ...analysis.skipped.map(entry => `${entry.name} (${entry.reason})`)],
       }
 
       process.stdout.write(formatReview(result, format))
 
       if (options.fix) {
-        const applied = await applyFixes(result.findings, Boolean(options.yes), logger)
+        const applied = await applyFixes(result.findings, changedFiles, Boolean(options.yes), logger)
         logger.success(`🔧 Applied ${applied} suggestion(s)`)
       }
 
-      if (options.failOn && shouldFail(result.findings, options.failOn as 'critical'))
+      if (options.failOn && shouldFail([...result.findings, ...result.unplaced], options.failOn as 'critical'))
         process.exit(1)
     }
     catch (error) {

@@ -87,6 +87,10 @@ buddy review --staged --light --fail-on major   # a pre-commit hook
 buddy review --branch --base main         # everything on this branch
 ```
 
+`--staged` and `--branch` review exactly what is staged or committed, whatever the files on disk say. When the two differ, linters that run your repository's own code, such as ESLint, are reported as skipped, because they need the files checked out.
+
+Only lines the change touches are reported, so an old lint error elsewhere in a file does not fail your hook. A file that no longer parses is reported wherever the parser gave up.
+
 ## No key required {#light}
 
 `--light` is the flag that makes local review universal. It runs the analyzers Buddy ships with and nothing else:
@@ -101,7 +105,7 @@ buddy review --branch --base main         # everything on this branch
 | `markdownlint` | Documentation lint |
 | Syntax / YAML / JSON | Files that do not parse |
 
-Missing analyzer binaries are a warning, not a failure — Buddy runs the ones the machine has. `buddy doctor` reports which are installed and the command that installs the rest.
+Missing analyzer binaries are a warning, not a failure — Buddy runs the ones the machine has. One that crashes is listed as not run, with its error, rather than counted as clean. `buddy doctor` reports which are installed and the command that installs the rest.
 
 ## In a pre-commit hook
 
