@@ -46,6 +46,10 @@ describe('workflow run logs', () => {
     expect(text).toBe('=== 1_test.txt ===\n(fail) adds\n##[error]Process completed with exit code 1.\n')
   })
 
+  it('success case - drops colours and control characters', () => {
+    expect(readLogArchive(zip({ 'a.txt': '\x1B[31mred\x1B[0m\r\nnext\tcell\0\x07\n' }))).toBe('=== a.txt ===\nred\nnext\tcell \n')
+  })
+
   it('success case - keeps the end of a log that is too long, and all of a short one', () => {
     const text = readLogArchive(zip({
       'long.txt': `${'setup\n'.repeat(200_000)}##[error]long broke\n`,

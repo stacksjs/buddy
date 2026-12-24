@@ -23,7 +23,7 @@ const FAILED_STEP = /##\[error\]/
  */
 export function readLogArchive(archive: Buffer): string | null {
   if (archive.length < 4 || (archive.readUInt32LE(0) !== LOCAL_HEADER && archive.readUInt32LE(0) !== END_OF_DIRECTORY))
-    return archive.toString('utf-8')
+    return readable(archive.toString('utf-8'))
 
   const entries = readEntries(archive)
   // The archive holds each job as one file, and again as a directory of steps.
@@ -44,7 +44,17 @@ export function readLogArchive(archive: Buffer): string | null {
     kept.set(name, tail)
     room -= tail.length
   }
-  return relevant.map(({ name }) => `=== ${name} ===\n${kept.get(name)}`).join('\n')
+  return readable(relevant.map(({ name }) => `=== ${name} ===\n${kept.get(name)}`).join('\n'))
+}
+
+/** Drop what only a terminal understands: colours, cursor movement and other control characters. */
+function readable(text: string): string {
+  return text
+    // eslint-disable-next-line no-control-regex
+    .replace(/\x1B\[[\d;?]*[A-Za-z]/g, '')
+    .replace(/\r\n/g, '\n')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\0-\x08\v-\x1F\x7F]+/g, ' ')
 }
 
 /** Unpack every file that can be. */
