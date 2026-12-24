@@ -802,6 +802,8 @@ export interface Issue {
   closedAt?: Date
   /** Author */
   author: string
+  /** Set when the provider says the author is an app or belongs to the repository */
+  isAuthorTrusted?: boolean
   /** Assignees */
   assignees: string[]
   /** Labels */

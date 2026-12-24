@@ -1,4 +1,4 @@
-import type { BuddyConfig, Issue, PackageFile, PackageUpdate, PullRequest, UpdateScanResult } from '../src/types'
+import type { BuddyConfig, PackageFile, PackageUpdate, PullRequest, UpdateScanResult } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -92,22 +92,6 @@ function makePR(overrides: Partial<PullRequest> = {}): PullRequest {
   }
 }
 
-function makeIssue(overrides: Partial<Issue> = {}): Issue {
-  return {
-    number: 1,
-    title: 'Some issue',
-    body: 'body',
-    state: 'open',
-    url: 'https://github.com/test-owner/test-repo/issues/1',
-    createdAt: new Date(0),
-    updatedAt: new Date(0),
-    author: 'someone',
-    assignees: [],
-    labels: [],
-    ...overrides,
-  }
-}
-
 function makeScanResult(updates: PackageUpdate[]): UpdateScanResult {
   return {
     totalPackages: updates.length,
@@ -187,7 +171,7 @@ function issueJson(number: number, overrides: Record<string, unknown> = {}): Rec
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     closed_at: null,
-    user: { login: 'github-actions[bot]' },
+    user: { login: 'github-actions[bot]', type: 'Bot' },
     assignees: [],
     labels: [],
     ...overrides,
@@ -741,90 +725,6 @@ describe('buddy orchestration', () => {
       )
 
       await expect(buddy.createOrUpdateDashboard()).rejects.toThrow('owner and name are required')
-    })
-  })
-
-  describe('findExistingDashboard', () => {
-    function findDashboard(provider: unknown, issueNumber?: number): Promise<Issue | null> {
-      const buddy = new Buddy(baseConfig())
-      return (buddy as any).findExistingDashboard(provider, issueNumber)
-    }
-
-    it('success case - the body marker alone identifies a dashboard', async () => {
-      const dashboard = makeIssue({ number: 9, title: 'Renamed by hand', body: `${DASHBOARD_MARKER}.`, labels: [] })
-      const provider = { getIssues: mock(() => Promise.resolve([dashboard])) }
-
-      const found = await findDashboard(provider)
-
-      expect(found?.number).toBe(9)
-    })
-
-    it('success case - labels plus title still match a pre-marker dashboard', async () => {
-      const dashboard = makeIssue({
-        number: 10,
-        title: 'Dependency Dashboard',
-        body: 'older body',
-        labels: ['dashboard', 'dependencies'],
-      })
-      const provider = { getIssues: mock(() => Promise.resolve([dashboard])) }
-
-      const found = await findDashboard(provider)
-
-      expect(found?.number).toBe(10)
-    })
-
-    it('failure case - never adopts a foreign title-only dashboard', async () => {
-      // Renovate's dashboard has the same title; adopting it would overwrite
-      // a different tool's issue.
-      const foreign = makeIssue({ number: 11, title: 'Dependency Dashboard', body: 'not ours', labels: [] })
-      const provider = { getIssues: mock(() => Promise.resolve([foreign])) }
-
-      expect(await findDashboard(provider)).toBeNull()
-    })
-
-    // Absence and failure must stay distinguishable. The caller reads null as
-    // "no dashboard exists" and creates one, so degrading a transient failure to
-    // null turned a momentary 5xx into a permanent duplicate dashboard while the
-    // run still exited 0. Failing the run is recoverable - the next scheduled run
-    // retries; a duplicate dashboard has to be closed by hand.
-    it('failure case - a getIssues failure rejects instead of reporting absence', async () => {
-      const provider = { getIssues: mock(() => Promise.reject(new Error('api down'))) }
-
-      await expect(findDashboard(provider)).rejects.toThrow('api down')
-    })
-
-    it('failure case - the pre-create race check rejects on the same failure', async () => {
-      // The race check calls this same helper, so while it failed open it was no
-      // protection at all: whatever broke the first lookup is usually still
-      // broken a moment later.
-      const provider = { getIssues: mock(() => Promise.reject(new Error('secondary rate limit'))) }
-
-      await expect(findDashboard(provider)).rejects.toThrow('secondary rate limit')
-    })
-
-    it('failure case - a configured issueNumber lookup rejects rather than reporting it missing', async () => {
-      // This path calls getIssues too, so it failed open in the same way - and
-      // "configured dashboard is missing" is exactly what triggers a create.
-      const provider = { getIssues: mock(() => Promise.reject(new Error('api down'))) }
-
-      await expect(findDashboard(provider, 1911)).rejects.toThrow('api down')
-    })
-
-    it('success case - honors an explicit issueNumber even without marker or labels', async () => {
-      const plain = makeIssue({ number: 42, title: 'My deps', body: 'plain', labels: [] })
-      const provider = { getIssues: mock(() => Promise.resolve([plain])) }
-
-      const found = await findDashboard(provider, 42)
-
-      expect(found?.number).toBe(42)
-    })
-
-    it('failure case - reports a configured issueNumber that no longer exists as null', async () => {
-      const provider = { getIssues: mock(() => Promise.resolve([makeIssue({ number: 1 })])) }
-      const buddy = new Buddy(baseConfig())
-      loggerSpy(buddy, 'warn')
-
-      expect(await (buddy as any).findExistingDashboard(provider, 42)).toBeNull()
     })
   })
 

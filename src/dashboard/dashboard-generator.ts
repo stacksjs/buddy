@@ -1,6 +1,7 @@
 import type { Drift } from '../scanner/resolution-drift'
 import type { DashboardData, DeprecatedDependency, PackageFile, PullRequest, VulnerableDependency } from '../types'
 import { parseManifest } from '../pr/pr-manifest'
+import { DASHBOARD_MARKER } from './find-dashboard'
 import { buildSuggestedOverrides, formatVulnerableDependenciesTable } from '../utils/security-format'
 
 export class DashboardGenerator {
@@ -32,10 +33,14 @@ export class DashboardGenerator {
     const title = 'Dependency Dashboard'
 
     if (bodyTemplate) {
-      return {
-        title,
-        body: this.applyTemplate(bodyTemplate, data),
-      }
+      // The checkboxes are how the dashboard is used, and the marker how Buddy
+      // finds it again, so neither depends on the template.
+      const body = [
+        this.applyTemplate(bodyTemplate, data).trimEnd(),
+        showOpenPRs && data.openPRs.length > 0 ? this.generateOpenPRsSection(data.openPRs).trimEnd() : '',
+        this.generateFooter(),
+      ]
+      return { title, body: body.filter(Boolean).join('\n\n') }
     }
 
     let body = this.generateDefaultHeader(data)
@@ -493,6 +498,8 @@ The following updates have all been created. To force a retry/rebase of any, cli
     return `---
 
 - [ ] <!-- manual job -->Check this box to trigger a request for Buddy to run again on this repository
+
+${DASHBOARD_MARKER}
 `
   }
 

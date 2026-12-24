@@ -1703,7 +1703,10 @@ jobs:
           WORKFLOW_RUN_CONCLUSION: \${{ github.event.workflow_run.conclusion }}
           WORKFLOW_RUN_REPOSITORY: \${{ github.event.workflow_run.head_repository.full_name }}
           ISSUE_TITLE: \${{ github.event.issue.title }}
-          COMMENT_BODY: \${{ github.event.comment.body }}
+          # Asked here rather than of the text itself, which can be longer than
+          # an environment variable may be.
+          IS_DASHBOARD: \${{ contains(github.event.issue.body, 'buddy:dashboard') }}
+          MENTIONS_BUDDY: \${{ contains(github.event.comment.body, '@buddy') }}
           INPUT_JOB: \${{ github.event.inputs.job || 'all' }}
         run: |
           # Default to not running any jobs
@@ -1736,7 +1739,7 @@ jobs:
             else
               echo "ℹ️ Non-buddy PR edited — skipping (branch: \$BRANCH)"
             fi
-          elif [ "\${{ github.event_name }}" = "issues" ]; then
+          elif [ "\${{ github.event_name }}" = "issues" ] && [ "\$EVENT_ACTION" = "edited" ]; then
             # Dashboard issue edited — a maintainer may have ticked a rebase or
             # manual-run checkbox. The check job reads them and unticks them.
             ACTOR="\$PR_ACTOR"
@@ -1746,7 +1749,7 @@ jobs:
             # guard that edit would re-trigger the workflow in a loop.
             if [[ "\$ACTOR" == *"[bot]"* ]] || [[ "\$ACTOR" == "github-actions[bot]" ]] || [[ "\$ACTOR" == "buddy" ]]; then
               echo "ℹ️ Skipping — issue edit was made by bot actor: \$ACTOR"
-            elif [[ "\$TITLE" == *"Dependency Dashboard"* ]]; then
+            elif [ "\$IS_DASHBOARD" = "true" ] || [[ "\$TITLE" == *"Dependency Dashboard"* ]]; then
               echo "run_check=true" >> \$GITHUB_OUTPUT
               echo "ℹ️ Dashboard edited by user — running checkbox check"
             else
@@ -1768,11 +1771,10 @@ jobs:
             # Cheap pre-filter: no mention, no work. This is the guard that
             # keeps ordinary discussion from spending Actions minutes.
             ACTOR="\$PR_ACTOR"
-            BODY="\$COMMENT_BODY"
 
             if [[ "\$ACTOR" == *"[bot]"* ]] || [[ "\$ACTOR" == "github-actions[bot]" ]]; then
               echo "ℹ️ Skipping — comment written by bot actor: \$ACTOR"
-            elif [[ "\$BODY" == *"@buddy"* ]]; then
+            elif [ "\$MENTIONS_BUDDY" = "true" ]; then
               echo "run_command=true" >> \$GITHUB_OUTPUT
               echo "ℹ️ Comment mentions buddy — handling command"
             else

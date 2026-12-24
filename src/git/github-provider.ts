@@ -2498,6 +2498,7 @@ export class GitHubProvider implements GitProvider {
           updatedAt: new Date(issue.updated_at),
           closedAt: issue.closed_at ? new Date(issue.closed_at) : undefined,
           author: issue.user.login,
+          isAuthorTrusted: issue.user.type === 'Bot' || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(issue.author_association),
           assignees: issue.assignees?.map((a: any) => a.login) || [],
           labels: issue.labels?.map((l: any) => typeof l === 'string' ? l : l.name) || [],
           pinned: false, // GitHub API doesn't return pinned status directly

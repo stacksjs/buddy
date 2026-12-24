@@ -152,6 +152,9 @@ export function gitlabApi(repo: FakeRepo): typeof fetch {
     const method = init?.method ?? 'GET'
     const body = await readBody(init)
 
+    if (/^\/projects\/[^/]+\/members\/all$/.test(path))
+      return json([{ username: 'buddy', access_level: 40 }])
+
     // -- Branches
     let match = /^\/projects\/[^/]+\/repository\/branches\/(.+)$/.exec(path)
     if (match) {

@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import process from 'node:process'
 import { auditParsed, parseWorkflow } from '../src/security'
 import { generateUnifiedWorkflow } from '../src/setup'
 import { GitHubActionsTemplate } from '../src/templates/github-actions'
@@ -194,6 +198,24 @@ describe('generated workflow security', () => {
 
     expect(permissions.actions).toBe('read')
     expect(writers).toEqual(['fix-ci'])
+  })
+
+  it.each([
+    ['the dashboard, whatever its title', { ACTION: 'edited', ISSUE_TITLE: 'Our deps', IS_DASHBOARD: 'true' }, 'true'],
+    ['a dashboard from before the hidden tag', { ACTION: 'edited', ISSUE_TITLE: 'Dependency Dashboard', IS_DASHBOARD: 'false' }, 'true'],
+    ['any other issue', { ACTION: 'edited', ISSUE_TITLE: 'It broke', IS_DASHBOARD: 'false' }, 'false'],
+    ['an issue somebody just opened', { ACTION: 'opened', ISSUE_TITLE: 'Dependency Dashboard', IS_DASHBOARD: 'true' }, 'false'],
+  ])('success case - reads the checkboxes of %s only when they may have changed', async (_name, { ACTION, ...env }, expected) => {
+    const step = parse().jobs['determine-jobs']!.steps!.find(entry => entry.run?.includes('run_check='))!
+    const output = join(await mkdtemp(join(tmpdir(), 'buddy-determine-')), 'output')
+    const script = step.run!.replaceAll('${{ github.event_name }}', 'issues').replace(/\$\{\{.*?\}\}/g, '')
+    const { exitCode } = Bun.spawnSync(['bash', '-c', script], {
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, EVENT_ACTION: ACTION, PR_ACTOR: 'octocat', ...env },
+    })
+
+    expect(exitCode).toBe(0)
+    expect((await Bun.file(output).text()).trim().split('\n').findLast(line => line.startsWith('run_check='))).toBe(`run_check=${expected}`)
+    await rm(dirname(output), { recursive: true })
   })
 
   it('success case - every script is valid shell that runs no cron expression', () => {

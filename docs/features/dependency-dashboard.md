@@ -247,6 +247,16 @@ Last updated: {{lastUpdated}}
 | `{{detectedDependencies.githubActions.count}}` | GitHub Actions files count |
 | `{{detectedDependencies.dependencyFiles.count}}` | Other dependency files count |
 
+The open pull requests and the checkboxes always follow the template, as does a
+hidden tag that Buddy finds the dashboard by. Turn the list off with
+`showOpenPRs: false`.
+
+### Who can use the checkboxes
+
+Buddy acts on an issue as the dashboard only when an app or somebody with write
+access to the repository opened it. An issue anyone else opens is ignored, even
+if it looks like one.
+
 ### Regular Updates
 
 Set up automated dashboard updates in your CI/CD:

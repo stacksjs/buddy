@@ -19,6 +19,7 @@ import fs from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { DashboardGenerator } from './dashboard/dashboard-generator'
+import { findDashboard } from './dashboard/find-dashboard'
 import { createProvider, resolveProviderToken, supports } from './git/provider'
 import { BuddyError } from './types'
 import { formatError } from './utils/errors'
@@ -3658,7 +3659,7 @@ export class Buddy {
       }
 
       // Check if dashboard issue already exists
-      const existingIssue = await this.findExistingDashboard(gitProvider, dashboardConfig.issueNumber)
+      const existingIssue = await findDashboard(gitProvider, this.config, this.logger)
 
       let issue: Issue | null = null
 
@@ -3676,7 +3677,7 @@ export class Buddy {
         // Double-check for race condition: search again right before creating
         // This helps prevent duplicates if multiple workflow runs are happening simultaneously
         this.logger.info('Performing final check for existing dashboards before creation...')
-        const raceCheckIssue = await this.findExistingDashboard(gitProvider, dashboardConfig.issueNumber)
+        const raceCheckIssue = await findDashboard(gitProvider, this.config, this.logger)
 
         // Skip the race-check result if it is the issue we just found to be missing
         if (raceCheckIssue && raceCheckIssue.number !== existingIssue?.number) {
@@ -3879,95 +3880,6 @@ export class Buddy {
         )
         return null
       }
-      throw error
-    }
-  }
-
-  /**
-   * Find existing dashboard issue
-   */
-  private async findExistingDashboard(gitProvider: GitProvider, issueNumber?: number): Promise<Issue | null> {
-    try {
-      this.logger.info('Searching for existing dashboard issue...')
-
-      // If issue number is provided, try to get that specific issue
-      if (issueNumber) {
-        this.logger.info(`Looking for specific dashboard issue #${issueNumber}`)
-        const issues = await gitProvider.getIssues('open')
-        const specificIssue = issues.find(issue => issue.number === issueNumber)
-        if (specificIssue) {
-          this.logger.info(`Found specified dashboard issue #${specificIssue.number}: ${specificIssue.title}`)
-          return specificIssue
-        }
-        else {
-          this.logger.warn(`Specified dashboard issue #${issueNumber} not found`)
-          return null
-        }
-      }
-
-      // Get all open issues
-      const issues = await gitProvider.getIssues('open')
-      this.logger.info(`Found ${issues.length} open issues to search through`)
-
-      // Search for existing dashboard with multiple criteria for better matching
-      for (const issue of issues) {
-        const hasRequiredLabels = issue.labels.includes('dashboard') && issue.labels.includes('dependencies')
-        const titleMatches = issue.title.toLowerCase().includes('dependency dashboard')
-        const bodyHasMarker = issue.body.includes('This issue lists Buddy updates and detected dependencies')
-
-        // The body marker alone is definitive: buddy writes it and nobody
-        // types it by hand. Requiring labels as well made a dashboard whose
-        // labels a maintainer removed permanently unfindable, so every run
-        // opened a fresh one — which is how duplicates accumulate.
-        //
-        // Labels plus a title match still count, for dashboards created before
-        // the marker existed. A title match on its own deliberately does not:
-        // another tool's "Dependency Dashboard" is not ours, and adopting one
-        // would overwrite it.
-        if (bodyHasMarker || (hasRequiredLabels && titleMatches)) {
-          this.logger.info(`Found existing dashboard issue #${issue.number}: ${issue.title}`)
-          this.logger.info(`  - Labels: ${issue.labels.join(', ')}`)
-          this.logger.info(`  - Title matches: ${titleMatches}`)
-          this.logger.info(`  - Body has marker: ${bodyHasMarker}`)
-          return issue
-        }
-      }
-
-      // If no exact match found, log what we found for debugging
-      const dashboardLabeled = issues.filter(issue => issue.labels.includes('dashboard'))
-      const dependenciesLabeled = issues.filter(issue => issue.labels.includes('dependencies'))
-      const titleMatches = issues.filter(issue => issue.title.toLowerCase().includes('dependency dashboard'))
-
-      this.logger.info(`Dashboard search results:`)
-      this.logger.info(`  - Issues with 'dashboard' label: ${dashboardLabeled.length}`)
-      this.logger.info(`  - Issues with 'dependencies' label: ${dependenciesLabeled.length}`)
-      this.logger.info(`  - Issues with 'dependency dashboard' in title: ${titleMatches.length}`)
-
-      if (dashboardLabeled.length > 0) {
-        this.logger.info(`Issues with 'dashboard' label:`)
-        for (const issue of dashboardLabeled) {
-          this.logger.info(`  - #${issue.number}: ${issue.title} (labels: ${issue.labels.join(', ')})`)
-        }
-      }
-
-      this.logger.info('No existing dashboard issue found')
-      return null
-    }
-    catch (error) {
-      // "Found nothing" and "the lookup failed" must not collapse to the same
-      // value. The caller treats null as "no dashboard exists" and creates one,
-      // so a transient 5xx, timeout or secondary rate-limit on getIssues() would
-      // open a duplicate dashboard and still exit 0 - permanent damage from a
-      // momentary failure.
-      //
-      // Both call sites reach this: the initial lookup and the pre-create race
-      // check. The race check in particular was no protection at all while it
-      // failed open, because whatever broke the first lookup is usually still
-      // broken a moment later.
-      //
-      // A failed run is recoverable - the next scheduled run retries. A duplicate
-      // dashboard is not: someone has to notice it and close it by hand.
-      this.logger.error(`Failed to search for existing dashboard: ${error}`)
       throw error
     }
   }

@@ -46,6 +46,7 @@ import { headLineText } from '../src/review/diff'
 import { applySuggestion, REVIEW_FORMATS } from '../src/review/local'
 import { getGitHubServerUrl } from '../src/utils/endpoints'
 import { redact } from '../src/ai/redact'
+import { findDashboard } from '../src/dashboard/find-dashboard'
 import { formatError } from '../src/utils/errors'
 import { Logger } from '../src/utils/logger'
 import { isBuddyBranch } from '../src/utils/branches'
@@ -1084,7 +1085,12 @@ cli
       // Step 0: Read the dashboard issue's checkboxes. A maintainer ticking a
       // box there is the same request as ticking one in the PR itself, so the
       // two are resolved into a single set of branches before any rebasing.
-      const dashboard = await findDashboardIssue(gitProvider, config, logger)
+      const dashboard = gitProvider.capabilities().issues
+        ? await findDashboard(gitProvider, config, logger).catch((error) => {
+            logger.warn(`⚠️ Could not load the dependency dashboard: ${formatError(error)}`)
+            return null
+          })
+        : null
       const dashboardActions = parseDashboardActions(dashboard?.body)
 
       if (hasDashboardActions(dashboardActions)) {
@@ -1262,37 +1268,6 @@ cli
       process.exit(1)
     }
   })
-
-/**
- * Locate the dependency dashboard issue.
- *
- * Prefers the configured issue number and otherwise matches on the dashboard
- * title, which is how the dashboard command itself finds the issue it owns.
- *
- * @returns The dashboard issue, or `null` when the repository has none
- */
-async function findDashboardIssue(
-  gitProvider: { getIssues: (state?: 'open' | 'closed' | 'all') => Promise<Array<{ number: number, title: string, body: string }>> },
-  config: BuddyConfig,
-  logger: Logger,
-): Promise<{ number: number, title: string, body: string } | null> {
-  try {
-    const issues = await gitProvider.getIssues('open')
-    const configured = config.dashboard?.issueNumber
-
-    if (configured)
-      return issues.find(issue => issue.number === configured) ?? null
-
-    const title = config.dashboard?.title ?? 'Dependency Dashboard'
-    return issues.find(issue => issue.title === title)
-      ?? issues.find(issue => issue.title.includes('Dependency Dashboard'))
-      ?? null
-  }
-  catch (error) {
-    logger.warn('⚠️ Could not load the dependency dashboard:', error)
-    return null
-  }
-}
 
 // Helper function to check if rebase checkbox is checked
 function checkRebaseCheckbox(body: string): boolean {
