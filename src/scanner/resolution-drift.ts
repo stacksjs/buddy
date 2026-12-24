@@ -168,7 +168,8 @@ export function driftFor(input: DriftInput): Drift | null {
   if (semver.order(installed, reachable) < 0)
     return { name: input.name, kind: 'lockfile', installed: input.installed, reachable, latest, capping: external }
 
-  if (external.length > 0 && semver.order(reachable, rootReachable) < 0)
+  // With a second copy nested for the dependant, the project has the newest already.
+  if (external.length > 0 && semver.order(installed, rootReachable) < 0)
     return { name: input.name, kind: 'capped', installed: input.installed, reachable, latest, capping: external }
 
   return null

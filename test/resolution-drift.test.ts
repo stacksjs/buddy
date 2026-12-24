@@ -66,6 +66,15 @@ describe('a transitive cap', () => {
     expect(drift?.capping.map(c => c.by)).toEqual(['buddy'])
   })
 
+  test('says nothing when the project has the newest and a dependant nests its own', () => {
+    expect(driftFor({
+      name: 'ts-pantry',
+      installed: '0.11.19',
+      available: ['0.10.56', '0.11.0', '0.11.19'],
+      declared: [{ by: 'root', range: '*' }, { by: 'buddy', range: '<=0.10.56' }],
+    })).toBeNull()
+  })
+
   test('reports the gap when a range permits more than is installed', () => {
     const drift = driftFor({
       name: 'ts-pantry',
