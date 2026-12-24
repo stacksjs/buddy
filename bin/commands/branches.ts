@@ -20,7 +20,7 @@ export function registerBranchesCommands(cli: CLI): void {
     .example('buddy cleanup --force')
     .action(async (options: CLIOptions & { dryRun?: boolean, days?: string, force?: boolean }) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         logger.info('🧹 Starting buddy branch cleanup...')
@@ -34,11 +34,7 @@ export function registerBranchesCommands(cli: CLI): void {
 
         const gitProvider = await providerFor(config, 'branch operations', logger)
 
-        const days = Number.parseInt(options.days || '7', 10)
-        if (Number.isNaN(days) || days < 1) {
-          logger.error('❌ Invalid days value. Must be a positive number.')
-          process.exit(1)
-        }
+        const days = Number(options.days ?? 7)
 
         logger.info(`🔍 Looking for buddy branches older than ${days} days...`)
 
@@ -119,7 +115,7 @@ export function registerBranchesCommands(cli: CLI): void {
     .example('buddy list-branches --stale-only --days 14')
     .action(async (options: CLIOptions & { orphanedOnly?: boolean, staleOnly?: boolean, days?: string }) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         logger.info('📋 Listing buddy branches...')
@@ -133,11 +129,7 @@ export function registerBranchesCommands(cli: CLI): void {
 
         const gitProvider = await providerFor(config, 'branch operations', logger)
 
-        const days = Number.parseInt(options.days || '7', 10)
-        if (!Number.isSafeInteger(days) || days < 1) {
-          logger.error('❌ Invalid --days value. Must be a positive integer.')
-          process.exit(1)
-        }
+        const days = Number(options.days ?? 7)
         const cutoffDate = new Date()
         cutoffDate.setDate(cutoffDate.getDate() - days)
 

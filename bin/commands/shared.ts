@@ -1,17 +1,16 @@
 import type { GitProvider } from '../../src/git/provider'
 import type { BuddyConfig } from '../../src/types'
+import type { Logger } from '../../src/utils/logger'
 import process from 'node:process'
-import { CLI } from '@stacksjs/clapp'
-import { version } from '../../package.json'
 import { getConfig } from '../../src/config'
 import { createProvider } from '../../src/git/provider'
 import { formatError } from '../../src/utils/errors'
-import { Logger } from '../../src/utils/logger'
+import { levelFromEnv, setLogLevel } from '../../src/utils/logger'
 
-// Define CLI options interface to match our core types
 /** Options several commands share. */
 export interface CLIOptions {
   verbose?: boolean
+  /** Explicit config file, bypassing discovery */
   config?: string
   packages?: string
   pattern?: string
@@ -34,16 +33,21 @@ export interface CLIOptions {
 let _resolvedConfig: BuddyConfig | null = null
 
 /**
- * Load the configuration once per process.
+ * Load the configuration once per process, and log as loudly as it says.
  *
- * @param configPath - Explicit config file from `--config`, bypassing discovery
+ * `--verbose` counts before `BUDDY_LOG_LEVEL`, and that before the file.
+ *
+ * @param options - What was typed
+ * @param options.config - Explicit config file, bypassing discovery
+ * @param options.verbose - Whether everything is to be said
  */
-export async function resolveConfig(configPath?: string): Promise<BuddyConfig> {
-  if (configPath)
-    return await getConfig(configPath)
-
-  if (!_resolvedConfig)
-    _resolvedConfig = await getConfig()
+export async function resolveConfig(options: { config?: string, verbose?: boolean } = {}): Promise<BuddyConfig> {
+  if (options.config || !_resolvedConfig) {
+    const config = await getConfig(options.config)
+    const logLevel = options.verbose ? 'debug' : levelFromEnv() ?? config.logLevel ?? (config.verbose ? 'debug' : 'info')
+    setLogLevel(logLevel)
+    _resolvedConfig = { ...config, logLevel, verbose: logLevel === 'debug' }
+  }
   return _resolvedConfig
 }
 

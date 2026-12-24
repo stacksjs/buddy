@@ -27,9 +27,9 @@ export function registerSetupCommands(cli: CLI): void {
     .alias('init')
     .option('--verbose, -v', 'Enable verbose logging')
     .option('--non-interactive', 'Run setup without prompts (use defaults)')
-    .option('--preset <type>', 'Workflow preset: standard|high-frequency|security|minimal|docker|monorepo|testing|custom (default: the one in use, what the migrated schedule is closest to, or standard)')
-    .option('--token-setup <type>', 'Token setup: existing-secret|new-pat|default-token', { default: 'default-token' })
-    .option('--provider <type>', 'Platform of a server whose name does not say: github|gitlab|bitbucket')
+    .option('--preset <standard|high-frequency|security|minimal|docker|monorepo|testing|custom>', 'Workflow preset (default: the one in use, what the migrated schedule is closest to, or standard)')
+    .option('--token-setup <existing-secret|new-pat|default-token>', 'Token setup', { default: 'default-token' })
+    .option('--provider <github|gitlab|bitbucket>', 'Platform of a server whose name does not say')
     .option('--force', 'Replace an existing Buddy config')
     .option('--replace-workflows', 'Replace workflow files somebody edited, too')
     .example('buddy setup')
@@ -54,7 +54,6 @@ export function registerSetupCommands(cli: CLI): void {
         guideTokenCreation,
         installedPreset,
         PluginManager,
-        PROVIDERS,
         runPreflightChecks,
         setupCustomWorkflow,
         showFinalInstructions,
@@ -62,21 +61,8 @@ export function registerSetupCommands(cli: CLI): void {
         updateProgress,
         validatePipelineFile,
         validateRepositoryAccess,
-        WORKFLOW_PRESETS,
       } = await import('../../src/setup')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-
-      // A mistyped preset would set up a schedule nobody asked for.
-      const mistakes = [
-        ['--preset', options.preset, WORKFLOW_PRESETS],
-        ['--token-setup', options.tokenSetup, Object.keys(TOKEN_SETUPS)],
-        ['--provider', options.provider, [...PROVIDERS]],
-      ].filter((option): option is [string, string, string[]] => option[1] !== undefined && !option[2]!.includes(option[1] as string))
-      if (mistakes.length > 0) {
-        for (const [flag, value, allowed] of mistakes)
-          console.error(`❌ ${flag} "${value}" is not one of: ${allowed.join(', ')}`)
-        process.exit(1)
-      }
 
       try {
         console.log('🤖 Welcome to Buddy Setup!')
@@ -314,7 +300,7 @@ export function registerSetupCommands(cli: CLI): void {
         if (useCase === 'custom') {
           // The schedules of an earlier setup live in the config.
           if (options.nonInteractive)
-            preset.custom = customSchedulesOf(await resolveConfig(undefined))
+            preset.custom = customSchedulesOf(await resolveConfig(options))
           else
             await setupCustomWorkflow(preset, logger)
         }
@@ -351,7 +337,7 @@ export function registerSetupCommands(cli: CLI): void {
         }
 
         // Generate the core workflows based on the provided templates
-        const { notifications, issues } = await resolveConfig(undefined)
+        const { notifications, issues } = await resolveConfig(options)
         const workflows = await generateCoreWorkflows(preset, repoInfo, tokenSetup.hasCustomToken, logger, {
           notifications,
           issueLinks: issues?.quickLinks === true,
@@ -422,7 +408,7 @@ export function registerSetupCommands(cli: CLI): void {
       const { writeFileSync, mkdirSync } = await import('node:fs')
       const { resolve } = await import('node:path')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       // Explicit `false` only, the same reading the dashboard uses: a
       // repository that never wrote a `workflows` block keeps the command.
@@ -437,7 +423,6 @@ export function registerSetupCommands(cli: CLI): void {
       try {
         const finalConfig: BuddyConfig = {
           ...config,
-          verbose: options.verbose ?? config.verbose,
         }
 
         const outputDir = finalConfig.workflows?.outputDir
@@ -543,20 +528,14 @@ export function registerSetupCommands(cli: CLI): void {
 
   cli
     .command('open-settings', 'Open GitHub repository and organization settings pages')
-    .option('--type <scope>', 'Which settings to open: repo, org or both', { default: 'both' })
+    .option('--type <repo|org|both>', 'Which settings to open', { default: 'both' })
     .option('--verbose, -v', 'Enable verbose logging')
     .example('buddy open-settings')
     .action(async (options: CLIOptions) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
-      // Validated before any work or output, so a typo fails immediately
-      // rather than after the repository lookup has already printed.
-      const scope = String(options?.type ?? 'both').toLowerCase()
-      if (!['repo', 'org', 'both'].includes(scope)) {
-        logger.error(`Unknown --type ${scope}. Expected repo, org or both.`)
-        process.exit(1)
-      }
-      const config = await resolveConfig(options.config)
+      const scope = options.type ?? 'both'
+      const config = await resolveConfig(options)
 
       try {
         // Try to get repository info from config

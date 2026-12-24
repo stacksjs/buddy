@@ -11,8 +11,8 @@ import { resolveConfig, providerFor } from './shared'
 export function registerReportsCommands(cli: CLI): void {
   cli
     .command('report', 'Generate a dependency-health and activity report')
-    .option('--period <window>', 'Reporting window: 7d|30d|90d')
-    .option('--format <name>', 'Output format: markdown|json', { default: 'markdown' })
+    .option('--period <7d|30d|90d>', 'Reporting window')
+    .option('--format <markdown|json>', 'Output format', { default: 'markdown' })
     .option('--prompt <focus>', 'Focus for the AI narrative, when a provider is configured')
     .option('--publish', 'Publish to the repository\'s report issue')
     .option('--scheduled', 'This is the workflow\'s scheduled run; honour reports.enabled')
@@ -29,7 +29,7 @@ export function registerReportsCommands(cli: CLI): void {
       const { Buddy } = await import('../../src/buddy')
       const quiet = options.format === 'json'
       const logger = options.verbose ? Logger.verbose() : quiet ? Logger.silent() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         const {
@@ -40,7 +40,6 @@ export function registerReportsCommands(cli: CLI): void {
           loadHistory,
           recordHistory,
           REPORT_MARKER,
-          REPORT_PERIODS,
           renderReport,
           withNarrative,
         } = await import('../../src/reports')
@@ -48,10 +47,6 @@ export function registerReportsCommands(cli: CLI): void {
         // The flag wins, then config, then the default. `reports.period` was
         // documented, defaulted and never consulted — only the flag was.
         const period = (options.period ?? config.reports?.period ?? '30d') as '7d' | '30d' | '90d'
-        if (!REPORT_PERIODS.includes(period)) {
-          logger.error(`❌ Unknown period '${period}'. Expected one of ${REPORT_PERIODS.join(', ')}.`)
-          process.exit(1)
-        }
 
         const provider = await providerFor(config, 'reporting', logger)
         const buddy = new Buddy(config, process.cwd())
@@ -147,7 +142,7 @@ export function registerReportsCommands(cli: CLI): void {
       // A broken config is exactly what `doctor` exists to report, so capture the
       // load error and pass it to `diagnose` rather than silently reporting `valid`.
       let configLoadError: string | undefined
-      const config = await resolveConfig(options.config).catch((error) => {
+      const config = await resolveConfig(options).catch((error) => {
         configLoadError = formatError(error)
         logger.warn(`⚠️ Could not load configuration: ${configLoadError}`)
         return {} as BuddyConfig

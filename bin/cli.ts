@@ -5,6 +5,7 @@ import { CLI } from '@stacksjs/clapp'
 import { version } from '../package.json'
 import { describeAiUsage } from '../src/ai/usage'
 import { runStacks, stacksArgs } from '../src/stacks-cli'
+import { run } from './arguments'
 import { registerBranchesCommands } from './commands/branches'
 import { registerCiCommands } from './commands/ci'
 import { registerCommentsCommands } from './commands/comments'
@@ -138,6 +139,25 @@ cli.option('--config <path>', 'Path to a buddy config file')
 cli.version(version)
 cli.help()
 
+// The parser takes `--no-pin` as saying that `--pin` is the default, which made
+// what the configuration says about it count for nothing.
+for (const option of cli.commands.flatMap(command => command.options)) {
+  if (option.negated)
+    option.config.default = undefined
+}
+
+/**
+ * Run what was typed after `buddy`.
+ *
+ * @param args - The arguments
+ */
+export async function main(args: string[]): Promise<void> {
+  const code = await run(cli, args)
+  // Not `process.exit`: a scheduler that was started has to go on.
+  if (code !== 0)
+    process.exitCode = code
+}
+
 // Exported for the in-process wiring tests: importing this module must not
 // parse argv or run a command — only direct execution does.
 export { cli }
@@ -154,5 +174,6 @@ if (import.meta.main) {
   const args = stacksArgs(process.argv.slice(2))
   if (args)
     runStacks(args)
-  cli.parse()
+  else
+    await main(process.argv.slice(2))
 }

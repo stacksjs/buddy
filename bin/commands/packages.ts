@@ -120,11 +120,7 @@ export function registerPackagesCommands(cli: CLI): void {
         }
 
         const { metadata, versions } = found
-        const latestCount = Number.parseInt(options.latest || '10', 10)
-        if (!Number.isSafeInteger(latestCount) || latestCount < 1) {
-          logger.error('❌ Invalid --latest value. Must be a positive integer.')
-          process.exit(1)
-        }
+        const latestCount = Number(options.latest ?? 10)
 
         console.log(`📦 ${metadata.name} - Available Versions`)
         console.log(`📈 Total: ${versions.length} versions`)
@@ -355,11 +351,7 @@ export function registerPackagesCommands(cli: CLI): void {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
       try {
-        const limit = Number.parseInt(options.limit || '10', 10)
-        if (!Number.isSafeInteger(limit) || limit < 1) {
-          logger.error('❌ Invalid --limit value. Must be a positive integer.')
-          process.exit(1)
-        }
+        const limit = Number(options.limit ?? 10)
 
         console.log(`🔍 Searching for: "${query}"`)
         console.log(`📊 Showing top ${limit} results\n`)

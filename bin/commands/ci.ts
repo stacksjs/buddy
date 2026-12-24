@@ -12,13 +12,13 @@ export function registerCiCommands(cli: CLI): void {
   cli
     .command('fix-ci', 'Diagnose a failing workflow run and repair it when the fix is clear')
     .option('--verbose, -v', 'Enable verbose logging')
-    .option('--run-id <id>', 'Workflow run to diagnose')
+    .option('--run-id <number>', 'Workflow run to diagnose')
     .option('--pr <number>', 'Pull request to comment on')
     .option('--dry-run', 'Report the diagnosis without acting')
     .example('buddy fix-ci --run-id 12345')
     .action(async (options: CLIOptions & { runId?: string, pr?: string, dryRun?: boolean }) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         const provider = await providerFor(config, 'this command', logger)
@@ -29,8 +29,8 @@ export function registerCiCommands(cli: CLI): void {
           provider,
           logger,
           dryRun: Boolean(options.dryRun),
-          ...(options.runId ? { runId: Number.parseInt(options.runId, 10) } : {}),
-          ...(options.pr ? { prNumber: Number.parseInt(options.pr, 10) } : {}),
+          ...(options.runId ? { runId: Number(options.runId) } : {}),
+          ...(options.pr ? { prNumber: Number(options.pr) } : {}),
         })
 
         logger.success(`✅ ${status}`)
@@ -49,15 +49,10 @@ export function registerCiCommands(cli: CLI): void {
     .example('buddy gate 42')
     .action(async (prNumber: string, options: CLIOptions & { dryRun?: boolean }) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
-        const number = Number.parseInt(prNumber, 10)
-        if (Number.isNaN(number)) {
-          logger.error('❌ Invalid PR number')
-          process.exit(1)
-        }
-
+        const number = Number(prNumber)
         const provider = await providerFor(config, 'running gates', logger)
         const { evaluateGates, findLinkedIssues, runAiGates, gateIcon, summarizeGates } = await import('../../src/gates')
         const { parseManifest } = await import('../../src/pr/pr-manifest')
@@ -145,10 +140,10 @@ export function registerCiCommands(cli: CLI): void {
     .action(async (prNumber: string, options: CLIOptions) => {
       const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
-        const number = Number.parseInt(prNumber, 10)
+        const number = Number(prNumber)
         const provider = await providerFor(config, 'post-merge actions', logger)
 
         const prs = await provider.getPullRequests('all')

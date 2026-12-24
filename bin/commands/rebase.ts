@@ -33,7 +33,7 @@ export function registerRebaseCommands(cli: CLI): void {
     .action(async (prNumber: string, options: CLIOptions & { force?: boolean }) => {
       const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         logger.info(`🔄 Rebasing/retrying PR #${prNumber}...`)
@@ -47,11 +47,7 @@ export function registerRebaseCommands(cli: CLI): void {
 
         const gitProvider = await providerFor(config, 'PR operations', logger)
 
-        const prNum = Number.parseInt(prNumber, 10)
-        if (Number.isNaN(prNum)) {
-          logger.error('❌ Invalid PR number provided')
-          process.exit(1)
-        }
+        const prNum = Number(prNumber)
 
         // Get the PR to rebase
         const pr = await findPullRequest(gitProvider, prNum)
@@ -69,7 +65,7 @@ export function registerRebaseCommands(cli: CLI): void {
         logger.info(`📋 Found PR: ${pr.title}`)
         logger.info(`🌿 Branch: ${pr.head}`)
 
-        const buddy = new Buddy({ ...config, verbose: options.verbose ?? config.verbose })
+        const buddy = new Buddy(config)
         const outcome = await buddy.refreshPullRequest(gitProvider, pr, { force: options.force })
 
         if (outcome === 'refreshed') {
@@ -99,7 +95,7 @@ export function registerRebaseCommands(cli: CLI): void {
     .action(async (options: CLIOptions) => {
       const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         // Check if repository is configured
@@ -133,7 +129,7 @@ export function registerRebaseCommands(cli: CLI): void {
         // Step 1: Check for rebase checkboxes using GitHub API (proper body access)
         logger.info('🔍 Checking for PRs with rebase checkbox enabled...')
 
-        const buddy = new Buddy({ ...config, verbose: options.verbose ?? config.verbose })
+        const buddy = new Buddy(config)
         let scan: UpdateScanResult | undefined
         let rebasedCount = 0
         let checkedPRs = 0

@@ -31,9 +31,23 @@ function redactErrorArgs(args: any[]): any[] {
 }
 
 /** Resolve the level implied by `BUDDY_LOG_LEVEL`, when set and valid. */
-function levelFromEnv(): LogLevel | undefined {
+export function levelFromEnv(): LogLevel | undefined {
   const raw = process.env.BUDDY_LOG_LEVEL?.toLowerCase()
   return raw && raw in LEVEL_ORDER ? raw as LogLevel : undefined
+}
+
+/** What a logger that was given no level of its own uses. */
+let sharedLevel: LogLevel | undefined
+
+/**
+ * Set the level of every logger that was not created with one, including those
+ * that exist already: a command has a logger before it has read the
+ * configuration that says how loud to be.
+ *
+ * @param level - Level to emit at
+ */
+export function setLogLevel(level: LogLevel | undefined): void {
+  sharedLevel = level
 }
 
 /**
@@ -52,7 +66,7 @@ function levelFromEnv(): LogLevel | undefined {
  * ```
  */
 export class Logger {
-  private readonly level: LogLevel
+  private readonly ownLevel?: LogLevel
   private readonly useStderr: boolean
 
   /**
@@ -61,13 +75,13 @@ export class Logger {
    * @param useStderr - Write all levels to stderr (keeps stdout clean for JSON pipes)
    */
   constructor(verbose: boolean = false, level?: LogLevel, useStderr: boolean = false) {
-    this.level = level ?? levelFromEnv() ?? (verbose ? 'debug' : 'info')
+    this.ownLevel = level ?? (verbose ? levelFromEnv() ?? 'debug' : undefined)
     this.useStderr = useStderr
   }
 
   /** Whether a message at `level` should be emitted. */
   private enabled(level: Exclude<LogLevel, 'silent'>): boolean {
-    return LEVEL_ORDER[this.level] >= LEVEL_ORDER[level]
+    return LEVEL_ORDER[this.logLevel] >= LEVEL_ORDER[level]
   }
 
   /**
@@ -112,7 +126,7 @@ export class Logger {
 
   /** The level this logger emits at. */
   get logLevel(): LogLevel {
-    return this.level
+    return this.ownLevel ?? sharedLevel ?? levelFromEnv() ?? 'info'
   }
 
   /**

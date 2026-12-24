@@ -57,7 +57,7 @@ export function registerCommentsCommands(cli: CLI): void {
     .action(async (options: CLIOptions & { payload?: string, dryRun?: boolean }) => {
       const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         const payloadPath = options.payload || process.env.GITHUB_EVENT_PATH
@@ -263,7 +263,7 @@ export function registerCommentsCommands(cli: CLI): void {
       dryRun?: boolean
     }) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       if (config.issues?.quickLinks !== true) {
         logger.info('ℹ️ Issue quick-links are off (set issues.quickLinks to enable)')
@@ -271,7 +271,7 @@ export function registerCommentsCommands(cli: CLI): void {
       }
 
       try {
-        let issueNumber = options.issue ? Number.parseInt(options.issue, 10) : Number.NaN
+        let issueNumber = options.issue ? Number(options.issue) : Number.NaN
         let event: Record<string, any> | undefined
 
         const payloadPath = options.payload || process.env.GITHUB_EVENT_PATH

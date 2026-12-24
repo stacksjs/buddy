@@ -6,6 +6,11 @@ import { emitEvent } from '../../src/events'
 import { Logger } from '../../src/utils/logger'
 import { resolveConfig, reportNoUpdates } from './shared'
 
+/** The entries of a comma-separated option, when it was given. */
+function splitList(value?: string): string[] | undefined {
+  return value?.split(',').map(part => part.trim()).filter(Boolean)
+}
+
 /** Commands that find and propose dependency updates. */
 export function registerUpdatesCommands(cli: CLI): void {
   cli
@@ -13,7 +18,7 @@ export function registerUpdatesCommands(cli: CLI): void {
     .option('--verbose, -v', 'Enable verbose logging')
     .option('--packages <names>', 'Comma-separated list of packages to check')
     .option('--pattern <pattern>', 'Glob pattern to match packages')
-    .option('--strategy <type>', 'Update strategy: major|minor|patch|all (default: packages.strategy from config, else all)')
+    .option('--strategy <major|minor|patch|all>', 'Update strategy (default: packages.strategy from config, else all)')
     .option('--ignore <names>', 'Comma-separated list of packages to ignore')
     .option('--respect-latest', 'Respect "latest", "*", and other dynamic version indicators (default: true)')
     .option('--no-respect-latest', 'Allow updating "latest", "*", and other dynamic version indicators')
@@ -26,31 +31,20 @@ export function registerUpdatesCommands(cli: CLI): void {
     .action(async (options: CLIOptions) => {
       const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         logger.info('Loading configuration...')
 
-        // Parse packages from string if provided
-        let packages: string[] | undefined
-        if (options.packages) {
-          packages = options.packages.split(',').map(p => p.trim())
-        }
-
-        // Parse ignore list from string if provided
-        let ignore: string[] | undefined
-        if (options.ignore) {
-          ignore = options.ignore.split(',').map(p => p.trim())
-        }
+        const packages = splitList(options.packages)
 
         // Override config with CLI options
         const finalConfig: BuddyConfig = {
           ...config,
-          verbose: options.verbose ?? config.verbose,
           packages: {
             ...config.packages,
             strategy: options.strategy ?? config.packages?.strategy ?? 'all',
-            ignore: ignore ?? config.packages?.ignore,
+            ignore: splitList(options.ignore) ?? config.packages?.ignore,
             respectLatest: options.respectLatest ?? config.packages?.respectLatest ?? true,
           },
         }
@@ -156,7 +150,7 @@ export function registerUpdatesCommands(cli: CLI): void {
     .action(async (options: CLIOptions & { pin?: boolean, title?: string, issueNumber?: string }) => {
       const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       // Explicit `false` only. Unset stays on: the setting was documented as
       // defaulting to false and was read by nothing, and enforcing that
@@ -181,12 +175,11 @@ export function registerUpdatesCommands(cli: CLI): void {
         // Override config with CLI options
         const finalConfig: BuddyConfig = {
           ...config,
-          verbose: options.verbose ?? config.verbose,
           dashboard: {
             ...config.dashboard,
             enabled: true,
             title: options.title ?? config.dashboard?.title,
-            issueNumber: options.issueNumber ? Number.parseInt(options.issueNumber, 10) : config.dashboard?.issueNumber,
+            issueNumber: options.issueNumber ? Number(options.issueNumber) : config.dashboard?.issueNumber,
             pin: options.pin ?? config.dashboard?.pin,
           },
         }
@@ -207,7 +200,7 @@ export function registerUpdatesCommands(cli: CLI): void {
   cli
     .command('update', 'Update dependencies and create PRs')
     .option('--verbose, -v', 'Enable verbose logging')
-    .option('--strategy <type>', 'Update strategy: major|minor|patch|all (default: packages.strategy from config, else all)')
+    .option('--strategy <major|minor|patch|all>', 'Update strategy (default: packages.strategy from config, else all)')
     .option('--packages <names>', 'Comma-separated list of packages to update')
     .option('--ignore <names>', 'Comma-separated list of packages to ignore')
     .option('--dry-run', 'Preview changes without making them')
@@ -225,22 +218,14 @@ export function registerUpdatesCommands(cli: CLI): void {
     .action(async (options: CLIOptions & { packages?: string }) => {
       const { Buddy } = await import('../../src/buddy')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         logger.info('Starting dependency update process...')
 
-        // Parse ignore list from string if provided
-        let ignore: string[] | undefined
-        if (options.ignore) {
-          ignore = options.ignore.split(',').map(p => p.trim())
-        }
-
         // Per-run PR overrides, from the flags a generated workflow passes.
         // Folded in only when given: `pullRequest` staying unset is itself a
         // setting, and materialising an empty block would change what runs.
-        const splitList = (value?: string): string[] | undefined =>
-          value ? value.split(',').map(part => part.trim()).filter(Boolean) : undefined
         const selectedPackages = splitList(options.packages)
         const reviewers = splitList(options.reviewers)
         const assignees = splitList(options.assignees)
@@ -253,14 +238,13 @@ export function registerUpdatesCommands(cli: CLI): void {
 
         const finalConfig: BuddyConfig = {
           ...config,
-          verbose: options.verbose ?? config.verbose,
           ...(Object.keys(prOverrides).length
             ? { pullRequest: { ...config.pullRequest, ...prOverrides } }
             : {}),
           packages: {
             ...config.packages,
             strategy: config.packages?.strategy ?? 'all',
-            ignore: ignore ?? config.packages?.ignore,
+            ignore: splitList(options.ignore) ?? config.packages?.ignore,
             respectLatest: options.respectLatest ?? config.packages?.respectLatest ?? true,
           },
         }
@@ -301,29 +285,19 @@ export function registerUpdatesCommands(cli: CLI): void {
   cli
     .command('check <packages...>', 'Check specific packages for updates')
     .option('--verbose, -v', 'Enable verbose logging')
-    .option('--strategy <type>', 'Update strategy: major|minor|patch|all (default: packages.strategy from config, else all)')
+    .option('--strategy <major|minor|patch|all>', 'Update strategy (default: packages.strategy from config, else all)')
     .example('buddy check react typescript')
     .example('buddy check react --verbose')
-    .action(async (...args: any[]) => {
+    .action(async (packages: string[], options: CLIOptions) => {
       const { Buddy } = await import('../../src/buddy')
-      // CAC passes individual arguments, then options as the last parameter
-      const options: CLIOptions = args[args.length - 1]
-      const packages: string[] = args.slice(0, -1)
-
       const checkLogger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
-
-      if (!packages.length) {
-        checkLogger.error('No packages specified to check')
-        process.exit(1)
-      }
+      const config = await resolveConfig(options)
 
       try {
         checkLogger.info(`Checking specific packages: ${packages.join(', ')}`)
 
         const finalConfig: BuddyConfig = {
           ...config,
-          verbose: options.verbose ?? config.verbose,
           packages: {
             ...config.packages,
             strategy: options.strategy ?? config.packages?.strategy ?? 'all',
@@ -352,31 +326,23 @@ export function registerUpdatesCommands(cli: CLI): void {
   cli
     .command('schedule', 'Run automated dependency updates on schedule')
     .option('--verbose, -v', 'Enable verbose logging')
-    .option('--strategy <type>', 'Update strategy: major|minor|patch|all (default: packages.strategy from config, else all)')
+    .option('--strategy <major|minor|patch|all>', 'Update strategy (default: packages.strategy from config, else all)')
     .example('buddy schedule')
     .example('buddy schedule --verbose')
     .example('buddy schedule --strategy patch')
     .action(async (options: CLIOptions) => {
       const { Scheduler } = await import('../../src/scheduler/scheduler')
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         logger.info('🕒 Starting Buddy Scheduler...')
 
-        // Parse ignore list from string if provided
-        let ignore: string[] | undefined
-        if (options.ignore) {
-          ignore = options.ignore.split(',').map(p => p.trim())
-        }
-
         const finalConfig: BuddyConfig = {
           ...config,
-          verbose: options.verbose ?? config.verbose,
           packages: {
             ...config.packages,
             strategy: options.strategy ?? config.packages?.strategy ?? 'all',
-            ignore: ignore ?? config.packages?.ignore,
           },
         }
 

@@ -67,7 +67,7 @@ describe('CLI surface', () => {
     const { code, output } = await run(['open-settings', '--type', 'bogus'])
 
     expect(code).toBe(1)
-    expect(output).toContain('Expected repo, org or both')
+    expect(output).toContain('is not one of: repo, org, both')
     expect(output).not.toContain('Opening GitHub Actions settings')
   }, 30000)
 

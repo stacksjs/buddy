@@ -10,8 +10,8 @@ export async function main(): Promise<void> {
     return
   }
 
-  const { cli } = await import('./cli')
-  cli.parse()
+  const cli = await import('./cli')
+  await cli.main(process.argv.slice(2))
 }
 
 if (import.meta.main)
