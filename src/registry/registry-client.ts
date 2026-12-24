@@ -167,11 +167,17 @@ export class RegistryClient {
   /** Whether any registry answered, if only that it has no such package. */
   private hasRegistryAnswered = false
 
+  /**
+   * @param projectPath - Project directory
+   * @param logger - Logger to use
+   * @param config - Buddy configuration
+   * @param concurrency - Maximum concurrent registry requests
+   */
+  // Comments between the parameters end up inside the published declaration.
   constructor(
     private readonly projectPath: string,
     private readonly logger: Logger,
     private readonly config: BuddyConfig | undefined = undefined,
-    /** Maximum concurrent registry requests. */
     private readonly concurrency: number = DEFAULT_CONCURRENCY,
   ) {}
 

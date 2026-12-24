@@ -60,6 +60,11 @@ jobs:
       - name: Typecheck
         run: bun --bun run typecheck
 
+      # The bundler plugin writes the declarations, so they can be wrong while
+      # the source is right.
+      - name: Check published types
+        run: bun run build && bun run check:types
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -261,9 +261,10 @@ export function emptyReview(summary: string): ReviewResult {
  * @param format - Output format
  * @returns The rendered review
  */
-export function formatReview({ unplaced = [], ...review }: ReviewResult, format: ReviewFormat): string {
+export function formatReview(review: ReviewResult, format: ReviewFormat): string {
+  const { unplaced = [], ...placed } = review
   // The distinction only matters where findings are attached to lines.
-  const result: ReviewResult = { ...review, findings: [...review.findings, ...unplaced] }
+  const result: ReviewResult = { ...placed, findings: [...placed.findings, ...unplaced] }
   switch (format) {
     case 'json':
       return `${JSON.stringify(result, null, 2)}\n`

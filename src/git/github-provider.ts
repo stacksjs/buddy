@@ -194,17 +194,25 @@ export class GitHubProvider implements GitProvider {
   /** Where this provider's progress output goes. */
   private readonly logger: Logger
 
+  /**
+   * @param token - Token for the API and for pushing
+   * @param owner - Repository owner
+   * @param repo - Repository name
+   * @param hasWorkflowPermissions - Whether the token may change workflow files
+   * @param workflowToken - Token to change workflow files with instead
+   * @param apiUrl - Overrides the API base URL; defaults to the environment-derived value
+   * @param logger - Logger to use; defaults to the process-wide default
+   * @param projectPath - Checkout git runs in; defaults to the current directory
+   */
+  // Comments between the parameters end up inside the published declaration.
   constructor(
     private readonly token: string,
     private readonly owner: string,
     private readonly repo: string,
     private readonly hasWorkflowPermissions: boolean = false,
     private readonly workflowToken?: string,
-    /** Overrides the API base URL; defaults to the environment-derived value. */
     apiUrl?: string,
-    /** Logger to use; defaults to the process-wide default. */
     logger?: Logger,
-    /** Checkout git runs in; defaults to the current directory. */
     private readonly projectPath: string = process.cwd(),
   ) {
     this.apiUrl = apiUrl ? apiUrl.replace(/\/+$/, '') : getGitHubApiUrl()

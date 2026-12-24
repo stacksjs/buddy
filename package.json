@@ -71,6 +71,7 @@
     "changelog:generate": "bunx @stacksjs/logsmith --output CHANGELOG.md",
     "release": "bunx --bun @stacksjs/bumpx -r",
     "typecheck": "bunx tsc --noEmit",
+    "check:types": "bunx tsc --project config/published-types.json",
     "check:docs": "bun scripts/check-docs-claims.ts",
     "dev:docs": "bun --bun bunpress dev",
     "build:docs": "bun --bun bunpress build",
