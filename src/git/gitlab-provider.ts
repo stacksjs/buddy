@@ -470,8 +470,10 @@ export class GitLabProvider implements GitProvider {
   async mergePullRequest(
     prNumber: number,
     strategy: 'merge' | 'squash' | 'rebase' = 'squash',
+    expectedHead?: string,
   ): Promise<void> {
     await this.request('PUT', `/projects/${this.projectId}/merge_requests/${prNumber}/merge`, {
+      ...(expectedHead ? { sha: expectedHead } : {}),
       squash: strategy === 'squash',
       should_remove_source_branch: true,
     })

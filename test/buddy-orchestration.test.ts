@@ -199,6 +199,7 @@ describe('buddy orchestration', () => {
         capabilities: () => ({ nativeAutoMerge: true }),
         getPullRequests: mock(() => Promise.resolve(prs)),
         mergePullRequest: mock(() => Promise.resolve()),
+        getPullRequestHeadSha: mock(() => Promise.resolve('abc123')),
       }
       if (checksState !== undefined)
         provider.getPullRequestChecksState = mock(() => Promise.resolve(checksState))
@@ -213,7 +214,7 @@ describe('buddy orchestration', () => {
       const merged = await buddy.mergeEligiblePullRequests()
 
       expect(merged).toEqual([101])
-      expect(provider.mergePullRequest).toHaveBeenCalledWith(101, 'squash')
+      expect(provider.mergePullRequest).toHaveBeenCalledWith(101, 'squash', 'abc123')
     })
 
     it('failure case - refuses a PR whose checks are failing', async () => {
@@ -234,15 +235,25 @@ describe('buddy orchestration', () => {
       expect(provider.mergePullRequest).not.toHaveBeenCalled()
     })
 
-    it('edge case - a repository with no checks at all still merges', async () => {
-      // No getPullRequestChecksState on the provider means checks === 'none':
-      // nothing to wait for, only an explicit failure blocks the merge.
-      const provider = makeMergeProvider([makePR()])
+    it('failure case - refuses a PR that has no checks', async () => {
+      // A push made with GITHUB_TOKEN starts no workflow, so "no checks" is
+      // also what a repository with failing CI looks like.
+      const provider = makeMergeProvider([makePR()], 'none')
       const buddy = new Buddy(autoMergeConfig())
       ;(buddy as any).createGitProvider = async () => provider
 
+      expect(await buddy.mergeEligiblePullRequests()).toEqual([])
+      expect(provider.mergePullRequest).not.toHaveBeenCalled()
+    })
+
+    it('edge case - merges without checks once requireGreenCI is off', async () => {
+      const provider = makeMergeProvider([makePR()], 'none')
+      const config = autoMergeConfig()
+      config.pullRequest!.autoMerge!.requireGreenCI = false
+      const buddy = new Buddy(config)
+      ;(buddy as any).createGitProvider = async () => provider
+
       expect(await buddy.mergeEligiblePullRequests()).toEqual([101])
-      expect(provider.mergePullRequest).toHaveBeenCalledWith(101, 'squash')
     })
 
     it('success case - dry run lists would-merge PRs without touching the provider', async () => {

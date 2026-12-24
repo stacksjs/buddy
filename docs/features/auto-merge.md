@@ -62,10 +62,12 @@ A PR is skipped when any of these hold:
 - it wasn't opened by Buddy (branch not under `buddy/`)
 - it is a draft
 - it carries the opt-out label (`no-auto-merge` by default)
-- its checks are failing or still running, unless `requireGreenCI` is off
+- its checks are failing, still running or absent, unless `requireGreenCI` is off
 - its manifest is missing or truncated
 
-A repository with **no** checks at all is treated as having nothing to wait for, so `requireGreenCI` does not block merges there.
+A pull request with **no** checks is not merged either. A push made with `GITHUB_TOKEN` starts no workflow, so missing checks can mean the CI that would have failed never ran. Set `requireGreenCI: false` if the repository has no CI.
+
+The merge is pinned to the commit whose checks were read. If something is pushed in between, the merge is refused and the next run looks again.
 
 ## Options
 

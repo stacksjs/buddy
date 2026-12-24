@@ -1224,14 +1224,18 @@ export class GitHubProvider implements GitProvider {
     }
   }
 
-  async mergePullRequest(prNumber: number, strategy: 'merge' | 'squash' | 'rebase' = 'merge'): Promise<void> {
+  async mergePullRequest(
+    prNumber: number,
+    strategy: 'merge' | 'squash' | 'rebase' = 'merge',
+    expectedHead?: string,
+  ): Promise<void> {
     try {
       const mergeMethod = strategy === 'rebase' ? 'rebase' : strategy === 'squash' ? 'squash' : 'merge'
 
       // Get PR details to know the branch name and head SHA for safe merge & cleanup
       const prDetails = await this.apiRequest(`GET /repos/${this.owner}/${this.repo}/pulls/${prNumber}`)
       const branchName = prDetails.head.ref
-      const headSha = prDetails.head?.sha
+      const headSha = expectedHead ?? prDetails.head?.sha
 
       await this.apiRequest(`PUT /repos/${this.owner}/${this.repo}/pulls/${prNumber}/merge`, {
         merge_method: mergeMethod,

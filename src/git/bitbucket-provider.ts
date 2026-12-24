@@ -403,7 +403,15 @@ export class BitbucketProvider implements GitProvider {
   async mergePullRequest(
     prNumber: number,
     strategy: 'merge' | 'squash' | 'rebase' = 'squash',
+    expectedHead?: string,
   ): Promise<void> {
+    // The merge endpoint takes no commit to pin to, so compare just before.
+    if (expectedHead) {
+      const head = await this.getPullRequestHeadSha(prNumber)
+      if (head !== expectedHead)
+        throw new Error(`Pull request #${prNumber} moved from ${expectedHead} to ${head} since it was checked`)
+    }
+
     const strategies: Record<string, string> = {
       merge: 'merge_commit',
       squash: 'squash',

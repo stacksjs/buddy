@@ -2951,6 +2951,9 @@ export class Buddy {
       isBuddyBranch(candidate.head)
       && (prNumber === undefined || candidate.number === prNumber),
     )) {
+      // Read before the checks: merging is pinned to this commit, so a push
+      // that lands in between fails the merge instead of riding in unchecked.
+      const headSha = await gitProvider.getPullRequestHeadSha(pr.number).catch(() => '')
       let checks: 'success' | 'pending' | 'failure' | 'none' = 'none'
       if (settings.requireGreenCI && gitProvider.getPullRequestChecksState) {
         try {
@@ -2962,9 +2965,13 @@ export class Buddy {
         }
       }
 
-      // A repository with no checks at all has nothing to wait for; only an
-      // explicit failure or an unfinished run blocks the merge.
-      const ciGreen = checks === 'success' || checks === 'none'
+      if (settings.requireGreenCI && checks === 'none')
+        this.logger.info(`🔀 PR #${pr.number} has no checks, so nothing shows it is safe to merge. Set pullRequest.autoMerge.requireGreenCI to false if this repository has no CI.`)
+
+      // No checks is not a pass. A push made with GITHUB_TOKEN starts no
+      // workflow, so a pull request can sit without checks in a repository
+      // whose CI would have failed it.
+      const ciGreen = checks === 'success'
       const decision = evaluateAutoMerge(
         {
           number: pr.number,
@@ -2992,7 +2999,7 @@ export class Buddy {
       }
 
       try {
-        await gitProvider.mergePullRequest(pr.number, settings.strategy)
+        await gitProvider.mergePullRequest(pr.number, settings.strategy, headSha || undefined)
         this.logger.success(`🔀 Merged PR #${pr.number}: ${decision.reason}`)
         await this.events.emit('pr.merged', { number: pr.number, title: pr.title, strategy: settings.strategy })
         merged.push(pr.number)

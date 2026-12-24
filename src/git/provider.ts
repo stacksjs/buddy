@@ -247,7 +247,11 @@ export interface GitProvider {
   getPullRequests: (state?: 'open' | 'closed' | 'all') => Promise<PullRequest[]>
   updatePullRequest: (prNumber: number, options: Partial<PullRequestOptions>) => Promise<PullRequest>
   closePullRequest: (prNumber: number) => Promise<void>
-  mergePullRequest: (prNumber: number, strategy?: 'merge' | 'squash' | 'rebase') => Promise<void>
+  /**
+   * Merge a pull request. `expectedHead` refuses the merge when the head has
+   * moved on from the commit the caller inspected.
+   */
+  mergePullRequest: (prNumber: number, strategy?: 'merge' | 'squash' | 'rebase', expectedHead?: string) => Promise<void>
 
   /** Unified diff of a pull request */
   getPullRequestDiff: (prNumber: number) => Promise<string>

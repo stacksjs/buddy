@@ -574,7 +574,9 @@ never eligible.
 
 `requireGreenCI` defaults to `true` and is only meaningful on repositories
 without branch protection, where buddy merges directly instead of handing the
-pull request to GitHub's own auto-merge queue. `optOutLabel` defaults to
+pull request to GitHub's own auto-merge queue. A pull request without any
+checks does not count as passing; turn the option off if the repository has no
+CI. `optOutLabel` defaults to
 `no-auto-merge`; a pull request carrying it never merges unattended.
 
 ## Release Notes
