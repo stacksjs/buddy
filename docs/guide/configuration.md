@@ -302,6 +302,7 @@ export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..."
 
 ```bash
 export JIRA_API_TOKEN="your-token"
+export JIRA_EMAIL="you@your-org.com" # Account the token belongs to; leave out on Jira Data Center
 export JIRA_BASE_URL="https://your-org.atlassian.net"
 export JIRA_PROJECT_KEY="DEPS"
 ```

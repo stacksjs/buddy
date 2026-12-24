@@ -659,13 +659,14 @@ export class PluginManager {
     }
   }
 
-  private readJiraConfigFile(filePath: string): { apiToken?: string, baseUrl?: string, projectKey?: string } {
+  private readJiraConfigFile(filePath: string): { apiToken?: string, email?: string, baseUrl?: string, projectKey?: string } {
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, string | undefined>
       if (!parsed || typeof parsed !== 'object')
         return {}
       return {
         apiToken: parsed.api_token ?? parsed.apiToken,
+        email: parsed.email,
         baseUrl: parsed.base_url ?? parsed.baseUrl,
         projectKey: parsed.project_key ?? parsed.projectKey,
       }
@@ -757,8 +758,17 @@ export class PluginManager {
     const baseUrl = process.env.JIRA_BASE_URL || fileConfig.baseUrl
     const projectKey = process.env.JIRA_PROJECT_KEY || fileConfig.projectKey || 'BUDDY'
 
+    const email = process.env.JIRA_EMAIL || fileConfig.email
+
     if (!apiToken || !baseUrl)
       return
+
+    // Jira Cloud's API tokens belong to an account and only work with its email
+    // address. The bearer tokens of Data Center carry the account themselves.
+    if (!email && /^https?:\/\/[^/]+\.atlassian\.net(?:\/|$)/i.test(baseUrl)) {
+      getDefaultLogger().warn('⚠️ No Jira ticket was created: Jira Cloud also needs JIRA_EMAIL, the address of the account the token belongs to')
+      return
+    }
 
     const ticket = {
       fields: {
@@ -770,11 +780,12 @@ export class PluginManager {
     }
 
     try {
-      const response = await fetchWithTimeout(`${baseUrl}/rest/api/3/issue`, {
+      // Version 2 takes a plain text description, on Cloud and Data Center alike.
+      const response = await fetchWithTimeout(`${baseUrl.replace(/\/+$/, '')}/rest/api/2/issue`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiToken}`,
+          'Authorization': email ? `Basic ${Buffer.from(`${email}:${apiToken}`).toString('base64')}` : `Bearer ${apiToken}`,
         },
         body: JSON.stringify(ticket),
       })
@@ -784,7 +795,7 @@ export class PluginManager {
         getDefaultLogger().info(`✅ Jira ticket created: ${result.key}`)
       }
       else {
-        getDefaultLogger().info('⚠️  Failed to create Jira ticket')
+        getDefaultLogger().warn(`⚠️ Failed to create Jira ticket: ${response.status} ${(await response.text()).slice(0, 300)}`)
       }
     }
     catch (error) {

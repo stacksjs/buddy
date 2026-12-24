@@ -1,5 +1,5 @@
 import type { SetupContext, SetupPlugin } from '../src/setup'
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { PluginManager } from '../src/setup'
@@ -363,6 +363,50 @@ describe('Integration Ecosystem & Plugin Architecture', () => {
       expect(jiraPlugins[0].configuration).toEqual({})
     })
 
+    it.each([
+      ['Jira Cloud', 'https://test.atlassian.net/', 'dev@example.test', `Basic ${btoa('dev@example.test:test-token')}`],
+      ['Jira Data Center', 'https://jira.example.test', undefined, 'Bearer test-token'],
+    ])('should create the ticket the way %s expects', async (_name, baseUrl, email, authorization) => {
+      const saved = process.env.JIRA_EMAIL
+      const request = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ key: 'BUDDY-1' }))
+      Object.assign(process.env, { JIRA_API_TOKEN: 'test-token', JIRA_BASE_URL: baseUrl })
+      delete process.env.JIRA_EMAIL
+      if (email)
+        process.env.JIRA_EMAIL = email
+      try {
+        const [plugin] = (await pluginManager.discoverPlugins()).filter(found => found.name === 'jira-integration')
+        await plugin!.hooks[0]!.handler!(mockContext)
+
+        const [url, init] = request.mock.calls[0]!
+        expect(String(url)).toBe(`${baseUrl.replace(/\/$/, '')}/rest/api/2/issue`)
+        expect(new Headers(init?.headers).get('authorization')).toBe(authorization)
+        expect(typeof JSON.parse(String(init?.body)).fields.description).toBe('string')
+      }
+      finally {
+        request.mockRestore()
+        delete process.env.JIRA_EMAIL
+        if (saved !== undefined)
+          process.env.JIRA_EMAIL = saved
+      }
+    })
+
+    it('should not send a Jira Cloud token without the email it needs', async () => {
+      const saved = process.env.JIRA_EMAIL
+      delete process.env.JIRA_EMAIL
+      const request = spyOn(globalThis, 'fetch')
+      Object.assign(process.env, { JIRA_API_TOKEN: 'test-token', JIRA_BASE_URL: 'https://test.atlassian.net' })
+      try {
+        const [plugin] = (await pluginManager.discoverPlugins()).filter(found => found.name === 'jira-integration')
+        await plugin!.hooks[0]!.handler!(mockContext)
+        expect(request).not.toHaveBeenCalled()
+      }
+      finally {
+        request.mockRestore()
+        if (saved !== undefined)
+          process.env.JIRA_EMAIL = saved
+      }
+    })
+
     it('should discover multiple plugins when multiple integrations are configured', async () => {
       process.env.SLACK_WEBHOOK_URL = 'https://hooks.slack.com/test'
       process.env.DISCORD_WEBHOOK_URL = 'https://discord.com/api/webhooks/test'
@@ -723,7 +767,7 @@ describe('Integration Ecosystem & Plugin Architecture', () => {
 
     it('should use default project key when not specified', async () => {
       process.env.JIRA_API_TOKEN = 'test-token'
-      process.env.JIRA_BASE_URL = 'https://test.atlassian.net'
+      process.env.JIRA_BASE_URL = 'https://jira.example.test'
       delete process.env.JIRA_PROJECT_KEY
 
       const plugins = await pluginManager.discoverPlugins()
