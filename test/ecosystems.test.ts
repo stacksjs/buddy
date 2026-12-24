@@ -712,3 +712,38 @@ ignored = "1.0"
     expect(rustAdapter.rewriteConstraint(constraint, version)).toBe(expected)
   })
 })
+
+describe('Python constraints with more to them', () => {
+  const pyproject = `[tool.poetry.dependencies]
+python = "^3.8"
+numpy = [
+  { version = "^1.21", python = "<3.9" },
+  { version = "^1.26", python = ">=3.9" },
+]
+scipy = [{version = "1.10.0", python = "<3.9"}, {version = "1.11.0", python = ">=3.9"}]
+`
+
+  it('success case - moves the newest constraint of a Poetry list and leaves the rest', async () => {
+    expect((await pythonAdapter.parse('pyproject.toml', pyproject)).map(({ name, currentVersion }) => [name, currentVersion]))
+      .toEqual([['numpy', '^1.26'], ['scipy', '1.11.0']])
+
+    const written = pythonAdapter.applyUpdate(pyproject, { name: 'numpy', currentVersion: '^1.26', newVersion: '2.1.0', section: 'python' })
+    expect(written).toBe(pyproject.replace('^1.26', '^2.1.0'))
+    const scipy = pythonAdapter.applyUpdate(pyproject, { name: 'scipy', currentVersion: '1.11.0', newVersion: '1.14.1', section: 'python' })
+    expect(scipy).toBe(pyproject.replace('1.11.0', '1.14.1'))
+  })
+
+  it('edge case - only another release of the same build replaces a local version', () => {
+    expect(pythonAdapter.rewriteConstraint('==2.1.0+cu118', '2.4.0+cu118')).toBe('==2.4.0+cu118')
+    expect(pythonAdapter.rewriteConstraint('==2.1.0+cu118', '2.4.0')).toBeNull()
+    expect(pythonAdapter.rewriteConstraint('==2.1.0+cu118', '2.4.0+cu121')).toBeNull()
+    expect(pythonAdapter.rewriteConstraint('==2.1.0', '2.4.0+cu121')).toBeNull()
+  })
+
+  it('failure case - a local version without its index is reported, not guessed at', async () => {
+    await write('requirements.txt', 'torch==2.1.0+cu118\n')
+    const { updates, unchecked } = await scanEcosystems({ dir: root, adapters: [pythonAdapter], logger: Logger.silent() })
+    expect(updates).toEqual([])
+    expect(unchecked).toEqual(['torch'])
+  })
+})

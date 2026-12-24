@@ -207,7 +207,7 @@ async function runLockCommand(dir: string, command: string[]): Promise<'ok' | 'f
 /** Whether a command exists on this runner. */
 export async function commandAvailable(command: string): Promise<boolean> {
   try {
-    return Bun.which(command) !== null
+    return Bun.which(command, { PATH: process.env.PATH ?? '' }) !== null
   }
   catch {
     return false

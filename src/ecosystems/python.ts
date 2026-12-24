@@ -7,7 +7,7 @@ import type {
   VersionInfo,
 } from './types'
 import type { TomlTable } from './toml'
-import { rewriteConstraint } from './constraints'
+import { floorOf, rewriteConstraint } from './constraints'
 import { comparePep440, isPep440Prerelease, pep440UpdateType, splitConstraint } from './pep440'
 import { latestOnIndex, NOT_INDEXED, normalizeName, pyprojectSources, requirementsIndex } from './python-index'
 import { detectFiles, escapeRegex, fetchRegistryJson, regenerateWith } from './shared'
@@ -212,6 +212,14 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
         continue
 
       const value = entry[2].trim()
+      if (value.startsWith('[')) {
+        const start = table.start + entry.index + entry[0].indexOf('[') + 1
+        const version = newestOf(content.slice(start, findClosingBracket(content, start)))
+        if (version)
+          add(name, version, section)
+        continue
+      }
+
       const inline = /version\s*=\s*["']([^"']+)["']/.exec(value)
       const plain = /^["']([^"']+)["']/.exec(value)
 
@@ -222,6 +230,40 @@ function parsePyproject(file: string, content: string): EcosystemDependency[] {
   }
 
   return dependencies
+}
+
+/**
+ * The constraint to move in `name = [{ version = "^1.0", python = "<3.9" }, …]`.
+ *
+ * Only the newest one follows the releases: the others are there for what the
+ * newest no longer supports.
+ */
+function newestOf(entries: string): string | undefined {
+  return [...entries.matchAll(/\bversion\s*=\s*["']([^"']+)["']/g)]
+    .map(match => match[1]!)
+    .filter(version => floorOf(version) !== null)
+    .sort((a, b) => comparePep440(floorOf(b)!, floorOf(a)!))[0]
+}
+
+/** Replace the constraint of entries in Poetry's `name = [{ version = … }]`. */
+function writePoetryArrays(content: string, name: string, current: string, replacement: string): string {
+  const arrays = [...content.matchAll(new RegExp(`^[ \\t]*${name}[ \\t]*=[ \\t]*\\[`, 'gim'))]
+    .filter(({ index }) => tomlTables(content).some(table => index >= table.start && index < table.end && poetryTable(table)))
+  // From the end, so that earlier positions stay valid.
+  return arrays.toReversed().reduce((text, match) => {
+    const start = match.index + match[0].length
+    const end = findClosingBracket(text, start)
+    if (end === -1)
+      return text
+    const edited = text.slice(start, end)
+      .replace(new RegExp(`(\\bversion\\s*=\\s*["'])${current}(["'])`, 'g'), (_, before, after) => `${before}${replacement}${after}`)
+    return `${text.slice(0, start)}${edited}${text.slice(end)}`
+  }, content)
+}
+
+/** The build a version names after its `+`, such as `cu118`. */
+function buildOf(version: string): string | undefined {
+  return /\+([\w.-]+)/.exec(version)?.[1]?.toLowerCase()
 }
 
 interface PypiResponse {
@@ -262,6 +304,11 @@ export const pythonAdapter: EcosystemAdapter = {
   async latest(dependency: EcosystemDependency, options: LatestOptions = {}): Promise<VersionInfo | null> {
     if (options.registryUrl)
       return latestOnIndex(options.registryUrl, dependency.name, options)
+
+    // `2.1.0+cu118` was built by somebody else, and PyPI takes no such uploads.
+    const build = buildOf(dependency.currentVersion)
+    if (build)
+      throw new Error(`PyPI has no +${build} builds`)
 
     const body = await fetchRegistryJson<PypiResponse>(`https://pypi.org/pypi/${encodeURIComponent(dependency.name)}/json`)
     if (!body?.info?.version)
@@ -308,14 +355,17 @@ export const pythonAdapter: EcosystemAdapter = {
     }
   },
 
-  rewriteConstraint: (constraint, version) => rewriteConstraint(constraint, version, comparePep440),
+  // Another build of a newer version is a different package in all but name.
+  rewriteConstraint: (constraint, version) => buildOf(constraint) === buildOf(version)
+    ? rewriteConstraint(constraint, version, comparePep440)
+    : null,
 
   applyUpdate(content: string, update: EcosystemUpdate): string {
     const name = escapeRegex(update.name)
     const current = escapeRegex(update.currentVersion)
 
     // A caller may pass `^2.0` rather than `2.0`; the declared operator wins.
-    const replacement = rewriteConstraint(update.currentVersion, splitConstraint(update.newVersion).version, comparePep440)
+    const replacement = update.constraint ?? rewriteConstraint(update.currentVersion, splitConstraint(update.newVersion).version, comparePep440)
     if (!replacement)
       return content
 
@@ -331,7 +381,7 @@ export const pythonAdapter: EcosystemAdapter = {
     }
 
     // [tool.poetry.dependencies.name]
-    return replaceTableVersion(content, table => poetryTable(table)?.name === update.name, update.currentVersion, replacement)
+    return replaceTableVersion(writePoetryArrays(content, name, current, replacement), table => poetryTable(table)?.name === update.name, update.currentVersion, replacement)
       // requirements.txt and PEP 621 arrays: name followed by the constraint,
       // anchored on a trailing delimiter so `==1.0` cannot corrupt `==1.0.1`.
       .replace(

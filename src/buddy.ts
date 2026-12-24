@@ -2176,7 +2176,13 @@ export class Buddy {
       }
     }
 
-    return [...changes, ...await this.regenerateAdapterLockfiles(changes, [...ecosystems], root)]
+    const lockfiles = await this.regenerateAdapterLockfiles(changes, [...ecosystems], root)
+    // `go mod tidy` edits go.mod as well, and go.sum only matches the result.
+    if (lockfiles.length > 0) {
+      for (const change of changes)
+        change.content = await Bun.file(join(root, change.path)).text().catch(() => change.content)
+    }
+    return [...changes, ...lockfiles]
   }
 
   /**
