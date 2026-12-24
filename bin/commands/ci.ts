@@ -2,8 +2,6 @@ import type { CLI } from '@stacksjs/clapp'
 import type { CLIOptions } from './shared'
 import process from 'node:process'
 import { emitEvent } from '../../src/events'
-import { findIssue, findPullRequest } from '../../src/git/lookup'
-import { supports } from '../../src/git/provider'
 import { Logger } from '../../src/utils/logger'
 import { resolveConfig, providerFor } from './shared'
 
@@ -52,79 +50,11 @@ export function registerCiCommands(cli: CLI): void {
       const config = await resolveConfig(options)
 
       try {
-        const number = Number(prNumber)
         const provider = await providerFor(config, 'running gates', logger)
-        const { evaluateGates, findLinkedIssues, runAiGates, gateIcon, summarizeGates } = await import('../../src/gates')
-        const { parseManifest } = await import('../../src/pr/pr-manifest')
-
-        const pr = await findPullRequest(provider, number)
-        if (!pr) {
-          logger.error(`❌ Pull request #${number} is not open`)
-          process.exit(1)
-        }
-
-        const gates = config.gates ?? {}
-        const manifest = parseManifest(pr.body)
-        const [diff, headSha] = await Promise.all([
-          provider.getPullRequestDiff(number),
-          provider.getPullRequestHeadSha(number),
-        ])
-
-        const deterministic = await evaluateGates(
-          provider,
-          { title: pr.title, body: pr.body, manifest },
-          { head: headSha, base: pr.base, diff },
-          config,
-          logger,
-        )
-
-        // The linked issues are fetched so the assessment reads what the issue
-        // actually says rather than only its number.
-        const linkedIssues = (await Promise.all(findLinkedIssues(pr.body, config.repository).map(linked => findIssue(provider, linked, 'all'))))
-          .flatMap(issue => issue ? [{ number: issue.number, title: issue.title, body: issue.body }] : [])
-
-        const { createAiClient } = await import('../../src/ai')
-
-        const aiResults = await runAiGates(
-          createAiClient(config, logger),
-          {
-            title: pr.title,
-            body: pr.body,
-            diff,
-            linkedIssues,
-          },
-          {
-            ...(gates.linkedIssue ? { linkedIssue: gates.linkedIssue } : {}),
-            ...(gates.custom ? { custom: gates.custom } : {}),
-          },
-          logger,
-        )
-
-        const results = [...deterministic, ...aiResults]
-        const summary = summarizeGates(results)
-
-        for (const result of results)
-          logger.info(`${gateIcon(result)} ${result.name}: ${result.summary}`)
-
-        const blocking = summary.conclusion === 'failure'
-        if (blocking) {
-          await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'gate.failed', {
-            number,
-            checks: results.filter(result => !result.passed).map(result => result.name),
-          })
-        }
-
-        if (options.dryRun || !supports(provider, 'checkRuns', 'createCheckRun')) {
-          logger.info(summary.summary)
-          // Exit code carries the verdict when there is no check run to carry it.
-          if (blocking)
-            process.exit(1)
-          return
-        }
-
-        await provider.createCheckRun('buddy/gates', headSha, summary)
-
-        if (blocking)
+        const { runGateChecks } = await import('../../src/gates')
+        const { isBlocking } = await runGateChecks({ config, provider, number: Number(prNumber), logger, ...(options.dryRun ? { dryRun: true } : {}) })
+        // The exit code carries the verdict where no check run can.
+        if (isBlocking)
           process.exit(1)
       }
       catch (error) {
