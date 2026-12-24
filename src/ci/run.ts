@@ -15,6 +15,7 @@ import type { Logger } from '../utils/logger'
 import type { ChangedEntry } from '../agent/changes'
 import type { FailureKind } from './classify'
 import { assertSupports, supports } from '../git/provider'
+import { baseBranchOf } from '../utils/base-branch'
 import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
 import { parseFixAttempts, upsertFixAttempts } from './attempts'
@@ -118,7 +119,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   }
 
   const { attempts: priorAttempts = 0, reruns: priorReruns = 0 } = parseFixAttempts(pullRequest?.body) ?? {}
-  const baseBranch = pullRequest?.base || config.repository?.baseBranch || 'main'
+  const baseBranch = pullRequest?.base || await baseBranchOf(config, workspace)
 
   // Capability-gated rather than assumed: a provider that cannot read a run
   // history still gets the full diagnosis, it just cannot tell an inherited

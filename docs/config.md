@@ -19,7 +19,7 @@ const config: BuddyConfig = {
     provider: 'github',
     owner: 'your-org',
     name: 'your-repo',
-    baseBranch: 'main', // optional, defaults to 'main'
+    baseBranch: 'main', // optional, defaults to the repository's default branch
   },
 
   // Package update configuration
@@ -323,10 +323,10 @@ const config: BuddyConfig = {
 
 | Option | Type | Description | Default |
 |--------|------|-------------|---------|
-| `provider` | `'github'` | Git provider. GitHub is the only implemented provider | Required |
+| `provider` | `'github' \| 'gitlab' \| 'bitbucket'` | Where the repository is hosted | Required |
 | `owner` | `string` | Repository owner/organization | Required |
 | `name` | `string` | Repository name | Required |
-| `baseBranch` | `string` | Base branch for PRs | `'main'` |
+| `baseBranch` | `string` | Base branch for PRs | The repository's default branch |
 | `token` | `string` | Access token (use env var) | `undefined` |
 | `apiUrl` | `string` | REST API base URL, for GitHub Enterprise Server | `$GITHUB_API_URL`, else `<https://api.github.com>` |
 | `serverUrl` | `string` | Web base URL used for links | `$GITHUB_SERVER_URL`, else `<https://github.com>` |

@@ -55,6 +55,7 @@ import { Logger } from '../src/utils/logger'
 import { isBuddyBranch } from '../src/utils/branches'
 import { isRefusedToFork } from '../src/utils/job-summary'
 import { runStacks, stacksArgs } from '../src/stacks-cli'
+import { baseBranchOf, detectDefaultBranch } from '../src/utils/base-branch'
 
 let _resolvedConfig: BuddyConfig | null = null
 
@@ -1483,7 +1484,7 @@ cli
             const { addLearning, createLearning, loadLearnings, serializeLearnings, DEFAULT_LEARNINGS_FILE }
               = await import('../src/ai')
 
-            const baseBranch = config.repository?.baseBranch ?? 'main'
+            const baseBranch = await baseBranchOf(config)
             const existingRaw = await provider.getFileContent(DEFAULT_LEARNINGS_FILE, baseBranch)
             const existing = await loadLearnings(
               async () => existingRaw,
@@ -1686,7 +1687,7 @@ cli
       // that opens them has to run there too.
       process.chdir(await repositoryRoot())
 
-      const base = options.base || config.repository?.baseBranch || 'main'
+      const base = options.base || await baseBranchOf(config)
       const mode = options.staged ? 'staged' : options.branch ? 'branch' : 'working'
       log.info(`🔍 Reviewing ${mode} changes${mode === 'branch' ? ` against ${base}` : ''}...`)
       const diff = await collectLocalDiff(mode, base)
@@ -3271,7 +3272,7 @@ cli
             issue: requested,
             ai,
             workspace: process.cwd(),
-            baseBranch: config.repository?.baseBranch ?? 'main',
+            baseBranch: await baseBranchOf(config),
             ...(config.ai?.allowUnisolatedCommands ? { allowUnisolatedCommands: true } : {}),
             logger,
           })
@@ -3556,7 +3557,7 @@ cli
         deprecated: deprecated.length,
       })
 
-      const baseRef = config.repository?.baseBranch || 'main'
+      const baseRef = await baseBranchOf(config)
       const history = await loadHistory(provider, baseRef, logger)
       const deltas = computeDeltas(metrics, findPrevious(history, period))
 

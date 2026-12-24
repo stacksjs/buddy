@@ -9,6 +9,7 @@
 import type { GitProvider } from '../git/provider'
 import type { BuddyConfig } from '../types'
 import type { Logger } from '../utils/logger'
+import { baseBranchOf } from '../utils/base-branch'
 import { createAiClient } from '../ai'
 import { getDefaultLogger } from '../utils/logger'
 import { planMode } from './modes'
@@ -85,7 +86,7 @@ export async function runPlan(options: RunPlanOptions): Promise<string> {
     tools: [...BUILTIN_TOOLS, createReadIssueTool(options.provider, options.number, options.isPullRequest)],
     context: {
       workspace: options.workspace ?? process.cwd(),
-      baseBranch: options.config.repository?.baseBranch ?? 'main',
+      baseBranch: await baseBranchOf(options.config, options.workspace),
     },
     logger,
   })

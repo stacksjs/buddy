@@ -47,6 +47,7 @@ import { getGitHubReadToken } from './utils/github-auth'
 import { GitHubApiError } from './utils/errors'
 import { getUpdateType, groupUpdates, sortUpdatesByPriority } from './utils/helpers'
 import { Logger, setDefaultLogger } from './utils/logger'
+import { baseBranchOf } from './utils/base-branch'
 import { resolveRepositoryConfig } from './utils/repository'
 import { rewriteNpmRange } from './utils/npm-range'
 import { setJsonString } from './utils/json-edit'
@@ -137,7 +138,7 @@ export class Buddy {
       updates,
       config: this.config,
       workspace: root,
-      baseBranch: this.config.repository?.baseBranch || 'main',
+      baseBranch: await baseBranchOf(this.config, this.projectPath),
       files: await listTrackedFiles(root),
       ai: createAiClient(this.config, this.logger),
       fetchReleases: (name, from, to) => fetcher.fetchSpanReleases(name, from, to),
@@ -163,15 +164,24 @@ export class Buddy {
     return { report: outcome.report, draft: outcome.draft, migrated }
   }
 
+  private async createPrGenerator(): Promise<PullRequestGenerator> {
+    const { repository } = this.config
+    // Links to files need the branch, which the config may leave to be detected.
+    const config = repository
+      ? { ...this.config, repository: { ...repository, baseBranch: await baseBranchOf(this.config, this.projectPath) } }
+      : this.config
+    return new PullRequestGenerator(config, this.logger, this.projectPath)
+  }
+
   /**
    * Run `use` against a clean snapshot of the branch pull requests target.
    *
    * @param use - Work to do; the snapshot is removed when it settles
    */
-  private onBaseBranch<T>(use: (snapshot: BaseSnapshot) => Promise<T>): Promise<T> {
+  private async onBaseBranch<T>(use: (snapshot: BaseSnapshot) => Promise<T>): Promise<T> {
     return withBaseSnapshot({
       projectPath: this.projectPath,
-      baseBranch: this.config.repository?.baseBranch || 'main',
+      baseBranch: await baseBranchOf(this.config, this.projectPath),
       logger: this.logger,
     }, use)
   }
@@ -224,7 +234,7 @@ export class Buddy {
       )
     }
 
-    const baseBranch = this.config.repository?.baseBranch || 'main'
+    const baseBranch = await baseBranchOf(this.config, this.projectPath)
     if (!options.force && this.checkIfUpdatesMatch(pr.body, group.updates)) {
       // Matching versions say nothing about the branch itself: one cut from an
       // older base can fail CI for reasons long since fixed there.
@@ -244,7 +254,7 @@ export class Buddy {
         return 'unchanged'
       }
 
-      const { prBody, changes } = await this.describeGroup(group, fileUpdates, new PullRequestGenerator(this.config, this.logger, this.projectPath))
+      const { prBody, changes } = await this.describeGroup(group, fileUpdates, await this.createPrGenerator())
       const decision = evaluateAutoMergeForUpdates(group.updates, pr.labels, this.config, pr.draft)
       if (!decision.eligible)
         await this.withdrawAutoMerge(gitProvider, pr, decision.reason)
@@ -1000,7 +1010,7 @@ export class Buddy {
       }, { logger: this.logger, projectPath: this.projectPath })
 
       // Initialize PR generator with config
-      const prGenerator = new PullRequestGenerator(this.config, this.logger, this.projectPath)
+      const prGenerator = await this.createPrGenerator()
 
       // Rate limiting: cap the number of PRs created per run to prevent flooding
       const maxPRsPerRun = this.config.maxPRsPerRun ?? 10
@@ -1012,7 +1022,7 @@ export class Buddy {
 
       const failedGroups: { name: string, error: unknown }[] = []
 
-      const baseBranch = this.config.repository.baseBranch || 'main'
+      const baseBranch = await baseBranchOf(this.config, this.projectPath)
 
       await this.onBaseBranch(async (snapshot) => {
         // Process each group

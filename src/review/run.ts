@@ -6,9 +6,10 @@ import type { Logger } from '../utils/logger'
 import { createAiClient, loadLearnings, renderLearnings, selectLearnings } from '../ai'
 import { analyzeHead } from '../analysis/head-tree'
 import type { AnalysisResult } from '../analysis/types'
+import { baseBranchOf } from '../utils/base-branch'
 import { formatError } from '../utils/errors'
-import { getDefaultLogger } from '../utils/logger'
 import { isRefusedToFork, writeJobSummary } from '../utils/job-summary'
+import { getDefaultLogger } from '../utils/logger'
 import { createPathMatcher } from '../utils/globs'
 import { parseUnifiedDiff } from './diff'
 import { defaultIncludePath, findingsAboutChange, reviewDiff } from './engine'
@@ -285,17 +286,17 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const submission = await provider.createReview(prNumber, {
     ...prepared,
     ...(headSha ? { commitId: headSha } : {}),
-  })
   }).catch(async (error) => {
     if (!await isRefusedToFork(error))
       throw error
     return null
-  if (!submission.posted)
+  })
   if (!submission) {
     logger.warn('⚠️ GitHub does not let a run for a fork write to the pull request, so the review is in this job\'s summary')
     await writeJobSummary(renderForSummary(prepared))
     return { status: `Wrote ${reported.length} ${kind} to the job summary.`, result, openFindings }
   }
+  if (!submission.posted)
     return { status: 'The review could not be posted.', result, openFindings }
 
   if (submission.unplaced?.length)
@@ -310,12 +311,12 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   }
 }
 
-function isOpen(finding: TrackedFinding): boolean {
 /** The review as one page, for when it cannot be put on the pull request. */
 function renderForSummary({ body, comments = [] }: Pick<ReviewSubmission, 'body' | 'comments'>): string {
   return [body, ...comments.map(comment => `### \`${comment.path}:${comment.line}\`\n\n${comment.body}`)].join('\n\n')
 }
 
+function isOpen(finding: TrackedFinding): boolean {
   return finding.status === 'open'
 }
 
@@ -349,7 +350,7 @@ async function reviewWithModel(
   // Guidelines and learnings are read from the base branch: both are inlined
   // into the prompt as trusted context, so reading them from the pull
   // request's own branch would let it rewrite its own review instructions.
-  const baseRef = scope.baseRef || config.repository?.baseBranch || 'main'
+  const baseRef = scope.baseRef || await baseBranchOf(config)
   const readAtRef = (path: string, ref: string): Promise<string | null> => provider.getFileContent(path, ref)
   const [guidelines, learnings] = await Promise.all([
     loadGuidelines(readAtRef, baseRef, review?.guidelineFiles, logger),
