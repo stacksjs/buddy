@@ -78,7 +78,8 @@ describe('openRepository', () => {
   it('edge case - a pattern is never read as an option, and a broken one is reported', async () => {
     const view = openRepository(fixture.checkout, 'index')
     expect(paths(await view.search({ pattern: '--open-files-in-pager=touch x' }))).toEqual([])
-    await expect(view.search({ pattern: '(', isRegex: true })).rejects.toThrow('parenthes')
+    // How the rest of it is worded depends on the system's regular expressions.
+    await expect(view.search({ pattern: '(', isRegex: true })).rejects.toThrow('-e option, \'(\'')
     await expect(view.list('nowhere')).rejects.toThrow('No such directory')
   })
 
