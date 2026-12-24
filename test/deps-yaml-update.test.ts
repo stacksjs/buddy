@@ -57,9 +57,10 @@ describe('Bun deps.yaml Update Tests', () => {
   afterAll(async () => {
     // Clean up
     try {
-      if (process.cwd() === testDir) {
-        process.chdir(originalCwd)
-      }
+      // Unconditional: on macOS the temp directory resolves through /private, so
+      // `process.cwd()` never equals `testDir` and a comparison leaves every
+      // later file standing in a directory this one deleted.
+      process.chdir(originalCwd)
       if (testDir && testDir.startsWith(tmpdir())) {
         await rm(testDir, { recursive: true, force: true }).catch(() => { /* Ignore errors during cleanup */ })
       }
