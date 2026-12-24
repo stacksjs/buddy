@@ -76,7 +76,7 @@ The merge is pinned to the commit whose checks were read. If something is pushed
 | Option | Type | Description | Default |
 |---|---|---|---|
 | `enabled` | `boolean` | Turn auto-merge on | `false` |
-| `strategy` | `'merge' \| 'squash' \| 'rebase'` | Merge method | `'squash'` |
+| `strategy` | `'merge' \| 'squash' \| 'rebase'` | Merge method. On GitLab, `'rebase'` rebases the merge request first; whether merging then adds a merge commit is a setting of the project | `'squash'` |
 | `conditions` | `string[]` | Which updates qualify (see table above) | `[]` (nothing merges) |
 | `requireGreenCI` | `boolean` | Require passing checks before a direct merge | `true` |
 | `optOutLabel` | `string` | Label that suppresses auto-merge on a PR | `'no-auto-merge'` |

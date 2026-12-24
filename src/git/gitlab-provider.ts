@@ -163,6 +163,9 @@ export class GitLabProvider implements GitProvider {
   /** URL-encoded project path, which is how v4 addresses a project. */
   private readonly projectId: string
 
+  /** Time between two looks at a rebase that is under way. */
+  private readonly rebasePollMs = 1000
+
   constructor(
     private readonly token: string,
     owner: string,
@@ -530,11 +533,54 @@ export class GitLabProvider implements GitProvider {
     strategy: 'merge' | 'squash' | 'rebase' = 'squash',
     expectedHead?: string,
   ): Promise<void> {
+    const head = strategy === 'rebase' ? await this.rebase(prNumber, expectedHead) : expectedHead
     await this.request('PUT', `/projects/${this.projectId}/merge_requests/${prNumber}/merge`, {
-      ...(expectedHead ? { sha: expectedHead } : {}),
+      ...(head ? { sha: head } : {}),
       squash: strategy === 'squash',
       should_remove_source_branch: true,
     })
+  }
+
+  /**
+   * Put a merge request on top of its target branch.
+   *
+   * Whether merging it then adds a merge commit is a setting of the project,
+   * which a merge request cannot override.
+   *
+   * @param prNumber - The merge request
+   * @param expectedHead - Commit it has to be at to begin with
+   * @returns The commit it is at afterwards
+   */
+  private async rebase(prNumber: number, expectedHead?: string): Promise<string | undefined> {
+    const path = `/projects/${this.projectId}/merge_requests/${prNumber}`
+    const read = (): Promise<GitLabMergeRequest & { rebase_in_progress?: boolean, merge_error?: string | null, diverged_commits_count?: number }> =>
+      this.request('GET', `${path}?include_rebase_in_progress=true&include_diverged_commits_count=true`)
+    // Rebasing gives commits new hashes; what they are does not change.
+    const listCommits = async (): Promise<string> => JSON.stringify(
+      (await this.collect<{ title?: string, author_email?: string, authored_date?: string }>(`${path}/commits`))
+        .map(commit => [commit.title, commit.author_email, commit.authored_date]),
+    )
+
+    const before = await read()
+    if (expectedHead && before.sha !== expectedHead)
+      throw new Error(`!${prNumber} moved on from ${expectedHead.slice(0, 7)} and was not merged`)
+    if (before.diverged_commits_count === 0)
+      return before.sha
+
+    const commits = await listCommits()
+    await this.request('PUT', `${path}/rebase`)
+    let after = await read()
+    for (let attempt = 0; after.rebase_in_progress && attempt < 30; attempt++) {
+      await Bun.sleep(this.rebasePollMs)
+      after = await read()
+    }
+    if (after.rebase_in_progress)
+      throw new Error(`GitLab is still rebasing !${prNumber}, so it was not merged`)
+    if (after.merge_error)
+      throw new Error(`GitLab could not rebase !${prNumber}: ${after.merge_error}`)
+    if (await listCommits() !== commits)
+      throw new Error(`!${prNumber} got other commits while it was rebased and was not merged`)
+    return after.sha
   }
 
   async getPullRequestDiff(prNumber: number): Promise<string> {
@@ -662,7 +708,9 @@ export class GitLabProvider implements GitProvider {
     strategy: 'merge' | 'squash' | 'rebase' = 'squash',
   ): Promise<boolean> {
     try {
+      const head = strategy === 'rebase' ? await this.rebase(prNumber) : undefined
       await this.request('PUT', `/projects/${this.projectId}/merge_requests/${prNumber}/merge`, {
+        ...(head ? { sha: head } : {}),
         merge_when_pipeline_succeeds: true,
         squash: strategy === 'squash',
         should_remove_source_branch: true,

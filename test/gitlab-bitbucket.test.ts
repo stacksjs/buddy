@@ -202,6 +202,63 @@ describe('gitlab specifics', () => {
   })
 })
 
+describe('gitlab rebase', () => {
+  const COMMITS = [{ title: 'feat: x', author_email: 'a@example.test', authored_date: '2026-01-01' }]
+
+  /** A merge request that is rebased from `old` to `new` in two looks. */
+  function rebasing(options: { commits?: unknown[][], error?: string, diverged?: number } = {}): { provider: GitLabProvider, sent: Array<[string, string, unknown]> } {
+    const sent: Array<[string, string, unknown]> = []
+    const commits = options.commits ?? [COMMITS, COMMITS]
+    let looks = 0
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      const path = new URL(input).pathname.split('/merge_requests/7')[1]!
+      const method = init?.method ?? 'GET'
+      if (method === 'PUT') {
+        sent.push([method, path, init?.body ? JSON.parse(String(init.body)) : undefined])
+        return Response.json({})
+      }
+      if (path === '/commits')
+        return Response.json(commits.shift())
+      const isRebased = sent.length > 0 && ++looks > 1
+      return Response.json({ iid: 7, sha: isRebased ? 'new' : 'old', diverged_commits_count: options.diverged ?? 2, rebase_in_progress: sent.length > 0 && !isRebased, merge_error: isRebased ? options.error ?? null : null })
+    }) as unknown as typeof fetch
+    const provider = new GitLabProvider('token', 'group', 'repo', undefined, Logger.silent())
+    Object.assign(provider, { rebasePollMs: 0 })
+    return { provider, sent }
+  }
+
+  it('success case - rebases, waits, and merges what came of it', async () => {
+    const { provider, sent } = rebasing()
+    await provider.mergePullRequest(7, 'rebase', 'old')
+    expect(sent).toEqual([
+      ['PUT', '/rebase', undefined],
+      ['PUT', '/merge', { sha: 'new', squash: false, should_remove_source_branch: true }],
+    ])
+  })
+
+  it('success case - queues a merge of the rebased commit', async () => {
+    const { provider, sent } = rebasing()
+    expect(await provider.enableAutoMerge(7, 'rebase')).toBe(true)
+    expect(sent.at(-1)![2]).toMatchObject({ sha: 'new', merge_when_pipeline_succeeds: true })
+  })
+
+  it('edge case - leaves one alone that is on top of its target already', async () => {
+    const { provider, sent } = rebasing({ diverged: 0 })
+    await provider.mergePullRequest(7, 'rebase')
+    expect(sent.map(([, path]) => path)).toEqual(['/merge'])
+  })
+
+  it.each([
+    ['it conflicts', { error: 'Rebase failed: conflict' }, 'old', 'conflict'],
+    ['somebody pushes meanwhile', { commits: [COMMITS, [...COMMITS, { title: 'evil' }]] }, 'old', 'other commits'],
+    ['it had moved on before', {}, 'earlier', 'moved on'],
+  ])('failure case - does not merge when %s', async (_name, options, head, message) => {
+    const { provider, sent } = rebasing(options)
+    await expect(provider.mergePullRequest(7, 'rebase', head)).rejects.toThrow(message)
+    expect(sent.some(([, path]) => path === '/merge')).toBe(false)
+  })
+})
+
 describe('bitbucket specifics', () => {
   it('failure case - reopening says so rather than silently doing nothing', async () => {
     // A silent no-op leaves a caller believing the pull request is open again
