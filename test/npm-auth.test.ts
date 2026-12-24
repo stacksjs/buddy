@@ -11,7 +11,8 @@ import { clearNpmrcCache, getNpmAuthHeaders, getNpmRegistryUrl, npmrcServiceToke
 import { buildLockFileEnv } from '../src/utils/lock-file'
 import { Logger } from '../src/utils/logger'
 
-const CHANGED = ['HOME', 'NPM_CONFIG_USERCONFIG', 'NPM_CONFIG_REGISTRY', 'NPM_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'CI_JOB_TOKEN', 'CI_SERVER_HOST', 'GITHUB_SERVER_URL']
+// `APP_ENV=test`, which other suites leave behind, answers lookups from a stub.
+const CHANGED = ['APP_ENV', 'HOME', 'NPM_CONFIG_USERCONFIG', 'NPM_CONFIG_REGISTRY', 'NPM_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'CI_JOB_TOKEN', 'CI_SERVER_HOST', 'GITHUB_SERVER_URL']
 const original = Object.fromEntries(CHANGED.map(name => [name, process.env[name]]))
 let root: string
 
