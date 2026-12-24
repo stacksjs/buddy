@@ -123,6 +123,6 @@ const response = await ai.complete({
 console.log(response.text, response.usage.outputTokens)
 ```
 
-`complete()` returns the same normalized shape on every provider: `text`, `toolCalls`, optional parsed `json`, a `stopReason` of `end | tool_use | max_tokens | refusal | other`, and `usage`.
+`complete()` returns the same normalized shape on every provider: `text`, `toolCalls`, optional parsed `json` (absent when the answer held no JSON), a `stopReason` of `end | tool_use | max_tokens | refusal | other`, and `usage`.
 
 A `refusal` stop reason is reported as itself rather than folded into `end` — a refusal comes back as a successful response with empty content, so treating it as a normal completion would read that emptiness as a valid answer.

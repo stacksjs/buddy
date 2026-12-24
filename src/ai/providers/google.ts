@@ -1,5 +1,6 @@
 import type { AiCompletionRequest, AiProvider, AiResponse, AiToolCall } from '../types'
 import { fetchWithTimeout } from '../../utils/http'
+import { parseJsonAnswer } from '../json'
 import { redact } from '../redact'
 import { AiProviderError } from '../types'
 
@@ -106,6 +107,8 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
           },
           body: JSON.stringify(body),
           timeoutMs: AI_REQUEST_TIMEOUT_MS,
+          // A completion changes nothing, so asking again is safe.
+          retryNonIdempotent: true,
         },
       )
 
@@ -150,7 +153,7 @@ export function createGoogleProvider(options: { apiKey: string, baseUrl?: string
       return {
         text,
         toolCalls,
-        json: shouldParseJson ? parseJson(text) : undefined,
+        json: shouldParseJson ? parseJsonAnswer(text) : undefined,
         stopReason,
         usage: {
           inputTokens: payload.usageMetadata?.promptTokenCount ?? 0,
@@ -180,14 +183,5 @@ function mapStopReason(reason: string | undefined, hasToolCalls: boolean): AiRes
       return 'refusal'
     default:
       return 'other'
-  }
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  }
-  catch {
-    throw new AiProviderError('Model returned malformed JSON for a schema-constrained request', 'google')
   }
 }

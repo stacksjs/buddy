@@ -1,6 +1,7 @@
 import type { AiClient } from '../ai/types'
 import type { Logger } from '../utils/logger'
 import { appendFile } from 'node:fs/promises'
+import { parseJsonAnswer } from '../ai/json'
 import { getDefaultLogger } from '../utils/logger'
 
 /** What a headless run produced. */
@@ -161,7 +162,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
     if (!options.schema)
       return { result: response.text, valid: true, attempts: attempt }
 
-    const parsed = response.json !== undefined ? response.json : parseJson(response.text)
+    const parsed = response.json !== undefined ? response.json : parseJsonAnswer(response.text)
     if (parsed === undefined) {
       lastError = response.stopReason === 'max_tokens'
         ? 'the output was cut off before it was complete; answer more briefly'
@@ -179,77 +180,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<HeadlessRes
   }
 
   return { result: null, valid: false, error: lastError, attempts: maxRetries + 1 }
-}
-
-function parseJson(text: string): unknown {
-  const trimmed = text.trim()
-  if (!trimmed)
-    return undefined
-
-  // 1. Direct JSON (covers objects, arrays, and primitive JSON schemas like `true` or `42`).
-  try {
-    return JSON.parse(trimmed)
-  }
-  catch {
-    // Fall through to fenced and embedded extraction.
-  }
-
-  // 2. Markdown code fence (```json ... ``` or ``` ... ```), closing on its own line.
-  const fenced = trimmed.match(/```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```(?:[ \t]*$|\r?\n)/i)
-    ?? trimmed.match(/```(?:json)?\s*\n?([\s\S]*?)```/i)
-  if (fenced) {
-    try {
-      return JSON.parse(fenced[1].trim())
-    }
-    catch {
-      // Fall through to balanced scan.
-    }
-  }
-
-  // 3. Scan for the first balanced JSON object or array, ignoring trailing prose.
-  for (let start = 0; start < trimmed.length; start++) {
-    const ch = trimmed[start]
-    if (ch !== '{' && ch !== '[')
-      continue
-    const close = ch === '{' ? '}' : ']'
-    let depth = 0
-    let inString = false
-    let escaped = false
-    for (let i = start; i < trimmed.length; i++) {
-      const c = trimmed[i]
-      if (inString) {
-        if (escaped) {
-          escaped = false
-        }
-        else if (c === '\\') {
-          escaped = true
-        }
-        else if (c === '"') {
-          inString = false
-        }
-        continue
-      }
-      if (c === '"') {
-        inString = true
-      }
-      else if (c === ch) {
-        depth++
-      }
-      else if (c === close) {
-        depth--
-        if (depth === 0) {
-          try {
-            return JSON.parse(trimmed.slice(start, i + 1))
-          }
-          catch {
-            break
-          }
-        }
-      }
-    }
-  }
-
-  return undefined
 }
 
 export function formatGithubOutput(name: string, value: string): string {

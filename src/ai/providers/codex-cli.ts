@@ -3,6 +3,7 @@ import { accessSync, constants, lstatSync, mkdtempSync, readFileSync, realpathSy
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
+import { parseJsonAnswer } from '../json'
 import { redact, redactError } from '../redact'
 import { dropUnsetOptionals, toStrictSchema } from '../strict-schema'
 
@@ -129,15 +130,5 @@ export function parseCodexReview(stdout: string, exit: number, stderr: string, m
     throw new Error(`Codex could not complete the Buddy review. ${redact(message).slice(0, 800)}`)
   }
 
-  let parsedJson: unknown
-  if (schema) {
-    try {
-      parsedJson = dropUnsetOptionals(JSON.parse(text), schema)
-    }
-    catch {
-      throw new Error('Codex returned malformed JSON for a structured Buddy review.')
-    }
-  }
-
-  return { text, ...(schema ? { json: parsedJson } : {}), toolCalls: [], stopReason: 'end', usage, model }
+  return { text, ...(schema ? { json: dropUnsetOptionals(parseJsonAnswer(text), schema) } : {}), toolCalls: [], stopReason: 'end', usage, model }
 }

@@ -1,5 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import type { AiCompletionRequest, AiProvider, AiResponse, AiToolCall } from '../types'
+import { toAnthropicSchema } from '../anthropic-schema'
+import { parseJsonAnswer } from '../json'
 import { AiProviderError } from '../types'
 
 /** Default output ceiling, sized to stay under the SDK's HTTP timeout. */
@@ -59,7 +61,7 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
       if (request.effort)
         outputConfig.effort = request.effort
       if (request.jsonSchema)
-        outputConfig.format = { type: 'json_schema', schema: request.jsonSchema }
+        outputConfig.format = { type: 'json_schema', schema: toAnthropicSchema(request.jsonSchema) }
 
       let response: Anthropic.Message
       try {
@@ -115,7 +117,7 @@ export function createAnthropicProvider(options: { apiKey: string, baseUrl?: str
       return {
         text,
         toolCalls,
-        json: shouldParseJson ? parseJson(text) : undefined,
+        json: shouldParseJson ? parseJsonAnswer(text) : undefined,
         stopReason,
         usage: {
           // Reported apart from the tokens that were read from the cache or
@@ -167,14 +169,5 @@ function mapStopReason(reason: string | null): AiResponse['stopReason'] {
       return 'refusal'
     default:
       return 'other'
-  }
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  }
-  catch {
-    throw new AiProviderError('Model returned malformed JSON for a schema-constrained request', 'anthropic')
   }
 }

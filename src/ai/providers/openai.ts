@@ -1,5 +1,6 @@
 import type { AiCompletionRequest, AiProvider, AiProviderName, AiResponse, AiToolCall } from '../types'
 import { fetchWithTimeout } from '../../utils/http'
+import { parseJsonAnswer } from '../json'
 import { redact } from '../redact'
 import { dropUnsetOptionals, toStrictSchema } from '../strict-schema'
 import { AiProviderError } from '../types'
@@ -96,6 +97,8 @@ export function createOpenAiProvider(options: {
         headers,
         body: JSON.stringify(body),
         timeoutMs: AI_REQUEST_TIMEOUT_MS,
+        // A completion changes nothing, so asking again is safe.
+        retryNonIdempotent: true,
       })
 
       if (!response.ok) {
@@ -126,7 +129,7 @@ export function createOpenAiProvider(options: {
       return {
         text,
         toolCalls,
-        json: shouldParseJson ? dropUnsetOptionals(parseJson(text, name), request.jsonSchema) : undefined,
+        json: shouldParseJson ? dropUnsetOptionals(parseJsonAnswer(text), request.jsonSchema) : undefined,
         stopReason,
         usage: {
           inputTokens: payload.usage?.prompt_tokens ?? 0,
@@ -175,14 +178,5 @@ function safeParseArguments(args: string | undefined, provider: AiProviderName):
     if (error instanceof AiProviderError)
       throw error
     throw new AiProviderError('Model returned malformed JSON tool arguments', provider)
-  }
-}
-
-function parseJson(text: string, provider: AiProviderName): unknown {
-  try {
-    return JSON.parse(text)
-  }
-  catch {
-    throw new AiProviderError('Model returned malformed JSON for a schema-constrained request', provider)
   }
 }

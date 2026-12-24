@@ -46,7 +46,10 @@ export interface AiResponse {
   text: string
   /** Tool calls the model requested */
   toolCalls: AiToolCall[]
-  /** Parsed object when the request asked for structured output */
+  /**
+   * Parsed object when the request asked for structured output. Absent when the
+   * answer held no JSON, so check it before using it.
+   */
   json?: unknown
   /** Why generation ended, normalized across providers */
   stopReason: 'end' | 'tool_use' | 'max_tokens' | 'refusal' | 'other'
