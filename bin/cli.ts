@@ -53,6 +53,7 @@ import { findDashboard } from '../src/dashboard/find-dashboard'
 import { formatError } from '../src/utils/errors'
 import { Logger } from '../src/utils/logger'
 import { isBuddyBranch } from '../src/utils/branches'
+import { isRefusedToFork } from '../src/utils/job-summary'
 import { runStacks, stacksArgs } from '../src/stacks-cli'
 
 let _resolvedConfig: BuddyConfig | null = null
@@ -3039,7 +3040,15 @@ cli
           return
         }
 
-        await provider.updatePullRequest(pullRequest.number, { body })
+        try {
+          await provider.updatePullRequest(pullRequest.number, { body })
+        }
+        catch (error) {
+          if (!await isRefusedToFork(error))
+            throw error
+          logger.warn('⚠️ GitHub does not let a run for a fork edit the pull request, so no finishing touches are offered')
+          return
+        }
         logger.success(`✅ Offered finishing touches on PR #${pullRequest.number}`)
         return
       }

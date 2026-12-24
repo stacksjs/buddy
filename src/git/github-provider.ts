@@ -26,6 +26,7 @@ import { fetchWithTimeout } from '../utils/http'
 import { isLockfileManifest, missingLockFiles, regenerateLockFiles, workspaceManifestsAbove } from '../utils/lock-file'
 import { LockfileRegenerationError } from './lock-files'
 import { getDefaultLogger } from '../utils/logger'
+import { writeJobSummary } from '../utils/job-summary'
 import { truncateMarkdown } from '../utils/markdown'
 import { joinFileDiffs } from '../review/diff'
 import { isBuddyBranch } from '../utils/branches'
@@ -1527,6 +1528,7 @@ export class GitHubProvider implements GitProvider {
       // Check runs need `checks: write`, which a default GITHUB_TOKEN may
       // lack; a missing gate result must not fail the run that produced it.
       this.logger.warn(`⚠️ Could not report check run ${name}: ${formatError(error)}`)
+      await writeJobSummary(`## ${result.title}\n\n${result.summary}`)
     }
   }
 
