@@ -672,6 +672,8 @@ export interface PackageMetadata {
   latestVersion: string
   /** All available versions */
   versions: string[]
+  /** Versions by the tag they are published under, such as `next` */
+  distTags?: Record<string, string>
   /** Versions the maintainers have deprecated */
   deprecatedVersions?: string[]
   /** Weekly download count */

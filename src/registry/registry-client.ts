@@ -512,9 +512,10 @@ export class RegistryClient {
    * its metadata.
    *
    * @param packageName - Package to describe
+   * @param version - Version whose dependencies and licence to report (default: the latest)
    * @returns Metadata, or `undefined` when the package cannot be resolved
    */
-  async getPackageMetadata(packageName: string): Promise<PackageMetadata | undefined> {
+  async getPackageMetadata(packageName: string, version?: string): Promise<PackageMetadata | undefined> {
     try {
       assertSafePkgArg(packageName, 'package name')
       const packument = await this.fetchPackument(packageName)
@@ -525,7 +526,7 @@ export class RegistryClient {
       const latestVersion = packument['dist-tags']?.latest ?? versions[versions.length - 1] ?? ''
       // Descriptive fields live on the latest version manifest; the packument
       // root carries stale copies for packages that stopped updating them.
-      const manifest = packument.versions?.[latestVersion] ?? {}
+      const manifest = packument.versions?.[version ?? latestVersion] ?? {}
 
       const repository = manifest.repository ?? packument.repository
       const license = manifest.license ?? packument.license
@@ -541,6 +542,7 @@ export class RegistryClient {
         keywords: manifest.keywords ?? packument.keywords,
         latestVersion,
         versions,
+        distTags: packument['dist-tags'],
         deprecatedVersions: versions.filter(version => packument.versions?.[version]?.deprecated),
         weeklyDownloads: undefined, // Would need a separate downloads API call
         dependencies: manifest.dependencies,
@@ -1155,8 +1157,11 @@ export class RegistryClient {
 
   /**
    * Get Composer package metadata from Packagist
+   *
+   * @param packageName - Package to describe
+   * @param version - Version whose dependencies and licence to report (default: the latest)
    */
-  async getComposerPackageMetadata(packageName: string): Promise<PackageMetadata | undefined> {
+  async getComposerPackageMetadata(packageName: string, version?: string): Promise<PackageMetadata | undefined> {
     try {
       const data = await this.fetchComposerPackage(packageName)
       const packageData = data?.package
@@ -1167,8 +1172,8 @@ export class RegistryClient {
 
       // Get the latest version info
       const versions = Object.keys(packageData.versions)
-      const latestVersion = versions.find(v => !v.includes('dev') && !v.includes('alpha') && !v.includes('beta')) ?? versions[0]
-      const versionData: PackagistVersionEntry = (latestVersion ? packageData.versions[latestVersion] : undefined) ?? {}
+      const latestVersion = await this.getComposerLatestVersion(packageName) ?? versions[0] ?? ''
+      const versionData: PackagistVersionEntry = packageData.versions[version ?? latestVersion] ?? {}
 
       return {
         name: packageData.name ?? packageName,

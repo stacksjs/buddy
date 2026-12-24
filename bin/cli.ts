@@ -2060,8 +2060,10 @@ cli
     try {
       const registryClient = new RegistryClient(process.cwd(), logger, undefined)
 
-      if (options.json) {
-        // Output raw JSON from bun info
+      const { lookUpPackage, parsePackageSpec } = await import('../src/registry/package-lookup')
+
+      // Output raw JSON from bun info, which only knows npm
+      if (options.json && !parsePackageSpec(packageName).isComposer) {
         const { spawn } = await import('node:child_process')
         const child = spawn('bun', ['info', packageName, '--json'], {
           stdio: 'inherit',
@@ -2074,14 +2076,22 @@ cli
       }
 
       // Get package metadata and display in a nice format
-      const metadata = await registryClient.getPackageMetadata(packageName)
+      const found = await lookUpPackage(registryClient, packageName)
 
-      if (!metadata) {
+      if (!found) {
         logger.error(`Package "${packageName}" not found or failed to fetch metadata`)
         process.exit(1)
       }
 
-      console.log(`📦 ${metadata.name}@${metadata.latestVersion}`)
+      const { metadata, version, versions } = found
+      if (options.json) {
+        console.log(JSON.stringify({ ...metadata, version, versions }, null, 2))
+        return
+      }
+
+      console.log(`📦 ${metadata.name}@${version}`)
+      if (version !== metadata.latestVersion)
+        console.log(`⭐ Latest: ${metadata.latestVersion}`)
 
       if (metadata.description) {
         console.log(`📝 ${metadata.description}`)
@@ -2115,12 +2125,11 @@ cli
 
       console.log(`📊 Dependencies: ${depCounts.deps} | Dev: ${depCounts.devDeps} | Peer: ${depCounts.peerDeps}`)
 
-      if (metadata.versions && metadata.versions.length > 1) {
-        console.log(`📈 ${metadata.versions.length} versions available`)
+      if (versions.length > 1) {
+        console.log(`📈 ${versions.length} versions available`)
 
-        if (options.verbose && metadata.versions.length <= 10) {
-          console.log(`   Latest versions: ${metadata.versions.slice(-5).join(', ')}`)
-        }
+        if (options.verbose)
+          console.log(`   Latest versions: ${versions.slice(-5).join(', ')}`)
       }
     }
     catch (error) {
@@ -2133,40 +2142,45 @@ cli
   .command('versions <package>', 'Show all available versions of a package')
   .option('--verbose, -v', 'Enable verbose logging')
   .option('--latest <count>', 'Show only the latest N versions', { default: '10' })
+  .option('--prerelease', 'Include prereleases such as betas and canaries')
   .example('buddy versions react')
   .example('buddy versions react --latest 5')
-  .action(async (packageName: string, options: CLIOptions & { latest?: string }) => {
+  .action(async (packageName: string, options: CLIOptions & { latest?: string, prerelease?: boolean }) => {
     const { RegistryClient } = await import('../src/registry/registry-client')
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
     try {
       const registryClient = new RegistryClient(process.cwd(), logger, undefined)
-      const metadata = await registryClient.getPackageMetadata(packageName)
+      const { isPrereleaseVersion, lookUpPackage, parsePackageSpec } = await import('../src/registry/package-lookup')
+      const found = await lookUpPackage(registryClient, parsePackageSpec(packageName).name)
 
-      if (!metadata) {
+      if (!found) {
         logger.error(`Package "${packageName}" not found`)
         process.exit(1)
       }
 
+      const { metadata, versions } = found
       const latestCount = Number.parseInt(options.latest || '10', 10)
+      if (!Number.isSafeInteger(latestCount) || latestCount < 1) {
+        logger.error('❌ Invalid --latest value. Must be a positive integer.')
+        process.exit(1)
+      }
 
       console.log(`📦 ${metadata.name} - Available Versions`)
-      console.log(`📈 Total: ${metadata.versions?.length || 0} versions`)
+      console.log(`📈 Total: ${versions.length} versions`)
       console.log(`⭐ Latest: ${metadata.latestVersion}`)
 
-      if (metadata.versions && metadata.versions.length > 0) {
-        console.log('\n📋 Recent versions:')
-        const versionsToShow = metadata.versions.slice(-latestCount).reverse()
+      const stable = versions.filter(version => !isPrereleaseVersion(version))
+      const listed = options.prerelease || stable.length === 0 ? versions : stable
+      if (listed.length > 0) {
+        console.log('\n📋 Highest versions:')
+        for (const version of listed.slice(-latestCount).reverse())
+          console.log(`${version === metadata.latestVersion ? '⭐' : '  '} ${version}`)
 
-        versionsToShow.forEach((version, _index) => {
-          const isLatest = version === metadata.latestVersion
-          const prefix = isLatest ? '⭐' : '  '
-          console.log(`${prefix} ${version}`)
-        })
-
-        if (metadata.versions.length > latestCount) {
-          console.log(`   ... and ${metadata.versions.length - latestCount} older versions`)
-        }
+        if (listed.length > latestCount)
+          console.log(`   ... and ${listed.length - latestCount} lower versions`)
+        if (listed.length < versions.length)
+          console.log(`   ${versions.length - listed.length} prereleases not shown (--prerelease lists them)`)
       }
     }
     catch (error) {
@@ -2186,7 +2200,13 @@ cli
 
     try {
       const registryClient = new RegistryClient(process.cwd(), logger, undefined)
-      const exists = await registryClient.packageExists(packageName)
+      const { lookUpPackage, parsePackageSpec } = await import('../src/registry/package-lookup')
+      const spec = parsePackageSpec(packageName)
+      // Asked first, because it tells a missing package from a silent registry.
+      const isKnown = spec.isComposer
+        ? await registryClient.composerPackageExists(spec.name)
+        : await registryClient.packageExists(spec.name)
+      const exists = isKnown && (spec.wanted === undefined || await lookUpPackage(registryClient, packageName) !== null)
 
       if (exists) {
         console.log(`✅ Package "${packageName}" exists in the registry`)
@@ -2208,16 +2228,19 @@ cli
   .option('--verbose, -v', 'Enable verbose logging')
   .example('buddy latest react')
   .example('buddy latest @types/node')
+  .example('buddy latest next@canary')
+  .example('buddy latest laravel/framework')
   .action(async (packageName: string, options: CLIOptions) => {
     const { RegistryClient } = await import('../src/registry/registry-client')
     const logger = options.verbose ? Logger.verbose() : Logger.quiet()
 
     try {
       const registryClient = new RegistryClient(process.cwd(), logger, undefined)
-      const latestVersion = await registryClient.getLatestVersion(packageName)
+      const { lookUpPackage } = await import('../src/registry/package-lookup')
+      const found = await lookUpPackage(registryClient, packageName)
 
-      if (latestVersion) {
-        console.log(`📦 ${packageName}@${latestVersion}`)
+      if (found) {
+        console.log(`📦 ${found.spec.name}@${found.version}`)
       }
       else {
         logger.error(`Package "${packageName}" not found`)
@@ -2245,14 +2268,16 @@ cli
 
     try {
       const registryClient = new RegistryClient(process.cwd(), logger, undefined)
-      const metadata = await registryClient.getPackageMetadata(packageName)
+      const { lookUpPackage } = await import('../src/registry/package-lookup')
+      const found = await lookUpPackage(registryClient, packageName)
 
-      if (!metadata) {
+      if (!found) {
         logger.error(`Package "${packageName}" not found`)
         process.exit(1)
       }
 
-      console.log(`📦 ${metadata.name}@${metadata.latestVersion} - Dependencies`)
+      const { metadata, version } = found
+      console.log(`📦 ${metadata.name}@${version} - Dependencies`)
 
       const showProd = !options.dev && !options.peer
       const showDev = options.dev || options.all
@@ -2322,47 +2347,33 @@ cli
 
       // Get package metadata to validate versions exist
       const { RegistryClient } = await import('../src/registry/registry-client')
+      const { compareVersions, lookUpPackage, parsePackageSpec, resolveVersion } = await import('../src/registry/package-lookup')
       const registryClient = new RegistryClient(process.cwd(), logger, undefined)
-      const metadata = await registryClient.getPackageMetadata(packageName)
+      const found = await lookUpPackage(registryClient, parsePackageSpec(packageName).name)
 
-      if (!metadata) {
+      if (!found) {
         logger.error(`Package "${packageName}" not found`)
         process.exit(1)
       }
 
-      const availableVersions = metadata.versions || []
-
-      if (!availableVersions.includes(version1)) {
-        console.log(`⚠️  Version ${version1} not found in available versions`)
-      }
-
-      if (!availableVersions.includes(version2)) {
-        console.log(`⚠️  Version ${version2} not found in available versions`)
-      }
-
-      // Basic version comparison using semver-like logic
-      const { getUpdateType } = await import('../src/utils/helpers')
-      const updateType = getUpdateType(version1, version2)
+      const [from, to] = [version1, version2].map((wanted) => {
+        const version = resolveVersion(found.metadata, wanted)
+        if (version === null)
+          console.log(`⚠️  Version ${wanted} not found in available versions`)
+        return version ?? wanted
+      }) as [string, string]
+      const { direction, updateType, between } = compareVersions(from, to, found.versions)
 
       console.log(`\n🔍 Version Analysis:`)
-      console.log(`   From: ${version1}`)
-      console.log(`   To:   ${version2}`)
-      console.log(`   Type: ${updateType} update`)
-
-      // Show version position in the list
-      const v1Index = availableVersions.indexOf(version1)
-      const v2Index = availableVersions.indexOf(version2)
-
-      if (v1Index !== -1 && v2Index !== -1) {
-        const versionsBetween = Math.abs(v2Index - v1Index) - 1
-        console.log(`   Gap:  ${versionsBetween} versions between them`)
-
-        if (v2Index > v1Index) {
-          console.log(`   📈 ${version2} is newer than ${version1}`)
-        }
-        else {
-          console.log(`   📉 ${version2} is older than ${version1}`)
-        }
+      console.log(`   From: ${from}`)
+      console.log(`   To:   ${to}`)
+      if (direction === 'same') {
+        console.log('   Both are the same version')
+      }
+      else {
+        console.log(`   Type: ${updateType} ${direction === 'newer' ? 'update' : 'downgrade'}`)
+        console.log(`   Gap:  ${between} stable versions between them`)
+        console.log(`   ${direction === 'newer' ? '📈' : '📉'} ${to} is ${direction} than ${from}`)
       }
 
       console.log(`\n💡 Use 'buddy versions ${packageName}' to see all available versions`)
@@ -2421,7 +2432,7 @@ cli
       }
 
       // npm is available; pass `--` so queries starting with `-` cannot inject flags.
-      const proc = Bun.spawn([npmPath, 'search', '--json', '--', query], {
+      const proc = Bun.spawn([npmPath, 'search', '--json', `--searchlimit=${limit}`, '--', query], {
         stdout: 'pipe',
         stderr: 'pipe',
       })
