@@ -1,5 +1,6 @@
 import type { FileChange, Issue, IssueOptions, PullRequest, PullRequestOptions } from '../types'
 import type { Logger } from '../utils/logger'
+import type { Worktree } from '../utils/worktree'
 import type {
   GitProvider,
   ListWorkflowRunsOptions,
@@ -12,8 +13,6 @@ import type {
 } from './provider'
 import { Buffer } from 'node:buffer'
 import { spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { inflateRawSync } from 'node:zlib'
@@ -27,7 +26,7 @@ import { LockfileRegenerationError } from './lock-files'
 import { getDefaultLogger } from '../utils/logger'
 import { isBuddyBranch } from '../utils/branches'
 import { NO_HOOKS } from '../utils/git'
-import { copyRegistryCredentials } from '../utils/worktree'
+import { copyRegistryCredentials, openWorktree } from '../utils/worktree'
 
 /** Attributes a commit to the Actions bot without touching any git config. */
 const BOT_IDENTITY = [
@@ -413,7 +412,7 @@ export class GitHubProvider implements GitProvider {
     if (!branchName || branchName.startsWith('-') || !baseBranch || baseBranch.startsWith('-'))
       throw new Error(`Refusing to commit with invalid branch name: ${branchName} (base: ${baseBranch})`)
 
-    const worktree = await mkdtemp(join(tmpdir(), 'buddy-commit-'))
+    let checkout: Worktree | undefined
     try {
       // Handle workflow files based on token permissions
       const isWorkflowPath = (p: string) => p.replaceAll('\\', '/').replace(/^\.\//, '').startsWith('.github/workflows/')
@@ -460,7 +459,13 @@ export class GitHubProvider implements GitProvider {
       // nothing to conflict with. It happens in a throwaway worktree because
       // the caller's checkout may be one somebody is working in.
       this.logger.info(`🔄 Recreating ${branchName} from origin/${baseBranch} (Renovate-style)...`)
-      await this.runCommand('git', [...NO_HOOKS, 'worktree', 'add', '--quiet', '--detach', '--force', worktree, `origin/${baseBranch}`])
+      checkout = await openWorktree(
+        this.projectPath,
+        `origin/${baseBranch}`,
+        this.logger,
+        (args, cwd) => this.runCommand('git', args, undefined, cwd),
+      )
+      const worktree = checkout.root
       await copyRegistryCredentials(this.projectPath, worktree)
 
       await assertUpdateTargetsExist(files, async (cleanPath) => {
@@ -547,9 +552,7 @@ export class GitHubProvider implements GitProvider {
       throw error
     }
     finally {
-      await this.runCommand('git', ['worktree', 'remove', '--force', worktree])
-        .catch(error => this.logger.debug(`Could not remove the worktree at ${worktree}: ${formatError(error)}`))
-      await rm(worktree, { recursive: true, force: true })
+      await checkout?.remove()
     }
   }
 

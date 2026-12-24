@@ -1,8 +1,9 @@
 import type { Logger } from './logger'
-import { existsSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { formatError } from './errors'
 import { NO_HOOKS, runGit } from './git'
 
@@ -13,6 +14,21 @@ import { NO_HOOKS, runGit } from './git'
  * running in one cannot reach a private registry the checkout can.
  */
 const CREDENTIAL_FILES = ['.npmrc', '.yarnrc', '.yarnrc.yml', 'auth.json'] as const
+
+/**
+ * Git flags that leave large files as the pointers git itself stores.
+ *
+ * No update needs their content, and every checkout would download all of it.
+ */
+const NO_LFS: readonly string[] = ['-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false']
+
+/** A throwaway checkout. */
+export interface Worktree {
+  /** Its root directory */
+  root: string
+  /** Delete it, and the repository's record of it */
+  remove: () => Promise<void>
+}
 
 /** The project as it stands on the base branch. */
 export interface BaseSnapshot {
@@ -34,6 +50,102 @@ export async function copyRegistryCredentials(from: string, to: string): Promise
   for (const name of CREDENTIAL_FILES) {
     if (existsSync(join(from, name)) && !existsSync(join(to, name)))
       await copyFile(join(from, name), join(to, name))
+  }
+}
+
+/** Open worktrees, and the project each belongs to. */
+const openWorktrees = new Map<string, string>()
+
+/** Ctrl-C ends the process without running any `finally`, so clean up first. */
+function removeOnSignal(signal: NodeJS.Signals): void {
+  for (const [root, projectPath] of openWorktrees) {
+    Bun.spawnSync(['git', 'worktree', 'remove', '--force', root], { cwd: projectPath, stdout: 'ignore', stderr: 'ignore' })
+    rmSync(root, { recursive: true, force: true })
+  }
+  openWorktrees.clear()
+  process.off(signal, removeOnSignal)
+  process.kill(process.pid, signal)
+}
+
+/**
+ * Check a commit out into a new temporary directory.
+ *
+ * Submodules come along when the project has them checked out, because a
+ * workspace can be one. The caller has to `remove` the worktree.
+ *
+ * @param projectPath - Project directory, at or below a repository root
+ * @param commit - What to check out
+ * @param logger - Destination for progress output
+ * @param git - Runs git in a directory, for a caller with its own credentials
+ * @returns The worktree
+ */
+export async function openWorktree(
+  projectPath: string,
+  commit: string,
+  logger: Logger,
+  git: (args: string[], cwd: string) => Promise<string> = runGit,
+): Promise<Worktree> {
+  const root = await mkdtemp(join(tmpdir(), 'buddy-worktree-'))
+  if (openWorktrees.size === 0) {
+    process.on('SIGINT', removeOnSignal)
+    process.on('SIGTERM', removeOnSignal)
+  }
+  openWorktrees.set(root, projectPath)
+
+  const remove = async (): Promise<void> => {
+    // Removed by name rather than pruned: pruning would also drop entries for
+    // other people's worktrees whose directories happen to be away.
+    await git(['worktree', 'remove', '--force', root], projectPath)
+      .catch(error => logger.debug(`Could not remove the worktree at ${root}: ${formatError(error)}`))
+    await rm(root, { recursive: true, force: true })
+    openWorktrees.delete(root)
+    if (openWorktrees.size === 0) {
+      process.off('SIGINT', removeOnSignal)
+      process.off('SIGTERM', removeOnSignal)
+    }
+  }
+
+  try {
+    await git([...NO_HOOKS, ...NO_LFS, 'worktree', 'add', '--quiet', '--detach', '--force', root, commit], projectPath)
+    const checkout = (await git(['rev-parse', '--show-toplevel'], projectPath)).trim()
+    await copySubmodules(checkout, root, logger)
+  }
+  catch (error) {
+    await remove()
+    throw error
+  }
+  return { root, remove }
+}
+
+/**
+ * Fill in the submodules a new worktree leaves empty.
+ *
+ * Cloned from the checkout's own copies, which needs neither the network nor
+ * the credentials for it. `git submodule update` would also write to the
+ * configuration the worktree shares with the checkout.
+ */
+async function copySubmodules(checkout: string, worktree: string, logger: Logger): Promise<void> {
+  if (!existsSync(join(worktree, '.gitmodules')))
+    return
+
+  const index = await runGit(['ls-files', '--stage', '-z'], worktree)
+  for (const entry of index.split('\0')) {
+    const [, commit, path] = /^160000 (\w+) \d\t([\s\S]+)$/.exec(entry) ?? []
+    if (!commit || !path || !existsSync(join(checkout, path, '.git')))
+      continue
+
+    const source = join(checkout, path)
+    const target = join(worktree, path)
+    try {
+      await runGit(['cat-file', '-e', `${commit}^{commit}`], source)
+        .catch(() => runGit(['fetch', '--quiet', 'origin', commit], source))
+      await runGit([...NO_HOOKS, 'clone', '--quiet', '--no-checkout', '--shared', source, target], worktree)
+      await runGit([...NO_HOOKS, ...NO_LFS, 'checkout', '--quiet', '--detach', commit], target)
+      await copySubmodules(source, target, logger)
+    }
+    catch (error) {
+      logger.warn(`⚠️ Could not check out the submodule ${path}: ${formatError(error)}`)
+    }
   }
 }
 
@@ -100,9 +212,8 @@ export async function withBaseSnapshot<T>(
     return use({ path: projectPath, isolated: false, reset: async () => {} })
   }
 
-  const root = await mkdtemp(join(tmpdir(), 'buddy-base-'))
+  const { root, remove } = await openWorktree(projectPath, commit, logger)
   try {
-    await runGit([...NO_HOOKS, 'worktree', 'add', '--quiet', '--detach', '--force', root, commit], projectPath)
     const path = join(root, prefix)
     await copyRegistryCredentials(projectPath, path)
 
@@ -110,17 +221,13 @@ export async function withBaseSnapshot<T>(
       path,
       isolated: true,
       reset: async () => {
-        await runGit(['reset', '--quiet', '--hard', commit], root)
+        await runGit([...NO_LFS, 'reset', '--quiet', '--hard', commit], root)
         await runGit(['clean', '-fdq'], root)
         await copyRegistryCredentials(projectPath, path)
       },
     })
   }
   finally {
-    // Removed by name rather than pruned: pruning would also drop entries for
-    // other people's worktrees whose directories happen to be away.
-    await runGit(['worktree', 'remove', '--force', root], projectPath)
-      .catch(error => logger.debug(`Could not remove the worktree at ${root}: ${formatError(error)}`))
-    await rm(root, { recursive: true, force: true })
+    await remove()
   }
 }

@@ -68,6 +68,73 @@ describe('withBaseSnapshot', () => {
     })
   })
 
+  it('brings submodules along at the commit the base records', async () => {
+    const { checkout, git } = fixture
+    const library = createGitFixture({ 'package.json': '{"name":"lib","version":"1.0.0"}\n' })
+    try {
+      git(checkout, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', library.remote, 'packages/lib')
+      git(checkout, 'commit', '--quiet', '-m', 'Add the library')
+      git(checkout, 'push', '--quiet', 'origin', 'main')
+      const config = git(checkout, 'config', '--list', '--local')
+      // The checkout has moved on, which is not what the base says.
+      git(join(checkout, 'packages/lib'), '-c', 'user.name=D', '-c', 'user.email=d@example.test', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'Local')
+      writeFileSync(join(checkout, 'packages/lib/package.json'), '{"name":"lib","version":"9.9.9"}\n')
+
+      await withBaseSnapshot({ projectPath: checkout, baseBranch: 'main', logger }, async (snapshot) => {
+        expect(readFileSync(join(snapshot.path, 'packages/lib/package.json'), 'utf8')).toContain('1.0.0')
+        expect(git(snapshot.path, 'status', '--porcelain')).toBe('')
+        await snapshot.reset()
+        expect(existsSync(join(snapshot.path, 'packages/lib/package.json'))).toBeTrue()
+      })
+
+      expect(git(checkout, 'config', '--list', '--local')).toBe(config)
+      expect(git(checkout, 'worktree', 'list').split('\n')).toHaveLength(1)
+    }
+    finally {
+      library.dispose()
+    }
+  })
+
+  it('leaves large files as pointers instead of downloading them', async () => {
+    const { checkout, git } = fixture
+    writeFileSync(join(checkout, '.gitattributes'), '*.bin filter=lfs\n')
+    writeFileSync(join(checkout, 'a.bin'), 'pointer\n')
+    const withoutLfs = ['-c', 'filter.lfs.process=', '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.required=false']
+    git(checkout, ...withoutLfs, 'add', '--all')
+    git(checkout, ...withoutLfs, 'commit', '--quiet', '-m', 'Add a large file')
+    git(checkout, 'push', '--quiet', 'origin', 'main')
+    git(checkout, 'config', 'filter.lfs.smudge', 'echo downloaded')
+    git(checkout, 'config', 'filter.lfs.required', 'true')
+
+    await withBaseSnapshot({ projectPath: checkout, baseBranch: 'main', logger }, async (snapshot) => {
+      expect(readFileSync(join(snapshot.path, 'a.bin'), 'utf8')).toBe('pointer\n')
+      await snapshot.reset()
+      expect(readFileSync(join(snapshot.path, 'a.bin'), 'utf8')).toBe('pointer\n')
+    })
+  })
+
+  it('cleans up when it is interrupted', async () => {
+    const script = join(fixture.checkout, '..', 'interrupted.ts')
+    writeFileSync(script, `
+      import { withBaseSnapshot } from ${JSON.stringify(join(import.meta.dir, '../src/utils/worktree'))}
+      import { Logger } from ${JSON.stringify(join(import.meta.dir, '../src/utils/logger'))}
+      await withBaseSnapshot({ projectPath: ${JSON.stringify(fixture.checkout)}, baseBranch: 'main', logger: Logger.silent() }, async (snapshot) => {
+        console.log(snapshot.path)
+        await Bun.sleep(15_000)
+      })
+    `)
+    const child = Bun.spawn(['bun', script], { stdout: 'pipe', stderr: 'inherit' })
+    const reader = child.stdout.getReader()
+    const path = new TextDecoder().decode((await reader.read()).value).trim()
+    expect(existsSync(path)).toBeTrue()
+    child.kill('SIGINT')
+    await child.exited
+
+    expect(child.signalCode).toBe('SIGINT')
+    expect(existsSync(path)).toBeFalse()
+    expect(fixture.git(fixture.checkout, 'worktree', 'list').split('\n')).toHaveLength(1)
+  })
+
   it('removes the worktree when the work throws, and leaves unrelated entries alone', async () => {
     const elsewhere = join(fixture.checkout, '..', 'elsewhere')
     fixture.git(fixture.checkout, 'worktree', 'add', '--quiet', '--detach', elsewhere)
