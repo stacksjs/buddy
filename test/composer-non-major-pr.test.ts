@@ -306,7 +306,7 @@ describe('Composer Non-Major PR', () => {
     expect(monologMatches).toBeLessThanOrEqual(5) // Allow some flexibility for URLs
 
     // Should show enhanced link with source repository
-    expect(prBody).toContain('https://packagist.org/packages/monolog%2Fmonolog')
+    expect(prBody).toContain('[View Release Notes](https://github.com/Seldaek/monolog/releases)')
     expect(prBody).toContain('([source](')
     expect(prBody).toContain('github.com/Seldaek/monolog')
 

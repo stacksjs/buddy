@@ -42,6 +42,12 @@ interface ImageManifest {
   config?: { digest?: string }
 }
 
+/** The parts of an image's configuration that say where it comes from. */
+interface ImageConfiguration {
+  created?: string
+  config?: { Labels?: Record<string, string> | null }
+}
+
 /** Docker Hub's API host, which is not the name written in an image ref. */
 const DOCKER_HUB_API = 'registry-1.docker.io'
 
@@ -394,14 +400,31 @@ export class OciClient {
   /**
    * When an image was built.
    *
-   * Read from the image's own configuration, which every OCI registry serves,
-   * rather than from one vendor's tag API.
-   *
    * @param ref - The image, with the tag to inspect
    * @returns The build date, or null when the registry does not serve one or
    * the image was built reproducibly with a placeholder in its place
    */
   async createdAt(ref: ImageRef): Promise<Date | null> {
+    const created = new Date((await this.configurationOf(ref))?.created ?? '')
+    // Docker itself dates from 2013; anything older is a zeroed timestamp.
+    return created.getUTCFullYear() >= 2013 ? created : null
+  }
+
+  /**
+   * The repository an image says it was built from.
+   *
+   * @param ref - The image, with the tag to inspect
+   * @returns Its `org.opencontainers.image.source` label, or null without one
+   */
+  async sourceOf(ref: ImageRef): Promise<string | null> {
+    return (await this.configurationOf(ref))?.config?.Labels?.['org.opencontainers.image.source'] ?? null
+  }
+
+  /**
+   * An image's own configuration, which every OCI registry serves, unlike one
+   * vendor's tag API.
+   */
+  private async configurationOf(ref: ImageRef): Promise<ImageConfiguration | null> {
     const base = `https://${apiHostFor(ref.registry)}/v2/${ref.repository}`
     const read = async <T>(path: string): Promise<T | null> => {
       const response = await this.authorizedFetch(`${base}/${path}`, ref, { headers: { Accept: MANIFEST_TYPES } })
@@ -418,9 +441,7 @@ export class OciClient {
     if (!manifest?.config?.digest)
       return null
 
-    const created = new Date((await read<{ created?: string }>(`blobs/${manifest.config.digest}`))?.created ?? '')
-    // Docker itself dates from 2013; anything older is a zeroed timestamp.
-    return created.getUTCFullYear() >= 2013 ? created : null
+    return read<ImageConfiguration>(`blobs/${manifest.config.digest}`)
   }
 
   /** Fetch with the bearer/basic dance: try, honour a challenge, refresh expired token once. */

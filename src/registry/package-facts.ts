@@ -9,6 +9,8 @@ export interface PackageFacts {
   license?: string
   /** Whether the maintainers have deprecated or abandoned it */
   deprecated: boolean
+  /** Where its code is, for the ecosystems read from deps.dev */
+  sourceRepository?: string
 }
 
 /** Identifies one published version. */
@@ -38,6 +40,7 @@ interface PackagistDocument {
 interface DepsDevDocument {
   licenses?: string[]
   isDeprecated?: boolean
+  links?: Array<{ label?: string, url?: string }>
 }
 
 /** Ecosystems whose facts come from deps.dev, and what it calls them. */
@@ -144,7 +147,12 @@ export class PackageFactsService {
 
     // deps.dev lists every license that governs the package, so all apply.
     const license = joinLicenses(document.licenses ?? [], 'AND')
-    return { ...(license ? { license } : {}), deprecated: document.isDeprecated === true }
+    const sourceRepository = document.links?.find(link => link.label === 'SOURCE_REPO')?.url
+    return {
+      ...(license ? { license } : {}),
+      deprecated: document.isDeprecated === true,
+      ...(sourceRepository ? { sourceRepository } : {}),
+    }
   }
 }
 

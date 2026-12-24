@@ -2,11 +2,12 @@ import type { PackageInfo, ReleaseNote } from '../services/release-notes-fetcher
 import type { BuddyConfig, PackageUpdate, PullRequest, UpdateGroup } from '../types'
 import type { Logger } from '../utils/logger'
 import process from 'node:process'
+import { ruleMatches } from '../rules/engine'
 import { ReleaseNotesFetcher } from '../services/release-notes-fetcher'
 import { mapWithConcurrency } from '../utils/concurrency'
 import { getGitHubServerUrl, getRepositoryServerUrl } from '../utils/endpoints'
 import { imageHomepage } from '../registry/oci-client'
-import { getUpdateType, isActionUpdate } from '../utils/helpers'
+import { displayVersion, getUpdateType, isActionUpdate } from '../utils/helpers'
 import { getDefaultLogger } from '../utils/logger'
 import { balanceDetails, isolateReferences, mapOutsideCode, truncateMarkdown } from '../utils/markdown'
 import { formatSecurityAdvisorySection } from '../utils/security-format'
@@ -303,7 +304,7 @@ export class PullRequestGenerator {
   private defaultTitle(group: UpdateGroup): string {
     if (group.updates.length === 1) {
       const update = group.updates[0]
-      return `chore(deps): update dependency ${update.name} to v${update.newVersion}`
+      return `chore(deps): update dependency ${update.name} to ${displayVersion(update.newVersion)}`
     }
 
     const majorCount = group.updates.filter(u => u.updateType === 'major').length
@@ -671,7 +672,7 @@ export class PullRequestGenerator {
         }
         else {
           // Fallback to Packagist page
-          packageCell = `[${update.name}](https://packagist.org/packages/${encodeURIComponent(update.name)})`
+          packageCell = `[${update.name}](https://packagist.org/packages/${update.name.split('/').map(encodeURIComponent).join('/')})`
         }
 
         // Generate constraint-style version change (e.g., ^3.0 -> ^3.10.0)
@@ -918,84 +919,14 @@ export class PullRequestGenerator {
         continue
       seenNpmNotes.add(noteKey)
 
-      const packageInfo = packageInfos.get(update.name)
-      const info = packageInfo?.packageInfo || { name: update.name }
-      const releaseNotes = packageInfo?.releaseNotes || []
-      const compareUrl = packageInfo?.compareUrl
-
-      body += `<details>\n`
-
-      // Generate summary title following Renovate's format
-      let summaryTitle: string
-
-      if (info.repository?.url) {
-        const repoName = packageRepository(info.repository.url).name
-        // Always show in format "owner/repo (package)" to match Renovate
-        summaryTitle = `${repoName} (${cleanPackageName})`
-      }
-      else {
-        // No repository info, just use the clean package name
-        summaryTitle = cleanPackageName
-      }
-
-      body += `<summary>${summaryTitle}</summary>\n\n`
-
-      // Always show version change information
-      body += `**${update.currentVersion} -> ${update.newVersion}**\n\n`
-
-      if (releaseNotes.length > 0) {
-        for (const release of releaseNotes.slice(0, notesSettings.maxReleases)) {
-          body += `### [\`${release.version.replace(/[`<>\r\n]/g, '')}\`](${release.htmlUrl})\n\n`
-
-          if (compareUrl && notesSettings.includeCompareLinks) {
-            body += `[Compare Source](${compareUrl})\n\n`
-          }
-
-          if (release.body) {
-            // Limit release body length and clean up markdown
-            const cleanBody = this.cleanReleaseBody(release.body, release.htmlUrl)
-            body += `${cleanBody}\n\n`
-          }
-
-          if (release.author) {
-            // Strip '@' in rendered text to avoid accidental pings
-            const profile = release.author.replace(/^(.+)\[bot\]$/, 'apps/$1')
-            body += `*Released by [${release.author.replace(/[[\]]/g, '\\$&')}](https://github.com/${profile}) on ${new Date(release.date).toLocaleDateString()}*\n\n`
-          }
-        }
-      }
-      else {
-        // Fallback content when release notes aren't available
-        if (compareUrl && notesSettings.includeCompareLinks) {
-          body += `[Compare Source](${compareUrl})\n\n`
-        }
-
-        if (info.description) {
-          body += `${this.cleanReleaseBody(info.description.replace(/\s+/g, ' '))}\n\n`
-        }
-
-        // Generate release notes links based on repository
-        if (info.repository?.url) {
-          const { url, releases } = packageRepository(info.repository.url)
-          body += releases
-            ? `📖 [View Release Notes](${releases})\n\n`
-            : `🔗 [View Source](${url})\n\n`
-        }
-        else {
-          // Fallback to npm page
-          body += `📦 [View on npm](https://www.npmjs.com/package/${encodeURIComponent(cleanPackageName)})\n\n`
-        }
-
-        if (update.releaseNotesUrl) {
-          body += `[Release Notes](${update.releaseNotesUrl})\n\n`
-        }
-
-        if (update.changelogUrl) {
-          body += `[Changelog](${update.changelogUrl})\n\n`
-        }
-      }
-
-      body += `</details>\n\n`
+      const { packageInfo, releaseNotes = [], compareUrl } = packageInfos.get(update.name) ?? {}
+      body += this.releaseSection({ ...update, name: cleanPackageName }, {
+        releaseNotes,
+        compareUrl,
+        repositoryUrl: packageInfo?.repository?.url,
+        description: packageInfo?.description,
+        fallback: `📦 [View on npm](https://www.npmjs.com/package/${encodeURIComponent(cleanPackageName)})`,
+      })
     }
 
     // Process dependency file updates with enhanced release notes and file links
@@ -1043,33 +974,45 @@ export class PullRequestGenerator {
       body += `</details>\n\n`
     }
 
-    // Process Composer updates with simple release notes
-    for (const update of uniqueComposerUpdates) {
-      body += `<details>\n`
-      body += `<summary>${update.name}</summary>\n\n`
-
-      // Use consistent version formatting with constraints
-      const versionChange = this.formatVersionChange(update.currentVersion, update.newVersion)
-        .replace(/`/g, '') // Remove backticks for clean display in details
-      body += `**${versionChange}**\n\n`
-
-      body += `Visit [${update.name}](https://packagist.org/packages/${encodeURIComponent(update.name)}) on Packagist for more information.\n\n`
-      body += `</details>\n\n`
-    }
-
-    // Process GitHub Actions updates with simple release notes (no duplicates)
-    for (const update of uniqueGithubActionsUpdates) {
-      body += `<details>\n`
-      body += `<summary>${update.name}</summary>\n\n`
-
-      // Use consistent version formatting with constraints
-      const versionChange = this.formatVersionChange(update.currentVersion, update.newVersion)
-        .replace(/`/g, '') // Remove backticks for clean display in details
-      body += `**${versionChange}**\n\n`
-
-      body += `Visit [${update.name}](${this.actionRepositoryUrl(update.name)}/releases) for release notes.\n\n`
-      body += `</details>\n\n`
-    }
+    /** Everything else is found through its repository. */
+    const elsewhere: Array<{ update: PackageUpdate, fallback: string, repositoryUrl?: string }> = [
+      ...uniqueComposerUpdates.map(update => ({
+        update,
+        repositoryUrl: composerPackageInfos.get(update.name)?.repository?.url,
+        fallback: `Visit [${update.name}](https://packagist.org/packages/${update.name.split('/').map(encodeURIComponent).join('/')}) on Packagist for more information.`,
+      })),
+      ...uniqueGithubActionsUpdates.map(update => ({
+        update,
+        repositoryUrl: this.actionRepositoryUrl(update.name),
+        fallback: `Visit [${update.name}](${this.actionRepositoryUrl(update.name)}/releases) for release notes.`,
+      })),
+      ...zigUpdates.map(update => ({
+        update,
+        repositoryUrl: /^https?:\/\/github\.com\/[^/]+\/[^/]+/.exec(String((update.metadata as { url?: unknown } | undefined)?.url ?? ''))?.[0],
+        fallback: '',
+      })),
+      // The tables already link the package's page.
+      ...polyglotSections.flatMap(({ updates }) => updates.map(update => ({ update, fallback: '' }))),
+    ]
+    const seenElsewhere = new Set<string>()
+    const unique = elsewhere.filter(({ update }) => {
+      const key = `${update.dependencyType} ${update.name}@${update.currentVersion}=>${update.newVersion}`
+      return !seenElsewhere.has(key) && Boolean(seenElsewhere.add(key))
+    })
+    const sections = await mapWithConcurrency(unique, async ({ update, fallback, repositoryUrl }) => {
+      const address = repositoryUrl ?? await this.releaseNotesFetcher.findRepository(update)
+      // What a tag adds to a version, such as `-alpine`, is no part of a release.
+      const [from, to] = update.dependencyType === 'docker-image'
+        ? [update.currentVersion, update.newVersion].map(tag => /^v?\d+(?:\.\d+)*/.exec(tag)?.[0] ?? tag)
+        : [update.currentVersion, update.newVersion]
+      // An action below a repository is released with it.
+      const name = update.dependencyType === 'github-actions' ? update.name.split('/').slice(0, 2).join('/') : update.name
+      const releases = await this.releaseNotesFetcher.fetchReleases(address, name, from!, to!)
+      return address || fallback
+        ? this.releaseSection(update, { ...releases, repositoryUrl: address, fallback })
+        : ''
+    }, LOOKUP_CONCURRENCY)
+    body += sections.join('')
 
     // Not every ecosystem has a section here, and a heading over nothing reads as a failure.
     const releaseNotesSections = body.slice(releaseNotesStart).trim()
@@ -1121,6 +1064,68 @@ export class PullRequestGenerator {
     return this.finalizeBody(body, group, releaseNotesSection)
   }
 
+  /**
+   * One package's part of the release notes, folded.
+   *
+   * @param update - The update it is about
+   * @param found - What is known about its releases
+   * @param found.fallback - Shown when nothing else leads anywhere
+   */
+  private releaseSection(update: PackageUpdate, found: {
+    releaseNotes: ReleaseNote[]
+    compareUrl?: string | undefined
+    repositoryUrl?: string | undefined
+    description?: string | undefined
+    fallback: string
+  }): string {
+    const { maxReleases, includeCompareLinks } = this.releaseNotesSettings
+    const repository = found.repositoryUrl ? packageRepository(found.repositoryUrl) : null
+    const compareLink = found.compareUrl && includeCompareLinks ? `[Compare Source](${found.compareUrl})` : ''
+
+    // Renovate's form: "owner/repo (package)".
+    const parts = [
+      `<details>\n<summary>${repository && repository.name !== update.name ? `${repository.name} (${update.name})` : update.name}</summary>`,
+      `**${this.formatVersionChange(update.currentVersion, update.newVersion).replace(/`/g, '').replace('→', '->')}**`,
+    ]
+
+    for (const release of found.releaseNotes.slice(0, maxReleases)) {
+      parts.push(`### [\`${release.version.replace(/[`<>\r\n]/g, '')}\`](${release.htmlUrl})`, compareLink)
+      if (release.body)
+        parts.push(this.cleanReleaseBody(release.body, release.htmlUrl))
+      if (release.author) {
+        // Without the '@', so nobody is notified.
+        const profile = release.author.replace(/^(.+)\[bot\]$/, 'apps/$1')
+        parts.push(`*Released by [${release.author.replace(/[[\]]/g, '\\$&')}](https://github.com/${profile}) on ${new Date(release.date).toLocaleDateString()}*`)
+      }
+    }
+
+    if (found.releaseNotes.length === 0) {
+      parts.push(
+        compareLink,
+        found.description ? this.cleanReleaseBody(found.description.replace(/\s+/g, ' ')) : '',
+        !repository
+          ? found.fallback
+          : repository.releases
+            ? `📖 [View Release Notes](${repository.releases})`
+            : `🔗 [View Source](${repository.url})`,
+        update.releaseNotesUrl ? `[Release Notes](${update.releaseNotesUrl})` : '',
+        update.changelogUrl ? `[Changelog](${update.changelogUrl})` : '',
+      )
+    }
+
+    return `${parts.filter(Boolean).join('\n\n')}\n\n</details>\n\n`
+  }
+
+  /** When branches are created and merged, as far as the package rules limit it. */
+  private scheduleText(group: UpdateGroup): string {
+    const schedules = new Set((this.config?.packages?.rules ?? [])
+      .filter(rule => rule.schedule && group.updates.some(update => ruleMatches(rule, update)))
+      .map(rule => `\`${rule.schedule}\`${rule.scheduleTimezone ? ` (${rule.scheduleTimezone})` : ''}`))
+    return schedules.size === 0
+      ? 'Branch creation and automerge at any time (no schedule defined).'
+      : `Branch creation and automerge ${[...schedules].join(' and ')}, as your package rules say.`
+  }
+
   /** What the configuration says about merging this without anybody asking. */
   private autoMergeText(): string {
     const autoMerge = this.config?.pullRequest?.autoMerge
@@ -1168,7 +1173,7 @@ export class PullRequestGenerator {
     else {
       // Configuration section
       body += `### Configuration\n\n`
-      body += `📅 **Schedule**: Branch creation - At any time (no schedule defined), Automerge - At any time (no schedule defined).\n\n`
+      body += `📅 **Schedule**: ${this.scheduleText(group)}\n\n`
       body += `🚦 **Automerge**: ${this.autoMergeText()}\n\n`
       body += `♻ **Rebasing**: Whenever PR is behind base branch, or you tick the rebase/retry checkbox.\n\n`
       const ignoreText = group.updates.length === 1 ? 'this version again' : 'these versions again'

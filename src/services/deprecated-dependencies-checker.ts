@@ -213,7 +213,7 @@ export class DeprecatedDependenciesChecker {
     const request = (async () => {
       try {
         const response = await fetchWithTimeout(
-          `${getComposerRegistryUrl()}/packages/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}.json`,
+          `${getComposerRegistryUrl(this.config)}/packages/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}.json`,
           { headers: { 'User-Agent': 'buddy' } },
         )
         if (!response.ok)

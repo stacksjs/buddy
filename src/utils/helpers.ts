@@ -121,6 +121,12 @@ export function formatCommitMessage(updates: PackageUpdate[], template?: string)
   }
 }
 
+/** A version as titles name it: `v4` for `4` and `v4` alike, and a tag such as `latest` as it is. */
+export function displayVersion(version: string): string {
+  const bare = version.replace(/^[^\w]*v?(?=\d)/i, '')
+  return /^\d/.test(bare) && !/^[0-9a-f]{40}$/i.test(bare) ? `v${bare}` : version
+}
+
 /**
  * Format pull request title
  */
@@ -131,7 +137,7 @@ export function formatPRTitle(updates: PackageUpdate[], template?: string): stri
 
   if (updates.length === 1) {
     const update = updates[0]
-    return `chore(deps): update dependency ${update.name} to v${update.newVersion}`
+    return `chore(deps): update dependency ${update.name} to ${displayVersion(update.newVersion)}`
   }
 
   const majorUpdates = updates.filter(u => u.updateType === 'major')

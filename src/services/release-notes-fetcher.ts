@@ -1,11 +1,14 @@
-import type { BuddyConfig } from '../types'
+import type { BuddyConfig, PackageUpdate } from '../types'
 import type { Logger } from '../utils/logger'
-import { semver } from 'bun'
 import process from 'node:process'
+import { compareNumeric } from '../ecosystems/shared'
+import { OciClient, parseImageRef } from '../registry/oci-client'
+import { PackageFactsService } from '../registry/package-facts'
 import { DEFAULT_GITHUB_SERVER_URL, getComposerRegistryUrl, getNpmAuthHeaders, getNpmRegistryUrl } from '../utils/endpoints'
 import { readGitHub } from '../utils/github-read'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
+import { toOsvEcosystem } from './security-advisories'
 
 // Shapes for third-party API responses this service consumes. Narrow and
 // defensive — fields we don't touch aren't declared.
@@ -103,8 +106,12 @@ interface GitHubRepository {
 
 const RELEASES_PER_PAGE = 100
 
-/** `v1.2.3`, `name@1.2.3`, `name-v1.2.3` or `name/v1.2.3`: what is released, and its version. */
-const RELEASE_TAG = /^(?:(.+?)[@/_-])?(v?\d+(?:\.\d+)*(?:-[0-9A-Z.-]+)?(?:\+[0-9A-Z.-]+)?)$/i
+/**
+ * `v1.2.3`, `name@1.2.3`, `name-v1.2.3` or `name/v1.2.3`: what is released, and
+ * its version. A version is read as one first, so `v1.0.0-2` is not release 2 of
+ * something called `v1.0.0`. Python and Ruby write `1.0.0rc1` and `1.0.0.rc1`.
+ */
+const RELEASE_TAG = /^(?:(.+?)[@/_-])??(v?\d+(?:\.\d+)*(?:\.?(?:a|b|rc|alpha|beta|pre|preview|dev|post)\.?\d*)*(?:-[0-9A-Z.-]+)?(?:\+[0-9A-Z.-]+)?)$/i
 
 /** Prefixes that say a tag is a release and not of what. */
 const GENERIC_TAG_PREFIXES = new Set(['release', 'releases', 'rel', 'version', 'ver', 'v'])
@@ -154,6 +161,8 @@ function toReleaseNote({ version, release }: { version: string, release: GitHubR
 export class ReleaseNotesFetcher {
   private readonly userAgent = 'Buddy/1.0.0 (https://github.com/stacksjs/buddy)'
   private readonly logger: Logger
+  private readonly images: OciClient
+  private readonly facts: PackageFactsService
 
   /**
    * @param logger - Logger to use; defaults to the process-wide default
@@ -164,6 +173,8 @@ export class ReleaseNotesFetcher {
     private readonly projectPath: string = process.cwd(),
   ) {
     this.logger = logger ?? getDefaultLogger()
+    this.images = new OciClient({ registries: config?.registries?.docker, logger: this.logger })
+    this.facts = new PackageFactsService(config, projectPath)
   }
 
   /**
@@ -200,25 +211,9 @@ export class ReleaseNotesFetcher {
       // Fetch basic package info from npm registry
       const packageInfo = await this.fetchNpmPackageInfo(packageName)
 
-      // Try to get release notes from GitHub if repository is available
-      let releaseNotes: ReleaseNote[] = []
-      let compareUrl: string | undefined
-
-      if (packageInfo.repository?.url) {
-        const githubInfo = this.parseGitHubUrl(packageInfo.repository.url)
-        if (githubInfo) {
-          const published = await this.fetchReleasePage(githubInfo, 1)
-          releaseNotes = releasesOf(published, packageName, githubInfo.repo, release => release.tag_name)
-            .filter(({ version }) => this.isVersionBetween(version, currentVersion, newVersion))
-            .map(toReleaseNote)
-          compareUrl = await this.findCompareUrl(githubInfo, packageName, currentVersion, newVersion, published.map(release => release.tag_name))
-        }
-      }
-
       return {
         packageInfo,
-        releaseNotes,
-        compareUrl,
+        ...await this.fetchReleases(packageInfo.repository?.url, packageName, currentVersion, newVersion),
       }
     }
     catch (error) {
@@ -232,6 +227,57 @@ export class ReleaseNotesFetcher {
         },
         releaseNotes: [],
       }
+    }
+  }
+
+  /**
+   * Fetch what a repository says about the versions between two others.
+   *
+   * @param repositoryUrl - Where the package is developed; only github.com is read
+   * @param packageName - Picks its releases out of a repository with several packages
+   * @param currentVersion - Version in use
+   * @param newVersion - Version to move to
+   */
+  async fetchReleases(
+    repositoryUrl: string | undefined,
+    packageName: string,
+    currentVersion: string,
+    newVersion: string,
+  ): Promise<{ releaseNotes: ReleaseNote[], compareUrl?: string }> {
+    const repository = repositoryUrl && process.env.APP_ENV !== 'test' ? this.parseGitHubUrl(repositoryUrl) : null
+    if (!repository)
+      return { releaseNotes: [] }
+
+    const published = await this.fetchReleasePage(repository, 1)
+    const releaseNotes = releasesOf(published, packageName, repository.repo, release => release.tag_name)
+      .filter(({ version }) => this.isVersionBetween(version, currentVersion, newVersion))
+      .map(toReleaseNote)
+    const compareUrl = await this.findCompareUrl(repository, packageName, currentVersion, newVersion, published.map(release => release.tag_name))
+    return { releaseNotes, ...(compareUrl ? { compareUrl } : {}) }
+  }
+
+  /**
+   * Find the repository of a package outside npm and Composer.
+   *
+   * @param update - The update, whose version is looked up
+   * @returns Its address, or undefined when nobody lists one
+   */
+  async findRepository(update: PackageUpdate): Promise<string | undefined> {
+    if (process.env.APP_ENV === 'test')
+      return undefined
+
+    try {
+      if (update.dependencyType === 'docker-image')
+        return await this.images.sourceOf({ ...parseImageRef(update.name.replace(/\s*\(.*\)$/, '')), tag: update.newVersion }) ?? undefined
+      const ecosystem = toOsvEcosystem(update.dependencyType)
+      if (!ecosystem)
+        return undefined
+      const version = update.newVersion.replace(/^[^\dv]+/, '')
+      return (await this.facts.lookup({ name: update.name, version, ecosystem }))?.sourceRepository
+    }
+    catch (error) {
+      this.logger.debug(`Could not find the repository of ${update.name}: ${error}`)
+      return undefined
     }
   }
 
@@ -363,7 +409,7 @@ export class ReleaseNotesFetcher {
         .map(({ version }) => this.getComparableVersion(version))
         .filter(version => version !== null)
       const floor = this.getComparableVersion(currentVersion)
-      if (releases.length < RELEASES_PER_PAGE || (floor !== null && versions.length > 0 && versions.every(version => semver.order(version, floor) <= 0)))
+      if (releases.length < RELEASES_PER_PAGE || (floor !== null && versions.length > 0 && versions.every(version => compareNumeric(version, floor) <= 0)))
         break
     }
 
@@ -491,13 +537,7 @@ export class ReleaseNotesFetcher {
     if (!cleanVersion || !cleanCurrent || !cleanTarget)
       return false
 
-    try {
-      return semver.order(cleanVersion, cleanCurrent) > 0
-        && semver.order(cleanVersion, cleanTarget) <= 0
-    }
-    catch {
-      return cleanVersion > cleanCurrent && cleanVersion <= cleanTarget
-    }
+    return compareNumeric(cleanVersion, cleanCurrent) > 0 && compareNumeric(cleanVersion, cleanTarget) <= 0
   }
 
   /**
@@ -510,14 +550,12 @@ export class ReleaseNotesFetcher {
       if (trimmed.startsWith('<'))
         return []
 
-      const match = trimmed.match(/^(?:[~^]|>=?|=)?\s*v?(\d+(?:\.\d+){0,2}(?:-[0-9A-Z.-]+)?)/i)
+      const match = trimmed.match(/^(?:~>|[~=]=|[~^]|>=?|=)?\s*v?(\d+(?:\.\d+)*)(?:-([0-9A-Z.-]+)|\.?((?:a|b|rc|alpha|beta|pre|preview|dev)\.?\d*))?/i)
       if (!match)
         return []
 
-      const dashIndex = match[1].indexOf('-')
-      const core = dashIndex === -1 ? match[1] : match[1].slice(0, dashIndex)
-      const prerelease = dashIndex === -1 ? '' : match[1].slice(dashIndex + 1)
-      const parts = core.split('.')
+      const prerelease = match[2] ?? match[3]?.replace(/(?<=[a-z])\.?(?=\d)/i, '.')
+      const parts = match[1]!.split('.')
       while (parts.length < 3)
         parts.push('0')
 
@@ -527,14 +565,7 @@ export class ReleaseNotesFetcher {
     if (candidates.length === 0)
       return null
 
-    return candidates.reduce((highest, candidate) => {
-      try {
-        return semver.order(candidate, highest) > 0 ? candidate : highest
-      }
-      catch {
-        return candidate > highest ? candidate : highest
-      }
-    })
+    return candidates.reduce((highest, candidate) => compareNumeric(candidate, highest) > 0 ? candidate : highest)
   }
 
   /**
@@ -580,7 +611,7 @@ export class ReleaseNotesFetcher {
 
     try {
       const encodedPackage = packageName.split('/').map(encodeURIComponent).join('/')
-      const response = await fetchWithTimeout(`${getComposerRegistryUrl()}/packages/${encodedPackage}.json`, {
+      const response = await fetchWithTimeout(`${getComposerRegistryUrl(this.config)}/packages/${encodedPackage}.json`, {
         headers: { 'User-Agent': this.userAgent },
       })
 

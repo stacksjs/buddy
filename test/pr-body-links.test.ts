@@ -36,6 +36,28 @@ function generatorFor(config: BuddyConfig, about: Package = {}): PullRequestGene
 
 const repository = { provider: 'github', owner: 'acme', name: 'app' } as const
 
+describe('what a pull request says about itself', () => {
+  it.each([
+    ['4.1.0', 'v4.1.0'],
+    ['v4', 'v4'],
+    ['^18.2.0', 'v18.2.0'],
+    ['22-alpine', 'v22-alpine'],
+    ['bookworm', 'bookworm'],
+    ['11bd71901bbe5b1630ceea73d27597364c9af683', '11bd71901bbe5b1630ceea73d27597364c9af683'],
+  ])('success case - names version %s as %s in its title', (newVersion, expected) => {
+    expect(generatorFor({ repository }).generateTitle(groupOf(update({ newVersion })))).toBe(`chore(deps): update dependency pkg to ${expected}`)
+  })
+
+  it('success case - names the schedule that applies to it', async () => {
+    const generator = generatorFor({ repository, packages: { strategy: 'all', rules: [
+      { matchPackages: ['pkg'], schedule: 'before 6am on monday', scheduleTimezone: 'Europe/Berlin' },
+      { matchPackages: ['other'], schedule: 'on sunday' },
+    ] } })
+    expect(await generator.generateBody(groupOf(update()))).toContain('**Schedule**: Branch creation and automerge `before 6am on monday` (Europe/Berlin), as your package rules say.')
+    expect(await generator.generateBody(groupOf(update({ name: 'free' })))).toContain('at any time (no schedule defined)')
+  })
+})
+
 describe('links in a pull request', () => {
   it.each([
     [{ ...repository }, 'https://github.com/acme/app/blob/main/apps/%5Bid%5D/build.zig.zon'],
