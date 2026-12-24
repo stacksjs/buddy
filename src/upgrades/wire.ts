@@ -9,6 +9,7 @@ import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
 import { migrateMajorUpgrade } from './migrate'
 import { collectSpanNotes, describeSpanGaps } from './span'
+import { isTestable, NOT_TESTABLE } from './verify'
 
 /** What analysing a group's majors produced. */
 export interface GroupUpgradeOutcome {
@@ -206,7 +207,8 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
   }
 
   const results = migrations.map(({ update, gaps, migration }) => {
-    const result = migration.conclude(verification)
+    // Its neighbours' tests say nothing about a package that was not installed.
+    const result = migration.conclude(trial && !isTestable(update) ? { ran: false, passed: false, output: '', reason: NOT_TESTABLE } : verification)
     // The gap note rides with the report so a partial analysis never reads
     // as a complete one.
     return { update, result: gaps ? { ...result, report: `${gaps}\n\n${result.report}` } : result }

@@ -46,6 +46,8 @@ function major(overrides: Partial<PackageUpdate> = {}): PackageUpdate {
   }
 }
 
+const plan = { changes: [{ description: 'renamed', action: 'rename', affectedFiles: [], automatable: true }], confidence: 'high', effort: 1, risks: [] }
+
 const upgraded = () => [{ path: 'package.json', content: manifest('2.0.0'), type: 'update' as const }]
 
 describe('trying an upgrade out', () => {
@@ -70,6 +72,24 @@ describe('trying an upgrade out', () => {
     expect(verification.reason).toContain('failed with the new version')
   }, 30_000)
 
+  it('success case - keeps what the migration added to the manifest, but not other versions', async () => {
+    const trial = createUpgradeTrial(root, [major()], upgraded(), UNISOLATED)
+    expect(await trial.install()).toBeNull()
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ ...JSON.parse(manifest('1.0.0')), scripts: { test: 'bun new-check.js' } }))
+    writeFileSync(join(root, 'new-check.js'), 'if (require("greeter").greet() !== "hi") process.exit(1)')
+
+    expect(await trial.verify()).toMatchObject({ ran: true, passed: true })
+    expect(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))).toMatchObject({
+      scripts: { test: 'bun new-check.js' },
+      dependencies: { greeter: 'file:./vendor/2.0.0' },
+    })
+  }, 30_000)
+
+  it('edge case - a major of another ecosystem does not keep the rest from being tested', async () => {
+    const trial = createUpgradeTrial(root, [major({ name: 'monolog', file: 'composer.json' }), major()], upgraded(), UNISOLATED)
+    expect(await trial.verify()).toMatchObject({ ran: true, passed: false })
+  }, 30_000)
+
   it('edge case - a package Buddy cannot install is not tested', async () => {
     const trial = createUpgradeTrial(root, [major({ file: 'composer.json' })], [], UNISOLATED)
 
@@ -77,7 +97,6 @@ describe('trying an upgrade out', () => {
   })
 
   it('edge case - majors that ship together are tested once, after both are migrated', async () => {
-    const plan = { changes: [{ description: 'renamed', action: 'rename', affectedFiles: [], automatable: true }], confidence: 'high', effort: 1, risks: [] }
     const steps: string[] = []
     const outcome = await analyzeGroupMajors({
       updates: [major(), major({ name: 'other' })],
@@ -106,5 +125,34 @@ describe('trying an upgrade out', () => {
 
     expect(steps).toEqual(['install', 'migrate', 'migrate', 'test'])
     expect(outcome.results.map(entry => entry.result.status)).toEqual(['migrated', 'migrated'])
+  })
+
+  it('edge case - every major is credited with its changes to a file they share', async () => {
+    writeFileSync(join(root, '.gitignore'), 'node_modules\n')
+    await Bun.$`git init -q && git add . && git -c user.name=t -c user.email=t@t commit -qm init`.cwd(root).quiet()
+    let edits = 0
+    const outcome = await analyzeGroupMajors({
+      updates: [major(), major({ name: 'other' }), major({ name: 'idle' }), major({ name: 'monolog', file: 'composer.json' })],
+      config: { ai: { majorUpgrades: { enabled: true, autoMigrate: true } } } as BuddyConfig,
+      workspace: root,
+      baseBranch: 'main',
+      files: [],
+      ai: { complete: async () => ({ text: '', json: plan, toolCalls: [], stopReason: 'end' }) } as unknown as AiClient,
+      fetchReleases: async () => [],
+      agent: (async (_: unknown, { task }: { task: string }) => {
+        if (!task.includes('idle'))
+          writeFileSync(join(root, 'check.js'), `// ${++edits}`)
+        return { output: '', stopReason: 'completed', transcript: [], outputTokens: 1, toolCalls: 1 }
+      }) as never,
+      trial: () => ({ install: async () => null, verify: async () => ({ ran: true, passed: true, output: '' }) }),
+      logger: Logger.silent(),
+    })
+
+    expect(outcome.results.map(({ update, result }) => [update.name, result.status, result.outcome?.changedFiles])).toEqual([
+      ['greeter', 'migrated', ['check.js']],
+      ['other', 'migrated', ['check.js']],
+      ['idle', 'migrated', []],
+      ['monolog', 'unverified', ['check.js']],
+    ])
   })
 })

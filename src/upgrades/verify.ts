@@ -6,6 +6,7 @@ import { verifyChanges } from '../agent/stacked'
 import { buildShellEnv } from '../agent/tools/shell'
 import { fileChangeBytes, normalizeRepositoryPath } from '../utils/file-changes'
 import { lockFileFor } from '../utils/lock-file'
+import { isPackageJson, mergeManifest } from './manifest'
 
 const INSTALL_TIMEOUT_MS = 10 * 60_000
 
@@ -21,6 +22,14 @@ const INSTALL_COMMANDS = {
 export interface UpgradeVerification extends Verification {
   /** Why the tests say nothing about the upgrade */
   reason?: string
+}
+
+/** Why an update of another ecosystem has not been tested. */
+export const NOT_TESTABLE = 'Buddy can only install JavaScript packages to test them'
+
+/** Whether Buddy can install an update to try it out. */
+export function isTestable(update: PackageUpdate): boolean {
+  return isPackageJson(update.file)
 }
 
 /** A checkout an upgrade is tried out in. */
@@ -57,15 +66,13 @@ export function createUpgradeTrial(
   manifests: FileChange[],
   options: { allowUnisolatedCommands?: boolean } = {},
 ): UpgradeTrial {
-  const install = async (): Promise<string | null> => {
-    if (updates.some(update => !/(?:^|\/)package\.json$/.test(update.file)))
-      return 'Buddy can only install JavaScript packages to test them'
+  const testable = updates.filter(isTestable)
 
-    // What ships is the generated manifest, whatever the migration made of it.
-    for (const file of manifests)
-      await Bun.write(join(workspace, normalizeRepositoryPath(file.path)), fileChangeBytes(file))
+  const installPackages = async (): Promise<string | null> => {
+    if (testable.length === 0)
+      return NOT_TESTABLE
 
-    for (const dir of projectDirs(workspace, updates)) {
+    for (const dir of projectDirs(workspace, testable)) {
       const manager = managerOf(dir)
       const command = [...INSTALL_COMMANDS[manager]]
       if (!Bun.which(manager))
@@ -93,13 +100,27 @@ export function createUpgradeTrial(
     return null
   }
 
+  const install = async (): Promise<string | null> => {
+    for (const file of manifests)
+      await Bun.write(join(workspace, normalizeRepositoryPath(file.path)), fileChangeBytes(file))
+    return installPackages()
+  }
+
   const verify = async (): Promise<UpgradeVerification> => {
-    const problem = await install()
+    // Tested with the manifests that ship: this pull request's versions, and
+    // whatever else the migration needed.
+    for (const file of manifests) {
+      const path = join(workspace, normalizeRepositoryPath(file.path))
+      const migrated = isPackageJson(file.path) ? await Bun.file(path).text().catch(() => null) : null
+      await Bun.write(path, migrated === null ? fileChangeBytes(file) : mergeManifest(file.content, migrated))
+    }
+
+    const problem = await installPackages()
     if (problem)
       return { ran: false, passed: false, output: '', reason: problem }
 
     const outputs: string[] = []
-    for (const dir of projectDirs(workspace, updates)) {
+    for (const dir of projectDirs(workspace, testable)) {
       const verification = await verifyChanges(dir, undefined, options)
       if (!verification.passed)
         return verification

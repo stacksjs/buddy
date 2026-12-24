@@ -50,6 +50,7 @@ import { GitHubApiError } from './utils/errors'
 import { findUnmanagedVersions } from './scanner/unmanaged'
 import { createPathMatcher } from './utils/globs'
 import { applyPins } from './rules/pins'
+import { isPackageJson, mergeManifest } from './upgrades/manifest'
 import { dropOverridden } from './scanner/overrides'
 import { tagUpdateType } from './registry/docker-tags'
 import { latestLongTermSupport } from './registry/eol'
@@ -159,18 +160,35 @@ export class Buddy {
     })
 
     const migrated: FileChange[] = []
+    const dropped: string[] = []
     for (const path of new Set(outcome.results.flatMap(entry => entry.result.outcome?.changedFiles ?? []))) {
-      // The generated manifest wins: it is the change this pull request is for,
-      // and the lockfile that goes with it is regenerated when it is committed.
-      if (manifests.some(change => change.path === path) || getAllLockFilePaths().includes(basename(path)))
+      // Lock files are regenerated from the manifests when those are committed.
+      if (getAllLockFilePaths().includes(basename(path)))
         continue
+
       const file = Bun.file(join(root, path))
-      migrated.push(await file.exists()
-        ? { path, content: await file.text(), type: 'create' }
-        : { path, content: '', type: 'delete' })
+      const exists = await file.exists()
+      const generated = manifests.find(change => change.path === path)
+      if (!generated) {
+        migrated.push(exists ? { path, content: await file.text(), type: 'create' } : { path, content: '', type: 'delete' })
+        continue
+      }
+
+      const content = exists && isPackageJson(path) ? mergeManifest(generated.content, await file.text()) : generated.content
+      if (content !== generated.content)
+        migrated.push({ ...generated, content })
+      else if (!isPackageJson(path))
+        dropped.push(path)
     }
 
-    return { report: outcome.report, draft: outcome.draft, migrated }
+    if (dropped.length === 0)
+      return { report: outcome.report, draft: outcome.draft, migrated }
+    const files = dropped.map(path => `\`${path}\``).join(', ')
+    return {
+      report: `${outcome.report}\n\n⚠️ The migration also edited ${files}, which this pull request updates itself. Those edits are not included, so check whether the file needs more than the new version.`,
+      draft: true,
+      migrated,
+    }
   }
 
   private async createPrGenerator(): Promise<PullRequestGenerator> {
@@ -403,7 +421,7 @@ export class Buddy {
     return {
       prBody: appendUpgradeReport(generatedBody, upgrade.report),
       draft: upgrade.draft,
-      changes: [...fileUpdates, ...upgrade.migrated],
+      changes: [...fileUpdates.filter(({ path }) => !upgrade.migrated.some(change => change.path === path)), ...upgrade.migrated],
     }
   }
 

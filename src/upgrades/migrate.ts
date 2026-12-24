@@ -4,6 +4,7 @@ import type { Logger } from '../utils/logger'
 import type { MigrationConfidence, MigrationPlan } from './plan'
 import type { MigrationOutcome } from './report'
 import type { UpgradeVerification } from './verify'
+import { join } from 'node:path'
 import { implementMode } from '../agent/modes'
 import { runAgent } from '../agent/runner'
 import { unverifiedReason } from '../agent/stacked'
@@ -155,7 +156,7 @@ export async function migrateMajorUpgrade(options: UpgradeOptions): Promise<Unve
     return settled({ plan, report: renderMigrationReport(plan, undefined, usage), draft, status: 'analysis-only' })
   }
 
-  const beforeFiles = listGitChangedFiles(options.workspace)
+  const before = await changedFileHashes(options.workspace)
   const beforeHead = currentGitHead(options.workspace)
   const run = options.agent ?? runAgent
   const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? 1))
@@ -199,21 +200,17 @@ export async function migrateMajorUpgrade(options: UpgradeOptions): Promise<Unve
     anyToolCalls = anyToolCalls || result.toolCalls > 0
   }
 
-  const afterFiles = listGitChangedFiles(options.workspace)
+  const after = before && await changedFileHashes(options.workspace)
   const committedFiles = listGitCommittedFiles(options.workspace, beforeHead)
-  let changedFiles: string[]
-  let applied: boolean
-
-  if (beforeFiles !== null && afterFiles !== null) {
-    const beforeSet = new Set(beforeFiles)
-    const newlyChanged = afterFiles.filter(file => !beforeSet.has(file))
-    changedFiles = [...new Set([...committedFiles, ...newlyChanged])]
-    applied = changedFiles.length > 0
-  }
-  else {
-    applied = anyToolCalls
-    changedFiles = applied ? knownFiles : []
-  }
+  // By content, because another major may have changed the same file before.
+  const changedFiles = before && after
+    ? [...new Set([
+        ...committedFiles,
+        ...after.keys().filter(file => before.get(file) !== after.get(file)),
+        ...before.keys().filter(file => !after.has(file)),
+      ])]
+    : anyToolCalls ? knownFiles : []
+  const applied = before && after ? changedFiles.length > 0 : anyToolCalls
 
   const conclude = (verification: UpgradeVerification | null): UpgradeResult => {
     const isFinished = result.stopReason === 'completed'
@@ -314,6 +311,17 @@ function listGitCommittedFiles(workspace: string, beforeHead: string | null): st
   catch {
     return []
   }
+}
+
+/** What every changed file holds now, or null outside a git repository. */
+async function changedFileHashes(workspace: string): Promise<Map<string, string> | null> {
+  const files = listGitChangedFiles(workspace)?.filter(file => !file.split('/').includes('node_modules'))
+  if (!files)
+    return null
+  return new Map(await Promise.all(files.map(async (path): Promise<[string, string]> => {
+    const content = await Bun.file(join(workspace, path)).bytes().catch(() => null)
+    return [path, content ? String(Bun.hash(content)) : 'deleted']
+  })))
 }
 
 /**
