@@ -57,15 +57,16 @@ const PROSE_AFTER_BUDDY = new Set([
 ])
 
 /**
- * Read the real command surface out of `bin/cli.ts`.
+ * Read the real command surface out of `bin/cli.ts` and `bin/commands`.
  *
  * Options are attached to the most recent `.command()` above them, which is how
- * the chained registrations in `bin/cli.ts` are actually structured.
+ * the chained registrations there are actually structured.
  *
  * @returns Command name to the set of flags it accepts
  */
 async function readCliSurface(): Promise<Map<string, Set<string>>> {
-  const lines = (await Bun.file(join(ROOT, 'bin/cli.ts')).text()).split(/\r?\n/)
+  const files = ['bin/cli.ts', ...await Array.fromAsync(new Glob('bin/commands/*.ts').scan(ROOT))]
+  const lines = (await Promise.all(files.map(file => Bun.file(join(ROOT, file)).text()))).join('\n').split(/\r?\n/)
   const commands = new Map<string, Set<string>>()
   const aliases = new Map<string, string>()
   const marks: Array<{ line: number, name: string }> = []
