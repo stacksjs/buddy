@@ -6,7 +6,7 @@ later steps can consume it with `fromJSON()` and trust its shape.
 ## Usage
 
 ```yaml
-- uses: stacksjs/buddy/action@v1
+- uses: stacksjs/buddy/action@v0.11.23
   id: notes
   with:
     prompt: Summarize the dependency changes merged this week as release notes.

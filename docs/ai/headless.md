@@ -50,7 +50,7 @@ that is right about what it covers.
 ## In a workflow
 
 ```yaml
-- uses: stacksjs/buddy/action@v1
+- uses: stacksjs/buddy/action@v0.11.23
   id: notes
   with:
     prompt: Summarize the dependency changes merged this week as release notes.
@@ -58,8 +58,14 @@ that is right about what it covers.
   env:
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
-- run: echo '${{ fromJSON(steps.notes.outputs.result).markdown }}'
+- env:
+    RELEASE_NOTES: ${{ fromJSON(steps.notes.outputs.result).markdown }}
+  run: printf '%s\n' "$RELEASE_NOTES"
 ```
+
+Hand the output to a script through `env:`, as above. Written straight into
+`run:`, it becomes part of the script, and a quote in what the model wrote is
+enough to run whatever follows it.
 
 The action is a thin wrapper over the CLI — `bunx @buddysh/buddy run` in any step
 does the same thing.
