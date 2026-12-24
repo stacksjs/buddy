@@ -14,7 +14,7 @@ Buddy does two jobs that usually take two bots and two subscriptions.
 
 It **reviews code** — pull requests and your local working tree — posting inline findings anchored to the lines you changed, answering `@buddy` questions in the thread, gating merges with real check runs, and repairing failing CI when the fix is unambiguous. An alternative to CodeRabbit and friends, except it runs as a step in your own workflow, against a provider you choose, with no third-party app installed on your repository.
 
-It also **manages dependencies** — scanning across npm, Bun, yarn, pnpm, Composer, Docker, GitHub Actions, pkgx, Launchpad, Go, Rust, Python, Ruby and Zig, grouping related packages, fetching real changelogs, and keeping a pinned dashboard issue. An alternative to Dependabot and Renovate, and it will migrate your existing config from either.
+It also **manages dependencies** — scanning across npm, Bun, yarn, pnpm, Composer, Docker, GitHub Actions, pkgx, Pantry, Go, Rust, Python, Ruby and Zig, grouping related packages, fetching real changelogs, and keeping a pinned dashboard issue. An alternative to Dependabot and Renovate, and it will migrate your existing config from either.
 
 Neither half requires the other. Run the reviewer with no dependency workflows, run the updater with no API key, or run both.
 
@@ -43,7 +43,7 @@ Neither half requires the other. Run the reviewer with no dependency workflows, 
 
 ### 📦 **Universal Package Support**
 
-- **Multi-Package Manager**: _Full support for Bun, npm, yarn, pnpm, Composer, Zig, pkgx & Launchpad_
+- **Multi-Package Manager**: _Full support for Bun, npm, yarn, pnpm, Composer, Zig, pkgx & Pantry_
 - **GitHub Actions**: _Automatically updates workflow dependencies (`actions/checkout@v4`, etc.)_
 - **Docker Images**: _Detects and updates Dockerfile base images and versions_
 - **Zig Dependencies**: _Manages build.zig.zon dependencies with URL and hash tracking_
@@ -65,7 +65,7 @@ Neither half requires the other. Run the reviewer with no dependency workflows, 
 
 ### 🎨 **Beautiful Pull Requests**
 
-- **Multi-Format Tables**: _Separate sections for npm, PHP/Composer, Zig, pkgx/Launchpad, and GitHub Actions_
+- **Multi-Format Tables**: _Separate sections for npm, PHP/Composer, Zig, pkgx/Pantry, and GitHub Actions_
 - **Rich Metadata**: _Confidence badges, adoption metrics, age indicators, and download stats_
 - **Detailed Changelogs**: _Automatic release notes and breaking change detection_
 - **Professional Formatting**: _Clean, readable PR descriptions with proper categorization_
@@ -194,7 +194,7 @@ The setup process includes:
 
 - **Project type detection** - Identifies library, application, monorepo, or unknown projects
 - **Package manager detection** - Detects Bun, npm, yarn, pnpm with lock file validation
-- **Dependency ecosystem analysis** - Finds pkgx, Launchpad dependency files
+- **Dependency ecosystem analysis** - Finds pkgx, Pantry dependency files
 - **GitHub Actions discovery** - Scans existing workflows for updates
 - **Intelligent recommendations** - Suggests optimal setup based on project characteristics
 
@@ -719,7 +719,7 @@ Buddy automatically detects and updates the following dependency file formats:
 - **composer.json** - PHP dependencies from Packagist
 - **composer.lock** - PHP lock file with exact versions
 - **build.zig.zon** - Zig package manager dependencies with URL and hash tracking
-- **deps.yaml**/**deps.yml** - Launchpad/pkgx dependency declarations
+- **deps.yaml**/**deps.yml** - Pantry/pkgx dependency declarations
 - **dependencies.yaml**/**dependencies.yml** - Alternative dependency file format
 - **pkgx.yaml**/**pkgx.yml** - pkgx-specific dependency files
 - **.deps.yaml**/**.deps.yml** - Hidden dependency configuration files
@@ -740,7 +740,7 @@ Detected anywhere in the tree, in all three naming conventions:
 
 `ARG` defaults a tag is built from, `COPY --from` and the `# syntax=` line are updated too. So are images in Compose files (`compose.yml`, `docker-compose.*.yml`), and the `container:`, `services:` and `docker://` images of workflows. `node` and `ubuntu` images stay on long-term support releases.
 
-All dependency files are parsed using the `ts-pantry` library to ensure compatibility with the pkgx registry ecosystem while maintaining support for tools like Launchpad that reuse the same registry format. GitHub Actions are detected by parsing `uses:` statements in workflow files and checking for updates via the GitHub releases API.
+All dependency files are parsed using the `ts-pantry` library to ensure compatibility with the pkgx registry ecosystem while maintaining support for tools like Pantry that reuse the same registry format. GitHub Actions are detected by parsing `uses:` statements in workflow files and checking for updates via the GitHub releases API.
 
 ### Pull Request Format
 
@@ -777,7 +777,7 @@ Focused table for Zig packages with repository links and update types:
 | httpz | 0.5.0 → 0.6.0 | 🟡 minor | build.zig.zon |
 ```
 
-#### 4. Launchpad/pkgx Dependencies
+#### 4. Pantry/pkgx Dependencies
 
 Simplified table focusing on package updates and file locations:
 
