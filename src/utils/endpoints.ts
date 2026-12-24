@@ -68,9 +68,48 @@ export function getGitHubApiUrl(config?: BuddyConfig): string {
 export function getGitHubServerUrl(config?: BuddyConfig): string {
   return normalizeBase(firstNonEmpty(
     onGitHub(config)?.serverUrl,
+    // The server the API is on, where only that is configured.
+    onGitHub(config)?.apiUrl && gitHubServerOf(normalizeBase(onGitHub(config)!.apiUrl!)),
     process.env.GITHUB_SERVER_URL,
     DEFAULT_GITHUB_SERVER_URL,
   )!)
+}
+
+/**
+ * The web address of the GitHub an API address belongs to.
+ *
+ * github.com and GHE.com put the API on a host of its own, Enterprise Server
+ * under a path.
+ *
+ * @param apiUrl - REST API base URL with no trailing slash
+ */
+export function gitHubServerOf(apiUrl: string): string {
+  if (apiUrl === DEFAULT_GITHUB_API_URL)
+    return DEFAULT_GITHUB_SERVER_URL
+  return /^https:\/\/api\.[^/]+\.ghe\.com$/i.test(apiUrl)
+    ? apiUrl.replace('//api.', '//')
+    : apiUrl.replace(/\/api\/v3$/, '')
+}
+
+/** The GraphQL endpoint next to a REST API base URL. */
+export function gitHubGraphqlOf(apiUrl: string): string {
+  const server = apiUrl.replace(/\/api\/v3$/, '')
+  return server === apiUrl ? `${apiUrl}/graphql` : `${server}/api/graphql`
+}
+
+/**
+ * The web address of the server the repository is on, whichever host that is.
+ *
+ * @param config - Loaded configuration
+ * @returns Base URL with no trailing slash
+ */
+export function getRepositoryServerUrl(config?: BuddyConfig): string {
+  const { provider = 'github', serverUrl, apiUrl } = config?.repository ?? {}
+  if (provider === 'gitlab')
+    return normalizeBase(firstNonEmpty(serverUrl, apiUrl?.replace(/\/api\/v4\/?$/, ''), process.env.CI_SERVER_URL, 'https://gitlab.com')!)
+  if (provider === 'bitbucket')
+    return normalizeBase(firstNonEmpty(serverUrl, 'https://bitbucket.org')!)
+  return getGitHubServerUrl(config)
 }
 
 /**

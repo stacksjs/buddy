@@ -19,17 +19,21 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { readLogArchive } from '../ci/log-archive'
 import { mapWithConcurrency } from '../utils/concurrency'
-import { getGitHubApiUrl } from '../utils/endpoints'
+import { DEFAULT_GITHUB_API_URL, getGitHubApiUrl, gitHubGraphqlOf, gitHubServerOf } from '../utils/endpoints'
 import { formatError, GitHubApiError } from '../utils/errors'
 import { assertUpdateTargetsExist, fileChangeBytes, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { isLockfileManifest, missingLockFiles, regenerateLockFiles } from '../utils/lock-file'
 import { LockfileRegenerationError } from './lock-files'
 import { getDefaultLogger } from '../utils/logger'
+import { truncateMarkdown } from '../utils/markdown'
 import { joinFileDiffs } from '../review/diff'
 import { isBuddyBranch } from '../utils/branches'
 import { NO_HOOKS } from '../utils/git'
 import { copyRegistryCredentials, openWorktree } from '../utils/worktree'
+
+/** Longest summary GitHub accepts for a check run; a longer one is refused with the whole result. */
+const MAX_CHECK_SUMMARY = 65_535
 
 /** Attributes a commit to the Actions bot without touching any git config. */
 const BOT_IDENTITY = [
@@ -724,9 +728,11 @@ export class GitHubProvider implements GitProvider {
         args.push('--draft')
       }
 
-      if (options.reviewers && options.reviewers.length > 0) {
-        this.logger.info(`🔍 Adding reviewers via CLI: ${options.reviewers.join(', ')}`)
-        args.push('--reviewer', options.reviewers.join(','))
+      const teams = (options.teamReviewers ?? []).map(team => team.includes('/') ? team : `${this.owner}/${team}`)
+      const reviewers = [...(options.reviewers ?? []), ...teams]
+      if (reviewers.length > 0) {
+        this.logger.info(`🔍 Adding reviewers via CLI: ${reviewers.join(', ')}`)
+        args.push('--reviewer', reviewers.join(','))
       }
 
       if (options.assignees && options.assignees.length > 0) {
@@ -898,9 +904,7 @@ export class GitHubProvider implements GitProvider {
    */
   /** The web origin git talks to: github.com, or a GitHub Enterprise host. */
   private gitServerUrl(): string {
-    return this.apiUrl === 'https://api.github.com'
-      ? 'https://github.com'
-      : this.apiUrl.replace(/\/api\/v3$/, '')
+    return gitHubServerOf(this.apiUrl)
   }
 
   private getEffectiveToken(requireWorkflowPermissions = false): string {
@@ -925,6 +929,7 @@ export class GitHubProvider implements GitProvider {
     // out as GITHUB_TOKEN.
     if (command === 'git' && tokenOverride)
       args = [...gitAuthConfigArgs(this.gitServerUrl(), tokenOverride), ...args]
+    const server = new URL(this.gitServerUrl()).host
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         stdio: 'pipe',
@@ -933,6 +938,9 @@ export class GitHubProvider implements GitProvider {
           ...process.env,
           GITHUB_TOKEN: effectiveToken,
           GH_TOKEN: effectiveToken,
+          // gh talks to github.com unless told otherwise, and has a variable of
+          // its own for the token of an Enterprise Server.
+          ...(server === 'github.com' ? {} : { GH_HOST: server, GH_ENTERPRISE_TOKEN: effectiveToken }),
         },
       })
 
@@ -1488,7 +1496,7 @@ export class GitHubProvider implements GitProvider {
         status: 'completed',
         conclusion: result.conclusion,
         completed_at: new Date().toISOString(),
-        output: { title: result.title, summary: result.summary },
+        output: { title: result.title, summary: truncateMarkdown(result.summary, MAX_CHECK_SUMMARY, '*Shortened to fit a check run. The log of this job has the rest.*') },
       })
 
       this.logger.info(`✅ Reported check run ${name}: ${result.conclusion}`)
@@ -1965,12 +1973,9 @@ export class GitHubProvider implements GitProvider {
    */
   /** Resolve the GraphQL endpoint for GitHub.com or GitHub Enterprise Server. */
   private graphqlUrl(): string {
-    if (this.apiUrl !== 'https://api.github.com')
-      return `${this.apiUrl.replace(/\/api\/v3\/?$/, '')}/api/graphql`
-    const envUrl = process.env.GITHUB_GRAPHQL_URL?.trim()
-    if (envUrl)
-      return envUrl
-    return 'https://api.github.com/graphql'
+    // The runner's own address, unless the configuration points somewhere else.
+    const isRunnersServer = this.apiUrl === (process.env.GITHUB_API_URL?.trim().replace(/\/+$/, '') || DEFAULT_GITHUB_API_URL)
+    return (isRunnersServer && process.env.GITHUB_GRAPHQL_URL?.trim()) || gitHubGraphqlOf(this.apiUrl)
   }
 
   private async graphqlRequest(query: string, variables: Record<string, unknown>): Promise<any> {

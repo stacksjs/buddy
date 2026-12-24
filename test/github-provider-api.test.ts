@@ -344,7 +344,37 @@ describe('gitHubProvider API surface', () => {
     })
   })
 
+  describe('servers other than github.com', () => {
+    const on = (apiUrl: string): GitHubProvider => new GitHubProvider('token', 'owner', 'repo', false, undefined, apiUrl, Logger.silent())
+
+    it('success case - points gh at the server the repository is on', async () => {
+      const print = ['-c', 'echo "$GH_HOST $GH_ENTERPRISE_TOKEN"']
+      expect(await on('https://github.acme.com/api/v3').runCommand('sh', print)).toBe('github.acme.com token\n')
+      expect(await on('https://api.acme.ghe.com').runCommand('sh', print)).toBe('acme.ghe.com token\n')
+      expect(await on('https://api.github.com').runCommand('sh', print)).not.toContain('token')
+    })
+
+    it.each([
+      ['https://github.acme.com/api/v3', 'https://github.acme.com/api/graphql'],
+      ['https://api.acme.ghe.com', 'https://api.acme.ghe.com/graphql'],
+      ['https://api.github.com', 'https://api.github.com/graphql'],
+    ])('success case - finds the GraphQL endpoint of %s', async (apiUrl, endpoint) => {
+      const calls = stubFetch(() => json({ data: { viewer: null } }))
+      await on(apiUrl).listOwnComments(1)
+      expect(calls[0]!.url).toBe(endpoint)
+    })
+  })
+
   describe('createCheckRun', () => {
+    it('edge case - shortens a summary GitHub would refuse', async () => {
+      const calls = stubFetch(() => json({}, 201))
+      await github().createCheckRun('buddy gate', 'abc', { conclusion: 'failure', title: 't', summary: 'a finding\n'.repeat(10_000) })
+
+      const { summary } = JSON.parse(calls[0]!.body!).output
+      expect(summary.length).toBeLessThanOrEqual(65_535)
+      expect(summary).toContain('Shortened to fit')
+    })
+
     it('failure case - logs instead of throwing when checks:write is missing', async () => {
       stubFetch(() => json({ message: 'Resource not accessible by integration' }, 403))
 
@@ -489,10 +519,12 @@ describe('gitHubProvider API surface', () => {
             { body: 'impostor', user: { login: 'github-actions', type: 'Organization' }, created_at: '2026-01-05T00:00:00Z' },
           ])
         }
+        if (call.url.includes('/pulls/4/comments'))
+          return json([{ body: 'inline', user: bot, created_at: '2026-01-01T00:00:00Z' }])
         return json([{ body: 'my review', user: bot, submitted_at: '2026-01-02T00:00:00Z' }])
       })
 
-      expect(await github().listOwnComments(4)).toEqual(['my review', 'mine, later'])
+      expect(await github().listOwnComments(4)).toEqual(['inline', 'my review', 'mine, later'])
     })
 
     it('failure case - trusts nothing when the account is unknown', async () => {
