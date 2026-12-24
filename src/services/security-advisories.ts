@@ -3,6 +3,7 @@ import type { Logger } from '../utils/logger'
 import { compareNumeric } from '../ecosystems/shared'
 import { AsyncMemo, chunk, mapWithConcurrency } from '../utils/concurrency'
 import { getGitHubAdvisoryUrl } from '../utils/endpoints'
+import { formatError } from '../utils/errors'
 import { fetchWithTimeout } from '../utils/http'
 
 const OSV_API = 'https://api.osv.dev'
@@ -53,7 +54,15 @@ export function toOsvEcosystem(dependencyType: Dependency['type']): string | nul
 }
 
 interface OsvBatchResponse {
-  results?: Array<{ vulns?: Array<{ id: string }> }>
+  results?: Array<{ vulns?: Array<{ id: string }>, next_page_token?: string }>
+}
+
+/** Raised when a strict advisory lookup could not check every package. */
+export class AdvisoryLookupError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AdvisoryLookupError'
+  }
 }
 
 interface OsvVulnerability {
@@ -331,17 +340,28 @@ export class SecurityAdvisoryService {
    *
    * Network failures degrade to an empty result rather than aborting a scan —
    * a dependency update run is still useful without advisory annotations, and
-   * OSV being unreachable should not block security patches from shipping.
+   * OSV being unreachable should not block security patches from shipping. A
+   * caller whose answer *is* the lookup, such as an audit, passes `strict`:
+   * there, "could not check" must not read as "nothing found".
    *
    * @param queries - Package/version pairs to check
+   * @param options - Lookup behaviour
+   * @param options.strict - Throw when any package could not be checked
    * @returns Map from `ecosystem:name@version` to the advisories affecting it
+   * @throws {AdvisoryLookupError} In strict mode, when the lookup is incomplete
    */
-  async findAdvisories(queries: readonly AdvisoryQuery[]): Promise<Map<string, SecurityAdvisory[]>> {
+  async findAdvisories(
+    queries: readonly AdvisoryQuery[],
+    options: { strict?: boolean } = {},
+  ): Promise<Map<string, SecurityAdvisory[]>> {
     const result = new Map<string, SecurityAdvisory[]>()
     if (queries.length === 0)
       return result
 
-    const idsByQuery = await this.queryBatch(queries)
+    const { byKey: idsByQuery, unchecked, reason } = await this.queryBatch(queries)
+    if (options.strict && unchecked > 0)
+      throw new AdvisoryLookupError(`Could not check ${unchecked} of ${queries.length} package(s) against OSV: ${reason}`)
+
     const uniqueIds = [...new Set([...idsByQuery.values()].flat())]
     if (uniqueIds.length === 0)
       return result
@@ -352,6 +372,10 @@ export class SecurityAdvisoryService {
       id => this.fetchVulnerability(id),
       this.concurrency,
     )
+
+    const missing = uniqueIds.filter((_, index) => !details[index])
+    if (options.strict && missing.length > 0)
+      throw new AdvisoryLookupError(`Could not read ${missing.length} advisory record(s) from OSV: ${missing.slice(0, 5).join(', ')}`)
 
     const byId = new Map<string, OsvVulnerability>()
     for (const vuln of details) {
@@ -477,48 +501,71 @@ export class SecurityAdvisoryService {
   /**
    * Run the OSV batch endpoint over all queries, chunked to the API limit.
    *
-   * @returns Map from {@link advisoryKey} to the advisory ids affecting it
+   * @returns Advisory ids per {@link advisoryKey}, and how many queries went
+   * unanswered with the reason the last one did
    */
-  private async queryBatch(queries: readonly AdvisoryQuery[]): Promise<Map<string, string[]>> {
+  private async queryBatch(
+    queries: readonly AdvisoryQuery[],
+  ): Promise<{ byKey: Map<string, string[]>, unchecked: number, reason: string }> {
     const byKey = new Map<string, string[]>()
-    const batches = chunk(queries, BATCH_SIZE)
+    let pending: Array<{ query: AdvisoryQuery, pageToken?: string }> = queries.map(query => ({ query }))
+    let unchecked = 0
+    let reason = ''
 
-    for (const batch of batches) {
-      try {
-        const response = await fetchWithTimeout(`${OSV_API}/v1/querybatch`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'User-Agent': 'buddy' },
-          body: JSON.stringify({
-            queries: batch.map(query => ({
-              package: { name: query.name, ecosystem: query.ecosystem },
-              version: query.version,
-            })),
-          }),
-          // A batch query has no side effects, so replaying it is safe despite
-          // being a POST.
-          retryNonIdempotent: true,
-          onRetry: ({ delayMs, reason }) =>
-            this.logger.debug(`OSV batch retry in ${Math.round(delayMs / 1000)}s (${reason})`),
-        })
+    while (pending.length > 0) {
+      const nextPages: typeof pending = []
 
-        if (!response.ok) {
-          this.logger.warn(`OSV advisory lookup failed: HTTP ${response.status}`)
-          continue
+      for (const batch of chunk(pending, BATCH_SIZE)) {
+        try {
+          const results = await this.requestBatch(batch)
+          batch.forEach(({ query }, index) => {
+            const entry = results[index]
+            const ids = entry?.vulns?.map(vuln => vuln.id) ?? []
+            if (ids.length > 0)
+              byKey.set(advisoryKey(query), [...byKey.get(advisoryKey(query)) ?? [], ...ids])
+            if (entry?.next_page_token)
+              nextPages.push({ query, pageToken: entry.next_page_token })
+          })
         }
+        catch (error) {
+          unchecked += batch.length
+          reason = formatError(error)
+          this.logger.warn(`OSV advisory lookup failed: ${reason}`)
+        }
+      }
 
-        const data = await response.json() as OsvBatchResponse
-        data.results?.forEach((entry, index) => {
-          const ids = entry.vulns?.map(vuln => vuln.id) ?? []
-          if (ids.length > 0)
-            byKey.set(advisoryKey(batch[index]), ids)
-        })
-      }
-      catch (error) {
-        this.logger.warn('OSV advisory lookup failed:', error)
-      }
+      pending = nextPages
     }
 
-    return byKey
+    return { byKey, unchecked, reason }
+  }
+
+  private async requestBatch(
+    batch: ReadonlyArray<{ query: AdvisoryQuery, pageToken?: string }>,
+  ): Promise<NonNullable<OsvBatchResponse['results']>> {
+    const response = await fetchWithTimeout(`${OSV_API}/v1/querybatch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'buddy' },
+      body: JSON.stringify({
+        queries: batch.map(({ query, pageToken }) => ({
+          package: { name: query.name, ecosystem: query.ecosystem },
+          version: query.version,
+          ...(pageToken ? { page_token: pageToken } : {}),
+        })),
+      }),
+      // A batch query has no side effects, so replaying it is safe despite
+      // being a POST.
+      retryNonIdempotent: true,
+      onRetry: ({ delayMs, reason }) =>
+        this.logger.debug(`OSV batch retry in ${Math.round(delayMs / 1000)}s (${reason})`),
+    })
+    if (!response.ok)
+      throw new Error(`HTTP ${response.status}`)
+
+    const { results } = await response.json() as OsvBatchResponse
+    if (results?.length !== batch.length)
+      throw new Error(`expected ${batch.length} results, got ${results?.length ?? 0}`)
+    return results
   }
 
   /** Fetch one advisory record, memoized across the run. */

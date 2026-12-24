@@ -165,6 +165,43 @@ describe('security-advisories', () => {
     })
   })
 
+  describe('findAdvisories in strict mode', () => {
+    const query = { name: 'lodash', version: '4.17.15', ecosystem: 'npm' }
+
+    it('failure case - throws when OSV cannot be reached', async () => {
+      fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 400))
+
+      await expect(new SecurityAdvisoryService(logger).findAdvisories([query], { strict: true }))
+        .rejects.toThrow('Could not check 1 of 1 package(s)')
+    })
+
+    it('failure case - throws when an advisory cannot be read', async () => {
+      fetchSpy = (spyOn(globalThis, 'fetch') as any).mockImplementation(async (url: any) =>
+        String(url).includes('querybatch')
+          ? jsonResponse({ results: [{ vulns: [{ id: 'GHSA-gone' }] }] })
+          : jsonResponse({}, 404))
+
+      await expect(new SecurityAdvisoryService(logger).findAdvisories([query], { strict: true }))
+        .rejects.toThrow('GHSA-gone')
+    })
+
+    it('success case - follows result pages', async () => {
+      const tokens: Array<string | undefined> = []
+      fetchSpy = (spyOn(globalThis, 'fetch') as any).mockImplementation(async (url: any, init: any) => {
+        if (!String(url).includes('querybatch'))
+          return jsonResponse({ id: String(url).split('/').pop(), database_specific: { severity: 'HIGH' } })
+        const token = JSON.parse(String(init.body)).queries[0].page_token
+        tokens.push(token)
+        return jsonResponse({ results: [token ? { vulns: [{ id: 'B' }] } : { vulns: [{ id: 'A' }], next_page_token: 'next' }] })
+      })
+
+      const result = await new SecurityAdvisoryService(logger).findAdvisories([query], { strict: true })
+
+      expect(tokens).toEqual([undefined, 'next'])
+      expect(result.get('npm:lodash@4.17.15')?.map(advisory => advisory.id)).toEqual(['A', 'B'])
+    })
+  })
+
   describe('annotateUpdates', () => {
     function mockOsv(fixedVersion: string | undefined, severity = 'HIGH') {
       return (spyOn(globalThis, 'fetch') as any).mockImplementation(async (url: any) => {

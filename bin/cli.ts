@@ -2750,15 +2750,31 @@ cli
     const rootDir = resolve(path ?? process.cwd())
     const logger = new Logger(options.verbose ?? false)
 
-    // Fast manifest discovery for workflows + direct manifests when lockfiles are absent,
-    // without paying for full Dockerfile/Zig multi-pass scans.
+    // Manifests cover what no lockfile does: workflow actions, and projects
+    // that do not commit one.
+    const { PackageScanner } = await import('../src/scanner/package-scanner')
+    const config = await resolveConfig()
+    // The report owns stdout, so scan progress would corrupt json and sarif.
+    const scanLogger = options.verbose ? logger : Logger.silent()
+    const packageFiles = await new PackageScanner(rootDir, scanLogger, config.packages?.ignorePaths).scanProject()
+
     const report = await auditRepositoryVulnerabilities({
       rootDir,
+      packageFiles,
       minimumSeverity: rawSeverity,
       directOnly: options.directOnly ?? false,
       includeLockfiles: true,
       logger,
+    }).catch((error: unknown) => {
+      process.stderr.write(`Audit incomplete: ${formatError(error)}\n`)
+      process.exit(2)
     })
+
+    // Usually a wrong path. Exiting 0 here told CI the project was clean.
+    if (packageFiles.length === 0 && report.summary.scannedLockfiles.length === 0) {
+      process.stderr.write(`Nothing to audit: no dependency manifests or lockfiles under ${rootDir}\n`)
+      process.exit(2)
+    }
 
     if (options.fix) {
       const applied = applyTransitiveSecurityOverrides(rootDir, report)

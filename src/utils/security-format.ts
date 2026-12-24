@@ -51,7 +51,7 @@ export function buildSuggestedOverrides(vulnerabilities: readonly VulnerableDepe
   }
   const snippet: Record<string, string> = Object.create(null)
   for (const [name, version] of best)
-    snippet[name] = `>=${version}`
+    snippet[name] = `^${version}`
   return { ...snippet }
 }
 
