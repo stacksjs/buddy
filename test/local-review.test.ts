@@ -58,7 +58,7 @@ describe('diff modes', () => {
 
 describe('collecting a local diff', () => {
   const cli = resolve(import.meta.dir, '../bin/cli.ts')
-  const SECRET = `const token = 'ghp_${'0123456789abcdefghijklmnopqrstuvwxyzAB'}'\n`
+  const SECRET = `const token = 'ghp_${'q7ZlM2vX9rTb4WnCk8PdHs5YgJ3fUa6EeRt1oKiL'}'\n`
   let root: string
 
   /** Run a command in the repository, without any AI key or CI context. */

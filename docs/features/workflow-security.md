@@ -116,12 +116,14 @@ The secret scanner is part of every review — including `buddy review --light`,
 
 | Detected | |
 | --- | --- |
-| AWS access key IDs | GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`) |
-| Anthropic API keys | OpenAI API keys |
-| Google API keys | Slack tokens |
+| AWS access key IDs and secret keys | GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`) |
+| Anthropic, OpenAI and OpenRouter API keys | GitLab tokens |
+| Google API keys | Slack tokens and webhook URLs |
+| Stripe live keys, restricted ones included | Discord webhook URLs |
 | Private key blocks | npm access tokens |
+| Passwords in database URLs | |
 
-The rule set is deliberately narrow. Broad entropy heuristics are left out on purpose: a secret scanner that cries wolf gets muted, and a muted scanner catches nothing. Matches inside `.example` and `.sample` files, fixtures and mocks are treated as examples, and lines marked `placeholder`, `dummy`, `redacted` or `your_key` are not reported.
+The rule set is deliberately narrow. Broad entropy heuristics are left out on purpose: a secret scanner that cries wolf gets muted, and a muted scanner catches nothing. Values that say they are not real, such as `your-key-here` or a row of `x`, are not reported. A credential in an example file, a fixture or a mock is reported as minor. When Buddy is wrong about a line, add `buddy:ignore-secret` to it.
 
 Because it needs no external tool and no key, it is the one analyzer guaranteed to be available — a committed credential is the finding least affordable to miss because a toolchain was absent.
 

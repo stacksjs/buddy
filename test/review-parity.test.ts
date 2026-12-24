@@ -18,7 +18,7 @@ index 111..222 100644
 +++ b/src/app.ts
 @@ -1,3 +1,4 @@
  const a = 1
-+const token = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
++const token = 'ghp_q7ZlM2vX9rTb4WnCk8PdHs5YgJ3fUa6EeRt1oKiL'
  const b = 2
 `
 
@@ -262,7 +262,7 @@ describe('analyzers on a pull request', () => {
     await fs.writeFile('src/app.ts', `const a = 1\nconst b = 2\n`)
 
     const { provider, seen } = stub({
-      'src/app.ts': `const a = 1\nconst token = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'\nconst b = 2\n`,
+      'src/app.ts': `const a = 1\nconst token = 'ghp_q7ZlM2vX9rTb4WnCk8PdHs5YgJ3fUa6EeRt1oKiL'\nconst b = 2\n`,
     })
     const config: BuddyConfig = {
       repository: { provider: 'github', owner: 'o', name: 'r', baseBranch: 'main' },

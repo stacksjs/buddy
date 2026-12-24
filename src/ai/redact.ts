@@ -27,8 +27,10 @@ const SECRET_PATTERNS: RegExp[] = [
   /(https?:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/)[^\s\u0022\u0027)]+/gi,
   // Authorization Bearer / Basic headers
   /\b((?:bearer|basic)\s+)[\w.\-~+/=]{16,}/gi,
-  // Basic auth embedded in URLs (https://user:pass@host)
-  /(https?:\/\/[^/\s:@]+:)[^/\s@]+@/gi,
+  // Stripe live keys
+  /\b[rs]k_live_[A-Za-z0-9]{16,}\b/g,
+  // Passwords embedded in URLs (https://user:pass@host, postgres://user:pass@host)
+  /(\b[a-z][a-z\d+.-]*:\/\/[^/\s:@]*:)[^/\s@]+@/gi,
 ]
 
 /**
@@ -119,7 +121,7 @@ export function redact(value: string): string {
   for (const pattern of SECRET_PATTERNS) {
     masked = masked.replace(pattern, (_match: string, prefix?: unknown, quote?: unknown) => {
       // Preserve URL scheme+user prefix (`https://user:`) or webhook base URL
-      if (typeof prefix === 'string' && /^https?:\/\//i.test(prefix))
+      if (typeof prefix === 'string' && /^[a-z][a-z\d+.-]*:\/\//i.test(prefix))
         return prefix.endsWith(':') ? `${prefix}${REDACTED}@` : `${prefix}${REDACTED}`
       // Assignment-shaped or auth-header matches keep their key/scheme prefix.
       // Guard `typeof quote === 'string'` because JS passes the numeric match

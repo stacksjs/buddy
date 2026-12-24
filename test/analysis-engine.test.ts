@@ -8,6 +8,10 @@ import { commandExists, runAnalyzers } from '../src/analysis/engine'
 
 let root: string
 
+// Put together here, so that no scanner takes the test for a leak.
+const AWS_KEY = ['AKIA', 'Q7ZLM2VX9RTB4WNC'].join('')
+const ALNUM = 'q7ZlM2vX9rTb4WnCk8PdHs5YgJ3fUa6EeRt1oKiL'
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'buddy-analysis-'))
 })
@@ -24,7 +28,7 @@ async function write(path: string, content: string): Promise<void> {
 
 describe('secret scanning', () => {
   it('success case - flags a committed AWS key', async () => {
-    await write('src/config.ts', 'const key = "AKIAIOSFODNN7EXAMPLE"\n')
+    await write('src/config.ts', `const key = "${AWS_KEY}"\n`)
 
     const findings = await secretsAnalyzer.run(['src/config.ts'], root)
 
@@ -34,34 +38,76 @@ describe('secret scanning', () => {
 
   it('success case - never echoes the credential back', async () => {
     // Quoting the match would copy the secret into the PR thread.
-    await write('src/config.ts', 'const key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"\n')
+    await write('src/config.ts', `const key = "ghp_${ALNUM}"\n`)
 
     const findings = await secretsAnalyzer.run(['src/config.ts'], root)
 
-    expect(findings[0].message).not.toContain('ghp_abcdefghij')
+    expect(findings[0].message).not.toContain(ALNUM.slice(0, 8))
     expect(findings[0].message).toContain('rotate it')
   })
 
   it('success case - reports the right line in a longer file', async () => {
-    await write('src/config.ts', `const a = 1\nconst b = 2\nconst key = "AKIAIOSFODNN7EXAMPLE"\n`)
+    await write('src/config.ts', `const a = 1\nconst b = 2\nconst key = "${AWS_KEY}"\n`)
 
     expect((await secretsAnalyzer.run(['src/config.ts'], root))[0].line).toBe(3)
   })
 
-  it('failure case - ignores obvious placeholders', async () => {
-    await write('src/config.ts', 'const key = "AKIAIOSFODNN7EXAMPLE" // your-key-here placeholder\n')
+  it('failure case - ignores values that are not credentials', async () => {
+    await write('src/config.ts', [
+      'const key = "AKIAIOSFODNN7EXAMPLE"',
+      `const key = "ghp_${'x'.repeat(36)}"`,
+      'const key = "sk-ant-your-key-goes-right-here"',
+      `const key = "ghp_${'0'.repeat(36)}"`,
+      '.sk-fading-circle-container-wrapper-element-large {}',
+      'postgres://user:${DB_PASSWORD}@db.acme.io/app',
+      'postgres://postgres:hunter22@localhost:5432/app',
+      'postgres://postgres:hunter22@db:5432/app',
+      `${AWS_KEY} // buddy:ignore-secret`,
+      'if (text.includes("-----BEGIN PRIVATE KEY-----"))',
+      '  return true',
+    ].join('\n'))
 
-    expect(await secretsAnalyzer.run(['src/config.ts'], root)).toHaveLength(0)
+    expect(await secretsAnalyzer.run(['src/config.ts'], root)).toEqual([])
   })
 
-  it('failure case - ignores example and fixture files', async () => {
-    // A scanner that cries wolf gets muted, and a muted scanner catches nothing.
-    await write('.env.example', 'AWS_KEY=AKIAIOSFODNN7EXAMPLE\n')
-    await write('test/fixtures/keys.ts', 'const k = "AKIAIOSFODNN7EXAMPLE"\n')
+  it('failure case - a word elsewhere on the line does not hide a credential', async () => {
+    await write('src/config.ts', `const key = "${AWS_KEY}" // not a placeholder, this is no fake\n`)
+
+    expect(await secretsAnalyzer.run(['src/config.ts'], root)).toHaveLength(1)
+  })
+
+  it('edge case - a credential in an example or fixture matters less, but is not ignored', async () => {
+    await write('.env.example', `AWS_KEY=${AWS_KEY}\n`)
+    await write('test/fixtures/keys.ts', `const k = "${AWS_KEY}"\n`)
 
     const findings = await secretsAnalyzer.run(['.env.example', 'test/fixtures/keys.ts'], root)
 
-    expect(findings).toHaveLength(0)
+    expect(findings.map(finding => finding.severity)).toEqual(['minor', 'minor'])
+  })
+
+  it.each([
+    ['aws-secret-key', `aws_secret_access_key = ${ALNUM}`],
+    ['stripe-live-key', `rk_live_${ALNUM}`],
+    ['slack-webhook', `https://hooks.slack.com/services/T02AB3CD4/B05EF6GH7/${ALNUM.slice(0, 24)}`],
+    ['discord-webhook', `https://discord.com/api/webhooks/123456789012345678/${ALNUM}${ALNUM}`],
+    ['database-url', 'DATABASE_URL=postgres://app:hunter22x@db.acme.io:5432/app'],
+    ['openai-key', `sk-proj-${ALNUM}_${ALNUM}`],
+    ['openai-key', `sk-${ALNUM}${ALNUM.slice(0, 8)}`],
+  ])('success case - detects %s', async (id, line) => {
+    await write('src/config', `one\n${line}\n`)
+
+    const findings = await secretsAnalyzer.run(['src/config'], root)
+    expect(findings.map(finding => [finding.category, finding.line])).toEqual([[id, 2]])
+  })
+
+  it('success case - reads files of any size and in UTF-16', async () => {
+    await write('dump.sql', `${'-- filler\n'.repeat(200_000)}${AWS_KEY}\n`)
+    await write('bundle.js', `${'a;'.repeat(700_000)}"${AWS_KEY}"`)
+    await writeFile(join(root, 'windows.env'), Buffer.from(`\uFEFFone\r\nKEY=${AWS_KEY}\r\n`, 'utf16le'))
+    await writeFile(join(root, 'image.bin'), Buffer.from(`\0\0${AWS_KEY}`))
+
+    const findings = await secretsAnalyzer.run(['dump.sql', 'bundle.js', 'windows.env', 'image.bin'], root)
+    expect(findings.map(finding => [finding.path, finding.line])).toEqual([['dump.sql', 200_001], ['bundle.js', 1], ['windows.env', 2]])
   })
 
   it('failure case - does not flag ordinary code', async () => {
@@ -75,9 +121,11 @@ describe('secret scanning', () => {
   })
 
   it('success case - detects a private key block', async () => {
-    await write('key.pem', '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n')
+    await write('key.pem', `-----BEGIN RSA PRIVATE KEY-----\n${ALNUM}\n`)
+    await write('key.json', `{"key": "-----BEGIN PRIVATE KEY-----\\n${ALNUM}"}`)
 
-    expect((await secretsAnalyzer.run(['key.pem'], root))[0].category).toBe('private-key')
+    const findings = await secretsAnalyzer.run(['key.pem', 'key.json'], root)
+    expect(findings.map(finding => [finding.path, finding.line, finding.category])).toEqual([['key.pem', 1, 'private-key'], ['key.json', 1, 'private-key']])
   })
 })
 
@@ -147,7 +195,7 @@ describe('analyzer selection', () => {
   })
 
   it('success case - finds a committed secret through the engine', async () => {
-    await write('src/leak.ts', 'const k = "AKIAIOSFODNN7EXAMPLE"\n')
+    await write('src/leak.ts', `const k = "${AWS_KEY}"\n`)
 
     const result = await runAnalyzers({ files: ['src/leak.ts'], root })
 
