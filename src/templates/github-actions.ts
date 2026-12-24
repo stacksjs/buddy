@@ -98,7 +98,7 @@ permissions:
   statuses: read
 
 concurrency:
-  group: buddy-\${{ github.ref }}
+  group: \${{ github.workflow }}-\${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -232,7 +232,7 @@ permissions:
   statuses: read
 
 concurrency:
-  group: buddy-\${{ github.ref }}
+  group: \${{ github.workflow }}-\${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -336,7 +336,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: buddy-\${{ github.ref }}
+  group: \${{ github.workflow }}-\${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -382,7 +382,7 @@ on:
         type: string
 
 concurrency:
-  group: buddy-\${{ github.ref }}
+  group: \${{ github.workflow }}-\${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -485,7 +485,7 @@ permissions:
   statuses: read
 
 concurrency:
-  group: buddy-\${{ github.ref }}
+  group: \${{ github.workflow }}-\${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { auditParsed, parseWorkflow } from '../src/security'
 import { generateUnifiedWorkflow } from '../src/setup'
+import { GitHubActionsTemplate } from '../src/templates/github-actions'
 
 interface Workflow {
   on: Record<string, { types?: string[], workflows?: string[], branches?: string[] } | undefined>
@@ -207,5 +208,19 @@ describe('generated workflow security', () => {
         expect(commands, `${name}: ${step.name}`).not.toContain('`')
       }
     }
+  })
+})
+
+describe('workflows generated side by side', () => {
+  it('success case - none waits for, or cancels, a run of another', () => {
+    const generated = [
+      ...Object.values(GitHubActionsTemplate.generateScheduledWorkflows()),
+      GitHubActionsTemplate.generateComprehensiveWorkflow(),
+      GitHubActionsTemplate.generateDockerWorkflow(),
+      GitHubActionsTemplate.generateMonorepoWorkflow(),
+      GitHubActionsTemplate.generateTestingWorkflow(),
+    ]
+    for (const content of generated)
+      expect((Bun.YAML.parse(content) as { concurrency: { group: string } }).concurrency.group).toBe('${{ github.workflow }}-${{ github.ref }}')
   })
 })
