@@ -10,7 +10,7 @@ import { BuddyError } from '../types'
 import { isDependencyFile, parseDependencyFile as parseDepFile } from '../utils/dependency-file-parser'
 import { isDockerfile, parseDockerfile as parseDockerfileUtil } from '../utils/dockerfile-parser'
 import { isGitHubActionsFile, parseGitHubActionsFile } from '../utils/github-actions-parser'
-import { extractEngines } from './package-json-extras'
+import { packageJsonDependencies } from './package-json'
 import { shouldSkipPackageDirectory, shouldSkipRelativePackagePath } from '../utils/package-paths'
 import { parsePantryLockFile } from '../utils/pantry-parser'
 import { parseZigManifest } from '../utils/zig-parser'
@@ -159,26 +159,11 @@ export class PackageScanner {
     try {
       const fullPath = join(this.projectPath, filePath)
       const content = await readFile(fullPath, 'utf-8')
-      const packageData = JSON.parse(content)
-
-      const dependencies: Dependency[] = []
-
-      // Parse different dependency types
-      this.extractDependencies(packageData.dependencies, 'dependencies', filePath, dependencies)
-      this.extractDependencies(packageData.devDependencies, 'devDependencies', filePath, dependencies)
-      this.extractDependencies(packageData.peerDependencies, 'peerDependencies', filePath, dependencies)
-      this.extractDependencies(packageData.optionalDependencies, 'optionalDependencies', filePath, dependencies)
-
-      // `engines` pins what the project runs on, which goes stale exactly like
-      // a library does. Reported with its own type so bumping it stays an
-      // explicit decision rather than an ordinary dependency update.
-      dependencies.push(...extractEngines(packageData.engines, filePath))
-
       return {
         path: filePath,
         type: 'package.json',
         content,
-        dependencies,
+        dependencies: packageJsonDependencies(content, this.getRelativePath(filePath)),
       }
     }
     catch (_error) {
@@ -488,30 +473,6 @@ export class PackageScanner {
     catch (_error) {
       this.logger.warn(`Failed to parse pantry.lock file ${filePath}:`, _error)
       return null
-    }
-  }
-
-  /**
-   * Extract dependencies from a dependency object
-   */
-  private extractDependencies(
-    deps: Record<string, string> | undefined,
-    type: Dependency['type'],
-    filePath: string,
-    dependencies: Dependency[],
-  ): void {
-    if (!deps || typeof deps !== 'object' || Array.isArray(deps))
-      return
-
-    for (const [name, version] of Object.entries(deps)) {
-      if (typeof version !== 'string')
-        continue
-      dependencies.push({
-        name,
-        currentVersion: version,
-        type,
-        file: this.getRelativePath(filePath),
-      })
     }
   }
 

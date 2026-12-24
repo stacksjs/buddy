@@ -1116,6 +1116,85 @@ export function parsePantryLock(
   return [...dedup.values()]
 }
 
+/** What a lockfile parser needs beyond the lockfile itself. */
+export interface LockfileContext {
+  /** Names the project depends on directly, for formats that do not record them */
+  directNames?: Set<string>
+  /** The `go.mod` beside a `go.sum`, which is what says which versions are in use */
+  goMod?: string
+}
+
+/** Lockfile names by the OSV ecosystem whose packages they pin. */
+export const LOCKFILES_BY_ECOSYSTEM: Readonly<Record<string, readonly string[]>> = {
+  'npm': ['bun.lock', 'pantry.lock', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'],
+  'Packagist': ['composer.lock'],
+  'crates.io': ['Cargo.lock'],
+  'Go': ['go.sum'],
+  'PyPI': ['uv.lock', 'poetry.lock', 'Pipfile.lock'],
+  'RubyGems': ['Gemfile.lock'],
+}
+
+/**
+ * The ecosystem a lockfile pins packages for.
+ *
+ * @param path - Lockfile path; only the file name is considered
+ * @returns The OSV ecosystem, or null when the file is not a supported lockfile
+ */
+export function lockfileEcosystem(path: string): string | null {
+  const name = path.split('/').pop() ?? ''
+  return Object.entries(LOCKFILES_BY_ECOSYSTEM).find(([, names]) => names.includes(name))?.[0] ?? null
+}
+
+/**
+ * Parse a lockfile in whichever supported format its name says it is.
+ *
+ * @param path - Lockfile path, recorded on each package
+ * @param content - Lockfile content
+ * @param context - Direct dependencies and `go.mod`, where the format needs them
+ * @returns The packages it pins, empty when the format is not supported
+ */
+export function parseLockfile(path: string, content: string, context: LockfileContext = {}): LockfilePackage[] {
+  const { directNames, goMod } = context
+
+  switch (path.split('/').pop()) {
+    case 'bun.lock':
+      return parseBunLock(content, path)
+    case 'package-lock.json':
+      return parsePackageLock(content, path)
+    case 'pnpm-lock.yaml':
+      return parsePnpmLock(content, path)
+    case 'yarn.lock':
+      return parseYarnLock(content, path, directNames)
+    case 'pantry.lock':
+      return parsePantryLock(content, path, directNames)
+    case 'composer.lock':
+      return parseComposerLock(content, path, directNames)
+    case 'Cargo.lock':
+      return parseCargoLock(content, path, directNames)
+    case 'go.sum':
+      return parseGoSum(content, path, goMod)
+    case 'uv.lock':
+    case 'poetry.lock':
+      return parsePythonTomlLock(content, path, directNames)
+    case 'Pipfile.lock':
+      return parsePipfileLock(content, path, directNames)
+    case 'Gemfile.lock':
+      return parseGemfileLock(content, path, directNames)
+    default:
+      return []
+  }
+}
+
+/** Read a file, or undefined when it is missing or unreadable. */
+function readOptional(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf-8')
+  }
+  catch {
+    return undefined
+  }
+}
+
 /**
  * Discover and parse all supported lockfiles in `rootDir` (including nested
  * projects like `bench/routing/bun.lock`) so vulnerability audits cover direct
@@ -1131,64 +1210,17 @@ export function scanLockfilePackages(
   if (!existsSync(rootDir))
     return { lockfiles, packages }
 
-  const discovered = discoverLockfiles(rootDir)
-
-  for (const relPath of discovered) {
-    const full = join(rootDir, relPath)
-    let content: string
-    try {
-      content = readFileSync(full, 'utf-8')
-    }
-    catch {
+  for (const path of discoverLockfiles(rootDir)) {
+    const content = readOptional(join(rootDir, path))
+    if (content === undefined)
       continue
-    }
 
-    const base = relPath.split('/').pop() ?? ''
-    lockfiles.push(relPath)
-
-    if (base === 'bun.lock') {
-      packages.push(...parseBunLock(content, relPath))
-    }
-    else if (base === 'package-lock.json') {
-      packages.push(...parsePackageLock(content, relPath))
-    }
-    else if (base === 'pnpm-lock.yaml') {
-      packages.push(...parsePnpmLock(content, relPath))
-    }
-    else if (base === 'yarn.lock') {
-      packages.push(...parseYarnLock(content, relPath, directNamesByEcosystem?.get('npm')))
-    }
-    else if (base === 'pantry.lock') {
-      packages.push(...parsePantryLock(content, relPath, directNamesByEcosystem?.get('npm')))
-    }
-    else if (base === 'composer.lock') {
-      packages.push(...parseComposerLock(content, relPath, directNamesByEcosystem?.get('Packagist')))
-    }
-    else if (base === 'Cargo.lock') {
-      packages.push(...parseCargoLock(content, relPath, directNamesByEcosystem?.get('crates.io')))
-    }
-    else if (base === 'go.sum') {
-      const goModPath = join(dirname(full), 'go.mod')
-      let goModContent: string | undefined
-      if (existsSync(goModPath)) {
-        try {
-          goModContent = readFileSync(goModPath, 'utf-8')
-        }
-        catch {
-          goModContent = undefined
-        }
-      }
-      packages.push(...parseGoSum(content, relPath, goModContent))
-    }
-    else if (base === 'uv.lock' || base === 'poetry.lock') {
-      packages.push(...parsePythonTomlLock(content, relPath, directNamesByEcosystem?.get('PyPI')))
-    }
-    else if (base === 'Pipfile.lock') {
-      packages.push(...parsePipfileLock(content, relPath, directNamesByEcosystem?.get('PyPI')))
-    }
-    else if (base === 'Gemfile.lock') {
-      packages.push(...parseGemfileLock(content, relPath, directNamesByEcosystem?.get('RubyGems')))
-    }
+    const ecosystem = lockfileEcosystem(path)
+    lockfiles.push(path)
+    packages.push(...parseLockfile(path, content, {
+      directNames: ecosystem ? directNamesByEcosystem?.get(ecosystem) : undefined,
+      goMod: ecosystem === 'Go' ? readOptional(join(rootDir, dirname(path), 'go.mod')) : undefined,
+    }))
   }
 
   return { lockfiles, packages }
