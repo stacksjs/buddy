@@ -9,6 +9,7 @@
  */
 import type { GitProvider } from '../../git/provider'
 import type { AgentTool, AgentToolOutput } from '../types'
+import { findIssue, findPullRequest } from '../../git/lookup'
 
 /** Characters of body text handed to the model. */
 const MAX_BODY_LENGTH = 20_000
@@ -45,8 +46,8 @@ export function createReadIssueTool(
     async run(_input, context): Promise<AgentToolOutput> {
       try {
         const subject = isPullRequest
-          ? (await provider.getPullRequests('all')).find(candidate => candidate.number === number)
-          : (await provider.getIssues('all')).find(candidate => candidate.number === number)
+          ? await findPullRequest(provider, number, 'all')
+          : await findIssue(provider, number, 'all')
 
         if (!subject)
           return { content: `Could not find ${noun} #${number}.`, isError: true }

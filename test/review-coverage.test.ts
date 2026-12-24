@@ -17,7 +17,7 @@ afterEach(() => {
   globalThis.fetch = realFetch
 })
 
-const TOKEN = `ghp_${'0123456789abcdefghijklmnopqrstuvwxyzAB'}`
+const TOKEN = ['ghp', 'q7ZlM2vX9rTb4WnCk8PdHs5YgJ3fUa6EeRt1'].join('_')
 
 /** Diff of a new file with these lines. */
 const added = (path: string, lines: string[]): string =>

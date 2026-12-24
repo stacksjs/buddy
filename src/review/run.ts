@@ -1,5 +1,6 @@
 import type { AiClient } from '../ai/types'
 import type { GitProvider, ReviewSubmission, ReviewSubmissionResult } from '../git/provider'
+import { findPullRequest } from '../git/lookup'
 import { assertSupports } from '../git/provider'
 import type { BuddyConfig } from '../types'
 import type { Logger } from '../utils/logger'
@@ -107,8 +108,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   // only way to get a dismissed finding back.
   const isFull = Boolean(options.full || options.previewFixes)
 
-  const prs = await provider.getPullRequests('open')
-  const pr = prs.find(candidate => candidate.number === prNumber)
+  const pr = await findPullRequest(provider, prNumber)
   if (!pr)
     return { status: `Could not find open pull request #${prNumber}.`, openFindings: [] }
 

@@ -98,6 +98,8 @@ export async function runPostMerge(
   config: PostMergeConfig = {},
   options: {
     baseBranch?: string
+    /** Where the pull request is, to tell its issues from another repository's */
+    repository?: { owner?: string, name?: string }
     logger?: Logger
     /**
      * Refresh the dependency dashboard.
@@ -144,7 +146,7 @@ export async function runPostMerge(
   }
 
   if (config.commentOnIssues) {
-    const linked = findLinkedIssues(pr.body ?? '')
+    const linked = findLinkedIssues(pr.body, options.repository)
 
     if (linked.length === 0) {
       skipped.push({ action: 'comment-on-issues', reason: 'no linked issues' })

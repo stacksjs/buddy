@@ -353,8 +353,15 @@ export async function runAiGates(
   return results
 }
 
-/** `Closes #12`, `Fixes: #3`, and the rest of GitHub/GitLab's closing keywords. */
-const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi
+/** An issue: `#12`, `GH-12`, `owner/repo#12` or a link to it. */
+const ISSUE = /(?:(?:https?:\/\/[^\s/]+\/)?(?<repository>[\w.-]+(?:\/[\w.-]+)+?)(?:(?:\/-)?\/issues\/|#)|\bGH-|#)(?<number>\d+)\b/i
+
+/** `Closes #12`, `Fixes: #3, #4 and #5`, and the rest of GitHub and GitLab's closing keywords. */
+const CLOSING = new RegExp(
+  `\\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|implement(?:s|ed|ing)?):?\\s+(?<issues>ISSUE(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+|\\s*&\\s*)ISSUE)*)`
+    .replaceAll('ISSUE', ISSUE.source.replace(/\?<\w+>/g, '?:')),
+  'gi',
+)
 
 /**
  * Find the issues a pull request body says it closes.
@@ -364,24 +371,23 @@ const CLOSING_KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/
  * or post-merge comments on unrelated issues.
  *
  * @param body - Pull request body
+ * @param repository - Where the pull request is. An issue named together with
+ * another repository is not one of its own
  * @returns Issue numbers, deduplicated, in order of appearance
  */
-export function findLinkedIssues(body: string): number[] {
+export function findLinkedIssues(body: string | null | undefined, repository?: { owner?: string, name?: string }): number[] {
   // Strip fenced blocks (variable fence lengths) before HTML comments and
   // multi-backtick inline code spans so comments inside fences or ``code``
   // cannot expose or swallow issue references.
-  const cleaned = body
+  const cleaned = (body ?? '')
     .replace(/(`{3,}|~{3,})[\s\S]*?\1/g, ' ')
     .replace(/(`+)[^`\n]*?\1/g, ' ')
     .replace(/<!--[\s\S]*?-->/g, ' ')
 
-  const numbers: number[] = []
-
-  for (const match of cleaned.matchAll(CLOSING_KEYWORD)) {
-    const number = Number(match[1])
-    if (number > 0 && !numbers.includes(number))
-      numbers.push(number)
-  }
-
-  return numbers
+  const own = `${repository?.owner}/${repository?.name}`.toLowerCase()
+  const issues = [...cleaned.matchAll(CLOSING)]
+    .flatMap(match => [...match.groups!.issues!.matchAll(new RegExp(ISSUE, 'gi'))])
+    .filter(({ groups }) => groups!.repository === undefined || groups!.repository.toLowerCase() === own)
+    .map(({ groups }) => Number(groups!.number))
+  return [...new Set(issues)].filter(number => number > 0)
 }

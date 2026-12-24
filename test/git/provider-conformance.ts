@@ -1,5 +1,6 @@
 import type { GitProvider, ProviderCapabilities } from '../../src/git/provider'
 import { describe, expect, it } from 'bun:test'
+import { findIssue, findPullRequest } from '../../src/git/lookup'
 
 /**
  * Behavioural contract every {@link GitProvider} must satisfy.
@@ -176,6 +177,8 @@ export function runProviderConformance(name: string, create: () => GitProvider):
         await provider.reopenPullRequest!(pr.number)
 
         expect((await provider.getPullRequests('open'))[0]?.number).toBe(pr.number)
+        expect(await findPullRequest(provider, pr.number)).toMatchObject({ number: pr.number })
+        expect(await findPullRequest(provider, 999)).toBeUndefined()
       })
 
       it('failure case - a provider without reopen says so rather than pretending', async () => {
@@ -253,6 +256,7 @@ export function runProviderConformance(name: string, create: () => GitProvider):
 
         expect(await provider.getIssues('open')).toHaveLength(0)
         expect(await provider.getIssues('closed')).toHaveLength(1)
+        expect(await findIssue(provider, (await provider.getIssues('closed'))[0]!.number)).toBeUndefined()
       })
 
       it('success case - unpinning is safe to call unconditionally', async () => {

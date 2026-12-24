@@ -97,6 +97,30 @@ function encodePathSegments(path: string): string {
 interface GitHubUser { login: string }
 interface GitHubLabel { name: string }
 interface GitHubRef { ref: string, sha?: string, repo?: { id?: number, full_name?: string } | null }
+/** Take GitHub's word that something does not exist, and pass any other error on. */
+function nullWhenMissing(error: unknown): null {
+  if (error instanceof GitHubApiError && (error.status === 404 || error.status === 410))
+    return null
+  throw error
+}
+
+interface GitHubIssueResponse {
+  number: number
+  title: string
+  body?: string | null
+  state: Issue['state']
+  html_url: string
+  created_at: string
+  updated_at: string
+  closed_at?: string | null
+  user: GitHubUser & { type?: string }
+  author_association?: string
+  assignees?: GitHubUser[]
+  labels?: Array<string | { name: string }>
+  /** Present when it is a pull request */
+  pull_request?: unknown
+}
+
 interface GitHubPullResponse {
   number: number
   title: string
@@ -1026,6 +1050,38 @@ export class GitHubProvider implements GitProvider {
     return paths
   }
 
+  private toPullRequest(pr: GitHubPullResponse): PullRequest {
+    const repoSlug = `${this.owner}/${this.repo}`.toLowerCase()
+    return {
+    number: pr.number,
+    title: pr.title,
+    body: pr.body ?? '',
+    head: pr.head.ref,
+    base: pr.base.ref,
+    state: pr.merged_at ? 'merged' : (pr.state as 'open' | 'closed'),
+    url: pr.html_url,
+    createdAt: new Date(pr.created_at),
+    updatedAt: new Date(pr.updated_at),
+    mergedAt: pr.merged_at ? new Date(pr.merged_at) : undefined,
+    ...(pr.closed_at ? { closedAt: new Date(pr.closed_at) } : {}),
+    author: pr.user.login,
+    reviewers: pr.requested_reviewers?.map(r => r.login) ?? [],
+    assignees: pr.assignees?.map(a => a.login) ?? [],
+    labels: pr.labels?.map(l => l.name) ?? [],
+    draft: pr.draft,
+    ...(pr.head.repo !== undefined
+      ? { isFromFork: pr.head.repo === null || pr.head.repo.full_name?.toLowerCase() !== repoSlug }
+      : {}),
+    ...(pr.head.sha ? { headSha: pr.head.sha } : {}),
+    ...(pr.auto_merge !== undefined ? { isQueuedToMerge: pr.auto_merge !== null } : {}),
+    }
+  }
+
+  async getPullRequest(prNumber: number): Promise<PullRequest | null> {
+    const pr = await this.apiRequestWithRetry(`GET /repos/${this.owner}/${this.repo}/pulls/${prNumber}`).catch(nullWhenMissing) as GitHubPullResponse | null
+    return pr && this.toPullRequest(pr)
+  }
+
   async getPullRequests(state: 'open' | 'closed' | 'all' = 'open'): Promise<PullRequest[]> {
     // Check cache first
     const cacheKey = `${state}`
@@ -1054,30 +1110,7 @@ export class GitHubProvider implements GitProvider {
           break
       }
 
-      const repoSlug = `${this.owner}/${this.repo}`.toLowerCase()
-      const prs: PullRequest[] = all.map(pr => ({
-        number: pr.number,
-        title: pr.title,
-        body: pr.body ?? '',
-        head: pr.head.ref,
-        base: pr.base.ref,
-        state: pr.merged_at ? 'merged' : (pr.state as 'open' | 'closed'),
-        url: pr.html_url,
-        createdAt: new Date(pr.created_at),
-        updatedAt: new Date(pr.updated_at),
-        mergedAt: pr.merged_at ? new Date(pr.merged_at) : undefined,
-        ...(pr.closed_at ? { closedAt: new Date(pr.closed_at) } : {}),
-        author: pr.user.login,
-        reviewers: pr.requested_reviewers?.map(r => r.login) ?? [],
-        assignees: pr.assignees?.map(a => a.login) ?? [],
-        labels: pr.labels?.map(l => l.name) ?? [],
-        draft: pr.draft,
-        ...(pr.head.repo !== undefined
-          ? { isFromFork: pr.head.repo === null || pr.head.repo.full_name?.toLowerCase() !== repoSlug }
-          : {}),
-        ...(pr.head.sha ? { headSha: pr.head.sha } : {}),
-        ...(pr.auto_merge !== undefined ? { isQueuedToMerge: pr.auto_merge !== null } : {}),
-      }))
+      const prs = all.map(pr => this.toPullRequest(pr))
 
       // Cache the result
       this.cache.pullRequests.set(cacheKey, { data: prs, timestamp: Date.now() })
@@ -2489,6 +2522,29 @@ export class GitHubProvider implements GitProvider {
     }
   }
 
+  private toIssue(issue: GitHubIssueResponse): Issue {
+    return {
+      number: issue.number,
+      title: issue.title,
+      body: issue.body ?? '',
+      state: issue.state,
+      url: issue.html_url,
+      createdAt: new Date(issue.created_at),
+      updatedAt: new Date(issue.updated_at),
+      closedAt: issue.closed_at ? new Date(issue.closed_at) : undefined,
+      author: issue.user.login,
+      isAuthorTrusted: issue.user.type === 'Bot' || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(issue.author_association ?? ''),
+      assignees: issue.assignees?.map(assignee => assignee.login) ?? [],
+      labels: issue.labels?.map(label => typeof label === 'string' ? label : label.name) ?? [],
+      pinned: false, // GitHub API doesn't return pinned status directly
+    }
+  }
+
+  async getIssue(issueNumber: number): Promise<Issue | null> {
+    const issue = await this.apiRequestWithRetry(`GET /repos/${this.owner}/${this.repo}/issues/${issueNumber}`).catch(nullWhenMissing) as GitHubIssueResponse | null
+    return issue && !issue.pull_request ? this.toIssue(issue) : null
+  }
+
   async getIssues(state: 'open' | 'closed' | 'all' = 'open'): Promise<Issue[]> {
     // Check cache first
     const cacheKey = `${state}`
@@ -2503,7 +2559,7 @@ export class GitHubProvider implements GitProvider {
       // with 100+ open issues, causing duplicate dashboard creation.
       const perPage = 100
       const maxPages = 20
-      const all: any[] = []
+      const all: GitHubIssueResponse[] = []
       for (let page = 1; page <= maxPages; page++) {
         const response = await this.apiRequestWithRetry(
           `GET /repos/${this.owner}/${this.repo}/issues?state=${state}&sort=updated&direction=desc&per_page=${perPage}&page=${page}`,
@@ -2515,23 +2571,8 @@ export class GitHubProvider implements GitProvider {
           break
       }
 
-      const issues = all
-        .filter((issue: any) => !issue.pull_request) // Filter out PRs (they're returned as issues by GitHub API)
-        .map((issue: any) => ({
-          number: issue.number,
-          title: issue.title,
-          body: issue.body || '',
-          state: issue.state,
-          url: issue.html_url,
-          createdAt: new Date(issue.created_at),
-          updatedAt: new Date(issue.updated_at),
-          closedAt: issue.closed_at ? new Date(issue.closed_at) : undefined,
-          author: issue.user.login,
-          isAuthorTrusted: issue.user.type === 'Bot' || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(issue.author_association),
-          assignees: issue.assignees?.map((a: any) => a.login) || [],
-          labels: issue.labels?.map((l: any) => typeof l === 'string' ? l : l.name) || [],
-          pinned: false, // GitHub API doesn't return pinned status directly
-        }))
+      // GitHub lists pull requests as issues too.
+      const issues = all.filter(issue => !issue.pull_request).map(issue => this.toIssue(issue))
 
       // Cache the result
       this.cache.issues.set(cacheKey, { data: issues, timestamp: Date.now() })

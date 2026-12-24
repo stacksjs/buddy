@@ -14,6 +14,7 @@ import { CLI, confirm, select } from '@stacksjs/clapp'
 import { version } from '../package.json'
 import { Buddy } from '../src/buddy'
 import { findConfigFile, getConfig } from '../src/config'
+import { findIssue, findPullRequest } from '../src/git/lookup'
 import { assertSupports, createProvider, supports } from '../src/git/provider'
 import {
   hasDashboardActions,
@@ -976,8 +977,7 @@ cli
       }
 
       // Get the PR to rebase
-      const prs = await gitProvider.getPullRequests('open')
-      const pr = prs.find(p => p.number === prNum)
+      const pr = await findPullRequest(gitProvider, prNum)
 
       if (!pr) {
         logger.error(`❌ Could not find open PR #${prNum}`)
@@ -2935,8 +2935,7 @@ cli
       }
       const provider = await providerFor(config, 'finishing touches', logger)
 
-      const prs = await provider.getPullRequests('open')
-      const pullRequest = prs.find(candidate => candidate.number === number)
+      const pullRequest = await findPullRequest(provider, number)
       if (!pullRequest) {
         logger.error(`❌ Pull request #${number} is not open`)
         process.exit(1)
@@ -3006,8 +3005,7 @@ cli
 
       const clearBoxes = async (): Promise<void> => {
         // Read again, so that an edit made in the meantime is not lost.
-        const freshPr = (await provider.getPullRequests('open').catch(() => []))
-          .find(candidate => candidate.number === number) ?? pullRequest
+        const freshPr = await findPullRequest(provider, number).catch(() => undefined) ?? pullRequest
         const cleared = clearTouchSelections(freshPr.body)
         if (cleared !== freshPr.body)
           await provider.updatePullRequest(number, { body: cleared })
@@ -3116,8 +3114,7 @@ cli
         provider.createIssueComment
           ? provider.createIssueComment(num, body)
           : provider.createComment(num, body)
-      const issues = await provider.getIssues('open')
-      const issue = issues.find(candidate => candidate.number === issueNumber)
+      const issue = await findIssue(provider, issueNumber)
 
       if (!issue) {
         logger.info(`ℹ️ Issue #${issueNumber} is not open`)
@@ -3257,8 +3254,7 @@ cli
       const { evaluateGates, findLinkedIssues, runAiGates, gateIcon, summarizeGates } = await import('../src/gates')
       const { parseManifest } = await import('../src/pr/pr-manifest')
 
-      const prs = await provider.getPullRequests('open')
-      const pr = prs.find(candidate => candidate.number === number)
+      const pr = await findPullRequest(provider, number)
       if (!pr) {
         logger.error(`❌ Pull request #${number} is not open`)
         process.exit(1)
@@ -3281,12 +3277,8 @@ cli
 
       // The linked issues are fetched so the assessment reads what the issue
       // actually says rather than only its number.
-      const linkedNumbers = findLinkedIssues(pr.body ?? '')
-      const allIssues = linkedNumbers.length > 0 ? await provider.getIssues('all') : []
-      const linkedIssues = linkedNumbers
-        .map(issueNumber => allIssues.find(issue => issue.number === issueNumber))
-        .filter((issue): issue is NonNullable<typeof issue> => Boolean(issue))
-        .map(issue => ({ number: issue.number, title: issue.title, body: issue.body }))
+      const linkedIssues = (await Promise.all(findLinkedIssues(pr.body, config.repository).map(linked => findIssue(provider, linked, 'all'))))
+        .flatMap(issue => issue ? [{ number: issue.number, title: issue.title, body: issue.body }] : [])
 
       const { createAiClient } = await import('../src/ai')
 
@@ -3367,6 +3359,7 @@ cli
       const { runPostMerge } = await import('../src/gates')
       const outcome = await runPostMerge(provider, pr, config.gates?.postMerge ?? {}, {
         baseBranch: config.repository?.baseBranch ?? pr.base,
+        repository: config.repository,
         logger,
         // Supplied here because refreshing means a full scan, which is
         // `Buddy`'s job rather than the gate module's.

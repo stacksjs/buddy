@@ -465,6 +465,11 @@ export class BitbucketProvider implements GitProvider {
     return all.map(pr => this.toPullRequest(pr))
   }
 
+  async getPullRequest(prNumber: number): Promise<PullRequest | null> {
+    const pr = await this.optional<BitbucketPullRequest>('GET', `/repositories/${this.slug}/pullrequests/${prNumber}`)
+    return pr && this.toPullRequest(pr)
+  }
+
   async updatePullRequest(prNumber: number, options: Partial<PullRequestOptions>): Promise<PullRequest> {
     // Bitbucket Cloud's PUT /pullrequests/{id} requires `title` and replaces
     // `reviewers` when omitted, so always read the current PR to preserve them.
@@ -575,6 +580,11 @@ export class BitbucketProvider implements GitProvider {
     const mapped = issues.map(issue => this.toIssue(issue))
 
     return state === 'all' ? mapped : mapped.filter(issue => issue.state === state)
+  }
+
+  async getIssue(issueNumber: number): Promise<Issue | null> {
+    const issue = await this.optional<BitbucketIssue>('GET', `/repositories/${this.slug}/issues/${issueNumber}`)
+    return issue && this.toIssue(issue)
   }
 
   async updateIssue(issueNumber: number, options: Partial<IssueOptions>): Promise<Issue> {

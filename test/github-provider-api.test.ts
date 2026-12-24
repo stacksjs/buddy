@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { GitHubProvider } from '../src/git/github-provider'
+import { findIssue, findPullRequest } from '../src/git/lookup'
 import { GitHubApiError } from '../src/utils/errors'
 import { FileChangeValidationError } from '../src/utils/file-changes'
 import { Logger } from '../src/utils/logger'
@@ -448,6 +449,34 @@ describe('gitHubProvider API surface', () => {
       const error = await github().getPullRequestDiff(3).catch((e: unknown) => e)
       expect(error).toBeInstanceOf(GitHubApiError)
       expect((error as GitHubApiError).status).toBe(404)
+    })
+  })
+
+  describe('getPullRequest and getIssue', () => {
+    const issue = { number: 4, title: 't', body: null, state: 'closed', html_url: 'u', created_at: '2026-01-01', updated_at: '2026-01-01', user: { login: 'a' } }
+
+    it('success case - reads one without listing the others', async () => {
+      const calls = stubFetch(call => json(call.url.includes('/pulls/') ? { ...issue, head: { ref: 'x' }, base: { ref: 'main' } } : issue))
+      const provider = github()
+
+      expect(await provider.getPullRequest(4)).toMatchObject({ number: 4, body: '', head: 'x', state: 'closed' })
+      expect(await provider.getIssue(4)).toMatchObject({ number: 4, body: '', state: 'closed', isAuthorTrusted: false })
+      expect(calls.map(call => new URL(call.url).pathname.split('/').slice(-2).join('/'))).toEqual(['pulls/4', 'issues/4'])
+      expect(await findPullRequest(provider, 4)).toBeUndefined()
+      expect(await findIssue(provider, 4, 'all')).toBeDefined()
+    })
+
+    it('failure case - there is none, or it is a pull request', async () => {
+      stubFetch(call => call.url.includes('/issues/5') ? json({ ...issue, pull_request: {} }) : json({ message: 'Not Found' }, 404))
+
+      expect(await github().getPullRequest(4)).toBeNull()
+      expect(await github().getIssue(4)).toBeNull()
+      expect(await github().getIssue(5)).toBeNull()
+    })
+
+    it('failure case - an outage is not an answer', async () => {
+      stubFetch(() => json({ message: 'no' }, 403))
+      await expect(github().getIssue(4)).rejects.toThrow('403')
     })
   })
 

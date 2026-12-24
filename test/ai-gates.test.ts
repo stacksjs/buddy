@@ -64,6 +64,17 @@ describe('linked-issue detection', () => {
     expect(findLinkedIssues('Closes #1, fixes #2 and resolved #3')).toEqual([1, 2, 3])
   })
 
+  it.each([
+    ['closes #1, #2 and #3', [1, 2, 3]],
+    ['Fixes: GH-4 & #5', [4, 5]],
+    ['Resolves acme/app#6 and other/app#7', [6]],
+    ['closes https://github.com/Acme/app/issues/8, https://github.com/other/app/issues/9.', [8]],
+    ['Closes https://gitlab.com/acme/app/-/issues/10', [10]],
+    ['Closes #11 and see #12', [11]],
+  ])('success case - reads "%s"', (body, expected) => {
+    expect(findLinkedIssues(body, { owner: 'acme', name: 'app' })).toEqual(expected)
+  })
+
   it('success case - deduplicates', () => {
     expect(findLinkedIssues('Closes #5. Also closes #5.')).toEqual([5])
   })
@@ -71,6 +82,7 @@ describe('linked-issue detection', () => {
   it('failure case - a bare reference is not a closing keyword', () => {
     // Mentioning an issue is not promising to close it.
     expect(findLinkedIssues('See #7 for background')).toEqual([])
+    expect(findLinkedIssues('Prefix #7, hotfix #8')).toEqual([])
   })
 
   it('edge case - an empty body links nothing', () => {

@@ -470,6 +470,11 @@ export class GitLabProvider implements GitProvider {
     return state === 'closed' ? mapped.filter(pr => pr.state !== 'open') : mapped
   }
 
+  async getPullRequest(prNumber: number): Promise<PullRequest | null> {
+    const mr = await this.optional<GitLabMergeRequest>('GET', `/projects/${this.projectId}/merge_requests/${prNumber}`)
+    return mr && this.toPullRequest(mr)
+  }
+
   async updatePullRequest(prNumber: number, options: Partial<PullRequestOptions>): Promise<PullRequest> {
     let title: string | undefined
     if (options.title !== undefined || options.draft !== undefined) {
@@ -613,6 +618,11 @@ export class GitLabProvider implements GitProvider {
     )
 
     return issues.map(issue => this.toIssue(issue))
+  }
+
+  async getIssue(issueNumber: number): Promise<Issue | null> {
+    const issue = await this.optional<GitLabIssue>('GET', `/projects/${this.projectId}/issues/${issueNumber}`)
+    return issue && this.toIssue(issue)
   }
 
   async updateIssue(issueNumber: number, options: Partial<IssueOptions>): Promise<Issue> {

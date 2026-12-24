@@ -3,6 +3,7 @@ import type { GitProvider } from '../git/provider'
 import type { BuddyConfig } from '../types'
 import type { CommandContext, CommandHandler, CommandOutcome } from './dispatcher'
 import { createAiClient } from '../ai'
+import { findPullRequest } from '../git/lookup'
 import { inertText } from '../utils/markdown'
 
 /** Everything the built-in handlers need to act. */
@@ -198,8 +199,7 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
  * @returns The reply, or null when the pull request is not open
  */
 async function pauseReply(deps: HandlerDeps, prNumber: number, isPaused: boolean, text: string): Promise<string | null> {
-  const prs = await deps.provider.getPullRequests('open')
-  if (!prs.some(candidate => candidate.number === prNumber))
+  if (!await findPullRequest(deps.provider, prNumber))
     return null
 
   const { emptyReviewState, serializeReviewState } = await import('../review/marker')

@@ -289,6 +289,11 @@ export interface GitProvider {
 
   createPullRequest: (options: PullRequestOptions) => Promise<PullRequest>
   getPullRequests: (state?: 'open' | 'closed' | 'all') => Promise<PullRequest[]>
+  /**
+   * One pull request in any state, as it is now, or null when there is none.
+   * Optional: without it, callers look for it in the list.
+   */
+  getPullRequest?: (prNumber: number) => Promise<PullRequest | null>
   updatePullRequest: (prNumber: number, options: Partial<PullRequestOptions>) => Promise<PullRequest>
   closePullRequest: (prNumber: number) => Promise<void>
   /**
@@ -334,6 +339,8 @@ export interface GitProvider {
 
   createIssue: (options: IssueOptions) => Promise<Issue>
   getIssues: (state?: 'open' | 'closed' | 'all') => Promise<Issue[]>
+  /** One issue in any state, or null when there is none. Optional, like `getPullRequest`. */
+  getIssue?: (issueNumber: number) => Promise<Issue | null>
   updateIssue: (issueNumber: number, options: Partial<IssueOptions>) => Promise<Issue>
   closeIssue: (issueNumber: number) => Promise<void>
 

@@ -14,6 +14,7 @@ import type { GitProvider } from '../git/provider'
 import type { Logger } from '../utils/logger'
 import type { ChangedEntry } from '../agent/changes'
 import type { FailureKind } from './classify'
+import { findPullRequest } from '../git/lookup'
 import { assertSupports, supports } from '../git/provider'
 import { baseBranchOf } from '../utils/base-branch'
 import { formatError } from '../utils/errors'
@@ -96,9 +97,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   // anything else that might spend one.
   let pullRequest: PullRequest | undefined
   if (options.prNumber) {
-    const open = await provider.getPullRequests('open')
-    pullRequest = open.find(candidate => candidate.number === options.prNumber)
-
+    pullRequest = await findPullRequest(provider, options.prNumber)
     if (!pullRequest)
       return `Could not find open pull request #${options.prNumber}.`
   }
@@ -186,8 +185,7 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     if ((isRepair || outcome.reran) && pullRequest) {
       try {
         // Re-fetch the latest PR body before upserting so concurrent edits are not clobbered.
-        const fresh = (await provider.getPullRequests('open').catch(() => []))
-          .find(candidate => candidate.number === options.prNumber)
+        const fresh = await findPullRequest(provider, pullRequest.number).catch(() => undefined)
         const latestBody = fresh?.body ?? pullRequest.body
         const latest = parseFixAttempts(latestBody)
 
