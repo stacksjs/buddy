@@ -1,6 +1,6 @@
 import type { DockerRegistryConfig } from '../registry/oci-client'
 import type { Dependency, PackageFile, PackageUpdate } from '../types'
-import { selectLatestTag } from '../registry/docker-tags'
+import { selectUpgradeTags } from '../registry/docker-tags'
 import { OciClient, parseImageRef } from '../registry/oci-client'
 import { getDefaultLogger } from './logger'
 
@@ -204,28 +204,45 @@ function parseImageReference(imageRef: string): { name: string, version: string,
 export async function fetchLatestDockerImageVersion(
   imageName: string,
   currentTag?: string,
-  options: { registries?: DockerRegistryConfig, includePrerelease?: boolean } = {},
+  options: DockerLookupOptions = {},
 ): Promise<string | null> {
+  return (await fetchDockerImageUpgrades(imageName, currentTag, options))[0] ?? null
+}
+
+/** How to look an image up. */
+export interface DockerLookupOptions {
+  registries?: DockerRegistryConfig
+  includePrerelease?: boolean
+}
+
+/**
+ * Every tag an image could move to, newest first.
+ *
+ * @param imageName - Image reference
+ * @param currentTag - Tag in the Dockerfile, whose variant and precision survive
+ * @param options - Registry credentials and pre-release behaviour
+ * @returns Newer tags, empty when there are none or the registry is unreachable
+ */
+export async function fetchDockerImageUpgrades(
+  imageName: string,
+  currentTag?: string,
+  options: DockerLookupOptions = {},
+): Promise<string[]> {
   try {
     const cleanName = imageName.replace(/\s*\(.*\)$/, '')
     const ref = parseImageRef(currentTag ? `${cleanName}:${currentTag}` : cleanName)
-
     const client = new OciClient({
       ...(options.registries ? { registries: options.registries } : {}),
       logger: getDefaultLogger(),
     })
 
-    const tags = await client.listTags(ref)
-    if (tags.length === 0)
-      return null
-
-    return selectLatestTag(ref.tag, tags, {
+    return selectUpgradeTags(ref.tag, await client.listTags(ref), {
       includePrerelease: options.includePrerelease ?? false,
     })
   }
   catch (error) {
-    getDefaultLogger().warn(`Failed to fetch latest version for Docker image ${imageName}:`, error)
-    return null
+    getDefaultLogger().warn(`Failed to fetch versions of Docker image ${imageName}:`, error)
+    return []
   }
 }
 

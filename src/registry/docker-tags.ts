@@ -97,15 +97,7 @@ export function sameVariant(a: string, b: string): boolean {
 /**
  * Find the newest tag that is an upgrade of the current one.
  *
- * Variant is preserved absolutely: an `-alpine` image must not be "updated"
- * to a Debian one. That would swap the base distribution underneath a
- * Dockerfile whose later `RUN apk add …` lines would then fail — a change
- * nobody asked for, arriving as a dependency bump.
- *
- * @param currentTag - The tag in the file
- * @param available - Tags the registry reported
- * @param options - Whether to consider pre-releases
- * @returns The newer tag, or null when there is nothing better
+ * @see {@link selectUpgradeTags} for what counts as an upgrade
  * @example
  * ```ts
  * selectLatestTag('20.10-alpine', ['20.11-alpine', '21.0', '20.11-slim'])
@@ -117,12 +109,33 @@ export function selectLatestTag(
   available: string[],
   options: { includePrerelease?: boolean } = {},
 ): string | null {
+  return selectUpgradeTags(currentTag, available, options)[0] ?? null
+}
+
+/**
+ * Find every tag that is an upgrade of the current one, newest first.
+ *
+ * Variant is preserved absolutely: an `-alpine` image must not be "updated"
+ * to a Debian one. That would swap the base distribution underneath a
+ * Dockerfile whose later `RUN apk add …` lines would then fail — a change
+ * nobody asked for, arriving as a dependency bump.
+ *
+ * @param currentTag - The tag in the file
+ * @param available - Tags the registry reported
+ * @param options - Whether to consider pre-releases
+ * @returns The newer tags, empty when there is nothing better
+ */
+export function selectUpgradeTags(
+  currentTag: string,
+  available: string[],
+  options: { includePrerelease?: boolean } = {},
+): string[] {
   const current = parseTag(currentTag)
   // A non-version tag (`latest`, `bookworm`, `stable`) is a moving target the
   // registry already updates; proposing a version for it would pin something
   // the author deliberately left floating.
   if (!current)
-    return null
+    return []
 
   const extractDistroNumbers = (suffix: string): number[] => {
     const m = /(?:^|[-_])(?:alpine|debian|ubuntu|centos|fedora|ubi)(\d+(?:\.\d+)*)(?=$|[-_])/.exec(suffix)
@@ -174,11 +187,7 @@ export function selectLatestTag(
     .filter(tag => tag.version.length === current.version.length)
     .filter(tag => compareTags(tag, current) > 0)
 
-  if (candidates.length === 0)
-    return null
-
-  candidates.sort((a, b) => compareTags(b, a))
-  return candidates[0].raw
+  return candidates.sort((a, b) => compareTags(b, a)).map(tag => tag.raw)
 }
 
 /**

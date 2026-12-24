@@ -27,6 +27,20 @@ export interface RegistryAuth {
 /** Per-host docker registry credentials, keyed by host. */
 export type DockerRegistryConfig = Record<string, RegistryAuth>
 
+/** Every manifest form a tag may resolve to. */
+const MANIFEST_TYPES = [
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ')
+
+/** The parts of an image index or manifest that lead to its configuration. */
+interface ImageManifest {
+  manifests?: Array<{ digest: string, platform?: { os?: string, architecture?: string } }>
+  config?: { digest?: string }
+}
+
 /** Docker Hub's API host, which is not the name written in an image ref. */
 const DOCKER_HUB_API = 'registry-1.docker.io'
 
@@ -334,14 +348,7 @@ export class OciClient {
     if (!target)
       return null
     const url = `https://${host}/v2/${ref.repository}/manifests/${encodeURIComponent(target)}`
-    const acceptHeaders = {
-      Accept: [
-        'application/vnd.oci.image.index.v1+json',
-        'application/vnd.oci.image.manifest.v1+json',
-        'application/vnd.docker.distribution.manifest.list.v2+json',
-        'application/vnd.docker.distribution.manifest.v2+json',
-      ].join(', '),
-    }
+    const acceptHeaders = { Accept: MANIFEST_TYPES }
 
     const response = await this.authorizedFetch(url, ref, {
       method: 'HEAD',
@@ -365,6 +372,38 @@ export class OciClient {
     }
 
     return null
+  }
+
+  /**
+   * When an image was built.
+   *
+   * Read from the image's own configuration, which every OCI registry serves,
+   * rather than from one vendor's tag API.
+   *
+   * @param ref - The image, with the tag to inspect
+   * @returns The build date, or null when the registry does not serve one or
+   * the image was built reproducibly with a placeholder in its place
+   */
+  async createdAt(ref: ImageRef): Promise<Date | null> {
+    const base = `https://${apiHostFor(ref.registry)}/v2/${ref.repository}`
+    const read = async <T>(path: string): Promise<T | null> => {
+      const response = await this.authorizedFetch(`${base}/${path}`, ref, { headers: { Accept: MANIFEST_TYPES } })
+      return response?.ok ? await response.json().catch(() => null) as T | null : null
+    }
+
+    let manifest = await read<ImageManifest>(`manifests/${encodeURIComponent(ref.tag || ref.digest || 'latest')}`)
+    if (manifest?.manifests) {
+      // Attestations sit beside the platforms, marked `unknown`.
+      const platforms = manifest.manifests.filter(entry => entry.platform?.os !== 'unknown')
+      const digest = (platforms.find(entry => entry.platform?.architecture === 'amd64') ?? platforms[0])?.digest
+      manifest = digest ? await read<ImageManifest>(`manifests/${digest}`) : null
+    }
+    if (!manifest?.config?.digest)
+      return null
+
+    const created = new Date((await read<{ created?: string }>(`blobs/${manifest.config.digest}`))?.created ?? '')
+    // Docker itself dates from 2013; anything older is a zeroed timestamp.
+    return created.getUTCFullYear() >= 2013 ? created : null
   }
 
   /** Fetch with the bearer/basic dance: try, honour a challenge, refresh expired token once. */
