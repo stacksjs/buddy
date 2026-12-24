@@ -13,6 +13,19 @@ export const DEFAULT_SCHEDULE: PipelineSchedule = {
 }
 
 /**
+ * Buddy compares against the base branch with git and regenerates lock files
+ * with the project's own package manager. The Bun image has neither git nor npm.
+ */
+const IMAGE = 'node:24'
+
+const IMAGE_NOTE = [
+  '# Has git, npm and yarn. Lock files are regenerated with the tool that made',
+  '# them, so a Composer or pantry project needs an image that has those too.',
+]
+
+const TOOLING = ['npm install --global bun', 'corepack enable pnpm']
+
+/**
  * Generate a `.gitlab-ci.yml` fragment that runs Buddy.
  *
  * GitLab has no equivalent of a workflow's `schedule:` block — pipeline
@@ -56,7 +69,10 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
   lines.push(
     '',
     '.buddy:',
-    '  image: oven/bun:1',
+    ...IMAGE_NOTE.map(line => `  ${line}`),
+    `  image: ${IMAGE}`,
+    '  before_script:',
+    ...TOOLING.map(command => `    - ${command}`),
     '',
     'buddy:update:',
     '  extends: .buddy',
@@ -117,16 +133,20 @@ export function generateGitLabPipeline(options: { review?: boolean } = {}): stri
  * @returns YAML to write to `bitbucket-pipelines.yml`
  */
 export function generateBitbucketPipeline(options: { review?: boolean } = {}): string {
+  const bitbucketTooling = TOOLING.map(command => `            - ${command}`)
   const lines = [
     '# Buddy — dependency updates for Bitbucket Cloud',
     '#',
     '# Bitbucket schedules live in the UI, not in this file:',
     '#   Repository settings → Pipelines → Schedules',
     '#',
-    '# Point a schedule at each custom pipeline below.',
+    '# Point a schedule at the buddy-update pipeline below.',
     '#',
     '# Set BITBUCKET_TOKEN as a secured repository variable. It needs',
     '# pull-request write and repository write.',
+    '#',
+    '# There is no dependency dashboard: it is an issue, and Bitbucket Cloud',
+    '# removed its issue tracker in August 2026.',
   ]
 
   if (options.review) {
@@ -140,7 +160,8 @@ export function generateBitbucketPipeline(options: { review?: boolean } = {}): s
 
   lines.push(
     '',
-    'image: oven/bun:1',
+    ...IMAGE_NOTE,
+    `image: ${IMAGE}`,
     '',
     'pipelines:',
     '  custom:',
@@ -148,19 +169,15 @@ export function generateBitbucketPipeline(options: { review?: boolean } = {}): s
     '      - step:',
     '          name: Dependency updates',
     '          script:',
+    ...bitbucketTooling,
     '            - bunx @buddysh/buddy update --verbose',
-    '',
-    '    buddy-dashboard:',
-    '      - step:',
-    '          name: Dependency dashboard',
-    '          script:',
-    '            - bunx @buddysh/buddy dashboard',
     '',
     '  pull-requests:',
     '    \'**\':',
     '      - step:',
     '          name: Buddy check',
     '          script:',
+    ...bitbucketTooling,
     '            - bunx @buddysh/buddy update-check --verbose',
   )
 
@@ -169,6 +186,7 @@ export function generateBitbucketPipeline(options: { review?: boolean } = {}): s
       '      - step:',
       '          name: Buddy review',
       '          script:',
+      ...bitbucketTooling,
       '            - |',
       '              if [ -n "$BITBUCKET_PR_ID" ]; then',
       '                if [ -n "$ANTHROPIC_API_KEY$OPENAI_API_KEY$GOOGLE_API_KEY$GEMINI_API_KEY$OPENROUTER_API_KEY" ]; then',

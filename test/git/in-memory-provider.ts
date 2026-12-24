@@ -33,6 +33,7 @@ export class InMemoryProvider implements GitProvider {
   capabilities(): ProviderCapabilities {
     return {
       ...NO_CAPABILITIES,
+      issues: true,
       inlineReviewComments: true,
       draftPullRequests: true,
       teamReviewers: true,

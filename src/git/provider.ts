@@ -38,6 +38,12 @@ export const PROVIDER_TRACKING_ISSUES: Record<string, string> = {}
  * `TypeError`, which is the intended pressure to check.
  */
 export interface ProviderCapabilities {
+  /**
+   * Open and update issues, which the dependency dashboard lives in.
+   *
+   * Bitbucket Cloud removed its issue tracker in August 2026.
+   */
+  issues: boolean
   /** Pin an issue to the top of the issue list (`pinIssue`/`unpinIssue`) */
   pinIssues: boolean
   /** Publish a check run against a commit (`createCheckRun`) */
@@ -96,6 +102,7 @@ export interface ProviderCapabilities {
 
 /** Capabilities all false, to spread over in a provider that supports few. */
 export const NO_CAPABILITIES: ProviderCapabilities = {
+  issues: false,
   pinIssues: false,
   checkRuns: false,
   inlineReviewComments: false,
@@ -481,12 +488,12 @@ export async function createProvider(
   switch (name) {
     case 'gitlab': {
       const { GitLabProvider } = await import('./gitlab-provider')
-      return new GitLabProvider(token, config.owner, config.name, config.apiUrl, options.logger)
+      return new GitLabProvider(token, config.owner, config.name, config.apiUrl, options.logger, options.projectPath)
     }
 
     case 'bitbucket': {
       const { BitbucketProvider } = await import('./bitbucket-provider')
-      return new BitbucketProvider(token, config.owner, config.name, config.apiUrl, options.logger)
+      return new BitbucketProvider(token, config.owner, config.name, config.apiUrl, options.logger, options.projectPath)
     }
 
     case 'github': {

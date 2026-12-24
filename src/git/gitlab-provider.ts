@@ -10,9 +10,11 @@ import type {
   ReviewThread,
   WorkflowRun,
 } from './provider'
+import process from 'node:process'
 import { formatError } from '../utils/errors'
 import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
+import { withLockFiles } from './lock-files'
 
 class GitLabApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -145,6 +147,7 @@ export class GitLabProvider implements GitProvider {
     repo: string,
     apiUrl?: string,
     logger?: Logger,
+    private readonly projectPath: string = process.cwd(),
   ) {
     this.apiUrl = (apiUrl ?? 'https://gitlab.com/api/v4').replace(/\/+$/, '')
     this.logger = logger ?? getDefaultLogger()
@@ -156,6 +159,7 @@ export class GitLabProvider implements GitProvider {
   capabilities(): ProviderCapabilities {
     return {
       // GitLab has no issue pinning at all.
+      issues: true,
       pinIssues: false,
       // Commit statuses are the closest analogue and are what `createCheckRun`
       // maps onto.
@@ -295,7 +299,8 @@ export class GitLabProvider implements GitProvider {
     if (files.length === 0)
       return
 
-    const normalized = files.map(file => ({
+    const complete = await withLockFiles(files, { projectPath: this.projectPath, baseBranch, logger: this.logger })
+    const normalized = complete.map(file => ({
       ...file,
       path: normalizeRepositoryPath(file.path),
     }))
@@ -313,6 +318,7 @@ export class GitLabProvider implements GitProvider {
         action: present ? 'update' : 'create',
         file_path: file.path,
         content: file.content,
+        ...(file.encoding ? { encoding: file.encoding } : {}),
       }
     }))
 

@@ -7,11 +7,15 @@ import type {
   ReviewSubmission,
   ReviewSubmissionResult,
 } from './provider'
+import { Buffer } from 'node:buffer'
+import { basename } from 'node:path'
+import process from 'node:process'
 import { BUDDY_BRANCH_PREFIXES, isBuddyBranch } from '../utils/branches'
 import { formatError } from '../utils/errors'
 import { normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
+import { withLockFiles } from './lock-files'
 
 class BitbucketApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -70,8 +74,8 @@ interface Paged<T> {
  * them — a feature that cannot work here degrades with a note rather than
  * failing halfway through a run.
  *
- * Its issue tracker is also optional per repository, so issue operations may
- * legitimately 404 on a repository that is otherwise fine.
+ * It no longer has an issue tracker either: Atlassian removed it, API included,
+ * on 20 August 2026. The issue methods remain for the interface and fail there.
  *
  * @example
  * ```ts
@@ -89,6 +93,7 @@ export class BitbucketProvider implements GitProvider {
     repo: string,
     apiUrl?: string,
     logger?: Logger,
+    private readonly projectPath: string = process.cwd(),
   ) {
     this.apiUrl = (apiUrl ?? 'https://api.bitbucket.org/2.0').replace(/\/+$/, '')
     this.logger = logger ?? getDefaultLogger()
@@ -97,6 +102,7 @@ export class BitbucketProvider implements GitProvider {
 
   capabilities(): ProviderCapabilities {
     return {
+      issues: false,
       pinIssues: false,
       // Bitbucket has commit statuses ("build statuses"), which is what
       // `createCheckRun` maps onto.
@@ -129,7 +135,7 @@ export class BitbucketProvider implements GitProvider {
     method: string,
     path: string,
     body?: unknown,
-    options: { raw?: boolean, form?: Record<string, string> | URLSearchParams } = {},
+    options: { raw?: boolean, form?: Record<string, string> | URLSearchParams | FormData } = {},
   ): Promise<T> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.token}`,
@@ -137,9 +143,13 @@ export class BitbucketProvider implements GitProvider {
       'User-Agent': 'buddy',
     }
 
-    let payload: string | undefined
+    let payload: string | FormData | undefined
 
-    if (options.form) {
+    if (options.form instanceof FormData) {
+      // fetch sets the content type itself, with the boundary it picked.
+      payload = options.form
+    }
+    else if (options.form) {
       headers['Content-Type'] = 'application/x-www-form-urlencoded'
       payload = options.form instanceof URLSearchParams
         ? options.form.toString()
@@ -257,7 +267,8 @@ export class BitbucketProvider implements GitProvider {
     if (files.length === 0)
       return
 
-    const normalized = files.map(file => ({
+    const complete = await withLockFiles(files, { projectPath: this.projectPath, baseBranch, logger: this.logger })
+    const normalized = complete.map(file => ({
       ...file,
       path: normalizeRepositoryPath(file.path),
     }))
@@ -265,13 +276,16 @@ export class BitbucketProvider implements GitProvider {
     // Bitbucket's `/src` endpoint creates the branch implicitly when `parents`
     // names a commit on the base. Prefixing file paths with `/` avoids
     // collisions with reserved form keys (`message`, `branch`, `parents`, `files`).
-    const params = new URLSearchParams()
+    // Binary content does not survive URL encoding, so it goes as a form upload.
+    const params = normalized.some(file => file.encoding) ? new FormData() : new URLSearchParams()
     params.append('message', message)
     params.append('branch', branchName)
 
     for (const file of normalized) {
       if (file.type === 'delete')
         params.append('files', file.path)
+      else if (file.encoding && params instanceof FormData)
+        params.append(`/${file.path}`, new Blob([Buffer.from(file.content, 'base64')]), basename(file.path))
       else
         params.append(`/${file.path}`, file.content)
     }

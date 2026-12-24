@@ -87,9 +87,8 @@ interface RepositorySettings {
 }
 ```
 
-Only `github` is implemented. `gitlab` and `bitbucket` type-check but are
-rejected at validation with a link to the issue tracking them, so a config
-typo cannot reach a workflow run.
+All three providers are implemented; [Git providers](../advanced/providers.md)
+lists what each platform supports.
 
 `apiUrl` defaults to `GITHUB_API_URL` when set — GitHub Actions exports it on
 both github.com and Enterprise Server runners — otherwise

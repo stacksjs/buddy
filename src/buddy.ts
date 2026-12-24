@@ -3479,10 +3479,6 @@ export class Buddy {
         throw new Error('Repository configuration is required for dashboard')
       }
 
-      if (this.config.repository.provider !== 'github') {
-        throw new Error('Dashboard is currently only supported for GitHub repositories')
-      }
-
       if (!this.config.repository.owner || !this.config.repository.name) {
         throw new Error(
           'Repository owner and name are required for dashboard. '
@@ -3498,6 +3494,13 @@ export class Buddy {
         ...(this.config.repository.token ? { token: this.config.repository.token } : {}),
         ...(this.config.repository.apiUrl ? { apiUrl: this.config.repository.apiUrl } : {}),
       }, { logger: this.logger, projectPath: this.projectPath })
+
+      if (!gitProvider.capabilities().issues) {
+        throw new Error(
+          `The dependency dashboard is an issue, and ${this.config.repository.provider} has no issue tracker. `
+          + 'Turn it off with `dashboard: { enabled: false }`.',
+        )
+      }
 
       // Collect dashboard data
       const dashboardData = await this.collectDashboardData(gitProvider)
@@ -3733,10 +3736,13 @@ export class Buddy {
       return await gitProvider.updateIssue(issueNumber, options)
     }
     catch (error) {
-      if (error instanceof GitHubApiError && error.isNotFound) {
+      const isGone = error instanceof GitHubApiError
+        ? error.isNotFound
+        : error instanceof Error && 'status' in error && error.status === 404
+      if (isGone) {
         this.logger.warn(
-          `Dashboard issue #${issueNumber} no longer exists in ${error.repository} `
-          + `(${error.status}); creating a replacement dashboard instead.`,
+          `Dashboard issue #${issueNumber} no longer exists in ${this.config.repository?.owner}/${this.config.repository?.name}; `
+          + `creating a replacement dashboard instead.`,
         )
         return null
       }

@@ -14,6 +14,7 @@ import { formatError, GitHubApiError } from '../utils/errors'
 import { assertUpdateTargetsExist, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { isLockfileManifest, missingLockFiles, regenerateLockFiles } from '../utils/lock-file'
+import { LockfileRegenerationError } from './lock-files'
 import { getDefaultLogger } from '../utils/logger'
 import { isBuddyBranch } from '../utils/branches'
 import { copyRegistryCredentials, NO_HOOKS } from '../utils/worktree'
@@ -180,13 +181,6 @@ interface GitHubPullResponse {
  * must bubble past the API fallback so we don't silently open a PR with
  * stale lockfiles.
  */
-class LockfileRegenerationError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'LockfileRegenerationError'
-  }
-}
-
 class GitBranchUpdateError extends Error {}
 
 /**
@@ -288,6 +282,7 @@ export class GitHubProvider implements GitProvider {
    */
   capabilities(): ProviderCapabilities {
     return {
+      issues: true,
       pinIssues: true,
       checkRuns: true,
       inlineReviewComments: true,

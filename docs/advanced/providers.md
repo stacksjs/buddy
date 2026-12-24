@@ -56,6 +56,7 @@ if (supports(provider, 'pinIssues', 'pinIssue'))
 
 | Capability             | Gates                                        |
 | ---------------------- | -------------------------------------------- |
+| `issues`               | Issues, which the dependency dashboard is    |
 | `pinIssues`            | `pinIssue`                                   |
 | `checkRuns`            | `createCheckRun`                             |
 | `inlineReviewComments` | `createReview` with line-anchored comments   |
@@ -76,6 +77,7 @@ if (supports(provider, 'pinIssues', 'pinIssue'))
 
 | Capability             | GitHub | GitLab | Bitbucket |
 | ---------------------- | ------ | ------ | --------- |
+| `issues`               | ✅     | ✅     | ❌ (removed by Atlassian in August 2026) |
 | `pinIssues`            | ✅     | ❌     | ❌        |
 | `checkRuns`            | ✅     | ✅ (commit statuses) | ✅ (build statuses) |
 | `inlineReviewComments` | ✅     | ✅     | ✅        |
@@ -172,7 +174,13 @@ and give no clue why.
 `BUDDY_JOB=update` and `BUDDY_JOB=dashboard`.
 
 **Bitbucket** — Repository settings → Pipelines → Schedules, pointed at the
-`buddy-update` and `buddy-dashboard` custom pipelines.
+`buddy-update` custom pipeline. There is no dashboard pipeline: the dashboard is
+an issue, and Bitbucket Cloud no longer has an issue tracker.
+
+Both templates run in `node:24` with Bun added. Buddy reads the base branch with
+git and regenerates lock files with the package manager that made them, so the
+image needs git and that package manager. Composer and pantry projects need an
+image that carries those as well.
 
 On GitLab, set `GITLAB_TOKEN` with `api` scope: the ambient `CI_JOB_TOKEN`
 cannot open merge requests, which is the failure a first scheduled run would

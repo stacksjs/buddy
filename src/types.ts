@@ -682,6 +682,8 @@ export interface FileChange {
   content: string
   /** Change type */
   type: 'create' | 'update' | 'delete'
+  /** How `content` is written; plain text when absent */
+  encoding?: 'base64'
 }
 
 export interface PullRequestOptions {

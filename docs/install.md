@@ -306,19 +306,17 @@ jobs:
 
 ```yaml
 dependency-updates:
-  image: oven/bun:latest
+  image: node:24
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
   script:
-
-    - bun install
+    - npm install --global bun
     - bunx @buddysh/buddy update
-
-  only:
-
-    - schedules
-
-  variables:
-    GITLAB_TOKEN: $CI_JOB_TOKEN
 ```
+
+Set `GITLAB_TOKEN` as a masked CI/CD variable with `api` scope; the ambient
+`CI_JOB_TOKEN` cannot open merge requests. `buddy setup` writes a complete
+pipeline, including the dashboard.
 
 ## Troubleshooting
 

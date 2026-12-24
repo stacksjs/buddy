@@ -1,6 +1,9 @@
 import type { GitProvider } from '../src/git/provider'
 import type { FakeRepo } from './git/fake-api'
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { BitbucketProvider } from '../src/git/bitbucket-provider'
 import { GitLabProvider } from '../src/git/gitlab-provider'
 import {
@@ -15,6 +18,11 @@ import { bitbucketApi, createRepo, gitlabApi } from './git/fake-api'
 import { runProviderConformance } from './git/provider-conformance'
 
 const realFetch = globalThis.fetch
+
+// A project without lock files: left to default, these would run the package
+// managers on buddy's own checkout.
+const project = mkdtempSync(join(tmpdir(), 'buddy-providers-'))
+afterAll(() => rmSync(project, { recursive: true, force: true }))
 
 afterEach(() => {
   globalThis.fetch = realFetch
@@ -32,13 +40,13 @@ afterEach(() => {
 runProviderConformance('gitlab', () => {
   const repo = createRepo()
   globalThis.fetch = gitlabApi(repo)
-  return new GitLabProvider('token', 'group/sub', 'repo', 'https://gitlab.test/api/v4', Logger.silent())
+  return new GitLabProvider('token', 'group/sub', 'repo', 'https://gitlab.test/api/v4', Logger.silent(), project)
 })
 
 runProviderConformance('bitbucket', () => {
   const repo = createRepo()
   globalThis.fetch = bitbucketApi(repo)
-  return new BitbucketProvider('token', 'workspace', 'repo', 'https://api.bitbucket.test/2.0', Logger.silent())
+  return new BitbucketProvider('token', 'workspace', 'repo', 'https://api.bitbucket.test/2.0', Logger.silent(), project)
 })
 
 /** A GitLab provider over a fresh repository. */
@@ -46,7 +54,7 @@ function gitlab(): { provider: GitLabProvider, repo: FakeRepo } {
   const repo = createRepo()
   globalThis.fetch = gitlabApi(repo)
   return {
-    provider: new GitLabProvider('token', 'group/sub', 'repo', 'https://gitlab.test/api/v4', Logger.silent()),
+    provider: new GitLabProvider('token', 'group/sub', 'repo', 'https://gitlab.test/api/v4', Logger.silent(), project),
     repo,
   }
 }
@@ -56,7 +64,7 @@ function bitbucket(): { provider: BitbucketProvider, repo: FakeRepo } {
   const repo = createRepo()
   globalThis.fetch = bitbucketApi(repo)
   return {
-    provider: new BitbucketProvider('token', 'workspace', 'repo', 'https://api.bitbucket.test/2.0', Logger.silent()),
+    provider: new BitbucketProvider('token', 'workspace', 'repo', 'https://api.bitbucket.test/2.0', Logger.silent(), project),
     repo,
   }
 }
@@ -71,7 +79,7 @@ describe('gitlab specifics', () => {
       return new Response('{}', { status: 404 })
     }) as unknown as typeof fetch
 
-    const provider = new GitLabProvider('t', 'group/sub', 'repo', 'https://gitlab.test/api/v4', Logger.silent())
+    const provider = new GitLabProvider('t', 'group/sub', 'repo', 'https://gitlab.test/api/v4', Logger.silent(), project)
     await provider.branchExists('x')
 
     expect(seen).toContain('group%2Fsub%2Frepo')
@@ -228,6 +236,7 @@ describe('bitbucket specifics', () => {
     expect(caps.commentReactions).toBe(false)
     expect(caps.ciLogs).toBe(false)
     expect(caps.pinIssues).toBe(false)
+    expect(caps.issues).toBe(false)
     expect(caps.reopenPullRequests).toBe(false)
     expect(caps.reviewSuggestions).toBe(false)
   })
@@ -311,7 +320,8 @@ describe('CI templates', () => {
     const yaml = generateBitbucketPipeline()
 
     expect(yaml).toContain('buddy-update:')
-    expect(yaml).toContain('buddy-dashboard:')
+    // Its issue tracker is gone, so there is nowhere for a dashboard to live.
+    expect(yaml).not.toContain('buddy dashboard')
     expect(yaml).toContain('pull-requests:')
   })
 
@@ -322,19 +332,31 @@ describe('CI templates', () => {
     expect(() => Bun.YAML.parse(generateBitbucketPipeline({ review: true }))).not.toThrow()
   })
 
-  it('security case - templates avoid running untrusted project bun install and pin oven/bun:1', () => {
+  it('security case - templates leave project dependencies uninstalled, and pin their image', () => {
     const gl = generateGitLabPipeline({ review: true })
     const bb = generateBitbucketPipeline({ review: true })
 
     for (const yaml of [gl, bb]) {
-      expect(yaml).toContain('image: oven/bun:1')
-      expect(yaml).not.toContain('oven/bun:latest')
+      expect(yaml).toContain('image: node:24')
       expect(yaml).not.toContain('bun install')
       expect(yaml).not.toContain('dashboard --pin')
       expect(yaml).toContain('--light')
     }
     expect(gl).toContain('"$CI_MERGE_REQUEST_IID"')
     expect(bb).toContain('"$BITBUCKET_PR_ID"')
+  })
+
+  it('success case - every job has the tools lock files need', () => {
+    const gl = Bun.YAML.parse(generateGitLabPipeline({ review: true })) as Record<string, { extends?: string, before_script?: string[] }>
+    expect(gl['.buddy']!.before_script).toContain('npm install --global bun')
+    expect(Object.entries(gl).filter(([name]) => name !== '.buddy').every(([, job]) => job.extends === '.buddy')).toBe(true)
+
+    const bb = Bun.YAML.parse(generateBitbucketPipeline({ review: true })) as {
+      pipelines: Record<string, Record<string, Array<{ step: { script: string[] } }>>>
+    }
+    const steps = Object.values(bb.pipelines).flatMap(pipelines => Object.values(pipelines).flat())
+    expect(steps).toHaveLength(3)
+    expect(steps.every(({ step }) => step.script[0] === 'npm install --global bun')).toBe(true)
   })
 
   it('success case - resolves a template per provider', () => {

@@ -8,6 +8,7 @@ import { Buddy } from '../src/buddy'
 import { CLOSED_BY_BUDDY } from '../src/pr/lifecycle'
 import { GitHubProvider } from '../src/git/github-provider'
 import { serializeManifest } from '../src/pr/pr-manifest'
+import { createRepo, gitlabApi } from './git/fake-api'
 
 /**
  * Orchestration-layer coverage for src/buddy.ts: the auto-merge fallback loop,
@@ -673,13 +674,29 @@ describe('buddy orchestration', () => {
       expect(fetchCalls.some(call => call.method === 'POST' && call.url.endsWith('/issues'))).toBe(false)
     })
 
-    it('failure case - rejects non-GitHub providers with a clear error', async () => {
+    it('success case - creates one on GitLab, then updates it', async () => {
+      const repo = createRepo()
+      globalThis.fetch = gitlabApi(repo)
       const buddy = new Buddy(
-        { logLevel: 'silent', repository: { provider: 'gitlab', owner: 'o', name: 'r' } } as BuddyConfig,
+        { logLevel: 'silent', repository: { provider: 'gitlab', owner: 'group/sub', name: 'r', token: 't' } } as BuddyConfig,
         projectDir,
       )
 
-      await expect(buddy.createOrUpdateDashboard()).rejects.toThrow('only supported for GitHub')
+      const created = await buddy.createOrUpdateDashboard()
+      const updated = await buddy.createOrUpdateDashboard()
+
+      expect(updated.number).toBe(created.number)
+      expect(repo.issues.size).toBe(1)
+      expect(repo.issues.get(created.number)?.title).toContain('Dashboard')
+    })
+
+    it('failure case - says why there is none on Bitbucket', async () => {
+      const buddy = new Buddy(
+        { logLevel: 'silent', repository: { provider: 'bitbucket', owner: 'o', name: 'r', token: 't' } } as BuddyConfig,
+        projectDir,
+      )
+
+      await expect(buddy.createOrUpdateDashboard()).rejects.toThrow('no issue tracker')
     })
 
     it('failure case - rejects a repository missing owner and name', async () => {
