@@ -152,6 +152,36 @@ export async function completeGroup(
   return updates === group.updates ? group : withUpdates(group, updates)
 }
 
+/**
+ * Take updates that wait for their window out of a group.
+ *
+ * What the open pull request already carries stays, at the version it has
+ * there: taking it out would rewrite the pull request twice per window.
+ *
+ * @param group - Group to propose
+ * @param carried - Updates in the open pull request, if there is one
+ * @param isHeld - Whether an update has to wait
+ */
+export function withoutHeld(
+  group: UpdateGroup,
+  carried: CarriedUpdate[],
+  isHeld: (update: PackageUpdate) => boolean,
+): UpdateGroup {
+  if (!group.updates.some(isHeld))
+    return group
+
+  return withUpdates(group, group.updates.flatMap((update) => {
+    if (!isHeld(update))
+      return [update]
+    const existing = carried.find(entry => isSamePackage(entry, update) && (!entry.file || entry.file === update.file))
+    if (!existing)
+      return []
+    // A digest or commit belongs to the newer version, so there it has to move.
+    const { catalog: _catalog, ...tied } = update.resolved ?? {}
+    return Object.keys(tied).length > 0 ? [update] : [{ ...update, newVersion: existing.target, updateType: typeOf(existing) }]
+  }))
+}
+
 /** A group with other updates in it, sized to match. */
 export function withUpdates(group: UpdateGroup, updates: PackageUpdate[]): UpdateGroup {
   const updateType = updates.reduce<UpdateType>((highest, update) => RANK[update.updateType] > RANK[highest] ? update.updateType : highest, 'patch')

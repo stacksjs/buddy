@@ -57,6 +57,8 @@ export interface PackageRule {
 /** The effects that survived rule evaluation for one update. */
 export interface ResolvedEffects {
   enabled: boolean
+  /** Outside its `schedule`: not to be proposed or merged now, but still wanted */
+  isHeld?: boolean
   strategy?: PackageRule['strategy']
   groupName?: string
   labels: string[]
@@ -289,8 +291,6 @@ export function resolveRuleEffects(
     prPriority: 0,
   }
 
-  let isHeld = false
-
   for (const rule of rules) {
     if (!ruleMatches(rule, update))
       continue
@@ -298,7 +298,7 @@ export function resolveRuleEffects(
     if (rule.schedule) {
       const isInWindow = matchesSchedule(rule.schedule, now, rule.scheduleTimezone)
       if (rule.enabled !== false)
-        isHeld = !isInWindow
+        effects.isHeld = !isInWindow
       else if (!isInWindow)
         continue
     }
@@ -334,18 +334,18 @@ export function resolveRuleEffects(
     }
   }
 
-  // Outside its window an update is not proposed, and one proposed earlier is
-  // not merged either.
-  if (isHeld) {
-    effects.enabled = false
+  // Whether a held update may be proposed also depends on what is open already
+  // and whether it fixes a vulnerability. That it must not merge does not.
+  if (effects.isHeld)
     effects.autoMerge = false
-  }
 
   return effects
 }
 
 /**
  * Drop updates a rule disabled, and retarget those a rule constrains.
+ *
+ * Updates held until their window are returned with `effects.isHeld` set.
  *
  * @param updates - Candidate updates
  * @param rules - Rules in configuration order

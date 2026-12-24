@@ -102,6 +102,7 @@ interface GitLabMergeRequest {
   reviewers?: Array<{ username: string }>
   assignees?: Array<{ username: string }>
   labels?: string[]
+  merge_when_pipeline_succeeds?: boolean
 }
 
 /** GitLab's issue. */
@@ -1052,6 +1053,7 @@ export class GitLabProvider implements GitProvider {
         ? { isFromFork: mr.source_project_id !== mr.target_project_id }
         : {}),
       ...(mr.sha ? { headSha: mr.sha } : {}),
+      ...(mr.merge_when_pipeline_succeeds !== undefined ? { isQueuedToMerge: mr.merge_when_pipeline_succeeds } : {}),
     }
   }
 

@@ -1,5 +1,5 @@
 import type { UpdateCandidate } from '../src/rules/version-policy'
-import type { BuddyConfig, PullRequest, UpdateSelection } from '../src/types'
+import type { BuddyConfig, PackageUpdate, PullRequest, UpdateSelection } from '../src/types'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import { GitHubProvider } from '../src/git/github-provider'
 import { belongsToGroup, isDeclined, refreshedLabels, wasClosedByBuddy } from '../src/pr/lifecycle'
 import { parseManifest } from '../src/pr/pr-manifest'
 import { RegistryClient } from '../src/registry/registry-client'
+import { SecurityAdvisoryService } from '../src/services/security-advisories'
 import { InMemoryProvider } from './git/in-memory-provider'
 
 const TOKENS = ['GITHUB_TOKEN', 'BUDDY_TOKEN', 'BUDDY_BOT_TOKEN', 'GITHUB_REPOSITORY']
@@ -240,6 +241,90 @@ describe('runs that look at part of the updates', () => {
     const [pr] = await open()
     await buddyFor({ packages: { strategy: 'patch' } }).refreshPullRequest(provider, pr!, { force: true })
     expect(contents((await open())[0])).toEqual({ 'left-pad': '1.0.1', 'react': '1.2.0' })
+  })
+})
+
+describe('updates that wait for their window', () => {
+  // The day before yesterday, whenever this runs.
+  const past = new Date(Date.now() - 2 * 86_400_000).getUTCDate()
+  const waiting = { packages: { rules: [{ matchPackages: ['react'], schedule: `* * ${past} * *`, scheduleTimezone: 'UTC' }] } } as BuddyConfig
+
+  it('are not proposed', async () => {
+    await run(undefined, waiting)
+    expect((await open()).map(contents)).toEqual([{ 'left-pad': '1.0.1' }])
+  })
+
+  it('stay in the pull request that has them, at the version it has', async () => {
+    await run()
+    published = { 'left-pad': ['1.0.2'], 'react': ['1.3.0'], 'vue': ['1.1.0'] }
+    await run(undefined, waiting)
+    expect((await open()).map(contents)).toEqual([{ 'left-pad': '1.0.2', 'react': '1.2.0', 'vue': '1.1.0' }])
+
+    await run()
+    expect(contents((await open())[0])).toMatchObject({ react: '1.3.0' })
+  })
+
+  it('can be refreshed when a pull request has nothing else', async () => {
+    published = { react: ['1.2.0'] }
+    await run()
+    const [pr] = await open()
+    published = { 'react': ['1.2.0'], 'left-pad': ['1.0.1'] }
+
+    expect(await buddyFor(waiting).refreshPullRequest(provider, pr!, { force: true })).toBe('refreshed')
+    expect(contents((await open())[0])).toMatchObject({ react: '1.2.0' })
+  })
+
+  it('do not wait when they fix a vulnerability', async () => {
+    spyOn(SecurityAdvisoryService.prototype, 'findAdvisories').mockResolvedValue(new Map())
+    spyOn(SecurityAdvisoryService.prototype, 'annotateUpdates').mockImplementation(async updates => updates.map(update =>
+      update.name === 'react' ? { ...update, securityAdvisories: [{ id: 'GHSA-1', aliases: [], summary: 's', severity: 'high', url: 'https://osv.dev/GHSA-1' }] as PackageUpdate['securityAdvisories'] } : update))
+    await run(undefined, { ...waiting, security: { enabled: true } })
+
+    expect(Object.assign({}, ...(await open()).map(contents))).toEqual({ 'left-pad': '1.0.1', 'react': '1.2.0' })
+  })
+})
+
+describe('a queued merge', () => {
+  const cancel = () => spyOn(GitHubProvider.prototype, 'cancelAutoMerge').mockRejectedValue(new Error('GraphQL: 502 Bad Gateway'))
+  const patchOnly = { pullRequest: { autoMerge: { enabled: true, strategy: 'squash', conditions: ['patch-only'] } } } as BuddyConfig
+
+  it('is not looked for in a repository without auto-merge', async () => {
+    await run()
+    const asked = cancel()
+    published['left-pad'] = ['1.0.2']
+    await run()
+
+    expect(asked).not.toHaveBeenCalled()
+    expect(contents((await open())[0])['left-pad']).toBe('1.0.2')
+  })
+
+  it('is not looked for when the provider says there is none', async () => {
+    await run()
+    const asked = cancel()
+    for (const pr of await open())
+      pr.isQueuedToMerge = false
+    published['left-pad'] = ['1.0.2']
+    await run(undefined, patchOnly)
+
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('stops the refresh when it cannot be taken back', async () => {
+    await run()
+    cancel()
+    published['left-pad'] = ['1.0.2']
+
+    await expect(run(undefined, patchOnly)).rejects.toThrow('502')
+    expect(contents((await open())[0])['left-pad']).toBe('1.0.1')
+  })
+
+  it('is taken back once auto-merge is switched off', async () => {
+    await run()
+    const asked = spyOn(GitHubProvider.prototype, 'cancelAutoMerge').mockResolvedValue(true)
+    const buddy = buddyFor({ pullRequest: { autoMerge: { enabled: false, strategy: 'squash' } } } as BuddyConfig)
+
+    expect(await buddy.mergeEligiblePullRequests()).toEqual([])
+    expect(asked).toHaveBeenCalledTimes(1)
   })
 })
 

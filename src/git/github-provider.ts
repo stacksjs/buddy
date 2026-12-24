@@ -112,6 +112,7 @@ interface GitHubPullResponse {
   requested_reviewers?: GitHubUser[]
   assignees?: GitHubUser[]
   labels?: GitHubLabel[]
+  auto_merge?: object | null
 }
 
 /**
@@ -1057,6 +1058,7 @@ export class GitHubProvider implements GitProvider {
           ? { isFromFork: pr.head.repo === null || pr.head.repo.full_name?.toLowerCase() !== repoSlug }
           : {}),
         ...(pr.head.sha ? { headSha: pr.head.sha } : {}),
+        ...(pr.auto_merge !== undefined ? { isQueuedToMerge: pr.auto_merge !== null } : {}),
       }))
 
       // Cache the result

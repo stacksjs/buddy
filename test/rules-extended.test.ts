@@ -141,20 +141,20 @@ describe('holding updates until a window', () => {
     expect(resolveRuleEffects(makeUpdate(), [majorsOnWeekends], SATURDAY)).toMatchObject({ enabled: true, autoMerge: true })
   })
 
-  it('failure case - neither proposes nor merges them outside it', () => {
-    expect(applyRules([makeUpdate()], [majorsOnWeekends], TUESDAY)).toEqual([])
+  it('failure case - holds them outside it, and does not merge them', () => {
+    expect(applyRules([makeUpdate()], [majorsOnWeekends], TUESDAY).map(({ effects }) => effects.isHeld)).toEqual([true])
     // What the pull request looks like does not depend on the day.
-    expect(resolveRuleEffects(makeUpdate(), [majorsOnWeekends], TUESDAY)).toMatchObject({ enabled: false, autoMerge: false, labels: ['major'] })
+    expect(resolveRuleEffects(makeUpdate(), [majorsOnWeekends], TUESDAY)).toMatchObject({ isHeld: true, autoMerge: false, labels: ['major'] })
   })
 
   it('success case - leaves updates it does not match alone', () => {
-    expect(resolveRuleEffects(makeUpdate({ updateType: 'minor' }), [majorsOnWeekends], TUESDAY).enabled).toBe(true)
+    expect(resolveRuleEffects(makeUpdate({ updateType: 'minor' }), [majorsOnWeekends], TUESDAY).isHeld).toBeUndefined()
   })
 
   it('success case - a later window replaces an earlier one', () => {
     const anyDay = { matchPackages: ['react'], schedule: '* * * * *' }
 
-    expect(resolveRuleEffects(makeUpdate({ name: 'react' }), [majorsOnWeekends, anyDay], TUESDAY).enabled).toBe(true)
+    expect(resolveRuleEffects(makeUpdate({ name: 'react' }), [majorsOnWeekends, anyDay], TUESDAY).isHeld).toBe(false)
   })
 
   it('failure case - a window cannot bring back what another rule drops', () => {

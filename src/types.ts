@@ -760,6 +760,8 @@ export interface PullRequest {
   isFromFork?: boolean
   /** Head commit SHA when reported by the provider */
   headSha?: string
+  /** Whether it is queued to merge by itself, when reported by the provider */
+  isQueuedToMerge?: boolean
 }
 
 export interface IssueOptions {

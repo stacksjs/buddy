@@ -24,7 +24,7 @@ import { BuddyError } from './types'
 import { formatError } from './utils/errors'
 import { evaluateAutoMerge, evaluateAutoMergeForUpdates, resolveAutoMergeConfig } from './pr/auto-merge'
 import type { CarriedUpdate } from './pr/lifecycle'
-import { belongsToGroup, carriedUpdates, CLOSED_BY_BUDDY, completeGroup, declinedPullRequests, isDeclined, refreshedLabels, saysClosedByBuddy, wasClosedByBuddy, withUpdates } from './pr/lifecycle'
+import { belongsToGroup, carriedUpdates, CLOSED_BY_BUDDY, completeGroup, declinedPullRequests, isDeclined, refreshedLabels, saysClosedByBuddy, wasClosedByBuddy, withoutHeld, withUpdates } from './pr/lifecycle'
 import { AUTOMATIC_LABELS, PullRequestGenerator } from './pr/pr-generator'
 import { findGroupForPullRequest, manifestFiles, manifestUpdates, parseManifest } from './pr/pr-manifest'
 import { appendUpgradeReport } from './upgrades/wire'
@@ -271,7 +271,11 @@ export class Buddy {
     openPR?: PullRequest,
   ): Promise<UpdateGroup | null> {
     const carried = openPR ? this.carriedBy(openPR) : []
-    const complete = scan.atStrategy ? await completeGroup(group, carried, scan.atStrategy) : group
+    const complete = withoutHeld(
+      scan.atStrategy ? await completeGroup(group, carried, scan.atStrategy) : group,
+      carried,
+      update => this.isHeld(update),
+    )
 
     // An open pull request that already says all of this has nothing to ask.
     if (openPR && this.checkIfUpdatesMatch(openPR.body, complete.updates))
@@ -531,7 +535,7 @@ export class Buddy {
       const widened = new Map<string, Promise<UpdateGroup[]>>()
       const atStrategy: UpdateScanResult['atStrategy'] = (strategy) => {
         const settled = widened.get(strategy)
-          ?? this.settleUpdates(pinned, packageFiles, strategy).then(result => result.groups)
+          ?? this.settleUpdates(pinned, packageFiles, strategy, { includeHeld: true }).then(result => result.groups)
         widened.set(strategy, settled)
         return settled
       }
@@ -571,11 +575,14 @@ export class Buddy {
    * @param candidates - Everything found, pins already applied
    * @param packageFiles - Manifests already scanned
    * @param strategy - Strategy to use instead of the configured one
+   * @param options - What to leave in
+   * @param options.includeHeld - Keep updates that wait for their rule's window
    */
   private async settleUpdates(
     candidates: UpdateCandidate[],
     packageFiles: PackageFile[],
     strategy?: UpdateStrategy,
+    options: { includeHeld?: boolean } = {},
   ): Promise<{ updates: PackageUpdate[], groups: UpdateGroup[] }> {
     // Settle each package on the newest version the strategy, the rules and
     // the release age allow, which is not always the newest one published.
@@ -595,7 +602,10 @@ export class Buddy {
     this.logger.info(`⏱️  Security advisory lookup took ${Date.now() - advisoryStartTime}ms`)
 
     const prioritizeSecurity = this.config.security?.prioritize ?? true
-    const updates = sortUpdatesByPriority(annotated, { prioritizeSecurity })
+    const due = options.includeHeld ? annotated : annotated.filter(update => !this.isHeld(update))
+    if (due.length < annotated.length)
+      this.logger.info(`🕒 ${annotated.length - due.length} update(s) wait for the schedule of a package rule`)
+    const updates = sortUpdatesByPriority(due, { prioritizeSecurity })
 
     // Honor rule-assigned `groupName` even when legacy `packages.groups` is omitted.
     const hasCustomGrouping = Boolean(
@@ -728,6 +738,11 @@ export class Buddy {
       // One update on its own is labelled with the package's name.
       ...this.carriedBy(pr).map(({ name }) => name.slice(0, 50)),
     ])
+  }
+
+  /** Whether an update has to wait for its rule's window. A security fix never does. */
+  private isHeld(update: PackageUpdate): boolean {
+    return !update.securityAdvisories?.length && Boolean(resolveRuleEffects(update, this.activeRules()).isHeld)
   }
 
   /** Every rule governing this run, legacy groups compiled in first. */
@@ -2965,18 +2980,26 @@ export class Buddy {
     }
   }
 
+  /** Whether the configuration says anything about auto-merge, if only that it is off. */
+  private get hasAutoMergeSettings(): boolean {
+    return this.config.pullRequest?.autoMerge !== undefined || this.activeRules().some(rule => rule.autoMerge !== undefined)
+  }
+
   /**
    * Take back a queued merge from a pull request that no longer qualifies.
    *
    * A pull request is queued for the updates it carried then. It can gain a
    * major since, or a maintainer can opt it out or change the rules.
    *
+   * A repository that never set up auto-merge has nothing of Buddy's to take
+   * back, and a queued merge there is somebody else's.
+   *
    * @param gitProvider - Provider the pull request lives on
    * @param pr - The pull request
    * @param reason - Why it does not qualify
    */
   private async withdrawAutoMerge(gitProvider: GitProvider, pr: PullRequest, reason: string): Promise<void> {
-    if (!supports(gitProvider, 'nativeAutoMerge', 'cancelAutoMerge'))
+    if (pr.isQueuedToMerge === false || !this.hasAutoMergeSettings || !supports(gitProvider, 'nativeAutoMerge', 'cancelAutoMerge'))
       return
     if (await gitProvider.cancelAutoMerge(pr.number))
       this.logger.warn(`🔀 Withdrew PR #${pr.number} from auto-merge: ${reason}`)
@@ -2994,7 +3017,9 @@ export class Buddy {
    */
   async mergeEligiblePullRequests(dryRun = false, prNumber?: number): Promise<number[]> {
     const settings = resolveAutoMergeConfig(this.config)
-    if (!settings.enabled)
+    // Switched off is not the same as never used: what was queued before has to
+    // be taken back.
+    if (!settings.enabled && !this.hasAutoMergeSettings)
       return []
 
     const gitProvider = await this.createGitProvider()
