@@ -424,6 +424,12 @@ interface MajorUpgradeSettings {
 `autoMigrate` defaults off because a wrong migration is far more expensive
 than a missing one.
 
+A migration is tested with the new version installed. Where that is not
+possible, the pull request says **Not tested** and opens as a draft whatever the
+confidence. That includes macOS and most containers, where commands cannot be
+[isolated from Buddy's credentials](/ai/agent#command-isolation) unless you set
+`ai.allowUnisolatedCommands`.
+
 ### `ai.review`
 
 ```typescript

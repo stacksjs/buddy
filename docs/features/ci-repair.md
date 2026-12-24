@@ -71,7 +71,7 @@ features:
     details: "Lock file drift is regenerated deterministically — no provider, no tokens, no guessing. The agent is only reached for failures that genuinely need reading the code."
   - title: "A hard attempt limit"
     icon: "🛑"
-    details: "Prior attempts on the pull request are counted, and the run stops at the limit. A repair bot that retries forever is worse than a red build, because a red build is honest."
+    details: "Repairs on the pull request are counted, and Buddy stops at the limit. Asking for a diagnosis does not use one up. A repair bot that retries forever is worse than a red build, because a red build is honest."
   - title: "It commits, it does not merge"
     icon: "🌱"
     details: "Repairs land on the working branch as an ordinary commit you review. fix-ci mode may write, run commands and use git — on that branch, in a workspace it cannot escape."
@@ -137,7 +137,8 @@ buddy fix-ci --run-id 12345 --pr 128 --dry-run   # classify and report, change n
 
 `--run-id` supplies the log to diagnose. `--pr` is where the report goes, and
 also where the attempt counter lives — without it Buddy cannot tell a first
-attempt from a fourth.
+attempt from a fourth. Only the logs of the jobs that failed are read, from the
+end, so a long successful job does not push the error out of view.
 
 ## From a workflow
 
@@ -192,9 +193,10 @@ and says so in its comment. This needs `actions: write`, which the generated
 workflow already grants; without it Buddy reports the diagnosis and points you
 at the Actions tab.
 
-The attempt counter is what keeps this from becoming a loop. A re-run that
-fails again brings Buddy straight back to the same pull request, and the count
-lives on the pull request precisely so it survives that.
+Re-runs have their own limit, three per pull request, and do not use up the
+repairs. A re-run that fails again brings Buddy straight back to the same pull
+request, and the count lives on the pull request precisely so it survives that.
+After that Buddy says once that it has stopped, rather than on every failure.
 
 ### Why a mechanical fix does not go green by itself
 
