@@ -6,6 +6,7 @@ import { IMPLEMENTED_PROVIDERS, PROVIDER_TRACKING_ISSUES } from './git/provider'
 import { parseCron } from './scheduler/cron'
 import { ConfigurationError } from './types'
 import { formatError } from './utils/errors'
+import { isPlainObject } from './utils/guards'
 
 const UPDATE_STRATEGIES = ['major', 'minor', 'patch', 'all'] as const
 const MERGE_STRATEGIES = ['merge', 'squash', 'rebase'] as const
@@ -35,10 +36,6 @@ function quote(value: unknown): string {
   catch {
     return String(value)
   }
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Collect issues for a value that must be one of a fixed set of strings. */

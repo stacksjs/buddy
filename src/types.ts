@@ -978,6 +978,19 @@ export interface VulnerableDependency {
   recommendedVersion?: string
   /** Actionable remediation guidance */
   remediation?: string
+  /** The override that fixes it, where one can */
+  override?: SuggestedOverride
+}
+
+/** An entry that makes a package manager install a fixed version. */
+export interface SuggestedOverride {
+  /** The package, or `name@3` for one major */
+  key: string
+  range: string
+  /** File the package manager reads overrides from */
+  file: string
+  /** Where in it, such as `resolutions` or `pnpm.overrides` */
+  field: string
 }
 
 /** Aggregated counts across a repository vulnerability audit. */

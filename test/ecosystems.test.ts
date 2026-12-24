@@ -249,6 +249,11 @@ describe('rust adapter', () => {
 })
 
 describe('go adapter', () => {
+  it('edge case - leaves a replaced module alone', async () => {
+    const content = 'module app\n\nrequire (\n\texample.com/a v1.0.0\n\texample.com/b v1.0.0\n)\n\nreplace example.com/a => ../a\n'
+    expect((await goAdapter.parse('go.mod', content)).map(({ name }) => name)).toEqual(['example.com/b'])
+  })
+
   const GOMOD = [
     'module example.com/app',
     '',

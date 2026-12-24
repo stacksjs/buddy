@@ -1,5 +1,6 @@
 import type { PackageUpdate, SecurityAdvisory, VulnerabilityAuditReport, VulnerableDependency } from '../types'
-import { planSecurityOverrides } from '../services/security-overrides'
+import { posix } from 'node:path'
+import { planSecurityOverrides, writeWorkspaceOverrides } from '../services/security-overrides'
 import { BUDDY_REPOSITORY_URL, getGitHubAdvisoryUrl } from './endpoints'
 
 /** Badge per advisory severity, so scanning the table conveys urgency. */
@@ -37,6 +38,41 @@ function isSafeHttpUrl(url: string | undefined): url is string {
 export function buildSuggestedOverrides(vulnerabilities: readonly VulnerableDependency[]): Record<string, string> {
   const { overrides } = planSecurityOverrides(vulnerabilities.filter(({ name }) => !['__proto__', 'constructor', 'prototype'].includes(name)))
   return Object.fromEntries(overrides.map(({ key, range }) => [key, range]))
+}
+
+/** What to add, and where, to override the vulnerable packages of a report. */
+export interface OverrideSnippet {
+  file: string
+  language: 'json' | 'yaml'
+  text: string
+}
+
+/**
+ * Write out the overrides an audit suggests, for the files they belong in.
+ *
+ * @param vulnerabilities - Findings of an audit
+ * @returns One snippet per file, empty when no override helps
+ */
+export function overrideSnippets(vulnerabilities: readonly VulnerableDependency[]): OverrideSnippet[] {
+  const overrides = vulnerabilities.flatMap(({ file, override }) => override ? [{ ...override, file: posix.join(posix.dirname(file), override.file) }] : [])
+  return [...Map.groupBy(overrides, ({ file }) => file)].map(([file, entries]) => {
+    const ranges = Object.fromEntries(entries.map(({ key, range }) => [key, range]))
+    if (!file.endsWith('.json'))
+      return { file, language: 'yaml', text: writeWorkspaceOverrides('', ranges).trimEnd() }
+    const nested = entries[0]!.field.split('.').reduceRight<unknown>((value, name) => ({ [name]: value }), ranges)
+    return { file, language: 'json', text: JSON.stringify(nested, null, 2) }
+  })
+}
+
+/** The suggested overrides as a collapsed Markdown section, empty when there are none. */
+export function formatOverrideSuggestions(vulnerabilities: readonly VulnerableDependency[]): string {
+  const snippets = overrideSnippets(vulnerabilities)
+  if (snippets.length === 0)
+    return ''
+  const blocks = snippets.map(({ file, language, text }) => `In \`${file}\`:\n\n\`\`\`${language}\n${text}\n\`\`\`\n\n`).join('')
+  const isAtRoot = snippets.some(({ file }) => !file.includes('/'))
+  const hint = isAtRoot ? 'Or run `buddy audit --fix` to apply those of the root project automatically.\n' : ''
+  return `<details>\n<summary>Suggested overrides for transitive dependencies</summary>\n\n${blocks}${hint}</details>\n\n`
 }
 
 function formatAdvisoryIdentifiers(advisory: SecurityAdvisory): string {
@@ -164,12 +200,8 @@ export function formatAuditPretty(report: VulnerabilityAuditReport): string {
     lines.push('')
   }
 
-  const snippet = buildSuggestedOverrides(vulnerabilities)
-  if (Object.keys(snippet).length > 0) {
-    lines.push('Suggested package.json overrides (or run `buddy audit --fix`):')
-    lines.push(JSON.stringify({ overrides: snippet }, null, 2))
-    lines.push('')
-  }
+  for (const { file, text } of overrideSnippets(vulnerabilities))
+    lines.push(`Suggested overrides for ${file}${file.includes('/') ? '' : ' (or run `buddy audit --fix`)'}:`, text, '')
 
   return `${lines.join('\n')}`
 }
@@ -203,13 +235,7 @@ export function formatAuditMarkdown(report: VulnerabilityAuditReport): string {
   md += `> Found **${summary.totalVulnerabilities}** known ${summary.totalVulnerabilities === 1 ? 'vulnerability' : 'vulnerabilities'} (${breakdown}) across **${summary.vulnerablePackages}** ${summary.vulnerablePackages === 1 ? 'package' : 'packages'} (${summary.directPackages} direct, ${summary.transitivePackages} transitive; ${summary.fixableVulnerabilities} fixable).\n\n`
   md += formatVulnerableDependenciesTable(vulnerabilities)
 
-  const snippet = buildSuggestedOverrides(vulnerabilities)
-  if (Object.keys(snippet).length > 0) {
-    md += `<details>\n<summary>Suggested transitive remediation (<code>package.json</code> overrides)</summary>\n\n`
-    md += `\`\`\`json\n${JSON.stringify({ overrides: snippet }, null, 2)}\n\`\`\`\n\n`
-    md += `Or run \`buddy audit --fix\` to apply these overrides automatically.\n`
-    md += `</details>\n\n`
-  }
+  md += formatOverrideSuggestions(vulnerabilities)
 
   return `${md}${unchecked}`
 }

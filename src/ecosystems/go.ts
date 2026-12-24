@@ -18,6 +18,62 @@ const REQUIRE_LINE = /^\s*(?:require\s+)?([\w.~-]+(?:\.[\w.~-]+)*\/[^\s]+)\s+(v[
  */
 const PSEUDO_VERSION = /^v\d+\.\d+\.\d+-(?:[\w.-]+\.)?\d{14}-[a-f0-9]{12}(?:\+incompatible)?$/
 
+/** `example.com/old v1.2.3 => example.com/new v1.2.4`, or `=> ../local`. */
+const REPLACE_LINE = /^(\S+)(?:\s+(v\S+))?\s*=>\s*(\S+)(?:\s+(v\S+))?/
+
+/** A module `go.mod` requires. */
+export interface GoRequirement {
+  name: string
+  version: string
+  isIndirect: boolean
+  /** What is built in its place; without a version it is a local directory */
+  replacedBy?: { name: string, version?: string }
+}
+
+/**
+ * Read the modules a `go.mod` requires, and what it replaces them with.
+ *
+ * @param content - The `go.mod`
+ * @returns Every requirement, in the order they are listed
+ */
+export function parseGoMod(content: string): GoRequirement[] {
+  const requirements: GoRequirement[] = []
+  const replacements: Array<{ name: string, version?: string, by: { name: string, version?: string } }> = []
+  let block = ''
+
+  for (const rawLine of content.split('\n')) {
+    const line = rawLine.trim()
+    const opened = /^(\w+)\s*\(\s*(?:\/\/.*)?$/.exec(line)
+    if (opened) {
+      block = opened[1]!
+      continue
+    }
+    if (block && line.startsWith(')')) {
+      block = ''
+      continue
+    }
+
+    const [, directive = block, rest = line] = block ? [] : /^(\w+)\s+(.*)$/.exec(line) ?? []
+    if (directive === 'require') {
+      const [, name, version, comment] = REQUIRE_LINE.exec(rest) ?? []
+      if (name && version)
+        requirements.push({ name, version, isIndirect: comment?.includes('indirect') ?? false })
+    }
+    else if (directive === 'replace') {
+      const [, name, version, by, byVersion] = REPLACE_LINE.exec(rest) ?? []
+      if (name && by)
+        replacements.push({ name, version, by: { name: by, version: byVersion } })
+    }
+  }
+
+  return requirements.map((requirement) => {
+    // One for a specific version goes before one for all of them.
+    const matching = replacements.filter(({ name, version }) => name === requirement.name && (!version || version === requirement.version))
+    const replacement = matching.find(({ version }) => version) ?? matching[0]
+    return { ...requirement, ...(replacement ? { replacedBy: replacement.by } : {}) }
+  })
+}
+
 /** What the module proxy says about one version. */
 interface GoVersionInfo {
   Version?: string
@@ -41,41 +97,12 @@ export const goAdapter: EcosystemAdapter = {
   },
 
   async parse(file: string, content: string): Promise<EcosystemDependency[]> {
-    const dependencies: EcosystemDependency[] = []
-    let inRequireBlock = false
-
-    for (const line of content.split('\n')) {
-      const trimmed = line.trim()
-
-      if (/^require\s*\(\s*(?:\/\/.*)?$/.test(trimmed)) {
-        inRequireBlock = true
-        continue
-      }
-      if (inRequireBlock && /^\)\s*(?:\/\/.*)?$/.test(trimmed)) {
-        inRequireBlock = false
-        continue
-      }
-      if (!inRequireBlock && !/^require\s+/.test(trimmed))
-        continue
-
-      const match = REQUIRE_LINE.exec(line)
-      if (!match)
-        continue
-
-      const [, name, version, comment] = match
-
-      // An indirect dependency is one the module graph pulled in; updating it
-      // directly is `go mod tidy`'s job, not a manifest edit's.
-      if (comment?.includes('indirect'))
-        continue
-
-      if (PSEUDO_VERSION.test(version))
-        continue
-
-      dependencies.push({ name, currentVersion: version, section: 'require', file })
-    }
-
-    return dependencies
+    // An indirect dependency is one the module graph pulled in; updating it
+    // directly is `go mod tidy`'s job, not a manifest edit's. The version of a
+    // replaced one is not the version that gets built.
+    return parseGoMod(content)
+      .filter(({ isIndirect, version, replacedBy }) => !isIndirect && !replacedBy && !PSEUDO_VERSION.test(version))
+      .map(({ name, version }) => ({ name, currentVersion: version, section: 'require', file }))
   },
 
   async latest(dependency: EcosystemDependency, options: LatestOptions = {}): Promise<VersionInfo | null> {

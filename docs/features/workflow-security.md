@@ -146,7 +146,7 @@ buddy audit --fix
 
 A project without a lockfile is audited from its manifest, at the lowest version each entry allows. That covers `package.json`, `composer.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml`, `go.mod`, `Gemfile` and workflow actions. Packages that name no version, or that come from a private registry, are listed as not checked. `packages.ignorePaths` applies to lockfiles as well as manifests.
 
-`--fix` writes minimal overrides/resolutions for fixable transitive JavaScript vulnerabilities (npm, Bun, Yarn, pnpm). An override never crosses a major: where the fix is a breaking release, or where Bun and Yarn could not limit it to one of several installed majors, Buddy names the package to upgrade instead.
+`--fix` writes minimal overrides for fixable transitive JavaScript vulnerabilities, where your package manager reads them: `overrides` for npm and Bun, `resolutions` for Yarn, and `pnpm.overrides` or, for pnpm 11 and later, `pnpm-workspace.yaml`. The report suggests the same entries, and gives the reason where an override would not help. An override never crosses a major: where the fix is a breaking release, or where Bun and Yarn could not limit it to one of several installed majors, Buddy names the package to upgrade instead.
 
 `--format sarif` emits stable fingerprints for GitHub Code Scanning. Buddy also flags end-of-life base images and can [block a merge](/features/merge-gates) on a vulnerable, deprecated or wrongly-licensed dependency:
 

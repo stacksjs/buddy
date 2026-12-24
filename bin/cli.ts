@@ -2824,8 +2824,8 @@ cli
   }) => {
     const { resolve } = await import('node:path')
     const { appendFileSync, writeFileSync } = await import('node:fs')
+    const { applyTransitiveSecurityOverrides } = await import('../src/services/security-overrides')
     const {
-      applyTransitiveSecurityOverrides,
       auditRepositoryVulnerabilities,
       exceedsSeverityThreshold,
     } = await import('../src/services/vulnerability-audit')
@@ -2891,7 +2891,7 @@ cli
         process.stderr.write(`Not overriding ${packageName}@${version}: ${reason}.\n`)
       })
       if (applied.length > 0) {
-        process.stderr.write(`Applied ${applied.length} transitive security override(s) in package.json:\n`)
+        process.stderr.write(`Applied ${applied.length} transitive security override(s) in ${applied[0]!.file}:\n`)
         for (const item of applied)
           process.stderr.write(`  - ${item.packageName}: ${item.previousVersion} -> ${item.overrideRange}\n`)
         process.stderr.write('Run your package manager install (e.g. bun install) to update the lockfile.\n\n')

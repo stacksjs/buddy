@@ -3,7 +3,7 @@ import type { DashboardData, DeprecatedDependency, PackageFile, PullRequest, Unm
 import { parseManifest } from '../pr/pr-manifest'
 import { DASHBOARD_MARKER } from './find-dashboard'
 import { truncateMarkdown } from '../utils/markdown'
-import { buildSuggestedOverrides, formatVulnerableDependenciesTable } from '../utils/security-format'
+import { formatOverrideSuggestions, formatVulnerableDependenciesTable } from '../utils/security-format'
 
 /** GitHub refuses an issue over 65,536 characters. This leaves room for the waiting updates. */
 const MAX_BODY_LENGTH = 58_000
@@ -484,14 +484,7 @@ The following updates have all been created. To force a retry/rebase of any, cli
     let section = `> [!CAUTION]\n`
     section += `> ${total} known ${total === 1 ? 'vulnerability affects' : 'vulnerabilities affect'} ${vulnerable.length} ${vulnerable.length === 1 ? 'dependency' : 'dependencies'} (${breakdown}; ${direct} direct, ${transitive} transitive).\n\n`
     section += formatVulnerableDependenciesTable(vulnerable)
-
-    const snippet = buildSuggestedOverrides(vulnerable)
-    if (Object.keys(snippet).length > 0) {
-      section += `<details>\n<summary>Suggested transitive remediation (<code>package.json</code> overrides)</summary>\n\n`
-      section += `\`\`\`json\n${JSON.stringify({ overrides: snippet }, null, 2)}\n\`\`\`\n\n`
-      section += `Or run \`buddy audit --fix\` to apply these overrides automatically.\n`
-      section += `</details>\n\n`
-    }
+    section += formatOverrideSuggestions(vulnerable)
 
     return section
   }

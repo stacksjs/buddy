@@ -167,13 +167,13 @@ export {
 } from './services/lockfile-graph'
 export type { LockfilePackage, LockfileScanResult } from './services/lockfile-graph'
 export {
-  applyTransitiveSecurityOverrides,
   auditRepositoryVulnerabilities,
   exceedsSeverityThreshold,
   highestFixedVersion,
 } from './services/vulnerability-audit'
-export type { AppliedSecurityOverride, VulnerabilityAuditOptions } from './services/vulnerability-audit'
-export type { SkippedOverride } from './services/security-overrides'
+export type { VulnerabilityAuditOptions } from './services/vulnerability-audit'
+export { applyTransitiveSecurityOverrides } from './services/security-overrides'
+export type { AppliedSecurityOverride, SkippedOverride } from './services/security-overrides'
 
 export { GitHubActionsTemplate } from './templates/github-actions'
 

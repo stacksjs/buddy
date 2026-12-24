@@ -1,5 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { parseGoMod } from '../ecosystems/go'
+import { normalizeName } from '../ecosystems/python-index'
 import { createPathMatcher } from '../utils/globs'
 
 const IGNORED_DIRS = new Set([
@@ -223,6 +225,7 @@ export function splitNpmSpec(spec: string): { name: string, version: string } | 
 
 interface BunLockJson {
   workspaces?: Record<string, {
+    name?: string
     dependencies?: Record<string, string>
     devDependencies?: Record<string, string>
     peerDependencies?: Record<string, string>
@@ -244,122 +247,122 @@ export function parseBunLock(content: string, file = 'bun.lock'): LockfilePackag
     return []
   }
 
-  const directNames = new Set<string>()
-  const workspaceDirectKeys = new Set<string>()
-  for (const [wsPath, ws] of Object.entries(parsed.workspaces ?? {})) {
-    for (const group of [ws.dependencies, ws.devDependencies, ws.peerDependencies, ws.optionalDependencies]) {
-      for (const name of Object.keys(group ?? {})) {
-        directNames.add(name)
-        if (wsPath)
-          workspaceDirectKeys.add(`${wsPath}/${name}`)
-      }
+  // Bun keeps a member's own copy of a package under the member's name.
+  const directKeys = new Set<string>()
+  for (const { name: member, ...workspace } of Object.values(parsed.workspaces ?? {})) {
+    for (const name of namesIn(workspace.dependencies, workspace.devDependencies, workspace.peerDependencies, workspace.optionalDependencies)) {
+      const own = `${member}/${name}`
+      directKeys.add(member && parsed.packages?.[own] ? own : name)
     }
   }
 
-  // Keyed by lockfile package key (e.g. `hono` or `@scope/pkg/nested`)
-  const nodesByKey = new Map<string, { name: string, version: string, deps: string[] }>()
+  const nodes = new Map<string, LockedNode>()
   const keysByName = new Map<string, string[]>()
-
+  const wanted = new Map<string, string[]>()
   for (const [key, entry] of Object.entries(parsed.packages ?? {})) {
     if (!Array.isArray(entry) || typeof entry[0] !== 'string')
       continue
     const spec = splitNpmSpec(entry[0])
-    if (!spec)
+    // Where the details are depends on what kind of package it is.
+    const meta = (entry.find(part => part && typeof part === 'object') ?? {}) as Record<string, unknown>
+    const [, name = key, source = ''] = /^(@?[^@]+)@(.*)$/.exec(entry[0]) ?? []
+    nodes.set(key, spec ? { ...spec, dependsOn: [] } : { name, version: source, dependsOn: [], isUnpublished: true })
+    keysByName.set(name, [...keysByName.get(name) ?? [], key])
+    wanted.set(key, namesIn(meta.dependencies, meta.optionalDependencies, meta.peerDependencies))
+  }
+
+  for (const [key, names] of wanted) {
+    nodes.get(key)!.dependsOn = names.flatMap((name) => {
+      const nested = `${key}/${name}`
+      return nodes.has(nested) ? [nested] : nodes.has(name) ? [name] : keysByName.get(name) ?? []
+    })
+  }
+
+  return packagesOf(nodes, directKeys, file)
+}
+
+/** A resolved package in a lockfile, and which entries it depends on. */
+interface LockedNode {
+  name: string
+  version: string
+  /** Keys of the entries its dependencies resolved to */
+  dependsOn: string[]
+  /** From Git, a file or the project itself, so there is nothing to look up */
+  isUnpublished?: boolean
+}
+
+/**
+ * List the packages of an npm lockfile, with the shortest way to each.
+ *
+ * @param nodes - Every entry, by its key
+ * @param direct - Keys of what the project itself asks for; null when unknown
+ * @param file - Lockfile path to record
+ */
+function packagesOf(nodes: Map<string, LockedNode>, direct: Set<string> | null, file: string): LockfilePackage[] {
+  const chains = new Map<string, string[]>()
+  const labelOf = ({ name, version }: LockedNode): string => `${name}@${version}`
+  const queue = [...direct ?? []].filter(key => nodes.has(key))
+  for (const key of queue)
+    chains.set(key, [labelOf(nodes.get(key)!)])
+
+  for (const key of queue) {
+    for (const target of nodes.get(key)!.dependsOn) {
+      const node = nodes.get(target)
+      if (!node || chains.has(target))
+        continue
+      chains.set(target, [...chains.get(key)!, labelOf(node)])
+      queue.push(target)
+    }
+  }
+
+  // One version may be installed in several places; the best known way wins.
+  const packages = new Map<string, LockfilePackage>()
+  const rank = ({ isTransitive, dependencyPath }: LockfilePackage): number =>
+    !isTransitive ? 0 : dependencyPath.length || Number.POSITIVE_INFINITY
+  for (const [key, node] of nodes) {
+    if (node.isUnpublished)
       continue
-
-    const meta = (entry[2] && typeof entry[2] === 'object') ? entry[2] as Record<string, unknown> : {}
-    const deps = new Set<string>()
-    for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
-      const map = meta[field]
-      if (map && typeof map === 'object') {
-        for (const depName of Object.keys(map as Record<string, unknown>))
-          deps.add(depName)
-      }
-    }
-
-    nodesByKey.set(key, { name: spec.name, version: spec.version, deps: [...deps] })
-    const list = keysByName.get(spec.name) ?? []
-    list.push(key)
-    keysByName.set(spec.name, list)
-  }
-
-  // BFS from direct dependencies to compute shortest path to each resolved package key.
-  const pathByKey = new Map<string, string[]>()
-  const queue: string[] = []
-
-  const isDirectBunKey = (key: string, nodeName: string): boolean =>
-    (directNames.has(nodeName) && key === nodeName)
-    || directNames.has(key)
-    || workspaceDirectKeys.has(key)
-
-  for (const [key, node] of nodesByKey) {
-    if (isDirectBunKey(key, node.name)) {
-      pathByKey.set(key, [`${node.name}@${node.version}`])
-      queue.push(key)
-    }
-  }
-
-  let head = 0
-  while (head < queue.length) {
-    const currentKey = queue[head++]
-    const currentNode = nodesByKey.get(currentKey)
-    const currentPath = pathByKey.get(currentKey)
-    if (!currentNode || !currentPath)
-      continue
-
-    for (const depName of currentNode.deps) {
-      // Bun represents nested overrides as `<parent>/<depName>` when not hoisted.
-      const nestedKey = `${currentKey}/${depName}`
-      const candidateKeys = nodesByKey.has(nestedKey)
-        ? [nestedKey]
-        : (nodesByKey.has(depName) ? [depName] : (keysByName.get(depName) ?? []))
-
-      for (const targetKey of candidateKeys) {
-        if (pathByKey.has(targetKey))
-          continue
-        const targetNode = nodesByKey.get(targetKey)
-        if (!targetNode)
-          continue
-        pathByKey.set(targetKey, [...currentPath, `${targetNode.name}@${targetNode.version}`])
-        queue.push(targetKey)
-      }
-    }
-  }
-
-  const dedup = new Map<string, LockfilePackage>()
-  for (const [key, node] of nodesByKey) {
-    const id = `${node.name}@${node.version}`
-    const isDirect = isDirectBunKey(key, node.name)
-    const fullPath = pathByKey.get(key) ?? []
-    const candidate: LockfilePackage = {
+    const isTransitive = direct !== null && !direct.has(key)
+    const found: LockfilePackage = {
       name: node.name,
       version: node.version,
       ecosystem: 'npm',
       file,
-      isTransitive: !isDirect,
-      dependencyPath: isDirect ? [] : fullPath,
+      isTransitive,
+      dependencyPath: isTransitive ? chains.get(key) ?? [] : [],
     }
-
-    const existing = dedup.get(id)
-    if (!existing) {
-      dedup.set(id, candidate)
-    }
-    else if (existing.isTransitive && !candidate.isTransitive) {
-      dedup.set(id, candidate)
-    }
-    else if (existing.isTransitive && candidate.dependencyPath.length > 0 && (existing.dependencyPath.length === 0 || candidate.dependencyPath.length < existing.dependencyPath.length)) {
-      dedup.set(id, candidate)
-    }
+    const known = packages.get(labelOf(node))
+    if (!known || rank(found) < rank(known))
+      packages.set(labelOf(node), found)
   }
+  return [...packages.values()]
+}
 
-  return [...dedup.values()]
+/** Every name in a set of dependency tables. */
+function namesIn(...tables: unknown[]): string[] {
+  return tables.flatMap(table => table && typeof table === 'object' ? Object.keys(table) : [])
+}
+
+interface NpmLockEntry {
+  name?: string
+  version?: string
+  dependencies?: Record<string, unknown>
+  devDependencies?: Record<string, unknown>
+  optionalDependencies?: Record<string, unknown>
+  peerDependencies?: Record<string, unknown>
+  /** Version 1's name for what an entry depends on */
+  requires?: Record<string, string> | boolean
 }
 
 /**
  * Parse npm `package-lock.json` (lockfileVersion 2/3 `packages` map or v1 `dependencies`).
+ *
+ * @param content - The lockfile
+ * @param file - Path to record
+ * @param directNames - What the project declares, which version 1 does not say
  */
-export function parsePackageLock(content: string, file = 'package-lock.json'): LockfilePackage[] {
-  let parsed: Record<string, any>
+export function parsePackageLock(content: string, file = 'package-lock.json', directNames: ReadonlySet<string> = new Set()): LockfilePackage[] {
+  let parsed: { packages?: Record<string, NpmLockEntry>, dependencies?: Record<string, NpmLockEntry> }
   try {
     parsed = JSON.parse(content)
   }
@@ -367,261 +370,222 @@ export function parsePackageLock(content: string, file = 'package-lock.json'): L
     return []
   }
 
-  const dedup = new Map<string, LockfilePackage>()
+  if (parsed.packages && typeof parsed.packages === 'object')
+    return parsePackageLockPaths(parsed.packages, file)
+  return parsePackageLockTree(parsed.dependencies ?? {}, file, directNames)
+}
 
-  if (parsed.packages && typeof parsed.packages === 'object') {
-    const rootPkg = parsed.packages[''] ?? {}
-    const directNames = new Set<string>([
-      ...Object.keys(rootPkg.dependencies ?? {}),
-      ...Object.keys(rootPkg.devDependencies ?? {}),
-      ...Object.keys(rootPkg.optionalDependencies ?? {}),
-      ...Object.keys(rootPkg.peerDependencies ?? {}),
-    ])
-    const workspaceDirectPaths = new Set<string>()
+/** Version 2 and 3: every directory of the installed tree, by path. */
+function parsePackageLockPaths(entries: Record<string, NpmLockEntry>, file: string): LockfilePackage[] {
+  const nodes = new Map<string, LockedNode>()
+  const pathByName = new Map<string, string>()
+  const isMember = (path: string): boolean => !path.includes('node_modules/')
 
-    // Build adjacency map for BFS paths
-    const nodeByPath = new Map<string, { name: string, version: string, deps: string[] }>()
-    const pathByName = new Map<string, string[]>()
-
-    for (const [pkgPath, entry] of Object.entries<any>(parsed.packages)) {
-      if (!pkgPath || !entry)
-        continue
-
-      // Local workspace packages live outside `node_modules/`. Harvest their
-      // direct dependencies instead of emitting local packages as npm registry packages.
-      if (!pkgPath.includes('node_modules/')) {
-        for (const group of [entry.dependencies, entry.devDependencies, entry.optionalDependencies, entry.peerDependencies]) {
-          for (const depName of Object.keys(group ?? {})) {
-            directNames.add(depName)
-            workspaceDirectPaths.add(`${pkgPath.replace(/\/$/, '')}/node_modules/${depName}`)
-          }
-        }
-        continue
-      }
-
-      if (typeof entry.version !== 'string')
-        continue
-      const segments = pkgPath.split('node_modules/').filter(Boolean)
-      const name = entry.name || segments[segments.length - 1]?.replace(/\/$/, '')
-      if (!name)
-        continue
-      const deps = [
-        ...Object.keys(entry.dependencies ?? {}),
-        ...Object.keys(entry.optionalDependencies ?? {}),
-        ...Object.keys(entry.peerDependencies ?? {}),
-      ]
-      nodeByPath.set(pkgPath, { name, version: entry.version, deps })
-      const list = pathByName.get(name) ?? []
-      list.push(pkgPath)
-      pathByName.set(name, list)
-    }
-
-    const isDirectPkgLockPath = (pkgPath: string, name: string): boolean =>
-      (pkgPath === `node_modules/${name}` && directNames.has(name))
-      || workspaceDirectPaths.has(pkgPath)
-
-    const chainByPath = new Map<string, string[]>()
-    const queue: string[] = []
-    for (const [pkgPath, node] of nodeByPath) {
-      if (isDirectPkgLockPath(pkgPath, node.name)) {
-        chainByPath.set(pkgPath, [`${node.name}@${node.version}`])
-        queue.push(pkgPath)
-      }
-    }
-
-    let head = 0
-    while (head < queue.length) {
-      const curr = queue[head++]
-      const node = nodeByPath.get(curr)
-      const chain = chainByPath.get(curr)
-      if (!node || !chain)
-        continue
-      for (const depName of node.deps) {
-        const nested = `${curr}/node_modules/${depName}`
-        const hoisted = `node_modules/${depName}`
-        const target = nodeByPath.has(nested) ? nested : (nodeByPath.has(hoisted) ? hoisted : pathByName.get(depName)?.[0])
-        if (!target || chainByPath.has(target))
-          continue
-        const targetNode = nodeByPath.get(target)!
-        chainByPath.set(target, [...chain, `${targetNode.name}@${targetNode.version}`])
-        queue.push(target)
-      }
-    }
-
-    for (const [pkgPath, node] of nodeByPath) {
-      const id = `${node.name}@${node.version}`
-      const isDirect = isDirectPkgLockPath(pkgPath, node.name)
-      const chain = chainByPath.get(pkgPath) ?? []
-      const candidate: LockfilePackage = {
-        name: node.name,
-        version: node.version,
-        ecosystem: 'npm',
-        file,
-        isTransitive: !isDirect,
-        dependencyPath: isDirect ? [] : chain,
-      }
-      const existing = dedup.get(id)
-      if (!existing || (existing.isTransitive && !candidate.isTransitive)) {
-        dedup.set(id, candidate)
-      }
-      else if (existing.isTransitive && candidate.dependencyPath.length > 0 && (existing.dependencyPath.length === 0 || candidate.dependencyPath.length < existing.dependencyPath.length)) {
-        dedup.set(id, candidate)
-      }
-    }
-  }
-  else if (parsed.dependencies && typeof parsed.dependencies === 'object') {
-    const walk = (deps: Record<string, any>, parentPath: string[]) => {
-      for (const [name, info] of Object.entries<any>(deps)) {
-        if (!info || typeof info.version !== 'string')
-          continue
-        const chain = [...parentPath, `${name}@${info.version}`]
-        const isDirect = parentPath.length === 0
-        const id = `${name}@${info.version}`
-        if (!dedup.has(id) || isDirect) {
-          dedup.set(id, {
-            name,
-            version: info.version,
-            ecosystem: 'npm',
-            file,
-            isTransitive: !isDirect,
-            dependencyPath: isDirect ? [] : chain,
-          })
-        }
-        if (info.dependencies)
-          walk(info.dependencies, chain)
-      }
-    }
-    walk(parsed.dependencies, [])
+  for (const [path, entry] of Object.entries(entries)) {
+    if (isMember(path) || typeof entry?.version !== 'string')
+      continue
+    const name = entry.name || path.split('node_modules/').at(-1)!.replace(/\/$/, '')
+    if (!name)
+      continue
+    nodes.set(path, { name, version: entry.version, dependsOn: [] })
+    pathByName.set(name, pathByName.get(name) ?? path)
   }
 
-  return [...dedup.values()]
+  // Node looks next to a package first, and then in every directory above it.
+  const resolve = (from: string, name: string): string | undefined => {
+    for (let directory = from; directory; directory = directory.slice(0, Math.max(0, directory.lastIndexOf('/')))) {
+      const path = `${directory}/node_modules/${name}`
+      if (nodes.has(path))
+        return path
+    }
+    return nodes.has(`node_modules/${name}`) ? `node_modules/${name}` : pathByName.get(name)
+  }
+
+  const direct = new Set<string>()
+  for (const [path, entry] of Object.entries(entries)) {
+    const names = namesIn(entry?.dependencies, entry?.optionalDependencies, entry?.peerDependencies, isMember(path) ? entry?.devDependencies : undefined)
+    const targets = names.map(name => resolve(path.replace(/\/$/, ''), name)).filter(target => target !== undefined)
+    if (isMember(path))
+      targets.forEach(target => direct.add(target))
+    else if (nodes.has(path))
+      nodes.get(path)!.dependsOn = targets
+  }
+
+  return packagesOf(nodes, direct, file)
+}
+
+/** Version 1: packages inside the packages they are installed under. */
+function parsePackageLockTree(tree: Record<string, NpmLockEntry>, file: string, directNames: ReadonlySet<string>): LockfilePackage[] {
+  const nodes = new Map<string, LockedNode>()
+  const required = new Set<string>()
+
+  const walk = (entries: Record<string, NpmLockEntry>, scopes: Array<{ prefix: string, entries: Record<string, NpmLockEntry> }>): void => {
+    const prefix = scopes[0]!.prefix
+    for (const [name, entry] of Object.entries(entries)) {
+      const key = `${prefix}/${name}`
+      const nested = entry?.dependencies as Record<string, NpmLockEntry> | undefined
+      const inside = nested ? [{ prefix: key, entries: nested }, ...scopes] : scopes
+      const dependsOn = namesIn(entry?.requires).flatMap((wanted) => {
+        const scope = inside.find(({ entries }) => Object.hasOwn(entries, wanted))
+        return scope ? [`${scope.prefix}/${wanted}`] : []
+      })
+      dependsOn.forEach(target => required.add(target))
+
+      // `npm:other@1.0.0` is another package, and a git or file one is on no registry.
+      const spec = typeof entry?.version === 'string'
+        ? entry.version.startsWith('npm:') ? splitNpmSpec(entry.version.slice(4)) : { name, version: entry.version }
+        : null
+      if (spec)
+        nodes.set(key, { ...spec, dependsOn, isUnpublished: !/^\d/.test(spec.version) })
+      if (nested)
+        walk(nested, inside)
+    }
+  }
+  walk(tree, [{ prefix: '', entries: tree }])
+
+  const isDirect = (key: string): boolean => directNames.size > 0 ? directNames.has(key.slice(1)) : !required.has(key)
+  const direct = Object.keys(tree).map(name => `/${name}`).filter(isDirect)
+  return packagesOf(nodes, new Set(direct), file)
+}
+
+interface PnpmProject {
+  dependencies?: Record<string, PnpmReference>
+  devDependencies?: Record<string, PnpmReference>
+  optionalDependencies?: Record<string, PnpmReference>
+  packageManagerDependencies?: Record<string, PnpmReference>
+}
+
+/** What a dependency resolved to: the version, or an object with it. */
+type PnpmReference = string | number | { version?: string | number }
+
+interface PnpmLock extends PnpmProject {
+  importers?: Record<string, PnpmProject>
+  packages?: Record<string, PnpmProject | null>
+  /** Since version 9, what each package depends on */
+  snapshots?: Record<string, PnpmProject | null>
 }
 
 /**
  * Parse `pnpm-lock.yaml` resolved packages (v6 and v9 formats).
  */
 export function parsePnpmLock(content: string, file = 'pnpm-lock.yaml'): LockfilePackage[] {
-  const dedup = new Map<string, LockfilePackage>()
-  const directNames = new Set<string>()
-  const lines = content.split('\n')
+  let documents: PnpmLock[]
+  try {
+    // Newer versions put the package manager itself in a document of its own.
+    documents = [Bun.YAML.parse(content) as PnpmLock | PnpmLock[] | null ?? []].flat()
+  }
+  catch {
+    return []
+  }
 
-  let section = ''
-  let inDepGroup = false
+  // `/a@1.0.0(react@18.2.0)`: the slash is older, the peers tell copies apart.
+  const keyOf = (path: string): string => path.replace(/^\//, '')
+  const targetsOf = (project: PnpmProject | null | undefined): string[] =>
+    [project?.dependencies, project?.devDependencies, project?.optionalDependencies, project?.packageManagerDependencies]
+      .flatMap(table => Object.entries(table ?? {}))
+      .map(([name, reference]) => {
+        const version = String(typeof reference === 'object' ? reference?.version : reference)
+        // An alias names the other package along with its version.
+        return /^\/|^@?[^@(:]+@/.test(version) ? keyOf(version) : `${name}@${version}`
+      })
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/\r$/, '')
-    if (/^[a-zA-Z0-9_-]+:/.test(line)) {
-      section = line.slice(0, line.indexOf(':'))
-      inDepGroup = false
+  const nodes = new Map<string, LockedNode>()
+  for (const [path, entry] of documents.flatMap(({ packages, snapshots }) => [...Object.entries(packages ?? {}), ...Object.entries(snapshots ?? {})])) {
+    const spec = splitNpmSpec(keyOf(path).replace(/\(.*$/, ''))
+    if (spec)
+      nodes.set(keyOf(path), { name: spec.name, version: spec.version.replace(/_.*/, ''), dependsOn: targetsOf(entry) })
+  }
+
+  const direct = new Set(documents.flatMap(document => [document, ...Object.values(document.importers ?? {})]).flatMap(targetsOf))
+  // `packages` lists each version once, without the peers in its key.
+  for (const key of [...direct])
+    direct.add(key.replace(/\(.*$/, ''))
+  return packagesOf(nodes, direct, file)
+}
+
+/** One entry of a `yarn.lock`. */
+interface YarnEntry {
+  /** What it answers to, such as `react@^18.0.0` */
+  specs: string[]
+  version: string
+  /** What it depends on, in the same form */
+  wants: string[]
+}
+
+function yarnEntries(content: string): YarnEntry[] {
+  const unquote = (text: string): string => text.trim().replace(/^["']|["']$/g, '')
+  const entries: YarnEntry[] = []
+  let isInDependencies = false
+
+  for (const line of content.split(/\r?\n/)) {
+    if (!line.trim() || line.startsWith('#'))
+      continue
+    if (!line.startsWith(' ')) {
+      if (line.endsWith(':'))
+        entries.push({ specs: unquote(line.slice(0, -1)).split(/["']?,\s*["']?/), version: '', wants: [] })
       continue
     }
 
-    if (section === 'dependencies' || section === 'devDependencies' || section === 'optionalDependencies' || section === 'peerDependencies') {
-      // pnpm v6 single-package lockfiles put direct deps directly under top-level sections at 2-space indent.
-      const match = /^ {2}[\u0027\u0022]?(@?[a-zA-Z0-9._/-]+)[\u0027\u0022]?:\s*/.exec(line)
-      if (match && !['specifier', 'version'].includes(match[1]))
-        directNames.add(match[1])
+    const entry = entries.at(-1)
+    if (!entry)
+      continue
+    const field = /^ {2}(\S+?):?(?:\s+(.*))?$/.exec(line)
+    if (field) {
+      isInDependencies = /^(?:optionalD|d)ependencies$/.test(field[1]!)
+      if (field[1] === 'version')
+        entry.version = unquote(field[2] ?? '')
     }
-    else if (section === 'importers') {
-      if (/^ {2}\S/.test(line)) {
-        inDepGroup = false
-        continue
-      }
-      if (/^ {4}(?:dependencies|devDependencies|optionalDependencies|peerDependencies):/.test(line)) {
-        inDepGroup = true
-        continue
-      }
-      if (/^ {4}\S/.test(line)) {
-        inDepGroup = false
-        continue
-      }
-      if (inDepGroup) {
-        const depRegex = /^ {6}[\u0027\u0022]?(@?[a-zA-Z0-9._/-]+)[\u0027\u0022]?:\s*/
-        const match = depRegex.exec(line)
-        if (match && !['specifier', 'version'].includes(match[1]))
-          directNames.add(match[1])
-      }
-    }
-
-    if (section === 'packages') {
-      // Matches both v9 (`  hono@4.13.23:`) and v6 (`  /hono@4.13.23:` or `  /@scope/pkg@1.0.0:`)
-      const pkgRegex = new RegExp('^\\s{2}[\'"]?/?(@?[^@\\s:(\'"]+)@([^:\\s(\'"]+)')
-      const match = pkgRegex.exec(line)
-      if (!match)
-        continue
-      const name = match[1]
-      const version = match[2].replace(/_.*/, '')
-      if (!name || !version || !/^\d/.test(version))
-        continue
-      const id = `${name}@${version}`
-      if (!dedup.has(id)) {
-        dedup.set(id, {
-          name,
-          version,
-          ecosystem: 'npm',
-          file,
-          isTransitive: !directNames.has(name),
-          dependencyPath: [],
-        })
-      }
+    else if (isInDependencies) {
+      const wanted = /^ {4}["']?(@?[^"'\s:@]+)["']?:?\s+(.+)$/.exec(line)
+      if (wanted)
+        entry.wants.push(`${wanted[1]}@${unquote(wanted[2]!)}`)
     }
   }
-
-  return [...dedup.values()]
+  return entries
 }
 
 /**
  * Parse `yarn.lock` (v1 classic and Berry formats).
+ *
+ * @param content - The lockfile
+ * @param file - Path to record
+ * @param directNames - What the project declares, which version 1 does not say
  */
 export function parseYarnLock(content: string, file = 'yarn.lock', directNames: ReadonlySet<string> = new Set()): LockfilePackage[] {
-  const dedup = new Map<string, LockfilePackage>()
-  const lines = content.split('\n')
-  let currentNames: string[] = []
-
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/\r$/, '')
-    if (!line || line.startsWith('#'))
-      continue
-
-    if (!line.startsWith(' ') && line.endsWith(':')) {
-      const header = line.slice(0, -1)
-      currentNames = header.split(',').map((part) => {
-        const clean = part.trim().replace(/^["']|["']$/g, '')
-        // Find the first `@` after an optional leading scope `@`, so Yarn Berry
-        // `patch:` and npm alias `alias@npm:real@^1.0.0` specifiers stay intact.
-        const sep = clean.startsWith('@') ? clean.indexOf('@', 1) : clean.indexOf('@')
-        if (sep <= 0)
-          return ''
-        const rest = clean.slice(sep + 1)
-        const aliasMatch = /^npm:(@?[^@]+)@/.exec(rest)
-        return aliasMatch ? aliasMatch[1] : clean.slice(0, sep)
-      }).filter(Boolean)
-      continue
-    }
-
-    const verMatch = line.match(/^\s{2}version(?::\s*|\s+)["']?([^"'\s]+)["']?/)
-    if (verMatch && currentNames.length > 0) {
-      const version = verMatch[1]
-      if (/^\d/.test(version)) {
-        for (const name of currentNames) {
-          const id = `${name}@${version}`
-          if (!dedup.has(id)) {
-            dedup.set(id, {
-              name,
-              version,
-              ecosystem: 'npm',
-              file,
-              isTransitive: directNames.size > 0 ? !directNames.has(name) : false,
-              dependencyPath: [],
-            })
-          }
-        }
-      }
-      currentNames = []
-    }
+  const entries = yarnEntries(content)
+  const bySpec = new Map(entries.flatMap(entry => entry.specs.map((spec): [string, YarnEntry] => [spec, entry])))
+  const isMember = ({ specs }: YarnEntry): boolean => specs.some(spec => spec.includes('@workspace:'))
+  const nameOf = (spec: string): string => {
+    const [, name = '', range = ''] = /^(@?[^@]+)@(.*)$/.exec(spec) ?? []
+    return /^npm:(@?[^@]+)@/.exec(range)?.[1] ?? name
   }
 
-  return [...dedup.values()]
+  const nodes = new Map<string, LockedNode>()
+  const keysOf = new Map<YarnEntry, string[]>()
+  for (const entry of entries) {
+    if (isMember(entry) || !/^\d/.test(entry.version))
+      continue
+    const names = [...new Set(entry.specs.map(nameOf).filter(Boolean))]
+    keysOf.set(entry, names.map(name => `${name}@${entry.version}`))
+    for (const name of names)
+      nodes.set(`${name}@${entry.version}`, { name, version: entry.version, dependsOn: [] })
+  }
+
+  // Berry leaves the protocol out of some ranges and writes it in others.
+  const resolve = (spec: string): string[] => {
+    const entry = bySpec.get(spec) ?? bySpec.get(spec.replace(/^(@?[^@]+)@/, '$1@npm:'))
+    return entry ? keysOf.get(entry) ?? [] : []
+  }
+  for (const [entry, keys] of keysOf) {
+    for (const key of keys)
+      nodes.get(key)!.dependsOn = entry.wants.flatMap(resolve)
+  }
+
+  const members = entries.filter(isMember)
+  if (members.length > 0)
+    return packagesOf(nodes, new Set(members.flatMap(({ wants }) => wants.flatMap(resolve))), file)
+  const direct = [...keysOf].flatMap(([{ specs }, keys]) => specs.some(spec => directNames.has(/^(@?[^@]+)@/.exec(spec)?.[1] ?? '')) ? keys : [])
+  return packagesOf(nodes, directNames.size > 0 ? new Set(direct) : null, file)
 }
 
 /**
@@ -783,50 +747,24 @@ export function parseCargoLock(
  *
  * When sibling `go.mod` content is supplied, only modules actively required by
  * `go.mod` are kept (avoiding false positives from historical `go.sum` entries),
- * and `// indirect` requirements are accurately marked transitive.
+ * `// indirect` requirements are accurately marked transitive, and a replaced
+ * module is listed as what replaces it.
  */
 export function parseGoSum(
   content: string,
   file = 'go.sum',
   goModContent?: string,
 ): LockfilePackage[] {
-  const activeGoMod = new Map<string, { version: string, indirect: boolean }>()
-  if (goModContent) {
-    let inRequireBlock = false
-    for (const rawLine of goModContent.split('\n')) {
-      const line = rawLine.trim()
-      if (!line || line.startsWith('//'))
-        continue
-      if (/^require\s*\(/.test(line)) {
-        inRequireBlock = true
-        continue
-      }
-      if (inRequireBlock && line === ')') {
-        inRequireBlock = false
-        continue
-      }
-      const single = line.match(/^require\s+(\S+)\s+(v\S+)(.*)$/)
-      const block = inRequireBlock ? line.match(/^(\S+)\s+(v\S+)(.*)$/) : null
-      const match = single ?? block
-      if (match) {
-        const modName = match[1]
-        const version = match[2].replace(/^v/, '').replace(/\+incompatible$/, '')
-        const indirect = match[3].includes('// indirect')
-        if (/^\d/.test(version))
-          activeGoMod.set(modName, { version, indirect })
-      }
-    }
-  }
-
-  if (activeGoMod.size > 0) {
-    return [...activeGoMod.entries()].map(([name, info]) => ({
-      name,
-      version: info.version,
-      ecosystem: 'Go',
-      file,
-      isTransitive: info.indirect,
-      dependencyPath: [],
-    }))
+  const required = parseGoMod(goModContent ?? '')
+  if (required.length > 0) {
+    // A replacement is what gets built, and one in a directory was never published.
+    return required.flatMap((requirement): LockfilePackage[] => {
+      const { name, version } = requirement.replacedBy ?? requirement
+      const plain = version?.replace(/^v/, '').replace(/\+incompatible$/, '')
+      return plain
+        ? [{ name, version: plain, ecosystem: 'Go', file, isTransitive: requirement.isIndirect, dependencyPath: [] }]
+        : []
+    })
   }
 
   const dedup = new Map<string, LockfilePackage>()
@@ -857,6 +795,18 @@ export function parseGoSum(
   return [...dedup.values()]
 }
 
+type PythonLockDependencies = Array<{ name: string }> | Record<string, unknown>
+
+/** A `[[package]]` of a `uv.lock` or `poetry.lock`. */
+interface PythonLockPackage {
+  'name'?: string
+  'version'?: string
+  'source'?: { type?: string } & Record<string, unknown>
+  'dependencies'?: PythonLockDependencies
+  'optional-dependencies'?: Record<string, PythonLockDependencies>
+  'dev-dependencies'?: Record<string, PythonLockDependencies>
+}
+
 /**
  * Parse Python `uv.lock` or `poetry.lock` (`[[package]]` TOML blocks) with graph paths.
  */
@@ -865,47 +815,38 @@ export function parsePythonTomlLock(
   file = 'uv.lock',
   directNames: Set<string> = new Set(),
 ): LockfilePackage[] {
-  const blocks = content.split('[[package]]').slice(1)
+  let locked: PythonLockPackage[]
+  try {
+    locked = (Bun.TOML.parse(content) as { package?: PythonLockPackage[] }).package ?? []
+  }
+  catch {
+    return []
+  }
+
   const edges = new Map<string, Set<string>>()
   const entries: Array<{ name: string, version: string }> = []
-  const normalizedDirect = new Set([...directNames].map(n => n.toLowerCase().replace(/[-_.]+/g, '-')))
+  const normalizedDirect = new Set([...directNames].map(normalizeName))
+  // uv lists dependencies, Poetry has a table of them.
+  const namesOf = (dependencies: PythonLockDependencies | undefined): string[] =>
+    (Array.isArray(dependencies) ? dependencies.map(({ name }) => name) : Object.keys(dependencies ?? {})).map(normalizeName)
 
-  for (const block of blocks) {
-    const nameMatch = block.match(/^\s*name\s*=\s*\u0022([^\u0022]+)\u0022/m)
-    const versionMatch = block.match(/^\s*version\s*=\s*\u0022([^\u0022]+)\u0022/m)
-    if (!nameMatch || !versionMatch)
+  for (const { name, version, source = {}, dependencies, ...extra } of locked) {
+    if (!name)
       continue
-    const name = nameMatch[1]
-    const version = versionMatch[1]
-    const isLocalProject = /^\s*source\s*=\s*\{\s*(?:virtual|editable|path)\s*=/m.test(block)
+    const needs = [
+      dependencies,
+      ...Object.values(extra['optional-dependencies'] ?? {}),
+      ...Object.values(extra['dev-dependencies'] ?? {}),
+    ].flatMap(namesOf)
+    const norm = normalizeName(name)
+    edges.set(norm, new Set([...edges.get(norm) ?? [], ...needs]))
 
-    const norm = name.toLowerCase().replace(/[-_.]+/g, '-')
-    const set = edges.get(norm) ?? new Set<string>()
-    // uv.lock: `dependencies = [{ name = "foo" }, ...]`
-    const uvDeps = block.match(/^\s*dependencies\s*=\s*\[([\s\S]*?)\]/m)
-    if (uvDeps) {
-      for (const m of uvDeps[1].matchAll(/name\s*=\s*\u0022([^\u0022]+)\u0022/g)) {
-        const depNorm = m[1].toLowerCase().replace(/[-_.]+/g, '-')
-        set.add(depNorm)
-        if (isLocalProject)
-          normalizedDirect.add(depNorm)
-      }
-    }
-    // poetry.lock: `[package.dependencies]\nfoo = "^1.0"`
-    const poetryDeps = block.match(/\[package\.dependencies\]([\s\S]*?)(?=\n\[|$)/)
-    if (poetryDeps) {
-      for (const m of poetryDeps[1].matchAll(/^\s*([A-Za-z0-9_.-]+)\s*=/gm)) {
-        const depNorm = m[1].toLowerCase().replace(/[-_.]+/g, '-')
-        set.add(depNorm)
-        if (isLocalProject)
-          normalizedDirect.add(depNorm)
-      }
-    }
-    edges.set(norm, set)
-
-    if (isLocalProject)
-      continue
-    entries.push({ name, version })
+    const isLocal = ['virtual', 'editable', 'directory', 'path'].some(kind => kind in source) || ['directory', 'file'].includes(source.type ?? '')
+    // Only uv lists the project itself, and any member of its workspace.
+    if ('virtual' in source || 'editable' in source)
+      needs.forEach(need => normalizedDirect.add(need))
+    if (!isLocal && version)
+      entries.push({ name, version })
   }
 
   const paths = normalizedDirect.size > 0 ? buildShortestPaths(normalizedDirect, edges) : new Map<string, string[]>()
@@ -913,7 +854,7 @@ export function parsePythonTomlLock(
   for (const { name, version } of entries) {
     const id = `${name}@${version}`
     if (!dedup.has(id)) {
-      const norm = name.toLowerCase().replace(/[-_.]+/g, '-')
+      const norm = normalizeName(name)
       const isTransitive = normalizedDirect.size > 0 ? !normalizedDirect.has(norm) : false
       dedup.set(id, {
         name,
@@ -944,7 +885,7 @@ export function parsePipfileLock(
     return []
   }
 
-  const normalizedDirect = new Set([...directNames].map(n => n.toLowerCase().replace(/[-_.]+/g, '-')))
+  const normalizedDirect = new Set([...directNames].map(normalizeName))
   const dedup = new Map<string, LockfilePackage>()
   for (const section of [parsed.default ?? {}, parsed.develop ?? {}]) {
     for (const [name, meta] of Object.entries(section)) {
@@ -953,7 +894,7 @@ export function parsePipfileLock(
         continue
       const id = `${name}@${version}`
       if (!dedup.has(id)) {
-        const norm = name.toLowerCase().replace(/[-_.]+/g, '-')
+        const norm = normalizeName(name)
         const isTransitive = normalizedDirect.size > 0 ? !normalizedDirect.has(norm) : false
         dedup.set(id, {
           name,
@@ -1164,7 +1105,7 @@ export function parseLockfile(path: string, content: string, context: LockfileCo
     case 'bun.lock':
       return parseBunLock(content, path)
     case 'package-lock.json':
-      return parsePackageLock(content, path)
+      return parsePackageLock(content, path, directNames)
     case 'pnpm-lock.yaml':
       return parsePnpmLock(content, path)
     case 'yarn.lock':
@@ -1210,7 +1151,24 @@ export function lockfileProblem(path: string, content: string): string | null {
     const version = /^lockfileVersion:\s*['"]?([\d.]+)/m.exec(content)?.[1]
     if (!version)
       return 'it does not say which format it is in'
-    return Number.parseFloat(version) < 6 ? `format ${version} is not supported; pnpm 8 and later write a newer one` : null
+    if (Number.parseFloat(version) < 6)
+      return `format ${version} is not supported; pnpm 8 and later write a newer one`
+    try {
+      Bun.YAML.parse(content)
+    }
+    catch {
+      return 'it is not valid YAML'
+    }
+    return null
+  }
+
+  if (['uv.lock', 'poetry.lock'].includes(name)) {
+    try {
+      Bun.TOML.parse(content)
+    }
+    catch {
+      return 'it is not valid TOML'
+    }
   }
 
   if (['bun.lock', 'package-lock.json', 'pantry.lock', 'composer.lock', 'Pipfile.lock'].includes(name)) {
