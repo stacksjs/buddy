@@ -28,7 +28,7 @@ interface Asked {
  * required to meet is at or below what the fixture says it has actually aged.
  */
 function filter(config: BuddyConfig, updates: PackageUpdate[], agedMinutes: Record<string, number>) {
-  const buddy = new Buddy(config, process.cwd())
+  const buddy = new Buddy({ ...config, security: { enabled: false } }, process.cwd())
   const asked: Asked[] = []
 
   buddy['context'].registry.meetsMinimumReleaseAge = async (

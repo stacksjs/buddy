@@ -214,7 +214,7 @@ describe('Minimum Release Age Functionality', () => {
         },
       }
 
-      const buddy = new Buddy(config, testDir)
+      const buddy = new Buddy({ ...config, security: { enabled: false } }, testDir)
 
       // Mock the registry client's meetsMinimumReleaseAge method
       const originalMethod = buddy['context'].registry.meetsMinimumReleaseAge
@@ -275,7 +275,7 @@ describe('Minimum Release Age Functionality', () => {
         },
       }
 
-      const buddy = new Buddy(config, testDir)
+      const buddy = new Buddy({ ...config, security: { enabled: false } }, testDir)
 
       const mockUpdates: PackageUpdate[] = [
         {
@@ -311,7 +311,7 @@ describe('Minimum Release Age Functionality', () => {
         },
       }
 
-      const buddy = new Buddy(config, testDir)
+      const buddy = new Buddy({ ...config, security: { enabled: false } }, testDir)
 
       // Mock the registry client to simulate different behaviors for different types
       buddy['context'].registry.meetsMinimumReleaseAge = mock(async (packageName: string, version: string, dependencyType?: string) => {
