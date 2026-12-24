@@ -68,13 +68,15 @@ function anchorOf(finding: ReviewFinding, files: DiffFiles): string {
  * Whether two reports are of the same problem.
  *
  * A model rarely words a finding the same way twice, so the same kind of
- * finding on the same line of code counts as the same one.
+ * finding on the same line of code counts as the same one. Tools repeat
+ * themselves exactly, so two different messages are two findings.
  */
 export function isSameFinding(a: TrackedFinding, b: TrackedFinding): boolean {
   if (a.id === b.id)
     return true
-  return a.path === b.path
-    && a.tool === b.tool
+  return !a.tool
+    && !b.tool
+    && a.path === b.path
     && a.category.toLowerCase() === b.category.toLowerCase()
     && a.anchor !== ''
     && a.anchor === b.anchor
@@ -82,6 +84,9 @@ export function isSameFinding(a: TrackedFinding, b: TrackedFinding): boolean {
 
 /**
  * Split findings into those worth posting and those already posted.
+ *
+ * A line can have several problems, so an earlier finding accounts for one of
+ * this review's and no more. Within a review only exact repeats are dropped.
  *
  * @param findings - Findings of this review
  * @param known - Findings of earlier reviews
@@ -93,18 +98,28 @@ export function unreportedFindings(
   known: readonly TrackedFinding[],
   files: DiffFiles,
 ): ReviewFinding[] {
-  const reported = known.filter(finding => finding.status !== 'resolved')
-  const fresh: ReviewFinding[] = []
-
+  const earlier = known.filter(finding => finding.status !== 'resolved')
+  const earlierIds = new Set(earlier.map(finding => finding.id))
+  const current = new Map<string, ReviewFinding>()
   for (const finding of findings) {
-    const tracked = trackFinding(finding, files)
-    if (reported.some(existing => isSameFinding(existing, tracked)))
-      continue
-    reported.push(tracked)
-    fresh.push(finding)
+    const id = findingId(finding)
+    if (!current.has(id))
+      current.set(id, finding)
   }
 
-  return fresh
+  // Exact repeats first, so that a reworded finding cannot claim one of them.
+  const unmatched = earlier.filter(finding => !current.has(finding.id))
+
+  return [...current].flatMap(([id, finding]) => {
+    if (earlierIds.has(id))
+      return []
+    const tracked = trackFinding(finding, files)
+    const match = unmatched.findIndex(existing => isSameFinding(existing, tracked))
+    if (match === -1)
+      return [finding]
+    unmatched.splice(match, 1)
+    return []
+  })
 }
 
 /**

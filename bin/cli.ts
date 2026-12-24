@@ -1670,9 +1670,31 @@ cli
             logger: log,
           })
 
-      if (!ai) {
+      const isSummaryOnly = options.summaryOnly ?? config.ai?.review?.summaryOnly
+
+      // A local review has no provider to read the base branch through, so it
+      // runs without repository guidelines. Reading them from the working tree
+      // would be a different thing: guidelines are trusted context, and the
+      // working tree is whatever the person running this has edited.
+      const reviewed = ai && await reviewDiff(ai, {
+        diff,
+        profile: options.profile ?? config.ai?.review?.profile,
+        summaryOnly: isSummaryOnly,
+        instructions: composeInstructions({ global: config.ai?.review?.instructions }),
+        pathFilters: config.ai?.review?.pathFilters,
+        pathInstructions: config.ai?.review?.pathInstructions,
+        logger: log,
+      }).catch((error) => {
+        if (isSummaryOnly)
+          throw error
+        // Still worth having what the analyzers found.
+        console.error(`❌ The AI review failed; reporting static analysis only: ${formatError(error)}`)
+        return null
+      })
+
+      if (!reviewed) {
         const result = {
-          summary: `Static analysis of ${changedFiles.length} changed file(s).`,
+          summary: `${ai ? 'The AI review could not run. ' : ''}Static analysis of ${changedFiles.length} changed file(s).`,
           walkthrough: [],
           findings: analysis.findings,
           effort: 1,
@@ -1693,20 +1715,6 @@ cli
           process.exit(1)
         return
       }
-
-      // A local review has no provider to read the base branch through, so it
-      // runs without repository guidelines. Reading them from the working tree
-      // would be a different thing: guidelines are trusted context, and the
-      // working tree is whatever the person running this has edited.
-      const reviewed = await reviewDiff(ai, {
-        diff,
-        profile: options.profile ?? config.ai?.review?.profile,
-        summaryOnly: options.summaryOnly ?? config.ai?.review?.summaryOnly,
-        instructions: composeInstructions({ global: config.ai?.review?.instructions }),
-        pathFilters: config.ai?.review?.pathFilters,
-        pathInstructions: config.ai?.review?.pathInstructions,
-        logger: log,
-      })
 
       // Analyzer findings join the model's, so one review reports everything
       // rather than the user having to run two commands and merge them.

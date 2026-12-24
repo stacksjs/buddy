@@ -1,12 +1,14 @@
 import type { AiClient, AiCompletionRequest } from '../src/ai/types'
 import type { ReviewThread } from '../src/git/provider'
+import type { ReviewFinding } from '../src/review/findings'
 import type { BuddyConfig } from '../src/types'
 import { beforeEach, describe, expect, it } from 'bun:test'
 import { createHandlers } from '../src/commands'
+import { parseUnifiedDiff } from '../src/review/diff'
 import { shouldFail } from '../src/review/local'
 import { emptyReviewState, parseFindingMarker, serializeReviewState } from '../src/review/marker'
 import { reviewPullRequest } from '../src/review/run'
-import { loadReviewState } from '../src/review/tracking'
+import { loadReviewState, trackFinding, unreportedFindings } from '../src/review/tracking'
 import { Logger } from '../src/utils/logger'
 import { InMemoryProvider } from './git/in-memory-provider'
 
@@ -141,6 +143,103 @@ describe('findings that are still open', () => {
 
     expect(next.result?.findings).toEqual([])
     expect(next.openFindings).toHaveLength(1)
+  })
+})
+
+describe('several findings in one place', () => {
+  const OTHER = { ...INJECTION, message: 'The input may be null here.' }
+
+  it('success case - are all posted', async () => {
+    const first = await review(scripted({ findings: [OTHER, INJECTION] }))
+
+    expect(first.result?.findings.map(finding => finding.message)).toEqual([OTHER.message, INJECTION.message])
+    expect(first.openFindings).toHaveLength(2)
+  })
+
+  it('success case - a new one is posted beside one already reported', async () => {
+    await review(scripted({ findings: [OTHER] }))
+    provider.push('bbbbbbb', added('src/a.ts', 'const query = input', 'run(query)'))
+
+    const next = await review(scripted({ findings: [OTHER, INJECTION] }))
+
+    expect(next.result?.findings.map(finding => finding.message)).toEqual([INJECTION.message])
+  })
+
+  it('edge case - an exact repeat is posted once', async () => {
+    const first = await review(scripted({ findings: [INJECTION, INJECTION] }))
+    expect(first.result?.findings).toHaveLength(1)
+  })
+
+  it('success case - a tool is taken at its word', () => {
+    const files = new Map(parseUnifiedDiff(provider.diff).files.map(file => [file.path, file]))
+    const lint = (message: string) => ({ ...INJECTION, category: 'lint', tool: 'oxlint', message }) as ReviewFinding
+    const known = [trackFinding(lint('no-var'), files)]
+
+    expect(unreportedFindings([lint('no-var'), lint('eqeqeq')], known, files).map(finding => finding.message)).toEqual(['eqeqeq'])
+  })
+})
+
+describe('when the model cannot be reached', () => {
+  const down = (): AiClient => ({ complete: async () => { throw new Error('529 overloaded') } }) as unknown as AiClient
+  const secret = `const key = 'AKIA${'Q7RT'.repeat(4)}'`
+  const reviewSecret = (ai: AiClient, options = {}) => reviewPullRequest({
+    config: { analysis: { enabled: true } },
+    provider,
+    prNumber,
+    ai,
+    logger: Logger.silent(),
+    ...options,
+  })
+
+  it('success case - posts what the analyzers found, and reviews the commit next time', async () => {
+    provider.push('aaaaaaa', added('src/key.ts', secret))
+    await provider.commitChanges('aaaaaaa', 'x', [{ path: 'src/key.ts', content: `${secret}\n`, type: 'update' }])
+
+    const first = await reviewSecret(down(), { skipIfReviewed: true })
+    expect(first.openFindings).toHaveLength(1)
+    expect(provider.reviews.at(-1)?.review.body).toContain('The AI review could not run')
+
+    const ai = scripted({})
+    const next = await reviewSecret(ai, { skipIfReviewed: true })
+    expect(ai.prompts).toHaveLength(1)
+    expect(next.openFindings).toHaveLength(1)
+  })
+
+  it('edge case - posts nothing when there is nothing to say', async () => {
+    const outcome = await review(down())
+    expect(outcome.status).toContain('The AI review could not run')
+    expect(provider.reviews).toEqual([])
+  })
+
+  it('failure case - a summary has nothing to fall back on', async () => {
+    await expect(review(down(), { summaryOnly: true })).rejects.toThrow('529')
+  })
+})
+
+describe('without an AI provider', () => {
+  const SECRET = `const key = 'AKIA${'Q7RT'.repeat(4)}'`
+  const analyze = () => reviewPullRequest({
+    config: { analysis: { enabled: true } },
+    provider,
+    prNumber,
+    ai: null,
+    logger: Logger.silent(),
+  })
+  const push = async (sha: string, content: string): Promise<void> => {
+    provider.push(sha, added('src/key.ts', content))
+    await provider.commitChanges(sha, 'x', [{ path: 'src/key.ts', content: `${content}\n`, type: 'update' }])
+  }
+
+  it('success case - records that a finding is gone, so its return is posted', async () => {
+    await push('aaaaaaa', SECRET)
+    expect((await analyze()).openFindings).toHaveLength(1)
+
+    await push('bbbbbbb', 'const key = read()')
+    expect((await analyze()).openFindings).toEqual([])
+    expect((await loadReviewState(provider, prNumber))?.findings.map(finding => finding.status)).toEqual(['resolved'])
+
+    await push('ccccccc', SECRET)
+    expect((await analyze()).result?.findings).toHaveLength(1)
   })
 })
 

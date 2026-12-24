@@ -6,6 +6,7 @@ import type { Logger } from '../utils/logger'
 import { createAiClient, loadLearnings, renderLearnings, selectLearnings } from '../ai'
 import { analyzeHead } from '../analysis/head-tree'
 import type { AnalysisResult } from '../analysis/types'
+import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
 import { createPathMatcher } from '../utils/globs'
 import { parseUnifiedDiff } from './diff'
@@ -171,32 +172,52 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const previousFiles = isFull || summaryOnly ? {} : state?.files ?? {}
   const pending = new Set(inScope.map(file => file.path).filter(path => previousFiles[path] !== hashes.get(path)))
 
+  let hasModelFailed = false
   const pass = ai && (pending.size > 0 || summaryOnly)
     ? await reviewWithModel(ai, options, { diff, baseRef: pr.base, pending, summaryOnly, known, changedFiles: [...files.keys()], logger })
+        .catch((error) => {
+          // What the analyzers found is worth having without the model. These
+          // two asked for the model's part and nothing else.
+          if (summaryOnly || options.previewFixes)
+            throw error
+          logger.error(`❌ The AI review failed; reporting static analysis only: ${formatError(error)}`)
+          hasModelFailed = true
+          return null
+        })
     : null
 
   const findings = summaryOnly
     ? []
-    : unreportedFindings([...analyzed, ...(pass?.findings ?? [])], known, files)
+    // The model's were compared with the earlier ones already. A second time,
+    // an earlier finding could claim another new one on the same line.
+    : unreportedFindings([...unreportedFindings(analyzed, known, files), ...(pass?.findings ?? [])], [], files)
         .sort((x, y) => SEVERITY_ORDER.indexOf(x.severity) - SEVERITY_ORDER.indexOf(y.severity))
 
+  const settled = settleFindings(known, { analyzed, analysis, pass, files })
+  const hasSettled = !summaryOnly && settled.some((finding, index) => finding.status !== known[index]!.status)
   const tracked = [
-    ...settleFindings(known, { analyzed, analysis, pass, files }),
+    ...settled,
     ...findings.map(finding => trackFinding(finding, files)),
   ]
   const openFindings = summaryOnly ? earlier.filter(isOpen) : tracked.filter(isOpen)
 
   const result: ReviewResult = {
-    summary: pass?.summary ?? 'Static analysis only.',
+    summary: pass?.summary ?? (hasModelFailed
+      ? 'The AI review could not run, so this covers static analysis only. The next review looks at the whole change.'
+      : 'Static analysis only.'),
     walkthrough: pass?.walkthrough ?? [],
     findings,
     effort: pass?.effort ?? 1,
     omittedFiles: pass?.omittedFiles ?? [],
   }
 
-  if (!pass && findings.length === 0) {
+  // A finding that is gone has to be recorded: if it comes back, it is posted
+  // again only when it was known to be resolved.
+  if (!pass && findings.length === 0 && !hasSettled) {
     return {
-      status: ai ? 'Nothing has changed since the last review.' : 'Static analysis found nothing to report.',
+      status: hasModelFailed
+        ? 'The AI review could not run, and static analysis found nothing to report.'
+        : ai ? 'Nothing has changed since the last review.' : 'Static analysis found nothing to report.',
       openFindings,
     }
   }
@@ -207,7 +228,8 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const nextState: ReviewStateInput | undefined = summaryOnly
     ? undefined
     : {
-        reviewedSha: headSha,
+        // A commit the model never saw is still to be reviewed.
+        reviewedSha: hasModelFailed ? state?.reviewedSha ?? '' : headSha,
         reviewedAt: new Date().toISOString(),
         findings: tracked,
         files: Object.fromEntries([...hashes].filter(([path, hash]) => reviewed.has(path) || previousFiles[path] === hash)),
