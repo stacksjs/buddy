@@ -162,26 +162,13 @@ Buddy prevents duplicate PRs by:
 
 ### Update Behavior
 
-```typescript
-const existingPR = existingPRs.find(pr =>
-  (pr.title === prTitle
-    || pr.head.startsWith(branchPattern)
-    || this.isSimilarPRTitle(pr.title, prTitle))
-  && (pr.author === 'github-actions[bot]'
-    || pr.author.includes('buddy')
-    || pr.head.startsWith('buddy/')),
-)
+A pull request is matched to its update group by the branch and the packages it lists. When it is out of date, Buddy updates it in place, and keeps the labels people added.
 
-if (existingPR) {
-  // Update existing PR instead of creating new one
-  await gitProvider.updatePullRequest(existingPR.number, {
-    title: prTitle,
-    body: prBody,
-    labels: dynamicLabels,
-    assignees: this.config.pullRequest?.assignees,
-  })
-}
-```
+### Closing a Pull Request
+
+Closing one without merging declines the versions it carried, and Buddy does not propose them again. A newer version is a new proposal, except that closing a major update declines that whole major. To change your mind, reopen the pull request.
+
+Pull requests that Buddy closes itself, because they are satisfied or obsolete, decline nothing.
 
 ## Rebase Functionality
 

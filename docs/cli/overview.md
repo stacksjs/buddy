@@ -202,6 +202,13 @@ Buddy uses standard exit codes:
 
 - **0**: Success
 - **1**: Any failure — configuration, network, an unknown command, or an option the command does not accept
+- **2**: `buddy audit` and `buddy security` could not finish, or `buddy review` got an unknown `--fail-on` severity
+
+Work that could not be done is a failure, so a green CI run means it was:
+
+- `buddy scan`, `check` and `update` fail when no registry answers. When only some packages could not be looked up, they name them and carry on
+- `buddy update` fails without a token to open pull requests with
+- `buddy update-check` runs every step, then fails if any of them did
 
 ## Debugging
 

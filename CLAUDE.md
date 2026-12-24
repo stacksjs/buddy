@@ -853,6 +853,33 @@ Neither half requires the other. Run the reviewer with no dependency workflows, 
 - **CI/CD Ready**: _Pre-built GitHub Actions workflows for all use cases_
 - **API Access**: _Programmatic control for advanced automation_
 
+## Buddy for Mac
+
+From this checkout, run `bun install --frozen-lockfile` and `bun run build:desktop`.
+Open `storage/framework/desktop/macos/Buddy.app`. The app uses stx and Craft’s
+native AppKit controls and runs its own local agent.
+
+- **Issues** and **Pull Requests** show GitHub activity across registered local
+  Stacks checkouts. Use `buddy stacks projects:scan` if a checkout is
+  missing. Buddy uses your GitHub CLI login or `GH_TOKEN`/`GITHUB_TOKEN`.
+  Your search, filters, selected item, and scroll position are saved between launches.
+- Select an issue or PR to see its description, linked work, and the Buddy
+  actions available for it. Review, CI diagnosis, merge gates, and issue triage
+  have previews. Actions that make changes ask for confirmation.
+- **Review & suggest fixes** in a PR inspector opens the review and proposed
+  patches in Runs. The review summary, findings, and test result are visible
+  there, with the full logs available on demand.
+  Open **Review diff** on a proposed fix, then select **Apply in new worktree**
+  to leave the patch uncommitted in a separate worktree at the reviewed commit.
+  **Run tests** finds related Bun tests in that worktree. Once they pass,
+  **Commit fix** commits the patch locally with the message you enter.
+  Copy the worktree path to continue in your editor.
+  Buddy uses your project’s configured AI provider when available. Projects
+  without a configured provider can use your existing Codex sign-in and model.
+- **Tools** runs Buddy’s existing local review, dependency, report, audit, and
+  diagnostics commands in the selected checkout. **Runs** keeps recent output
+  from those commands, including the repository and issue or PR.
+
 ## Quick Start
 
 ```bash
@@ -871,6 +898,18 @@ buddy setup --non-interactive --preset testing --verbose
 # Or run directly for scanning only
 buddy scan
 ```
+
+## Stacks CLI
+
+The same global Buddy install runs Stacks commands and hands project commands to the framework version installed in each project.
+
+```sh
+buddy stacks projects:scan ~/Code
+buddy stacks dev --project shop
+buddy stacks daemon:start
+```
+
+See the [Stacks CLI guide](https://buddy.sh/cli/stacks) to switch from a global `@stacksjs/buddy` install and enable generation in your projects.
 
 ## Usage
 
@@ -904,6 +943,7 @@ buddy setup --non-interactive --preset security --token-setup existing-secret
 - `--non-interactive` - Skip all prompts, use defaults
 - `--preset <type>` - Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `testing` (default: `standard`)
 - `--token-setup <type>` - Token mode: `default-token`, `existing-secret`, `new-pat` (default: `default-token`)
+- `--force` - Replace an existing `buddy.config.ts`; without it, setup keeps the file
 
 The setup process includes:
 
@@ -1116,7 +1156,7 @@ Buddy can automatically migrate your existing dependency management configuratio
 
 ### Supported Migration Sources
 
-- **Renovate** - `renovate.json`, `.renovaterc`, package.json renovate config
+- **Renovate** - `renovate.json`, `renovate.json5`, `.renovaterc`, the same under `.github/`, package.json renovate config
 - **Dependabot** - `.github/dependabot.yml`, `.github/dependabot.yaml`
 
 ### Migration Process
@@ -1125,6 +1165,7 @@ Buddy can automatically migrate your existing dependency management configuratio
 2. **Smart Conversion** - Maps settings to Buddy equivalents
 3. **Compatibility Check** - Identifies unsupported features
 4. **Migration Report** - Provides detailed conversion summary
+5. **Generated Config** - Writes the converted settings to `buddy.config.ts`, or prints them when you already have one
 
 ```bash
 # Migration happens automatically during setup

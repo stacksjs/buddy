@@ -173,6 +173,7 @@ buddy setup --non-interactive --preset security --token-setup existing-secret
 - `--non-interactive` - Skip all prompts, use defaults
 - `--preset <type>` - Workflow preset: `standard`, `high-frequency`, `security`, `minimal`, `testing` (default: `standard`)
 - `--token-setup <type>` - Token mode: `default-token`, `existing-secret`, `new-pat` (default: `default-token`)
+- `--force` - Replace an existing `buddy.config.ts`; without it, setup keeps the file
 
 The setup process includes:
 
@@ -385,7 +386,7 @@ Buddy can automatically migrate your existing dependency management configuratio
 
 ### Supported Migration Sources
 
-- **Renovate** - `renovate.json`, `.renovaterc`, package.json renovate config
+- **Renovate** - `renovate.json`, `renovate.json5`, `.renovaterc`, the same under `.github/`, package.json renovate config
 - **Dependabot** - `.github/dependabot.yml`, `.github/dependabot.yaml`
 
 ### Migration Process
@@ -394,6 +395,7 @@ Buddy can automatically migrate your existing dependency management configuratio
 2. **Smart Conversion** - Maps settings to Buddy equivalents
 3. **Compatibility Check** - Identifies unsupported features
 4. **Migration Report** - Provides detailed conversion summary
+5. **Generated Config** - Writes the converted settings to `buddy.config.ts`, or prints them when you already have one
 
 ```bash
 # Migration happens automatically during setup

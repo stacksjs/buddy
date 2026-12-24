@@ -283,6 +283,10 @@ export default {
 - Verify strategy allows the available update types
 - Ensure package.json is readable
 
+**Some dependencies could not be checked:**
+
+A scan names the dependencies whose registry gave no answer instead of calling them up to date. Usually the runner has no access to a private registry: check its credentials in `.npmrc` or `bunfig.toml`. When no registry answers at all, the scan fails.
+
 **Incorrect versions detected:**
 
 - Update Bun to latest version
