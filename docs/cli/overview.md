@@ -201,12 +201,13 @@ BUDDY_LOG_LEVEL=debug
 Buddy uses standard exit codes:
 
 - **0**: Success
-- **1**: Any failure — configuration, network, an unknown command, or an option the command does not accept
-- **2**: `buddy audit` and `buddy security` could not finish, or `buddy review` got an unknown `--fail-on` severity
+- **1**: Any failure — configuration, network, an unknown command, or an option or value the command does not accept
+- **2**: `buddy audit` and `buddy security` had nothing to check, or could not finish
 
 Work that could not be done is a failure, so a green CI run means it was:
 
 - `buddy scan`, `check` and `update` fail when no registry answers. When only some packages could not be looked up, they name them and carry on
+- `buddy review <pr>` fails when there is no such open pull request
 - `buddy update` fails without a token to open pull requests with
 - `buddy update-check` runs every step, then fails if any of them did
 
@@ -219,6 +220,10 @@ Enable detailed logging for any command:
 ```bash
 buddy <command> --verbose
 ```
+
+It also shows where in Buddy an error came from, which is worth adding to a bug
+report. `--verbose` counts before `BUDDY_LOG_LEVEL`, and that before `logLevel`
+and `verbose` in the configuration.
 
 ### Common Issues
 

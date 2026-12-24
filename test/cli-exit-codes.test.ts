@@ -162,6 +162,52 @@ describe('exit codes', () => {
     expect(code).toBe(0)
   })
 
+  it('failure case - a review of a pull request there is none of', async () => {
+    configure({ repository: repository() })
+    api['pulls/999'] = 404
+    const { code, output } = await buddy(['review', '999', '--light'], { GITHUB_TOKEN: 'test' })
+
+    expect(output).toContain('Could not find open pull request #999')
+    expect(code).toBe(1)
+  })
+
+  it.each([
+    ['security nowhere', 'nowhere is not a directory'],
+    ['security --ignore missing-timeout,unpinned', 'Unknown rule in --ignore: unpinned'],
+  ])('failure case - %s checked nothing', async (command, message) => {
+    const { code, output } = await buddy(command.split(' '))
+    expect(output).toContain(message)
+    expect(code).toBe(2)
+  })
+
+  it.each(['security', 'audit', 'scan'])('success case - %s reads the configuration it is pointed at', async (command) => {
+    declare({})
+    writeFileSync(join(project, 'other.ts'), `export default { packages: { strategy: 'minr' } }\n`)
+    const { code, output } = await buddy([command, '--config', 'other.ts'])
+
+    expect(output).toContain('packages.strategy: expected one of')
+    expect(output).not.toContain('    at ')
+    expect(code).toBe(1)
+  })
+
+  it('success case - says as much as the configuration asks for', async () => {
+    declare({})
+    configure({ logLevel: 'silent', package: {} })
+    expect((await buddy(['scan'])).output).toBe('⚠️ Configuration: `package` is not a setting and has no effect; did you mean `packages`?\n')
+    expect((await buddy(['--verbose', 'scan'])).output).toContain('up to date')
+    expect((await buddy(['scan'], { BUDDY_LOG_LEVEL: 'info' })).output).toContain('up to date')
+  })
+
+  it('success case - json stays json when suggestions are applied', async () => {
+    Bun.spawnSync(['git', 'init', '-q'], { cwd: project })
+    writeFileSync(join(project, 'a.ts'), 'const a = 1\n')
+    const child = Bun.spawnSync(['bun', CLI, 'review', '--light', '--format', 'json', '--fix', '--yes'], { cwd: project, env: { PATH: process.env.PATH ?? '', HOME: project } })
+
+    expect(JSON.parse(child.stdout.toString())).toHaveProperty('findings')
+    expect(child.stderr.toString()).toContain('Applied 0 suggestion(s)')
+    expect((await buddy(['review', '--light', '--format', 'json', '--fix'])).output).toContain('Add --yes')
+  })
+
   it('failure case - a schedule that never runs is refused', async () => {
     configure({ repository: repository(), schedule: { cron: '0 0 31 2 *' } })
 

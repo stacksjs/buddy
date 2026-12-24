@@ -86,6 +86,8 @@ export interface ReviewOutcome {
    * run had nothing new to add.
    */
   openFindings: TrackedFinding[]
+  /** Nothing was reviewed or posted, though somebody asked for it */
+  hasFailed?: boolean
   fixPreview?: ReviewFixPreview
 }
 
@@ -110,7 +112,8 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
 
   const pr = await findPullRequest(provider, prNumber)
   if (!pr)
-    return { status: `Could not find open pull request #${prNumber}.`, openFindings: [] }
+    // One closed since the event is no failure of the workflow that reacts to it.
+    return { status: `Could not find open pull request #${prNumber}.`, openFindings: [], hasFailed: options.trigger !== 'automatic' }
 
   // Checked before the diff is fetched or a model is contacted, so an ignored
   // pull request costs one API call rather than a review's worth of tokens.
@@ -297,7 +300,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     return { status: `Wrote ${reported.length} ${kind} to the job summary.`, result, openFindings }
   }
   if (!submission.posted)
-    return { status: 'The review could not be posted.', result, openFindings }
+    return { status: 'The review could not be posted.', result, openFindings, hasFailed: true }
 
   if (submission.unplaced?.length)
     await provider.createComment(prNumber, renderUnplaced(submission.unplaced))

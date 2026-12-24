@@ -46,11 +46,11 @@ export function registerReviewCommands(cli: CLI): void {
     .option('--staged', 'Review staged changes only')
     .option('--branch', 'Review this branch against its base, rather than the working tree')
     .option('--light', 'Analyzers only — no AI call, fast enough for a pre-commit hook')
-    .option('--format <name>', 'Output format: pretty|json|github|agent', { default: 'pretty' })
+    .option('--format <pretty|json|github|agent>', 'Output format', { default: 'pretty' })
     .option('--fix', 'Apply committable suggestions to the working tree')
     .option('--yes', 'Apply fixes without confirming each one')
-    .option('--fail-on <severity>', 'Exit non-zero when a finding at or above this severity is found')
-    .option('--profile <name>', 'Review profile: chill|assertive')
+    .option('--fail-on <critical|major|minor|nit>', 'Exit non-zero when a finding at or above this severity is found')
+    .option('--profile <chill|assertive>', 'Review profile')
     .option('--summary-only', 'Post only the summary, without inline findings')
     .option('--auto', 'Treat this as an automatic trigger, honouring the ai.review filters')
     .option('--dry-run', 'Print the review instead of posting it')
@@ -73,22 +73,26 @@ export function registerReviewCommands(cli: CLI): void {
       previewFixes?: boolean
     }) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       const format = (options.format ?? 'pretty') as ReviewFormat
-      if (!REVIEW_FORMATS.includes(format)) {
-        logger.error(`❌ Unknown format '${format}'. Expected one of ${REVIEW_FORMATS.join(', ')}.`)
-        process.exit(1)
-      }
 
       // Machine-readable formats own stdout: a log line in the middle of a JSON
       // document or an agent prompt breaks whatever is consuming it.
       const quiet = format !== 'pretty'
       const log = quiet ? Logger.silent() : logger
+      // What `--fix` did is worth knowing with any format, so it goes elsewhere.
+      const fixLog = quiet ? new Logger(options.verbose, undefined, true) : logger
       const dryRun = Boolean(options.dryRun || options.previewFixes)
 
       if (options.previewFixes && (!prNumber || options.light || options.fix || format !== 'pretty')) {
         logger.error('--preview-fixes requires a PR number and the default review format. It cannot be combined with --light or --fix.')
+        process.exit(1)
+      }
+
+      // Its questions would end up in the middle of the output.
+      if (options.fix && quiet && !options.yes) {
+        logger.error(`❌ --fix asks before each change, which --format ${format} has no room for. Add --yes to apply them all.`)
         process.exit(1)
       }
 
@@ -118,13 +122,8 @@ export function registerReviewCommands(cli: CLI): void {
         }
 
         const { composeInstructions, findingsAboutChange, reviewDiff } = await import('../../src/review')
-        const { collectLocalDiff, emptyReview, formatReview, isValidSeverity, repositoryRoot, shouldFail } = await import('../../src/review/local')
+        const { collectLocalDiff, emptyReview, formatReview, repositoryRoot, shouldFail } = await import('../../src/review/local')
         const { analyzeRevision, runAnalyzers } = await import('../../src/analysis')
-
-        if (options.failOn && !isValidSeverity(options.failOn)) {
-          logger.error(`❌ Unknown --fail-on severity: "${options.failOn}". Use one of: critical, major, minor, nit.`)
-          process.exit(2)
-        }
 
         // A pull request review goes through the shared path, which is also what
         // `@buddy review` uses. It used to be reimplemented here and had drifted:
@@ -135,10 +134,10 @@ export function registerReviewCommands(cli: CLI): void {
           const gitProvider = await providerFor(config, 'reviewing a pull request', log)
           const { reviewPullRequest } = await import('../../src/review/run')
 
-          const { status, result, fixPreview, openFindings } = await reviewPullRequest({
+          const { status, result, fixPreview, openFindings, hasFailed } = await reviewPullRequest({
             config,
             provider: gitProvider,
-            prNumber: Number.parseInt(prNumber, 10),
+            prNumber: Number(prNumber),
             // `--auto` is what the generated workflow passes. Without it this is
             // someone at a terminal, who has already decided they want a review.
             trigger: options.auto ? 'automatic' : 'requested',
@@ -158,10 +157,12 @@ export function registerReviewCommands(cli: CLI): void {
           if (fixPreview && previewFile && process.env.BUDDY_DESKTOP_CODEX === '1')
             fs.writeFileSync(previewFile, JSON.stringify(fixPreview), { mode: 0o600 })
 
-          log.success(`✅ ${status}`)
+          if (hasFailed)
+            throw new Error(status)
+          log.success(status)
           if (!dryRun && !options.light) {
             await emitEvent(config.notifications as Parameters<typeof emitEvent>[0], 'review.completed', {
-              number: Number.parseInt(prNumber, 10),
+              number: Number(prNumber),
               findings: (result?.findings.length ?? 0) + (result?.unplaced?.length ?? 0),
             })
           }
@@ -258,8 +259,8 @@ export function registerReviewCommands(cli: CLI): void {
           // returned before the block that applies suggestions, so the flag
           // worked everywhere except the one mode fast enough for a hook.
           if (options.fix) {
-            const applied = await applyReviewFixes(result.findings, changedFiles, Boolean(options.yes), logger)
-            logger.success(`\u{1f527} Applied ${applied} suggestion(s)`)
+            const applied = await applyReviewFixes(result.findings, changedFiles, Boolean(options.yes), fixLog)
+            fixLog.success(`🔧 Applied ${applied} suggestion(s)`)
           }
 
           if (options.failOn && shouldFail([...result.findings, ...result.unplaced], options.failOn as 'critical'))
@@ -279,8 +280,8 @@ export function registerReviewCommands(cli: CLI): void {
         process.stdout.write(formatReview(result, format))
 
         if (options.fix) {
-          const applied = await applyReviewFixes(result.findings, changedFiles, Boolean(options.yes), logger)
-          logger.success(`🔧 Applied ${applied} suggestion(s)`)
+          const applied = await applyReviewFixes(result.findings, changedFiles, Boolean(options.yes), fixLog)
+          fixLog.success(`🔧 Applied ${applied} suggestion(s)`)
         }
 
         if (options.failOn && shouldFail([...result.findings, ...result.unplaced], options.failOn as 'critical'))
@@ -311,14 +312,10 @@ export function registerReviewCommands(cli: CLI): void {
       dryRun?: boolean
     }) => {
       const logger = options.verbose ? Logger.verbose() : Logger.quiet()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
-        const number = Number.parseInt(prNumber, 10)
-        if (!Number.isSafeInteger(number) || number < 1) {
-          logger.error('❌ Invalid PR number')
-          process.exit(1)
-        }
+        const number = Number(prNumber)
         const provider = await providerFor(config, 'finishing touches', logger)
 
         const pullRequest = await findPullRequest(provider, number)
@@ -467,7 +464,7 @@ export function registerReviewCommands(cli: CLI): void {
       // stdout carries the result, which a pipeline step parses; diagnostics go
       // to stderr via the logger so they cannot corrupt it.
       const logger = options.verbose ? Logger.verbose(true) : Logger.silent()
-      const config = await resolveConfig(options.config)
+      const config = await resolveConfig(options)
 
       try {
         const prompt = options.promptFile
@@ -516,7 +513,7 @@ export function registerReviewCommands(cli: CLI): void {
           prompt,
           ai,
           ...(schema ? { schema } : {}),
-          maxRetries: Number.parseInt(options.retries ?? '2', 10),
+          maxRetries: Number(options.retries ?? 2),
           logger,
         })
 
