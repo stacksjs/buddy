@@ -200,7 +200,7 @@ describe('Minimum Release Age Functionality', () => {
     })
   })
 
-  describe('Buddy.filterUpdatesByMinimumReleaseAge', () => {
+  describe('Buddy.applyVersionPolicy', () => {
     it('should filter updates based on minimum release age', async () => {
       const config: BuddyConfig = {
         packages: {
@@ -253,7 +253,7 @@ describe('Minimum Release Age Functionality', () => {
       ]
 
       // Call the private method using bracket notation
-      const filteredUpdates = await (buddy as any).filterUpdatesByMinimumReleaseAge(mockUpdates)
+      const filteredUpdates = await (buddy as any).applyVersionPolicy(mockUpdates)
 
       // Should only include old-package and trusted-package
       expect(filteredUpdates).toHaveLength(2)
@@ -292,7 +292,7 @@ describe('Minimum Release Age Functionality', () => {
         },
       ]
 
-      const filteredUpdates = await (buddy as any).filterUpdatesByMinimumReleaseAge(mockUpdates)
+      const filteredUpdates = await (buddy as any).applyVersionPolicy(mockUpdates)
 
       // Should return all updates when disabled
       expect(filteredUpdates).toHaveLength(2)
@@ -348,7 +348,7 @@ describe('Minimum Release Age Functionality', () => {
         },
       ]
 
-      const filteredUpdates = await (buddy as any).filterUpdatesByMinimumReleaseAge(mockUpdates)
+      const filteredUpdates = await (buddy as any).applyVersionPolicy(mockUpdates)
 
       // Should only include GitHub Actions and Composer packages
       expect(filteredUpdates).toHaveLength(2)

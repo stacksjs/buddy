@@ -105,7 +105,7 @@ jobs:
     console.log('⚡ Trusted packages (webpack, actions/checkout) bypass the requirement')
 
     // Test the filtering method exists and works
-    const filterMethod = (buddy as any).filterUpdatesByMinimumReleaseAge
+    const filterMethod = (buddy as any).applyVersionPolicy
     expect(typeof filterMethod).toBe('function')
 
     console.log('\n✅ Integration test completed successfully!')

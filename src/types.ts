@@ -661,6 +661,8 @@ export interface PackageMetadata {
   latestVersion: string
   /** All available versions */
   versions: string[]
+  /** Versions the maintainers have deprecated */
+  deprecatedVersions?: string[]
   /** Weekly download count */
   weeklyDownloads?: number
   /** Dependencies */

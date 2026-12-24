@@ -1,4 +1,5 @@
 import type { BuddyConfig, PackageMetadata, PackageUpdate } from '../types'
+import type { UpdateCandidate, VersionCandidate } from '../rules/version-policy'
 import type { Logger } from '../utils/logger'
 import { Glob } from 'bun'
 import { spawn } from 'node:child_process'
@@ -11,6 +12,7 @@ import { isLocationRange } from '../utils/dependency-file-parser'
 import { getComposerRegistryUrl, getGitHubApiUrl, getNpmRegistryUrl } from '../utils/endpoints'
 import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
+import { rewriteNpmRange } from '../utils/npm-range'
 import { shouldSkipPackageDirectory, shouldSkipRelativePackagePath } from '../utils/package-paths'
 
 export interface BunOutdatedResult {
@@ -27,6 +29,11 @@ interface PackageDeclaration {
   version: string
   dependencyType: 'dependencies' | 'devDependencies' | 'peerDependencies' | 'optionalDependencies'
   workspace?: string
+}
+
+/** Whether a name is one of the space-separated names or globs in a filter. */
+function matchesFilter(name: string, filter: string): boolean {
+  return filter.split(/\s+/).filter(Boolean).some(pattern => pattern === name || new Glob(pattern).match(name))
 }
 
 // Narrow shapes for the external API responses this file consumes.
@@ -272,7 +279,7 @@ export class RegistryClient {
   /**
    * Get outdated packages using bun outdated command
    */
-  async getOutdatedPackages(filter?: string): Promise<PackageUpdate[]> {
+  async getOutdatedPackages(filter?: string): Promise<UpdateCandidate[]> {
     this.logger.info('Checking for outdated packages...')
 
     try {
@@ -330,6 +337,8 @@ export class RegistryClient {
       // large trees, so they run concurrently rather than one round-trip at a
       // time. Order is preserved by `mapWithConcurrency`.
       const candidates = [...allResults.values()].filter((result) => {
+        if (filter && !matchesFilter(result.name, filter))
+          return false
         if (this.shouldRespectVersion(result.current)) {
           this.logger.debug(`Skipping ${result.name} - version "${result.current}" should be respected`)
           return false
@@ -341,7 +350,7 @@ export class RegistryClient {
       const ignoredPaths = this.config?.packages?.ignorePaths?.map(pattern => new Glob(pattern)) ?? []
       const updatesByPackage = await mapWithConcurrency(
         candidates,
-        async (result): Promise<PackageUpdate[]> => {
+        async (result): Promise<UpdateCandidate[]> => {
           const locations = declarations.get(result.name) ?? [{ file: 'package.json', version: result.current, dependencyType: 'dependencies' as const }]
           const applicable = locations.flatMap((location) => {
             if (ignoredPaths.some(glob => glob.match(location.file)) || isLocationRange(location.version) || this.shouldRespectVersion(location.version))
@@ -376,25 +385,31 @@ export class RegistryClient {
               return []
             }
 
-            const updateType = getUpdateType(currentVersion, result.latest)
-            if (updateType === 'major' && this.config?.packages?.excludeMajor)
-              return []
-
-            return [{ file: location.file, currentVersion, updateType, dependencyType: location.dependencyType }]
+            return [{ location, currentVersion }]
           })
           if (applicable.length === 0)
             return []
 
           const metadata = await this.getPackageMetadata(result.name)
-          return applicable.map(location => ({
-            ...location,
-            name: result.name,
-            newVersion: result.latest,
-            metadata,
-            releaseNotesUrl: this.getReleaseNotesUrl(result.name, metadata),
-            changelogUrl: this.getChangelogUrl(result.name, metadata),
-            homepage: metadata?.homepage,
-          }))
+          return applicable.flatMap(({ location, currentVersion }) => {
+            const [newest, ...older] = this.upgradesFor(location, currentVersion, result.latest, metadata)
+            if (!newest)
+              return []
+
+            return [{
+              file: location.file,
+              currentVersion,
+              dependencyType: location.dependencyType,
+              name: result.name,
+              newVersion: newest.version,
+              updateType: newest.updateType,
+              alternatives: () => older,
+              metadata,
+              releaseNotesUrl: this.getReleaseNotesUrl(result.name, metadata),
+              changelogUrl: this.getChangelogUrl(result.name, metadata),
+              homepage: metadata?.homepage,
+            }]
+          })
         },
         this.concurrency,
       )
@@ -425,9 +440,48 @@ export class RegistryClient {
   }
 
   /**
+   * Versions a declaration could move to, newest first.
+   *
+   * @param location - Where the package is declared
+   * @param currentVersion - Version it is on
+   * @param latest - Newest version the registry offers
+   * @param metadata - Registry record listing every published version
+   */
+  private upgradesFor(
+    location: PackageDeclaration,
+    currentVersion: string,
+    latest: string,
+    metadata?: PackageMetadata,
+  ): VersionCandidate[] {
+    const includePrerelease = this.config?.packages?.includePrerelease ?? false
+    const deprecated = new Set(metadata?.deprecatedVersions ?? [])
+    const isUpgrade = (version: string): boolean => {
+      try {
+        return Bun.semver.order(version, currentVersion) > 0 && Bun.semver.order(version, latest) < 0
+      }
+      catch {
+        return false
+      }
+    }
+
+    const older = (metadata?.versions ?? [])
+      .filter(version => !deprecated.has(version)
+        && (includePrerelease || !this.isPrerelease(version))
+        && isUpgrade(version))
+      .sort((a, b) => Bun.semver.order(b, a))
+
+    // A version the declared range has no way to adopt, or already covers by
+    // design, would be proposed again on every run and never change a file.
+    const widen = location.dependencyType === 'peerDependencies'
+    return [latest, ...older]
+      .filter(version => rewriteNpmRange(location.version, version, { widen }) !== null)
+      .map(version => ({ version, updateType: getUpdateType(currentVersion, version) }))
+  }
+
+  /**
    * Get updates for specific packages
    */
-  async getUpdatesForPackages(packageNames: string[]): Promise<PackageUpdate[]> {
+  async getUpdatesForPackages(packageNames: string[]): Promise<UpdateCandidate[]> {
     const filter = packageNames.join(' ')
     return this.getOutdatedPackages(filter)
   }
@@ -435,7 +489,7 @@ export class RegistryClient {
   /**
    * Get updates using glob patterns
    */
-  async getUpdatesWithPattern(pattern: string): Promise<PackageUpdate[]> {
+  async getUpdatesWithPattern(pattern: string): Promise<UpdateCandidate[]> {
     return this.getOutdatedPackages(pattern)
   }
 
@@ -476,6 +530,7 @@ export class RegistryClient {
         keywords: manifest.keywords ?? packument.keywords,
         latestVersion,
         versions,
+        deprecatedVersions: versions.filter(version => packument.versions?.[version]?.deprecated),
         weeklyDownloads: undefined, // Would need a separate downloads API call
         dependencies: manifest.dependencies,
         devDependencies: manifest.devDependencies,
@@ -813,14 +868,13 @@ export class RegistryClient {
 
       const packageNames = Object.keys(allDeps)
       const ignoredPackages = this.config?.packages?.ignore || []
-      const excludeMajor = this.config?.packages?.excludeMajor ?? false
 
       // Narrow to packages worth a network lookup before fanning out, so the
       // concurrency budget is spent only on real candidates. Resolving the
       // clean version here also carries it into the worker already narrowed to
       // a string.
       const candidates = (filter
-        ? packageNames.filter(name => filter.split(' ').some(f => name.includes(f)))
+        ? packageNames.filter(name => matchesFilter(name, filter))
         : packageNames
       ).flatMap((packageName) => {
         const declared = allDeps[packageName]
@@ -849,9 +903,6 @@ export class RegistryClient {
           catch {
             return null
           }
-
-          if (excludeMajor && getUpdateType(cleanVersion, latestVersion) === 'major')
-            return null
 
           return {
             name: packageName,
@@ -1160,13 +1211,6 @@ export class RegistryClient {
               const updateType = getUpdateType(currentVersion, candidate.version)
               this.logger.info(`   📈 Update candidate: ${currentVersion} → ${candidate.version} (${updateType})`)
 
-              // Check if this update type should be excluded
-              const excludeMajor = this.config?.packages?.excludeMajor ?? false
-              if (excludeMajor && updateType === 'major') {
-                this.logger.info(`   ⚠️  Skipping major update for ${pkg.name} - excludeMajor is true`)
-                continue
-              }
-
               this.logger.info(`   ✅ Adding update: ${pkg.name} ${currentVersion} → ${candidate.version}`)
               updates.push({
                 name: pkg.name,
@@ -1467,7 +1511,9 @@ export class RegistryClient {
       const ignoredPackages = new Set(this.config?.packages?.ignore ?? [])
       const ignoredPaths = this.config?.packages?.ignorePaths?.map(pattern => new Glob(pattern)) ?? []
       const seenNames = new Set(allResults.map(r => r.name))
-      const directCandidates: Array<{ packageName: string, cleanVersion: string, filePath: string }> = []
+      // The oldest declaration decides whether a package needs attention. Taking
+      // the first one found hid every older declaration behind a current one.
+      const oldestByName = new Map<string, { packageName: string, cleanVersion: string, filePath: string }>()
 
       for (const filePath of packageJsonFiles) {
         if (filePath === 'package.json')
@@ -1499,8 +1545,9 @@ export class RegistryClient {
             if (!cleanVersion)
               continue
 
-            seenNames.add(packageName)
-            directCandidates.push({ packageName, cleanVersion, filePath })
+            const oldest = oldestByName.get(packageName)
+            if (!oldest || Bun.semver.order(cleanVersion, oldest.cleanVersion) < 0)
+              oldestByName.set(packageName, { packageName, cleanVersion, filePath })
           }
         }
         catch (error) {
@@ -1509,7 +1556,7 @@ export class RegistryClient {
       }
 
       const directResults = await mapWithConcurrency(
-        directCandidates,
+        [...oldestByName.values()],
         async ({ packageName, cleanVersion, filePath }): Promise<BunOutdatedResult | null> => {
           try {
             const latestVersion = await this.getLatestVersion(packageName)
@@ -1772,6 +1819,7 @@ export class RegistryClient {
     version: string,
     dependencyType?: string,
     requiredMinutes?: number,
+    publishedAt?: Date,
   ): Promise<boolean> {
     // A package rule can set its own hold, so the caller may already know what
     // this package's age requirement is; the global value is the fallback.
@@ -1790,9 +1838,11 @@ export class RegistryClient {
     }
 
     // Get the release date based on dependency type
-    let releaseDate: Date | null = null
+    let releaseDate: Date | null = publishedAt ?? null
 
-    switch (dependencyType) {
+    switch (releaseDate ? 'known' : dependencyType) {
+      case 'known':
+        break
       case 'github-actions':
         releaseDate = await this.getGitHubActionReleaseDate(packageName, version)
         break

@@ -28,6 +28,8 @@ import { appendUpgradeReport } from './upgrades/wire'
 import { EventBus } from './events/bus'
 import { createSinks } from './events/sinks'
 import type { PackageRule } from './rules/engine'
+import type { UpdateCandidate } from './rules/version-policy'
+import { settleVersion } from './rules/version-policy'
 import { applyRules, groupsToRules, mergeGroupEffects, resolveRuleEffects, strategyAllows } from './rules/engine'
 import { applyTemplate, templateTokensForGroup } from './pr/templates'
 import { RegistryClient } from './registry/registry-client'
@@ -40,9 +42,12 @@ import { GitHubApiError } from './utils/errors'
 import { getUpdateType, groupUpdates, sortUpdatesByPriority } from './utils/helpers'
 import { Logger, setDefaultLogger } from './utils/logger'
 import { resolveRepositoryConfig } from './utils/repository'
+import { rewriteNpmRange } from './utils/npm-range'
+import { setJsonString } from './utils/json-edit'
 import { isBuddyBranch } from './utils/branches'
 import { listTrackedFiles } from './utils/git'
 import { getAllLockFilePaths } from './utils/lock-file'
+import { mapWithConcurrency } from './utils/concurrency'
 import { withBaseSnapshot } from './utils/worktree'
 import { isLocationRange } from './utils/dependency-file-parser'
 
@@ -270,7 +275,7 @@ export class Buddy {
       const totalPackages = packageFiles.reduce((sum, file) => sum + file.dependencies.length, 0)
 
       // Get outdated packages from package.json using bun outdated
-      let packageJsonUpdates: PackageUpdate[] = []
+      let packageJsonUpdates: UpdateCandidate[] = []
 
       const bunOutdatedStartTime = Date.now()
       if (this.config.packages?.ignore && this.config.packages.ignore.length > 0) {
@@ -348,7 +353,7 @@ export class Buddy {
       }
 
       // Merge all updates
-      let updates = [
+      let candidates: UpdateCandidate[] = [
         ...packageJsonUpdates,
         ...dependencyFileUpdates,
         ...githubActionsUpdates,
@@ -361,48 +366,14 @@ export class Buddy {
 
       // Apply ignore filter to dependency file updates
       if (this.config.packages?.ignore && this.config.packages.ignore.length > 0) {
-        updates = updates.filter(update => !this.config.packages!.ignore!.includes(update.name))
+        candidates = candidates.filter(update => !this.config.packages!.ignore!.includes(update.name))
       }
 
-      // Hold pinned packages at their configured version BEFORE strategy/release-age
-      // filters so retargeted pins are evaluated against the actual target version.
-      updates = this.applyPins(updates)
-
-      // Enforce `packages.excludeMajor` across all ecosystems (not just npm/composer).
-      if (this.config.packages?.excludeMajor) {
-        const rules = this.activeRules()
-        updates = updates.filter((update) => {
-          if (update.updateType !== 'major')
-            return true
-          // Allow a package rule that explicitly opts into `strategy: 'all'` or `'major'`.
-          const ruleStrategy = rules.length > 0 ? resolveRuleEffects(update, rules).strategy : undefined
-          return ruleStrategy === 'all' || ruleStrategy === 'major'
-        })
-      }
-
-      // Apply update strategy filtering. When a matching package rule declares
-      // its own strategy (e.g. `strategy: 'all'` overriding a global `'minor'`),
-      // honor the rule's strategy instead of dropping the update prematurely.
-      const strategyStartTime = Date.now()
-      if (this.config.packages?.strategy) {
-        const globalStrategy = this.config.packages.strategy
-        const rules = this.activeRules()
-        if (rules.some(rule => rule.strategy !== undefined)) {
-          updates = updates.filter((update) => {
-            const effective = resolveRuleEffects(update, rules).strategy ?? globalStrategy
-            return this.filterUpdatesByStrategy([update], effective).length > 0
-          })
-        }
-        else {
-          updates = this.filterUpdatesByStrategy(updates, globalStrategy)
-        }
-      }
-      this.logger.info(`⏱️  Strategy filtering took ${Date.now() - strategyStartTime}ms`)
-
-      // Apply minimum release age filtering
-      const ageFilterStartTime = Date.now()
-      updates = await this.filterUpdatesByMinimumReleaseAge(updates)
-      this.logger.info(`⏱️  Minimum release age filtering took ${Date.now() - ageFilterStartTime}ms`)
+      // Settle each package on the newest version the strategy, the rules and
+      // the release age allow, which is not always the newest one published.
+      const policyStartTime = Date.now()
+      let updates: PackageUpdate[] = await this.applyVersionPolicy(this.applyPins(candidates))
+      this.logger.info(`⏱️  Version policy took ${Date.now() - policyStartTime}ms`)
 
       // Drop updates an `overrides`/`resolutions` entry would defeat at
       // install time.
@@ -694,12 +665,12 @@ export class Buddy {
    * @param updates - Candidate updates from all sources
    * @returns Updates with pinned packages dropped or retargeted
    */
-  private applyPins(updates: PackageUpdate[]): PackageUpdate[] {
+  private applyPins(updates: UpdateCandidate[]): UpdateCandidate[] {
     const pins = this.config.packages?.pin
     if (!pins || Object.keys(pins).length === 0)
       return updates
 
-    const result: PackageUpdate[] = []
+    const result: UpdateCandidate[] = []
 
     for (const update of updates) {
       const pinned = pins[update.name]
@@ -718,8 +689,11 @@ export class Buddy {
       // The package drifted off its pin — propose moving it back instead of
       // to the latest version.
       this.logger.info(`📌 ${update.name} is pinned to ${pinned}, retargeting update from ${update.newVersion}`)
+      // The scan's other versions, and its publish date, belong to a release
+      // the pin rules out.
+      const { alternatives: _alternatives, publishedAt: _publishedAt, ...rest } = update
       result.push({
-        ...update,
+        ...rest,
         newVersion: pinned,
         updateType: getUpdateType(update.currentVersion, pinned),
       })
@@ -1941,22 +1915,15 @@ export class Buddy {
                   continue
                 }
 
-                // Extract the original version prefix (^, ~, >=, etc.) without doubling if newVersion carries one
-                const originalPrefix = currentVersionInFile.match(/^((?:>=|<=|[~^><=])v?|v)/i)?.[1] ?? ''
-                const newVersionHasPrefix = /^(?:[\^~>=<]|v\d)/i.test(update.newVersion)
-                const newVersion = newVersionHasPrefix ? update.newVersion : `${originalPrefix}${update.newVersion}`
-
-                // Create a specific regex scoped to the current dependency section
-                const escapedPackageName = cleanPackageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-                const escapedSectionName = section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-                const sectionRegex = new RegExp(
-                  `("${escapedSectionName}"\\s*:\\s*\\{[^}]*?)("${escapedPackageName}"\\s*:\\s*")([^"]+)(")([^}]*?\\})`,
-                  'gs',
-                )
-
-                packageJsonContent = packageJsonContent.replace(sectionRegex, `$1$2${newVersion}$4$5`)
                 packageFound = true
+
+                // A pin is written exactly as configured, operator included.
+                const isRange = /^(?:[\^~>=<]|v\d)/i.test(update.newVersion)
+                const newVersion = isRange
+                  ? update.newVersion
+                  : rewriteNpmRange(currentVersionInFile, update.newVersion, { widen: section === 'peerDependencies' })
+                if (newVersion)
+                  packageJsonContent = setJsonString(packageJsonContent, [section, cleanPackageName], newVersion)
               }
             }
 
@@ -2276,7 +2243,7 @@ export class Buddy {
    */
   async checkPackages(packageNames: string[]): Promise<PackageUpdate[]> {
     this.logger.info(`Checking specific packages: ${packageNames.join(', ')}`)
-    return this.applyStrategy(await this.registryClient.getUpdatesForPackages(packageNames))
+    return this.applyVersionPolicy(await this.registryClient.getUpdatesForPackages(packageNames))
   }
 
   /**
@@ -2284,108 +2251,62 @@ export class Buddy {
    */
   async checkPackagesWithPattern(pattern: string): Promise<PackageUpdate[]> {
     this.logger.info(`Checking packages with pattern: ${pattern}`)
-    return this.applyStrategy(await this.registryClient.getUpdatesWithPattern(pattern))
+    return this.applyVersionPolicy(await this.registryClient.getUpdatesWithPattern(pattern))
   }
 
   /**
-   * Apply the configured strategy to a targeted check.
+   * Settle every candidate on the newest version this configuration allows.
    *
-   * The full scan filtered by strategy and these two paths did not, so
-   * `buddy scan --strategy patch --packages react` folded `--strategy` into
-   * the config and then listed the major anyway.
+   * @param candidates - Updates as the scan found them
+   * @returns The updates that may be proposed, at the version they may move to
    */
-  private applyStrategy(updates: PackageUpdate[]): PackageUpdate[] {
-    const strategy = this.config.packages?.strategy
-    return strategy ? this.filterUpdatesByStrategy(updates, strategy) : updates
-  }
-
-  /**
-   * Filter updates by strategy.
-   *
-   * Defers to `strategyAllows`, the same predicate the rules engine uses for a
-   * rule-level `strategy`, so `packages.strategy` and a per-rule strategy can
-   * never again mean different things on the same set of updates.
-   *
-   * @param updates - Updates to filter
-   * @param strategy - Ceiling on semver impact: `all` admits everything,
-   * `major` only majors, `minor` minors and patches, `patch` only patches
-   * @returns The updates the strategy permits
-   */
-  private filterUpdatesByStrategy(
-    updates: PackageUpdate[],
-    strategy: 'major' | 'minor' | 'patch' | 'all',
-  ): PackageUpdate[] {
-    if (strategy === 'all')
-      return updates
-
-    return updates.filter(update => strategyAllows(strategy, update.updateType))
-  }
-
-  /**
-   * Filter updates by minimum release age requirement
-   */
-  private async filterUpdatesByMinimumReleaseAge(updates: PackageUpdate[]): Promise<PackageUpdate[]> {
-    const globalAge = this.config.packages?.minimumReleaseAge ?? 0
+  private async applyVersionPolicy(candidates: UpdateCandidate[]): Promise<PackageUpdate[]> {
     const rules = this.activeRules()
+    const settled = await mapWithConcurrency(
+      candidates,
+      candidate => settleVersion(candidate, async (update, publishedAt) =>
+        this.isUpdateTypeAllowed(update, rules) && await this.isOldEnough(update, rules, publishedAt)),
+      10,
+    )
 
-    // A rule can set a hold where the global is zero, so the early return has
-    // to account for both. Checking only the global here is what made
-    // `rules[].minimumReleaseAge` inert: it was resolved into the effects and
-    // nothing ever read it.
-    const ruleSetsAnAge = rules.some(rule => rule.minimumReleaseAge !== undefined)
-    if (globalAge === 0 && !ruleSetsAnAge) {
-      return updates
+    const allowed = settled.filter((update): update is PackageUpdate => update !== null)
+    if (allowed.length < candidates.length)
+      this.logger.info(`📋 Version policy held back ${candidates.length - allowed.length} package(s) with no eligible version`)
+
+    return allowed
+  }
+
+  /**
+   * Whether the strategy, `excludeMajor` and the package rules permit an
+   * update of this size. A rule's own strategy overrides both global settings.
+   */
+  private isUpdateTypeAllowed(update: PackageUpdate, rules: PackageRule[]): boolean {
+    const effects = resolveRuleEffects(update, rules)
+    if (!effects.enabled)
+      return false
+
+    if (this.config.packages?.excludeMajor && update.updateType === 'major'
+      && effects.strategy !== 'all' && effects.strategy !== 'major') {
+      return false
     }
 
-    this.logger.info(`Applying minimum release age filter (global ${globalAge} minutes${
-      ruleSetsAnAge ? ', with per-rule overrides' : ''
-    }) in parallel...`)
+    return strategyAllows(effects.strategy ?? this.config.packages?.strategy ?? 'all', update.updateType)
+  }
 
-    // PARALLEL: Check all updates concurrently
-    const ageCheckPromises = updates.map(async (update) => {
-      try {
-        // Resolved per update, because a rule matching this package may hold
-        // it longer — or shorter — than the repository default.
-        const required = (rules.length > 0
-          ? resolveRuleEffects(update, rules).minimumReleaseAge
-          : undefined) ?? globalAge
+  /** Whether a version has been public for as long as the configuration asks. */
+  private async isOldEnough(update: PackageUpdate, rules: PackageRule[], publishedAt?: Date): Promise<boolean> {
+    // A rule can hold a package longer, or shorter, than the repository does.
+    const required = resolveRuleEffects(update, rules).minimumReleaseAge
+      ?? this.config.packages?.minimumReleaseAge
+      ?? 0
 
-        if (required === 0) {
-          return update
-        }
-
-        const meetsRequirement = await this.registryClient.meetsMinimumReleaseAge(
-          update.name,
-          update.newVersion,
-          update.dependencyType,
-          required,
-        )
-
-        if (meetsRequirement) {
-          return update
-        }
-        else {
-          this.logger.debug(`Filtered out ${update.name}@${update.newVersion} (${update.dependencyType}) — held for ${required} minutes after publication`)
-          return null
-        }
-      }
-      catch (error) {
-        // If there's an error checking the release age, be conservative and include the update
-        this.logger.warn(`Error checking release age for ${update.name}@${update.newVersion} (${update.dependencyType}), including update:`, error)
-        return update
-      }
-    })
-
-    // Wait for all checks to complete
-    const ageCheckResults = await Promise.all(ageCheckPromises)
-    const filteredUpdates = ageCheckResults.filter((update): update is PackageUpdate => update !== null)
-
-    const filteredCount = updates.length - filteredUpdates.length
-    if (filteredCount > 0) {
-      this.logger.info(`Filtered out ${filteredCount} updates due to minimum release age requirement`)
-    }
-
-    return filteredUpdates
+    return required === 0 || this.registryClient.meetsMinimumReleaseAge(
+      update.name,
+      update.newVersion,
+      update.dependencyType,
+      required,
+      publishedAt,
+    )
   }
 
   /**
@@ -2442,7 +2363,7 @@ export class Buddy {
         // Apply group-specific strategy if defined
         let filteredUpdates = groupUpdates
         if (groupConfig.strategy) {
-          filteredUpdates = this.filterUpdatesByStrategy(groupUpdates, groupConfig.strategy)
+          filteredUpdates = groupUpdates.filter(update => strategyAllows(groupConfig.strategy!, update.updateType))
         }
 
         // Note: minimum release age filtering is already applied globally before

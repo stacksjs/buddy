@@ -352,6 +352,49 @@ describe('RegistryClient HTTP behavior', () => {
     ])
   })
 
+  it('finds an old declaration in whichever workspace folder comes last', async () => {
+    fs.writeFileSync(path.join(testDir, 'package.json'), '{"workspaces":["packages/*"]}')
+    fs.writeFileSync(path.join(testDir, 'package-lock.json'), '{}')
+    for (const [folder, version] of [['a', '^2.0.0'], ['b', '^1.0.0'], ['c', '^2.0.0']]) {
+      fs.mkdirSync(path.join(testDir, 'packages', folder), { recursive: true })
+      fs.writeFileSync(path.join(testDir, 'packages', folder, 'package.json'), JSON.stringify({ dependencies: { shared: version } }))
+    }
+
+    const client = makeClient()
+    spyOn(client, 'getLatestVersion').mockResolvedValue('2.0.0')
+    spyOn(client, 'getPackageMetadata').mockResolvedValue(undefined)
+
+    const updates = await client.getOutdatedPackages()
+    expect(updates.map(({ file, newVersion }) => [file, newVersion])).toEqual([['packages/b/package.json', '2.0.0']])
+  })
+
+  it('offers older upgrades as alternatives, without prereleases or deprecated releases', async () => {
+    fs.writeFileSync(path.join(testDir, 'package.json'), '{"dependencies":{"lib":"^1.0.0","union":"^1.0.0 || ^2.0.0"},"peerDependencies":{"peer":">=1"}}')
+    fs.writeFileSync(path.join(testDir, 'package-lock.json'), '{}')
+    stubFetch(async () => jsonResponse({
+      'dist-tags': { latest: '2.0.0' },
+      'versions': {
+        '0.9.0': {},
+        '1.0.0': {},
+        '1.10.0': {},
+        '1.9.0': {},
+        '1.11.0': { deprecated: 'broken' },
+        '2.0.0-rc.1': {},
+        '2.0.0': {},
+        '3.0.0': {},
+      },
+    }))
+
+    const updates = await makeClient().getOutdatedPackages()
+
+    // `union` and `peer` already admit 2.0.0, so there is nothing to propose.
+    expect(updates.map(update => [update.name, update.newVersion])).toEqual([['lib', '2.0.0']])
+    expect(await updates[0]!.alternatives?.()).toEqual([
+      { version: '1.10.0', updateType: 'minor' },
+      { version: '1.9.0', updateType: 'minor' },
+    ])
+  })
+
   describe('getUpdatesForPackages', () => {
     it('passes validated filter tokens through to bun outdated', async () => {
       const client = makeClient()
@@ -376,7 +419,7 @@ describe('RegistryClient HTTP behavior', () => {
   })
 
   describe('getPackageJsonOutdated', () => {
-    it('reports packages behind latest and honours ignore, excludeMajor, filter, and workspace: protocol', async () => {
+    it('reports packages behind latest and honours ignore, filter, and workspace: protocol', async () => {
       fs.writeFileSync(path.join(testDir, 'package.json'), JSON.stringify({
         dependencies: {
           a: '^1.0.0',
@@ -388,7 +431,7 @@ describe('RegistryClient HTTP behavior', () => {
       }))
 
       const client = makeClient(baseConfig({
-        packages: { strategy: 'all', ignore: ['ignored'], excludeMajor: true },
+        packages: { strategy: 'all', ignore: ['ignored'] },
       }))
       const latestSpy = spyOn(client, 'getLatestVersion').mockImplementation(
         async name => ({ a: '1.2.0', c: '2.0.0', d: '4.0.0' } as Record<string, string>)[name] ?? null,
@@ -396,8 +439,10 @@ describe('RegistryClient HTTP behavior', () => {
 
       const results = await (client as any).getPackageJsonOutdated()
 
-      // b skipped (workspace:), c up to date, d excluded as major, ignored ignored.
+      // b skipped (workspace:), c up to date, ignored ignored. Majors stay in:
+      // only the version policy knows whether a rule permits one.
       expect(results).toEqual([
+        { name: 'd', current: '3.0.0', update: '4.0.0', latest: '4.0.0' },
         { name: 'a', current: '1.0.0', update: '1.2.0', latest: '1.2.0' },
       ])
 

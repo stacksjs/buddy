@@ -40,7 +40,7 @@ function filter(config: BuddyConfig, updates: PackageUpdate[], agedMinutes: Reco
     return (agedMinutes[name] ?? 0) >= (required ?? 0)
   }
 
-  return (buddy as any).filterUpdatesByMinimumReleaseAge(updates)
+  return (buddy as any).applyVersionPolicy(updates)
     .then((kept: PackageUpdate[]) => ({ kept: kept.map(u => u.name), asked }))
 }
 
