@@ -4,9 +4,13 @@ import { readdir, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { normalizeRepositoryPath } from '../../utils/file-changes'
 import { isWithin, ownInstallIn } from '../sandbox'
+import { LINE_RANGE_PARAMETERS, takeLines } from './lookup'
 
 /** Cap on returned file content, so one read cannot fill the context window. */
-const MAX_READ_BYTES = 100_000
+const MAX_READ_CHARS = 100_000
+
+/** Largest file to open at all. */
+const MAX_FILE_BYTES = 20_000_000
 
 /** Guard against circular symlinks while resolving dangling link targets. */
 const MAX_SYMLINK_HOPS = 40
@@ -83,11 +87,12 @@ export function resolveWorkspacePath(path: string, workspace: string): string {
 export const readFileTool: AgentTool = {
   name: 'read_file',
   tier: 'read',
-  description: 'Read a UTF-8 text file from the repository. Paths are relative to the repository root.',
+  description: 'Read a UTF-8 text file from the repository, or some of its lines. Paths are relative to the repository root.',
   parameters: {
     type: 'object',
     properties: {
       path: { type: 'string', description: 'Repository-relative path, e.g. src/index.ts' },
+      ...LINE_RANGE_PARAMETERS,
     },
     required: ['path'],
   },
@@ -102,20 +107,12 @@ export const readFileTool: AgentTool = {
     if (!info.isFile())
       return { content: `Not a regular file: ${path}`, isError: true }
 
-    const file = Bun.file(absolute)
-    const sliceLimit = MAX_READ_BYTES * 4
-    const text = info.size > sliceLimit
-      ? await file.slice(0, sliceLimit).text()
-      : await file.text()
-    if (text.length > MAX_READ_BYTES || info.size > sliceLimit) {
-      return {
-        content: `${text.slice(0, MAX_READ_BYTES)}\n\n[truncated at ${MAX_READ_BYTES} characters]`,
-        // Repository content is committed and review-gated, so it is trusted
-        // input in a way a PR body is not.
-      }
-    }
+    if (info.size > MAX_FILE_BYTES)
+      return { content: `Too large to read: ${path} has ${info.size} bytes`, isError: true }
 
-    return { content: text }
+    // Repository content is committed and review-gated, so it is trusted input
+    // in a way a PR body is not.
+    return takeLines(await Bun.file(absolute).text(), input, { maxChars: MAX_READ_CHARS })
   },
 }
 

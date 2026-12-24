@@ -52,3 +52,4 @@ export {
 } from './stacked'
 export type { DeliveryMode, StackedOptions, StackedResult, Verification } from './stacked'
 export { createReadIssueTool } from './tools/issue'
+export { createLookupTools, searchFilesTool } from './tools/lookup'

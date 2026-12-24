@@ -242,7 +242,7 @@ describe('mode tool permissions', () => {
     // ever chosen.)
     const belt = new Toolbelt(getAgentMode('plan'))
 
-    expect(belt.names()).toEqual(['read_file', 'list_dir'])
+    expect(belt.names()).toEqual(['read_file', 'list_dir', 'search_files'])
   })
 
   it('failure case - an unknown mode name is rejected rather than defaulted', () => {

@@ -1,11 +1,12 @@
 import type { AiTool } from '../ai/types'
 import type { AgentContext, AgentMode, AgentTool, AgentToolOutput } from './types'
 import { fsTools } from './tools/fs'
+import { searchFilesTool } from './tools/lookup'
 import { shellTool } from './tools/shell'
 import { ToolPermissionError } from './types'
 
 /** Every tool the runtime knows about, before any mode filtering. */
-export const BUILTIN_TOOLS: AgentTool[] = [...fsTools, shellTool]
+export const BUILTIN_TOOLS: AgentTool[] = [...fsTools, searchFilesTool, shellTool]
 
 /**
  * A mode's usable tools, and the means to run one.

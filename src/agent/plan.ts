@@ -62,7 +62,8 @@ export async function runPlan(options: RunPlanOptions): Promise<string> {
     `Write an implementation plan for ${noun} #${options.number} in this repository.`,
     '',
     'Call `read_issue` first to see what is being asked for, then read enough of',
-    'the repository to be concrete about it.',
+    'the repository to be concrete about it. `search_files` finds where a name is',
+    'defined and everything that uses it.',
     ...(options.request
       ? [
           '',
