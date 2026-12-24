@@ -1729,6 +1729,7 @@ cli
         instructions: composeInstructions({ global: config.ai?.review?.instructions }),
         pathFilters: config.ai?.review?.pathFilters,
         pathInstructions: config.ai?.review?.pathInstructions,
+        maxPasses: config.ai?.review?.maxPasses,
         logger: log,
       }).catch((error) => {
         if (isSummaryOnly)

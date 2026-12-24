@@ -105,6 +105,7 @@ It answers "what does this repository actually depend on" in one place, which is
 
 - **Analyzers scale for free** — `--light` has no per-token cost at all, so a pre-commit hook stays instant regardless of repository size.
 - **Review reads the diff**, not the tree. `ai.maxTokensPerRun` puts a hard ceiling on a single run.
+- **Large pull requests are reviewed in parts**, up to `ai.review.maxPasses` requests (4 by default) of about 120,000 characters. The summary lists what is left, and the next push or `@buddy review` goes on from there.
 - **Grouping cuts CI spend** more than it cuts review time: five grouped pull requests instead of forty is thirty-five fewer full CI runs a week.
 
 ## Related

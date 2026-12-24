@@ -176,9 +176,17 @@ function renderSummary(
     omitted += `<details><summary>${partial.length} file(s) too large to review in full</summary>\n\n`
     omitted += `${partial.map(path => `- \`${escapeCell(path)}\``).join('\n')}\n\n</details>\n\n`
   }
+  const remaining = result.remainingFiles ?? []
+  if (remaining.length > 0) {
+    omitted += `<details><summary>${remaining.length} file(s) there was no room for</summary>\n\n`
+    omitted += `${remaining.map(path => `- \`${escapeCell(path)}\``).join('\n')}\n\n</details>\n\n`
+  }
+  if (partial.length + remaining.length > 0)
+    omitted += 'The next review goes on from here. To start it now, comment `@buddy review`.\n\n'
   const unreviewed = [
     result.omittedFiles.length > 0 ? `${result.omittedFiles.length} file(s) were not reviewed.` : '',
     partial.length > 0 ? `${partial.length} file(s) were too large to review in full.` : '',
+    remaining.length > 0 ? `There was no room for ${remaining.length} file(s). Comment \`@buddy review\` to go on with them.` : '',
   ].filter(Boolean).join(' ')
 
   const footer = '---\n\nReply to any comment to discuss it, or comment `@buddy pause` to stop reviewing this PR.\n'

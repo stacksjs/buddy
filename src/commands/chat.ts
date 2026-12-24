@@ -90,11 +90,11 @@ export async function answerQuestion({ ai, provider, context, logger }: AnswerOp
 function renderDiff(diff: string, path: string | undefined): string {
   const parsed = parseUnifiedDiff(diff)
   const files = [...parsed.files].sort((a, b) => Number(b.path === path) - Number(a.path === path))
-  const { text, omitted, partial } = renderDiffForReview({ ...parsed, files }, {
+  const { text, omitted, remaining, partial } = renderDiffForReview({ ...parsed, files }, {
     maxCharsPerFile: MAX_FILE_CHARS,
     maxTotalChars: MAX_DIFF_CHARS,
     include: candidate => candidate === path || defaultIncludePath(candidate),
   })
-  const missing = [...partial.map(name => `${name} (in part)`), ...omitted]
+  const missing = [...partial.map(name => `${name} (in part)`), ...remaining, ...omitted]
   return missing.length > 0 ? `${text}\n\nChanged, but not shown in full: ${missing.join(', ')}` : text
 }

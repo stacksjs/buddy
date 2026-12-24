@@ -311,48 +311,69 @@ function numberLines(patch: string): string {
  * out the others. What is left of the total then goes to the files that need
  * more. A file that still does not fit is cut and reported as partial.
  *
+ * What was cut can be shown next time by passing `resumeAt` back as `startAt`.
+ * Files nobody has seen any of go first.
+ *
  * @param diff - Parsed diff
- * @param options - Size caps and which files to include
+ * @param options - Size caps, which files to include, and the line of each
+ * file's patch to start at
  * @returns Diff text to hand to the model, the files in it, those of them that
- * were cut, and the files left out
+ * were cut, where each of those goes on, and the files left out: `omitted`
+ * because they are not to be shown, `remaining` because they did not fit
  */
 export function renderDiffForReview(
   diff: ParsedDiff,
-  options: { maxCharsPerFile?: number, maxTotalChars?: number, include?: (path: string) => boolean } = {},
-): { text: string, files: DiffFile[], partial: string[], omitted: string[] } {
+  options: {
+    maxCharsPerFile?: number
+    maxTotalChars?: number
+    include?: (path: string) => boolean
+    startAt?: ReadonlyMap<string, number>
+  } = {},
+): { text: string, files: DiffFile[], partial: string[], resumeAt: Map<string, number>, omitted: string[], remaining: string[] } {
   const maxPerFile = options.maxCharsPerFile ?? 20_000
-  let remaining = options.maxTotalChars ?? 120_000
+  let room = options.maxTotalChars ?? 120_000
   const include = options.include ?? (() => true)
+  const startOf = (file: DiffFile): number => options.startAt?.get(file.path) ?? 0
 
-  const omitted: string[] = []
-  const shown: Array<{ file: DiffFile, text: string, size: number }> = []
+  const isShowable = (file: DiffFile): boolean => include(file.path) && file.unavailable === undefined
+  const omitted = diff.files.filter(file => !isShowable(file)).map(file => file.path)
+  const wanted = diff.files.filter(isShowable)
+  const remaining: string[] = []
+  const shown: Array<{ file: DiffFile, start: number, text: string, size: number }> = []
 
-  for (const file of diff.files) {
-    const text = numberLines(file.patch)
+  for (const file of [...wanted.filter(file => !startOf(file)), ...wanted.filter(startOf)]) {
+    const start = startOf(file)
+    const text = numberLines(file.patch).split('\n').slice(start).join('\n')
     const size = Math.min(text.length, maxPerFile)
-    if (!include(file.path) || file.unavailable !== undefined || size > remaining) {
-      omitted.push(file.path)
+    if (size > room) {
+      remaining.push(file.path)
       continue
     }
-    shown.push({ file, text, size })
-    remaining -= size
+    shown.push({ file, start, text, size })
+    room -= size
   }
 
   const partial: string[] = []
-  const chunks = shown.map(({ file, text, size }) => {
-    const extra = Math.min(text.length - size, remaining)
-    remaining -= extra
+  const resumeAt = new Map<string, number>()
+  const chunks = shown.map(({ file, start, text, size }) => {
+    const extra = Math.min(text.length - size, room)
+    room -= extra
     const end = size + extra
-    const header = `--- ${file.path} (${file.status}) ---\n`
+    const header = `--- ${file.path} (${file.status}) ---\n${start > 0 ? '… [the changes before this were reviewed already]\n' : ''}`
     if (end >= text.length)
       return header + text
 
     partial.push(file.path)
     const lastLine = text.lastIndexOf('\n', end)
-    return `${header}${text.slice(0, lastLine > 0 ? lastLine : end)}\n… [the rest of this file's changes are not shown]`
+    // A single line too long to show is not going to fit the next time either.
+    const visible = text.slice(0, lastLine > 0 ? lastLine : end)
+    const nextLine = text.indexOf('\n', visible.length)
+    if (nextLine !== -1)
+      resumeAt.set(file.path, start + visible.split('\n').length)
+    return `${header}${visible}\n… [the rest of this file's changes are not shown]`
   })
 
-  return { text: chunks.join('\n\n'), files: shown.map(({ file }) => file), partial, omitted }
+  return { text: chunks.join('\n\n'), files: shown.map(({ file }) => file), partial, resumeAt, omitted, remaining }
 }
 
 /**

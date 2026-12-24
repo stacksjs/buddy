@@ -167,11 +167,15 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
   const known = isFull ? [] : earlier
   const hashes = new Map(inScope.map(file => [file.path, patchHash(file)]))
   const previousFiles = isFull || summaryOnly ? {} : state?.files ?? {}
+  const startAt = new Map(inScope.flatMap(({ path }): Array<[string, number]> => {
+    const line = resumeLine(previousFiles[path], hashes.get(path)!)
+    return line === undefined ? [] : [[path, line]]
+  }))
   const pending = new Set(inScope.map(file => file.path).filter(path => previousFiles[path] !== hashes.get(path)))
 
   let hasModelFailed = false
   const pass = ai && (pending.size > 0 || summaryOnly)
-    ? await reviewWithModel(ai, options, { diff, baseRef: pr.base, pending, summaryOnly, known, changedFiles: [...files.keys()], logger })
+    ? await reviewWithModel(ai, options, { diff, baseRef: pr.base, pending, startAt, summaryOnly, known, changedFiles: [...files.keys()], logger })
         .catch((error) => {
           // What the analyzers found is worth having without the model. These
           // two asked for the model's part and nothing else.
@@ -213,6 +217,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     effort: pass?.effort ?? 1,
     omittedFiles: pass?.omittedFiles ?? [],
     partialFiles: pass?.partialFiles ?? [],
+    remainingFiles: pass?.remainingFiles ?? [],
   }
 
   // A finding that is gone has to be recorded: if it comes back, it is posted
@@ -226,8 +231,8 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
     }
   }
 
-  // Files the model was not shown in full are left out, so the next review
-  // picks them up. Asking again for one the platform withholds would not help.
+  // Files the model was not shown in full are recorded with how far it got, so
+  // the next review goes on from there. Asking again for one the platform withholds would not help.
   // A summary is not a review: recording it would make the next one skip.
   const withheld = pass ? inScope.filter(file => file.unavailable !== undefined).map(file => file.path) : []
   const reviewed = new Set([...pass?.reviewedFiles ?? [], ...withheld])
@@ -238,7 +243,12 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
         reviewedSha: hasModelFailed ? state?.reviewedSha ?? '' : headSha,
         reviewedAt: new Date().toISOString(),
         findings: tracked,
-        files: Object.fromEntries([...hashes].filter(([path, hash]) => reviewed.has(path) || previousFiles[path] === hash)),
+        files: Object.fromEntries([...hashes].flatMap(([path, hash]) => {
+          const line = pass?.resumeAt.get(path) ?? startAt.get(path)
+          if (reviewed.has(path) || previousFiles[path] === hash)
+            return [[path, hash]]
+          return line === undefined ? [] : [[path, `${hash}@${line}`]]
+        })),
         // Read again because a maintainer may have paused while this ran.
         ...((await loadReviewState(provider, prNumber))?.paused ? { paused: true } : {}),
       }
@@ -294,6 +304,14 @@ function isOpen(finding: TrackedFinding): boolean {
   return finding.status === 'open'
 }
 
+/** Where an earlier review of the same patch stopped, recorded as `hash@line`. */
+function resumeLine(recorded: string | undefined, hash: string): number | undefined {
+  if (!recorded?.startsWith(`${hash}@`))
+    return undefined
+  const line = Number(recorded.slice(hash.length + 1))
+  return Number.isSafeInteger(line) && line > 0 ? line : undefined
+}
+
 /** Run the model over the files that need it. */
 async function reviewWithModel(
   ai: AiClient,
@@ -302,6 +320,7 @@ async function reviewWithModel(
     diff: string
     baseRef: string
     pending: ReadonlySet<string>
+    startAt: ReadonlyMap<string, number>
     summaryOnly: boolean
     known: TrackedFinding[]
     changedFiles: string[]
@@ -331,6 +350,8 @@ async function reviewWithModel(
     pathFilters: review?.pathFilters,
     pathInstructions: review?.pathInstructions,
     only: scope.pending,
+    startAt: scope.startAt,
+    maxPasses: review?.maxPasses,
     reported: scope.known.filter(finding => scope.pending.has(finding.path)),
     logger,
   })

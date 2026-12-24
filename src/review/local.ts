@@ -141,6 +141,8 @@ export function formatPretty(result: ReviewResult): string {
       lines.push(`Not reviewed: ${result.omittedFiles.join(', ')}`)
     if (result.partialFiles?.length)
       lines.push(`Too large to review in full: ${result.partialFiles.join(', ')}`)
+    if (result.remainingFiles?.length)
+      lines.push(`No room for: ${result.remainingFiles.join(', ')}. Set ai.review.maxPasses to review more at once.`)
     return `${lines.join('\n')}\n`
   }
 
@@ -173,6 +175,8 @@ export function formatPretty(result: ReviewResult): string {
     lines.push(`Not reviewed: ${result.omittedFiles.join(', ')}`)
   if (result.partialFiles?.length)
     lines.push(`Too large to review in full: ${result.partialFiles.join(', ')}`)
+  if (result.remainingFiles?.length)
+    lines.push(`No room for: ${result.remainingFiles.join(', ')}. Set ai.review.maxPasses to review more at once.`)
 
   return `${lines.join('\n')}\n`
 }

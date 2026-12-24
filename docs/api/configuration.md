@@ -455,6 +455,9 @@ interface ReviewSettings {
   /** Request changes at this severity, or never (default: never) */
   requestChangesOn?: 'never' | 'critical'
 
+  /** Requests one review of a large pull request may take (default: 4) */
+  maxPasses?: number
+
   /** Post only the summary and walkthrough, no inline findings */
   summaryOnly?: boolean
 

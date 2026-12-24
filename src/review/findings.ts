@@ -42,6 +42,8 @@ export interface ReviewResult {
   omittedFiles: string[]
   /** Files too large to be shown whole */
   partialFiles?: string[]
+  /** Files there was no room for, which the next review starts with */
+  remainingFiles?: string[]
 }
 
 /** What one pass of the model over a diff produced. */
@@ -50,8 +52,11 @@ export interface ReviewPass extends ReviewResult {
   resolved: string[]
   unplaced: ReviewFinding[]
   partialFiles: string[]
-  /** Files the model was shown in full */
+  remainingFiles: string[]
+  /** Files the model was shown to the end */
   reviewedFiles: string[]
+  /** For files it was shown the start of, the line of the patch to go on at */
+  resumeAt: ReadonlyMap<string, number>
 }
 
 /**

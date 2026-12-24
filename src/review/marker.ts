@@ -33,7 +33,11 @@ export interface ReviewState {
   reviewedAt: string
   /** Everything reported so far */
   findings: TrackedFinding[]
-  /** Hash of each reviewed file's patch, so an unchanged file is not sent again */
+  /**
+   * Hash of each reviewed file's patch, so an unchanged file is not sent again.
+   * One the model has seen only the start of has `@line` after it, the line of
+   * the patch to go on at.
+   */
   files: Record<string, string>
   /** Set when a maintainer paused reviews on this pull request */
   paused?: boolean

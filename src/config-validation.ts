@@ -664,6 +664,7 @@ function validateAi(issues: ConfigIssue[], config: BuddyConfig): void {
     }
   }
 
+  checkNumber(issues, 'ai.review.maxPasses', ai.review?.maxPasses, { min: 1, integer: true })
   checkNumber(issues, 'ai.maxTokensPerRun', ai.maxTokensPerRun, { min: 1, integer: true })
 }
 

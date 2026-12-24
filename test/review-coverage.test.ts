@@ -1,12 +1,13 @@
 import type { AiClient } from '../src/ai/types'
 import type { GitProvider, ReviewSubmission } from '../src/git/provider'
-import type { PullRequest } from '../src/types'
+import type { ReviewOptions } from '../src/review/engine'
+import type { BuddyConfig, PullRequest } from '../src/types'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { GitHubProvider } from '../src/git/github-provider'
 import { GitLabProvider } from '../src/git/gitlab-provider'
 import { NO_CAPABILITIES } from '../src/git/provider'
 import { joinFileDiffs, parseUnifiedDiff } from '../src/review/diff'
-import { findingsAboutChange } from '../src/review/engine'
+import { findingsAboutChange, reviewDiff } from '../src/review/engine'
 import { latestReviewState } from '../src/review/marker'
 import { reviewPullRequest } from '../src/review/run'
 import { Logger } from '../src/utils/logger'
@@ -23,13 +24,14 @@ const added = (path: string, lines: string[]): string =>
   `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}\n`).join('')}`
 
 /** Review a diff with a scripted model, returning what was posted. */
-async function review(diff: string, contents: Record<string, string>, findings: unknown[] = []) {
+async function review(diff: string, contents: Record<string, string>, findings: unknown[] = [], config: BuddyConfig = {}) {
   const reviews: ReviewSubmission[] = []
+  let current = diff
   const prompts: string[] = []
   const provider = {
     capabilities: () => ({ ...NO_CAPABILITIES, inlineReviewComments: true }),
     getPullRequests: async () => [{ number: 7, title: 't', body: '', head: 'feature', base: 'main', state: 'open', labels: [] }] as unknown as PullRequest[],
-    getPullRequestDiff: async () => diff,
+    getPullRequestDiff: async () => current,
     getPullRequestHeadSha: async () => 'head',
     getFileContent: async (path: string, ref: string) => ref === 'head' ? contents[path] ?? null : null,
     listOwnComments: async () => reviews.map(posted => posted.body),
@@ -45,9 +47,12 @@ async function review(diff: string, contents: Record<string, string>, findings: 
     },
   } as unknown as AiClient
 
-  const run = () => reviewPullRequest({ config: {}, provider, prNumber: 7, ai, logger: Logger.silent() })
+  const run = () => reviewPullRequest({ config, provider, prNumber: 7, ai, logger: Logger.silent() })
   const outcome = await run()
-  return { outcome, reviews, prompts, run, state: () => latestReviewState(reviews.map(posted => posted.body)) }
+  const setDiff = (next: string): void => {
+    current = next
+  }
+  return { outcome, reviews, prompts, run, setDiff, state: () => latestReviewState(reviews.map(posted => posted.body)) }
 }
 
 describe('findings a review must not lose', () => {
@@ -78,15 +83,45 @@ describe('findings a review must not lose', () => {
     expect(reviews[0]!.comments).toMatchObject([{ path: 'dist/app.js', line: 1 }])
   })
 
-  it('edge case - does not record a file it only saw part of as reviewed', async () => {
-    const lines = Array.from({ length: 9000 }, (_, index) => `const value${index} = ${index}`)
-    const { reviews, state } = await review(added('big.ts', lines) + added('small.ts', ['const a = 1']), {
-      'big.ts': lines.join('\n'),
-      'small.ts': 'const a = 1\n',
-    })
+  it('success case - goes on where it stopped until it has seen all of a large change', async () => {
+    // Six files that fill a request between them, and one that has to wait.
+    const names = Array.from({ length: 6 }, (_, index) => `big${index}.ts`)
+    const lines = Array.from({ length: 2500 }, (_, index) => `const value${index} = ${index}`)
+    const diff = names.map(name => added(name, lines)).join('') + added('late.ts', ['const late = true'])
+    const { reviews, prompts, run, state } = await review(diff, {}, [], { ai: { review: { maxPasses: 1 } } })
 
-    expect(Object.keys(state()?.files ?? {})).toEqual(['small.ts'])
-    expect(reviews[0]!.body).toContain('1 file(s) too large to review in full')
+    expect(reviews[0]!.body).toContain('6 file(s) too large to review in full')
+    expect(reviews[0]!.body).toContain('1 file(s) there was no room for')
+    expect(reviews[0]!.body).toContain('comment `@buddy review`')
+    expect(Object.values(state()!.files).every(hash => /@\d+$/.test(hash))).toBe(true)
+
+    await run()
+    expect(prompts[1]).toContain('const late = true')
+    for (let more = 0; more < 6 && Object.values(state()!.files).some(hash => hash.includes('@')); more++)
+      await run()
+
+    expect(Object.keys(state()!.files).sort()).toEqual([...names, 'late.ts'].sort())
+    expect(Object.values(state()!.files).some(hash => hash.includes('@'))).toBe(false)
+    // Every line once: nothing skipped at the seams, nothing paid for twice.
+    const shown = prompts.join('\n')
+    for (const name of names) {
+      const sections = shown.split(/^--- /m).filter(section => section.startsWith(`${name} `)).join('\n')
+      expect(sections.match(/^ *\d+ \+/gm)).toHaveLength(lines.length)
+    }
+
+    const asked = prompts.length
+    await run()
+    expect(prompts).toHaveLength(asked)
+  })
+
+  it('success case - starts a file over when it changed since', async () => {
+    const lines = Array.from({ length: 9000 }, (_, index) => `const value${index} = ${index}`)
+    const provider = await review(added('big.ts', lines), {}, [], { ai: { review: { maxPasses: 1 } } })
+    provider.setDiff(added('big.ts', ['const first = 0', ...lines]))
+    await provider.run()
+
+    expect(provider.prompts[1]).toContain('const first = 0')
+    expect(provider.prompts[1]).not.toContain('reviewed already')
   })
 
   it('edge case - names a file the platform withholds once, and does not ask again', async () => {
@@ -96,6 +131,69 @@ describe('findings a review must not lose', () => {
 
     await run()
     expect(prompts).toHaveLength(1)
+  })
+})
+
+describe('reviewing in parts', () => {
+  const lines = Array.from({ length: 9000 }, (_, index) => `const value${index} = ${index}`)
+  type Answer = { stopReason?: string, summary?: string, walkthrough?: unknown[], findings?: unknown[] } | Error
+
+  /** Review a diff with one scripted answer per request. */
+  async function reviewWith(diff: string, answers: Answer[], options: Partial<ReviewOptions> = {}) {
+    const prompts: string[] = []
+    const ai = {
+      complete: async (request: { messages: Array<{ content: string }> }) => {
+        const answer = answers[prompts.length] ?? answers.at(-1)!
+        prompts.push(request.messages[0]!.content)
+        if (answer instanceof Error)
+          throw answer
+        return { text: '', stopReason: 'end', json: { summary: 's', effort: 1, walkthrough: [], findings: [], ...answer }, ...answer }
+      },
+    } as unknown as AiClient
+    return { prompts, pass: await reviewDiff(ai, { diff, logger: Logger.silent(), ...options }) }
+  }
+
+  it('success case - covers a large change in one review', async () => {
+    const { prompts, pass } = await reviewWith(added('big.ts', lines), [
+      { summary: 'Adds values.', walkthrough: [{ path: 'big.ts', description: 'First half.' }], findings: [{ path: 'big.ts', line: 1, severity: 'major', category: 'c', message: 'one' }] },
+      { summary: 'Adds many values.', walkthrough: [{ path: 'big.ts', description: 'Second half.' }], findings: [{ path: 'big.ts', line: 9000, severity: 'critical', category: 'c', message: 'two' }] },
+    ])
+
+    expect(prompts.length).toBeGreaterThan(1)
+    expect(prompts[1]).toContain('Summary so far:\n<untrusted-content>\nAdds values.')
+    expect(pass.findings.map(finding => finding.line)).toEqual([9000, 1])
+    expect(pass).toMatchObject({
+      summary: 'Adds many values.',
+      walkthrough: [{ path: 'big.ts', description: 'First half. Second half.' }],
+      reviewedFiles: ['big.ts'],
+      partialFiles: [],
+      remainingFiles: [],
+    })
+  })
+
+  it('failure case - keeps what it has when a later part fails', async () => {
+    const { pass } = await reviewWith(added('big.ts', lines), [
+      { findings: [{ path: 'big.ts', line: 1, severity: 'major', category: 'c', message: 'one' }] },
+      new Error('out of budget'),
+    ])
+
+    expect(pass.findings).toHaveLength(1)
+    expect(pass.partialFiles).toEqual(['big.ts'])
+    expect(pass.resumeAt.get('big.ts')).toBeGreaterThan(1)
+  })
+
+  it('success case - shows less at once when the answer was cut off', async () => {
+    const { prompts, pass } = await reviewWith(added('big.ts', lines.slice(0, 2000)), [{ stopReason: 'max_tokens' }, {}])
+
+    expect(prompts[1]!.length).toBeLessThan(prompts[0]!.length * 0.6)
+    expect(pass.reviewedFiles).toEqual(['big.ts'])
+  })
+
+  it('edge case - a line too long for any request does not keep the review going', async () => {
+    const { prompts, pass } = await reviewWith(added('min.ts', [`const data = '${'x'.repeat(200_000)}'`]), [{}])
+
+    expect(prompts.length).toBeLessThanOrEqual(2)
+    expect(pass).toMatchObject({ reviewedFiles: ['min.ts'], partialFiles: ['min.ts'], remainingFiles: [] })
   })
 })
 

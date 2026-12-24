@@ -5,6 +5,7 @@ import type { ReviewFinding, ReviewPass } from './findings'
 import type { TrackedFinding } from './marker'
 import { parseJsonAnswer } from '../ai/json'
 import { createPathMatcher, instructionsForPath } from '../utils/globs'
+import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
 import { parseUnifiedDiff, renderDiffForReview } from './diff'
 import { FOLLOW_UP_REVIEW_SCHEMA, REVIEW_SCHEMA, SEVERITY_ORDER, validateFindings } from './findings'
@@ -36,6 +37,10 @@ export interface ReviewOptions {
   reported?: TrackedFinding[]
   /** Only review these files, e.g. those that changed since the last review */
   only?: ReadonlySet<string>
+  /** Lines of a file's patch that were reviewed before, for files not finished then */
+  startAt?: ReadonlyMap<string, number>
+  /** How many requests to spread a large diff over (default: {@link DEFAULT_MAX_PASSES}) */
+  maxPasses?: number
   /** Return only the summary and walkthrough, skipping findings */
   summaryOnly?: boolean
   /** Additional context, such as dependency release notes */
@@ -63,6 +68,9 @@ export interface ReviewOptions {
   logger?: Logger
 }
 
+/** Requests a review may take. Each shows the model about 120,000 characters. */
+export const DEFAULT_MAX_PASSES = 4
+
 /** Framing shared by both profiles. */
 const BASE_SYSTEM = `You are reviewing a pull request diff.
 
@@ -89,6 +97,11 @@ still open, each with an id. Do not report them again, in any wording. List in
 \`resolved\` the ids of those the diff shows are fixed, and leave out any you
 cannot tell about.`
 
+/** Added from the second request on. */
+const LATER_PASS_GUIDANCE = `This is one part of a pull request too large to show at once. Under "Summary
+so far" is what you made of the parts before it. Return one summary that covers
+those and this part.`
+
 const PROFILE_GUIDANCE: Record<ReviewProfile, string> = {
   chill: `Report only findings you are confident are real defects: correctness
 bugs, security problems, and changes that break existing behaviour. Skip style
@@ -100,6 +113,19 @@ as minor or nit so they can be filtered downstream, and still skip pure style
 preferences.`,
 }
 
+/** What the model said about one part of a diff. */
+interface PartAnswer {
+  summary: string
+  walkthrough: ReviewPass['walkthrough']
+  /** As the model gave them, not validated yet */
+  findings: ReviewFinding[]
+  effort: number
+  resolved: string[]
+}
+
+/** Thrown when the model ran out of room for its answer. */
+class ReviewCutOffError extends Error {}
+
 /**
  * Review a diff and return validated findings.
  *
@@ -107,9 +133,14 @@ preferences.`,
  * a finding on a line the diff does not touch means the model misread it, and
  * relocating the comment would present a guess as a located defect.
  *
+ * A diff too large for one request is reviewed in several. What does not fit
+ * in those either is reported, with where to go on.
+ *
  * @param ai - Configured AI client
  * @param options - Diff and review settings
  * @returns Summary, walkthrough and anchorable findings
+ * @throws When the first request fails. A later one ends the review early, with
+ * what the earlier ones found.
  * @example
  * ```ts
  * const result = await reviewDiff(ai, { diff: await collectGitDiff('main') })
@@ -118,7 +149,6 @@ preferences.`,
  */
 export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<ReviewPass> {
   const logger = options.logger ?? getDefaultLogger()
-  const profile = options.profile ?? 'chill'
   const parsed = parseUnifiedDiff(options.diff)
 
   // Config filters sit on top of the built-in exclusions rather than
@@ -128,41 +158,152 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
   const include = options.includePath
     ?? ((path: string) => defaultIncludePath(path) && configured.matches(path))
   const { only } = options
-  const inScope = only ? { ...parsed, files: parsed.files.filter(file => only.has(file.path)) } : parsed
-  const rendered = renderDiffForReview(inScope, { include })
+  const inScope = only ? parsed.files.filter(file => only.has(file.path)) : parsed.files
+  const unchanged = parsed.files.filter(file => include(file.path) && !inScope.includes(file)).map(file => file.path)
+  const files = new Map(parsed.files.map(file => [file.path, file]))
+  const known = options.reported ?? []
 
-  if (rendered.files.length === 0) {
-    logger.info('🔍 Nothing to review after filtering generated and lock files')
-    return {
-      summary: 'No reviewable changes.',
-      walkthrough: [],
-      findings: [],
-      effort: 1,
-      unplaced: [],
-      omittedFiles: rendered.omitted,
-      partialFiles: [],
-      resolved: [],
-      reviewedFiles: [],
+  const omitted = inScope.filter(file => !include(file.path) || file.unavailable !== undefined).map(file => file.path)
+  const done = new Set<string>()
+  const clipped = new Set<string>()
+  const resumeAt = new Map(options.startAt)
+  const answers: PartAnswer[] = []
+  const reported: ReviewFinding[] = []
+  const homeless = new Set<ReviewFinding>()
+
+  const maxPasses = Math.max(1, options.maxPasses ?? DEFAULT_MAX_PASSES)
+  let maxTotalChars = MAX_PASS_CHARS
+  for (let pass = 1; pass <= maxPasses; pass++) {
+    const left = inScope.filter(file => !done.has(file.path))
+    const rendered = renderDiffForReview({ ...parsed, files: left }, {
+      include,
+      startAt: resumeAt,
+      maxTotalChars,
+      maxCharsPerFile: Math.min(MAX_PASS_CHARS_PER_FILE, maxTotalChars),
+    })
+    if (rendered.files.length === 0)
+      break
+
+    logger.info(`🔍 Reviewing ${rendered.files.length} file(s)${pass > 1 ? `, part ${pass}` : `, ${parsed.changedLines} changed line(s)`}`)
+    let answer: PartAnswer
+    try {
+      answer = await reviewPart(ai, options, {
+        ...rendered,
+        followUp: known.filter(finding => finding.status === 'open' && !finding.tool
+          && (!only || only.has(finding.path)) && (pass === 1 || rendered.files.some(file => file.path === finding.path))),
+        unchanged,
+        summarySoFar: answers.at(-1)?.summary,
+      })
+    }
+    catch (error) {
+      // Half the code leaves room for all there is to say about it.
+      const size = Math.min(rendered.text.length, maxTotalChars)
+      if (error instanceof ReviewCutOffError && size > MIN_PASS_CHARS) {
+        logger.warn('⚠️ The review was cut off before it finished; reviewing less at once')
+        maxTotalChars = Math.floor(size / 2)
+        continue
+      }
+      if (answers.length === 0)
+        throw error
+      logger.warn(`⚠️ Part ${pass} of the review failed, so what it covers is left for the next one: ${formatError(error)}`)
+      break
+    }
+    answers.push(answer)
+
+    // Anchor only against files that survived path filtering, so excluded/lock/generated
+    // files cannot receive hallucinated findings.
+    const anchors = new Map(rendered.files.map(file => [file.path, file.commentableLines]))
+    const { valid, unplaced, dropped } = validateFindings(answer.findings, anchors)
+    if (dropped.length > 0)
+      logger.debug(`🔍 Dropped ${dropped.length} finding(s) that name no file in the diff`)
+    reported.push(...valid)
+    for (const finding of unplaced) {
+      // A suggestion replaces a line, and these have none.
+      const plain = { ...finding, suggestion: undefined }
+      homeless.add(plain)
+      reported.push(plain)
+    }
+
+    for (const { path } of rendered.files) {
+      const next = rendered.resumeAt.get(path)
+      if (next !== undefined) {
+        resumeAt.set(path, next)
+        continue
+      }
+      done.add(path)
+      resumeAt.delete(path)
+      if (rendered.partial.includes(path))
+        clipped.add(path)
     }
   }
 
-  logger.info(`🔍 Reviewing ${rendered.files.length} file(s), ${parsed.changedLines} changed line(s)`)
+  if (answers.length === 0) {
+    // Every attempt was cut off, however little it covered.
+    if (inScope.some(file => !omitted.includes(file.path)))
+      throw new Error('The review was cut off before it finished; set ai.review.pathFilters to review less at once')
+    logger.info('🔍 Nothing to review after filtering generated and lock files')
+  }
+
+  // Analyzer findings are validated against the same anchor map: a linter
+  // reporting a line outside the diff is as unanchorable as a model doing it.
+  const included = new Map(inScope.filter(file => !omitted.includes(file.path)).map(file => [file.path, file.commentableLines]))
+  const analyzer = answers.length > 0 ? validateFindings(options.analyzerFindings ?? [], included).valid : []
+  const all = [...analyzer, ...reported]
+  const fresh = unreportedFindings(all, known, files)
+    .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
+  if (fresh.length < all.length)
+    logger.debug(`🔍 Skipped ${all.length - fresh.length} finding(s) already reported`)
+
+  const unfinished = inScope.map(file => file.path).filter(path => !done.has(path) && !omitted.includes(path))
+  return {
+    summary: answers.at(-1)?.summary ?? 'No reviewable changes.',
+    walkthrough: mergeWalkthroughs(answers),
+    findings: options.summaryOnly ? [] : fresh.filter(finding => !homeless.has(finding)),
+    unplaced: options.summaryOnly ? [] : fresh.filter(finding => homeless.has(finding)),
+    effort: Math.max(1, ...answers.map(answer => answer.effort)),
+    omittedFiles: omitted,
+    partialFiles: [...unfinished.filter(path => resumeAt.has(path)), ...clipped],
+    remainingFiles: unfinished.filter(path => !resumeAt.has(path)),
+    resolved: [...new Set(answers.flatMap(answer => answer.resolved))],
+    reviewedFiles: [...done],
+    resumeAt: new Map(unfinished.flatMap(path => resumeAt.has(path) ? [[path, resumeAt.get(path)!]] : [])),
+  }
+}
+
+/** What one request shows the model of a diff, and of one file in it before all have had a turn. */
+const MAX_PASS_CHARS = 120_000
+const MAX_PASS_CHARS_PER_FILE = 20_000
+/** Below this, an answer that does not fit is not down to the amount of code. */
+const MIN_PASS_CHARS = 8_000
+
+/** One line per file, though several parts of the review may have described it. */
+function mergeWalkthroughs(answers: readonly PartAnswer[]): ReviewPass['walkthrough'] {
+  const byPath = new Map<string, string[]>()
+  for (const { path, description } of answers.flatMap(answer => answer.walkthrough))
+    byPath.set(path, [...byPath.get(path) ?? [], description])
+  return [...byPath].map(([path, descriptions]) => ({ path, description: [...new Set(descriptions)].join(' ') }))
+}
+
+/** Have the model review what one request can show of a diff. */
+async function reviewPart(
+  ai: AiClient,
+  options: ReviewOptions,
+  part: { text: string, files: DiffFile[], followUp: TrackedFinding[], unchanged: string[], summarySoFar?: string },
+): Promise<PartAnswer> {
+  const { followUp, unchanged, summarySoFar } = part
 
   // Only the instructions matching files actually under review are sent, so a
   // large per-directory ruleset costs nothing on an unrelated change.
   const matchedPathInstructions = [
-    ...new Set(rendered.files.flatMap(file => instructionsForPath(file.path, options.pathInstructions))),
+    ...new Set(part.files.flatMap(file => instructionsForPath(file.path, options.pathInstructions))),
   ]
-
-  const known = options.reported ?? []
-  const followUp = known.filter(finding => finding.status === 'open' && !finding.tool)
-  const unchanged = parsed.files.filter(file => include(file.path) && !inScope.files.includes(file))
 
   const system = [
     BASE_SYSTEM,
-    PROFILE_GUIDANCE[profile],
+    PROFILE_GUIDANCE[options.profile ?? 'chill'],
     options.summaryOnly ? 'Return an empty findings array; only the summary and walkthrough are wanted.' : '',
     followUp.length > 0 ? FOLLOW_UP_GUIDANCE : '',
+    summarySoFar !== undefined ? LATER_PASS_GUIDANCE : '',
     options.instructions ? `Repository-specific guidance:\n${options.instructions}` : '',
     matchedPathInstructions.length > 0
       ? `Guidance for the files under review:\n${matchedPathInstructions.join('\n')}`
@@ -170,21 +311,18 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
     options.learnings?.trim() ?? '',
   ].filter(Boolean).join('\n\n')
 
-  const escapeUntrusted = (text: string): string =>
-    text.replace(/<\s*(\/?)\s*untrusted-content\b/gi, '&lt;$1untrusted-content')
+  const untrusted = (title: string, text: string): string =>
+    `${title}:\n<untrusted-content>\n${text.replace(/<\s*(\/?)\s*untrusted-content\b/gi, '&lt;$1untrusted-content')}\n</untrusted-content>`
 
   const userContent = [
-    unchanged.length > 0
-      ? `Also changed by this pull request, but reviewed before and not shown:\n<untrusted-content>\n${escapeUntrusted(unchanged.map(file => file.path).join('\n'))}\n</untrusted-content>\n\n`
-      : '',
+    unchanged.length > 0 ? untrusted('Also changed by this pull request, but reviewed before and not shown', unchanged.join('\n')) : '',
     followUp.length > 0
-      ? `Earlier findings:\n<untrusted-content>\n${escapeUntrusted(followUp.map(finding => `[${finding.id}] ${finding.path} (${finding.category}): ${finding.message}`).join('\n'))}\n</untrusted-content>\n\n`
+      ? untrusted('Earlier findings', followUp.map(finding => `[${finding.id}] ${finding.path} (${finding.category}): ${finding.message}`).join('\n'))
       : '',
-    options.context
-      ? `Context:\n<untrusted-content>\n${escapeUntrusted(options.context)}\n</untrusted-content>\n\n`
-      : '',
-    `Diff:\n<untrusted-content>\n${escapeUntrusted(rendered.text)}\n</untrusted-content>`,
-  ].join('')
+    options.context ? untrusted('Context', options.context) : '',
+    summarySoFar !== undefined ? untrusted('Summary so far', summarySoFar) : '',
+    untrusted('Diff', part.text),
+  ].filter(Boolean).join('\n\n')
 
   const response = await ai.complete({
     system,
@@ -198,60 +336,31 @@ export async function reviewDiff(ai: AiClient, options: ReviewOptions): Promise<
   if (response.stopReason === 'refusal')
     throw new Error('The model declined to review this change')
   if (response.stopReason === 'max_tokens')
-    throw new Error('The review was cut off before it finished; set ai.review.pathFilters to review less at once')
+    throw new ReviewCutOffError('The review was cut off before it finished; set ai.review.pathFilters to review less at once')
 
   const answer = response.json ?? parseJsonAnswer(response.text ?? '')
   if (answer === undefined && response.text?.trim())
     throw new Error('AI review returned unparseable JSON output')
   if (answer !== undefined && (typeof answer !== 'object' || answer === null || Array.isArray(answer)))
     throw new Error('AI review returned non-object JSON output')
-  const parsedPayload = answer as Partial<ReviewPass> | undefined
+  const payload = answer as Partial<Record<keyof PartAnswer, unknown>> | undefined
 
-  if (!parsedPayload || (!options.summaryOnly && !Array.isArray(parsedPayload.findings)))
+  if (!payload || (!options.summaryOnly && !Array.isArray(payload.findings)))
     throw new Error('AI review returned no findings list, so there is no review to report')
 
-  const payload = parsedPayload
-  // Anchor only against files that survived path filtering, so excluded/lock/generated
-  // files cannot receive analyzer or hallucinated findings.
-  const anchors = new Map(rendered.files.map(file => [file.path, file.commentableLines]))
-
-  const raw = Array.isArray(payload.findings) ? payload.findings : []
-  const { valid, unplaced, dropped } = validateFindings(raw, anchors)
-
-  if (dropped.length > 0)
-    logger.debug(`🔍 Dropped ${dropped.length} finding(s) that name no file in the diff`)
-
-  // Analyzer findings are validated against the same anchor map: a linter
-  // reporting a line outside the diff is as unanchorable as a model doing it.
-  const { valid: validAnalyzer } = validateFindings(options.analyzerFindings ?? [], anchors)
-
-  const files = new Map(parsed.files.map(file => [file.path, file]))
-  // A suggestion replaces a line, and these have none.
-  const homeless = new Set(unplaced.map((finding): ReviewFinding => ({ ...finding, suggestion: undefined })))
-  const reported = [...validAnalyzer, ...valid, ...homeless]
-  const fresh = unreportedFindings(reported, known, files)
-    .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
-  if (fresh.length < reported.length)
-    logger.debug(`🔍 Skipped ${reported.length - fresh.length} finding(s) already reported`)
-
-  const walkthrough = Array.isArray(payload.walkthrough)
-    ? payload.walkthrough.filter(
-        (entry): entry is { path: string, description: string } =>
-          Boolean(entry && typeof entry.path === 'string' && typeof entry.description === 'string'),
-      )
-    : []
-
+  const { resolved, walkthrough } = payload
   return {
     summary: typeof payload.summary === 'string' ? payload.summary : '',
-    walkthrough,
-    findings: options.summaryOnly ? [] : fresh.filter(finding => !homeless.has(finding)),
-    unplaced: options.summaryOnly ? [] : fresh.filter(finding => homeless.has(finding)),
+    walkthrough: Array.isArray(walkthrough)
+      ? walkthrough.filter(
+          (entry): entry is { path: string, description: string } =>
+            Boolean(entry && typeof entry.path === 'string' && typeof entry.description === 'string'),
+        )
+      : [],
+    findings: Array.isArray(payload.findings) ? payload.findings as ReviewFinding[] : [],
     effort: clampEffort(payload.effort),
-    omittedFiles: rendered.omitted,
-    partialFiles: rendered.partial,
     // Only ids that were asked about count, so a made-up one closes nothing.
-    resolved: followUp.map(finding => finding.id).filter(id => Array.isArray(payload.resolved) && payload.resolved.includes(id)),
-    reviewedFiles: rendered.files.map(file => file.path).filter(path => !rendered.partial.includes(path)),
+    resolved: followUp.map(finding => finding.id).filter(id => Array.isArray(resolved) && resolved.includes(id)),
   }
 }
 

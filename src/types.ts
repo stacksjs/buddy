@@ -355,6 +355,12 @@ export interface BuddyConfig {
       ignoreUsernames?: string[]
       /** Request changes at this severity, or never (default: never) */
       requestChangesOn?: 'never' | 'critical'
+      /**
+       * How many requests one review may take. A pull request too large for one
+       * is reviewed in parts, and what is left over by the next review.
+       * (default: 4)
+       */
+      maxPasses?: number
       /** Post only the summary and walkthrough, no inline findings */
       summaryOnly?: boolean
       /**
