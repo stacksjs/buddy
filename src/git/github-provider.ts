@@ -1705,13 +1705,17 @@ export class GitHubProvider implements GitProvider {
     return { posted: true, inlineComments: comments.length - unplaced.length, unplaced }
   }
 
-  /** Login of the account this token acts as, or null when GitHub will not say. */
+  /**
+   * Login of the account this token acts as, or null when GitHub will not say.
+   *
+   * @throws {Error} When GitHub could not be asked, which says nothing about the token
+   */
   private viewerLogin(): Promise<string | null> {
     this.viewer ??= this.graphqlRequest('query { viewer { login } }', {})
       .then(response => typeof response.data?.viewer?.login === 'string' ? response.data.viewer.login : null)
       .catch((error) => {
-        this.logger.debug(`Could not resolve the token's account: ${formatError(error)}`)
-        return null
+        this.viewer = undefined
+        throw new Error(`Could not tell which account the token belongs to: ${formatError(error)}`, { cause: error })
       })
     return this.viewer
   }
@@ -1721,7 +1725,9 @@ export class GitHubProvider implements GitProvider {
    * request, oldest first.
    *
    * @param prNumber - Pull request to read
-   * @returns The bodies, or none when the account cannot be determined
+   * @returns The bodies, or none when the token has no account
+   * @throws {Error} When GitHub could not be asked. Taking that for a pull
+   * request nobody has reviewed would post the whole review a second time.
    */
   async listOwnComments(prNumber: number): Promise<string[]> {
     const viewer = await this.viewerLogin()

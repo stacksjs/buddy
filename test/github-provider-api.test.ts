@@ -527,6 +527,16 @@ describe('gitHubProvider API surface', () => {
       expect(await github().listOwnComments(4)).toEqual(['inline', 'my review', 'mine, later'])
     })
 
+    it('failure case - an unanswered question is not an empty pull request', async () => {
+      let isDown = true
+      stubFetch(call => call.url.includes('/graphql') ? isDown ? new Response('', { status: 502 }) : viewer('me') : json([]))
+      const provider = github()
+      await expect(provider.listOwnComments(4)).rejects.toThrow('Could not tell which account the token belongs to')
+
+      isDown = false
+      expect(await provider.listOwnComments(4)).toEqual([])
+    })
+
     it('failure case - trusts nothing when the account is unknown', async () => {
       stubFetch(call => call.url.includes('/graphql') ? viewer(null) : json([{ body: 'x', user: { login: 'a' } }]))
       expect(await github().listOwnComments(4)).toEqual([])

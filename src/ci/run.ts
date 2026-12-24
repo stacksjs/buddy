@@ -216,15 +216,15 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
 
 const noticeMarker = (notice: string): string => `<!-- buddy:fix-ci-notice ${notice} -->`
 
-/** Whether Buddy already said this on the pull request. */
+/** Whether Buddy already said this on the pull request, or may have. */
 async function hasNotice(provider: GitProvider, prNumber: number, notice: string, logger: Logger): Promise<boolean> {
   try {
     const own = await provider.listOwnComments?.(prNumber) ?? []
     return own.some(body => body.trimEnd().endsWith(noticeMarker(notice)))
   }
   catch (error) {
-    logger.debug(`Could not read earlier comments on #${prNumber}: ${formatError(error)}`)
-    return false
+    logger.warn(`⚠️ Not commenting on #${prNumber}, because its earlier comments could not be read: ${formatError(error)}`)
+    return true
   }
 }
 

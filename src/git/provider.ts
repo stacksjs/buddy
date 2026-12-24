@@ -309,7 +309,8 @@ export interface GitProvider {
    *
    * Authorship is the point: anyone can write a comment that looks like
    * Buddy's, and state read back from a pull request has to be Buddy's own.
-   * Optional: without it every review starts from scratch.
+   * Optional: without it every review starts from scratch. It throws when the
+   * platform could not be asked, because an empty list means there are none.
    */
   listOwnComments?: (prNumber: number) => Promise<string[]>
 

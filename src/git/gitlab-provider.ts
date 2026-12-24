@@ -760,7 +760,13 @@ export class GitLabProvider implements GitProvider {
    * @param prNumber - Merge request iid
    */
   async listOwnComments(prNumber: number): Promise<string[]> {
-    const viewer = await this.request<{ id: number }>('GET', '/user').catch(() => null)
+    // A job token has no account. Any other failure says nothing about that, and
+    // taking it for a merge request nobody reviewed would post it all again.
+    const viewer = await this.request<{ id: number }>('GET', '/user').catch((error: unknown) => {
+      if (error instanceof GitLabApiError && [401, 403, 404].includes(error.status))
+        return null
+      throw error
+    })
     if (!viewer) {
       this.logger.warn('⚠️ Could not tell which account this token belongs to, so earlier reviews are not read')
       return []

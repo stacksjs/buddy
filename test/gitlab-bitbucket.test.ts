@@ -316,6 +316,18 @@ describe('bitbucket specifics', () => {
 })
 
 describe('cross-provider behaviour', () => {
+  it.each(['gitlab', 'bitbucket'] as const)('failure case - %s: a token without an account has no comments, an outage says nothing', async (name) => {
+    let status = 401
+    globalThis.fetch = (async (url: string) => url.endsWith('/user') ? new Response('', { status }) : Response.json([])) as unknown as typeof fetch
+    const provider = name === 'gitlab'
+      ? new GitLabProvider('t', 'acme', 'app', undefined, Logger.silent())
+      : new BitbucketProvider('t', 'acme', 'app', undefined, Logger.silent())
+
+    expect(await provider.listOwnComments(1)).toEqual([])
+    status = 400
+    await expect(provider.listOwnComments(1)).rejects.toThrow('400')
+  })
+
   it('success case - both report the same shape for a pull request', async () => {
     // The whole point of the abstraction: a caller cannot tell them apart.
     const gl = gitlab()

@@ -667,7 +667,13 @@ export class BitbucketProvider implements GitProvider {
    * @param prNumber - Pull request to read
    */
   async listOwnComments(prNumber: number): Promise<string[]> {
-    const viewer = await this.request<{ uuid?: string }>('GET', '/user').catch(() => null)
+    // A repository's own token has no account. Any other failure says nothing
+    // about that, and taking it for a pull request nobody reviewed would post it all again.
+    const viewer = await this.request<{ uuid?: string }>('GET', '/user').catch((error: unknown) => {
+      if (error instanceof BitbucketApiError && [401, 403, 404].includes(error.status))
+        return null
+      throw error
+    })
     if (!viewer?.uuid) {
       this.logger.warn('⚠️ Could not tell which account this token belongs to, so earlier reviews are not read')
       return []
