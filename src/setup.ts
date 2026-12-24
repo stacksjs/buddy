@@ -1971,7 +1971,7 @@ ${composerSetupSteps()}
     if: \${{ github.event_name == 'pull_request' && (github.event.action == 'edited' || github.event.action == 'opened' || github.event.action == 'ready_for_review') }}
     concurrency:
       group: buddy-touch-\${{ github.event.pull_request.number }}
-      cancel-in-progress: false
+      cancel-in-progress: false${queue}
 
     steps:
       - name: Checkout repository
@@ -2044,7 +2044,7 @@ ${composerSetupSteps()}
     if: \${{ github.event_name == 'issues' }}
     concurrency:
       group: buddy-issue-\${{ github.event.issue.number }}
-      cancel-in-progress: false
+      cancel-in-progress: false${queue}
 
     steps:
       - name: Checkout repository

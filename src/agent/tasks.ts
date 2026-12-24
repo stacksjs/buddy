@@ -214,3 +214,13 @@ export function parseTouchSelections(body: string | null | undefined): string[] 
 
   return selected
 }
+
+/**
+ * Untick every finishing touch in a pull request description.
+ *
+ * @param body - The description
+ * @returns The description with the boxes cleared
+ */
+export function clearTouchSelections(body: string): string {
+  return body.replace(/^(\s*-\s*)\[[xX]\](\s*<!--\s*buddy:touch=)/gm, '$1[ ]$2')
+}

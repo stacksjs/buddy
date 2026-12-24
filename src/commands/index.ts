@@ -20,3 +20,4 @@ export {
   stripNonCommandContext,
 } from './parser'
 export type { ParsedCommand } from './parser'
+export { newlyTicked } from './ticks'

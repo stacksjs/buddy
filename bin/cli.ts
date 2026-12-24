@@ -2953,7 +2953,7 @@ cli
         process.exit(1)
       }
 
-      const { FINISHING_TOUCHES, getFinishingTouch, hasTouchOffer, parseTouchSelections, withTouchOffer }
+      const { clearTouchSelections, FINISHING_TOUCHES, getFinishingTouch, hasTouchOffer, parseTouchSelections, withTouchOffer }
         = await import('../src/agent/tasks')
 
       // Posting the offer is what makes the checkboxes exist. `renderTouchOffer`
@@ -2980,9 +2980,15 @@ cli
 
       // The checkboxes are the request. A touch named on the command line is
       // the manual path, for a maintainer who did not want to tick a box.
+      const { newlyTicked } = await import('../src/commands')
+      const payloadPath = process.env.GITHUB_EVENT_PATH
+      const event = payloadPath
+        ? await Bun.file(payloadPath).json().catch(() => undefined) as Record<string, any> | undefined
+        : undefined
+      const isAboutThis = event?.pull_request?.number === number
       const selected = options.name
         ? [options.name]
-        : parseTouchSelections(pullRequest.body)
+        : (isAboutThis ? newlyTicked(event, 'pull_request', parseTouchSelections) : null) ?? parseTouchSelections(pullRequest.body)
 
       if (selected.length === 0) {
         logger.info('ℹ️ No finishing touches are ticked on this pull request')
@@ -3001,6 +3007,15 @@ cli
         return
       }
 
+      const clearBoxes = async (): Promise<void> => {
+        // Read again, so that an edit made in the meantime is not lost.
+        const freshPr = (await provider.getPullRequests('open').catch(() => []))
+          .find(candidate => candidate.number === number) ?? pullRequest
+        const cleared = clearTouchSelections(freshPr.body)
+        if (cleared !== freshPr.body)
+          await provider.updatePullRequest(number, { body: cleared })
+      }
+
       // In CI, verify the triggering actor has write access before running write/shell agents.
       if (process.env.CI || process.env.GITHUB_ACTIONS) {
         const actorLogin = String(process.env.GITHUB_ACTOR ?? '')
@@ -3011,6 +3026,7 @@ cli
           && await provider.hasWriteAccess(actorLogin)
         if (!canWrite) {
           logger.warn(`🚫 Refusing finishing touch from @${actorLogin || 'unknown'} without repository write access`)
+          await clearBoxes()
           return
         }
       }
@@ -3040,16 +3056,7 @@ cli
         logger.success(`✅ ${name}: ${result.mode}`)
       }
 
-      // Re-fetch PR body before clearing checkboxes so concurrent edits are not clobbered.
-      const freshPr = (await provider.getPullRequests('open').catch(() => []))
-        .find(candidate => candidate.number === number) ?? pullRequest
-      const cleared = freshPr.body.replace(
-        /^(\s*-\s*)\[[xX]\](\s*<!--\s*buddy:touch=)/gm,
-        '$1[ ]$2',
-      )
-
-      if (cleared !== freshPr.body)
-        await provider.updatePullRequest(number, { body: cleared })
+      await clearBoxes()
     }
     catch (error) {
       logger.error('Finishing touch failed:', error)
@@ -3126,11 +3133,18 @@ cli
         renderQuickLinks,
       } = await import('../src/issues')
 
-      const selection = parseQuickSelection(issue.body)
+      const { newlyTicked } = await import('../src/commands')
+      const isAboutThis = event?.issue?.number === issueNumber
+      const actions = (isAboutThis ? newlyTicked(event, 'issue', body => parseQuickSelection(body).actions) : null)
+        ?? parseQuickSelection(issue.body).actions
+      // What was asked for is the issue as it read then.
+      const requested = isAboutThis
+        ? { ...issue, title: event?.issue?.title ?? issue.title, body: event?.issue?.body ?? issue.body }
+        : issue
 
       // A ticked box is a request; an issue without quick-links yet gets the offer.
-      if (selection.actions.length > 0) {
-        logger.info(`🤖 Requested: ${selection.actions.join(', ')}`)
+      if (actions.length > 0) {
+        logger.info(`🤖 Requested: ${actions.join(', ')}`)
 
         if (options.dryRun)
           return
@@ -3148,6 +3162,7 @@ cli
 
           if (!canWrite) {
             logger.warn(`🚫 Refusing quick-link action(s) from @${actorLogin || 'unknown'} without repository write access`)
+            await provider.updateIssue(issueNumber, { body: clearQuickSelection(issue.body) })
             return
           }
         }
@@ -3164,7 +3179,7 @@ cli
         // a second poll arriving before the first finishes.
         await provider.updateIssue(issueNumber, { body: clearQuickSelection(issue.body) })
 
-        for (const action of selection.actions) {
+        for (const action of actions) {
           if (action === 'plan') {
             const { runPlan } = await import('../src/agent')
             const plan = await runPlan({ config, provider, number: issueNumber, isPullRequest: false, logger })
@@ -3177,7 +3192,7 @@ cli
           const { runBuild } = await import('../src/agent')
           const { comment } = await runBuild({
             provider,
-            issue,
+            issue: requested,
             ai,
             workspace: process.cwd(),
             baseBranch: config.repository?.baseBranch ?? 'main',
