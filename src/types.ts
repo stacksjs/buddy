@@ -785,6 +785,17 @@ export interface Issue {
 }
 
 // Update scanning and processing types
+/** Which sizes of update to propose. */
+export type UpdateStrategy = 'major' | 'minor' | 'patch' | 'all'
+
+/** The part of a repository's updates one run looks at. */
+export interface UpdateSelection {
+  /** Strategy for this run, instead of `packages.strategy` */
+  strategy?: UpdateStrategy
+  /** Only these packages */
+  packages?: string[]
+}
+
 export interface UpdateScanResult {
   /** Total packages scanned */
   totalPackages: number
@@ -796,6 +807,11 @@ export interface UpdateScanResult {
   scannedAt: Date
   /** Scan duration in milliseconds */
   duration: number
+  /**
+   * Groups as they would be under another strategy, for every package. An open
+   * pull request may carry updates this run did not look for.
+   */
+  atStrategy?: (strategy: UpdateStrategy) => Promise<UpdateGroup[]>
 }
 
 export interface UpdateGroup {

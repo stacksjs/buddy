@@ -10,6 +10,25 @@ import { formatSecurityAdvisorySection } from '../utils/security-format'
 import { serializeGroupManifest } from './pr-manifest'
 import { applyTemplate, templateTokensForGroup } from './templates'
 
+/** Every label {@link PullRequestGenerator.generateLabels} picks from, package names aside. */
+export const AUTOMATIC_LABELS: readonly string[] = [
+  'dependencies',
+  'major',
+  'minor',
+  'patch',
+  'npm',
+  'composer',
+  'zig',
+  'system',
+  'github-actions',
+  'docker',
+  'python',
+  'rust',
+  'go',
+  'ruby',
+  'bulk-update',
+]
+
 export class PullRequestGenerator {
   private readonly releaseNotesFetcher: ReleaseNotesFetcher
   private verbose = false
@@ -1089,8 +1108,8 @@ export class PullRequestGenerator {
       body += `📅 **Schedule**: Branch creation - At any time (no schedule defined), Automerge - At any time (no schedule defined).\n\n`
       body += `🚦 **Automerge**: Disabled by config. Please merge this manually once you are satisfied.\n\n`
       body += `♻ **Rebasing**: Whenever PR is behind base branch, or you tick the rebase/retry checkbox.\n\n`
-      const ignoreText = group.updates.length === 1 ? 'this update again' : 'these updates again'
-      body += `🔕 **Ignore**: Close this PR and you won't be reminded about ${ignoreText}.\n\n`
+      const ignoreText = group.updates.length === 1 ? 'this version again' : 'these versions again'
+      body += `🔕 **Ignore**: Close this PR and you won't be reminded about ${ignoreText}. Reopen it to change your mind.\n\n`
       body += `---\n\n`
       body += `${rebaseCheckbox}\n\n`
       body += `---\n\n`

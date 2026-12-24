@@ -907,30 +907,19 @@ cli
           : {}),
         packages: {
           ...config.packages,
-          strategy: options.strategy ?? config.packages?.strategy ?? 'all',
+          strategy: config.packages?.strategy ?? 'all',
           ignore: ignore ?? config.packages?.ignore,
           respectLatest: options.respectLatest ?? config.packages?.respectLatest ?? true,
         },
       }
 
       const buddy = new Buddy(finalConfig)
-      let scanResult = await buddy.scanBaseBranch()
-
-      if (selectedPackages && selectedPackages.length > 0) {
-        const allow = new Set(selectedPackages)
-        const filteredUpdates = scanResult.updates.filter(update => allow.has(update.name))
-        const filteredGroups = scanResult.groups
-          .map(group => ({
-            ...group,
-            updates: group.updates.filter(update => allow.has(update.name)),
-          }))
-          .filter(group => group.updates.length > 0)
-        scanResult = {
-          ...scanResult,
-          updates: filteredUpdates,
-          groups: filteredGroups,
-        }
-      }
+      // Passed as a selection rather than written into the configuration, so
+      // a pull request keeps the updates this run was told not to look at.
+      const scanResult = await buddy.scanBaseBranch({
+        ...(options.strategy ? { strategy: options.strategy } : {}),
+        ...(selectedPackages ? { packages: selectedPackages } : {}),
+      })
 
       if (scanResult.updates.length === 0) {
         logger.success('All dependencies are up to date!')

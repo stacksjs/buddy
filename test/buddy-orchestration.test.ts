@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { Buddy } from '../src/buddy'
+import { CLOSED_BY_BUDDY } from '../src/pr/lifecycle'
 import { GitHubProvider } from '../src/git/github-provider'
 import { serializeManifest } from '../src/pr/pr-manifest'
 
@@ -349,6 +350,7 @@ describe('buddy orchestration', () => {
       return {
         getPullRequests: mock(() => Promise.resolve(prs)),
         createComment: mock(() => Promise.resolve()),
+        updatePullRequest: mock(() => Promise.resolve()),
         closePullRequest: mock(() => Promise.resolve()),
         deleteBranch: mock(() => Promise.resolve()),
       }
@@ -784,7 +786,7 @@ describe('buddy orchestration', () => {
       const update = makeUpdate()
       const group = { name: 'Non-Major Updates', updates: [update], updateType: 'patch' as const, title: 'chore(deps): update all non-major dependencies', body: 'x' }
       const head = 'buddy/update-non-major-updates'
-      const closed = makePR({ head, state: 'closed', updatedAt: new Date() })
+      const closed = makePR({ head, state: 'closed', updatedAt: new Date(), body: `${CLOSED_BY_BUDDY}\nold` })
       let branchExists = initiallyExists
       const generate = spyOn(buddy as any, 'generateAllFileUpdates').mockResolvedValue([
         { path: 'package.json', content: '{"changed":true}\n', type: 'update' },

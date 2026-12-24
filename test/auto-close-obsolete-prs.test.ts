@@ -1,6 +1,6 @@
 /* eslint-disable ts/no-require-imports */
 import type { BuddyConfig, PullRequest } from '../src/types'
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Buddy } from '../src/buddy'
 
 describe('Auto-close obsolete PRs', () => {
@@ -16,11 +16,19 @@ describe('Auto-close obsolete PRs', () => {
   }
 
   let mockGitProvider: any
+  const realExistsSync = require('node:fs').existsSync
+
+  // Restored here as well as in the tests: a failed assertion skips the rest
+  // of its test, and every later file would inherit the stub.
+  afterEach(() => {
+    require('node:fs').existsSync = realExistsSync
+  })
 
   beforeEach(() => {
     mockGitProvider = {
       getPullRequests: mock(() => Promise.resolve([])),
       createComment: mock(() => Promise.resolve()),
+      updatePullRequest: mock(() => Promise.resolve()),
       closePullRequest: mock(() => Promise.resolve()),
       deleteBranch: mock(() => Promise.resolve()),
     }
