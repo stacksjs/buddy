@@ -6,8 +6,10 @@ import { summarizeUsage } from './usage'
 export interface MigrationOutcome {
   /** Whether code was changed */
   applied: boolean
-  /** Whether the repository's own verification passed afterwards */
+  /** Whether the migration finished and the repository's tests pass with it */
   verified: boolean
+  /** Why the tests did not run against the new version, when they did not */
+  unverified?: string
   /** Agent runs it took, when more than one was allowed */
   attempts?: number
   /** Files the migration touched */
@@ -76,9 +78,12 @@ export function renderMigrationReport(
       body += `Changed ${outcome.changedFiles.length} file(s):\n\n`
       body += `${outcome.changedFiles.map(file => `- \`${file}\``).join('\n')}\n\n`
 
-      body += outcome.verified
-        ? '✅ The repository\'s own tests pass with these changes.\n\n'
-        : '❌ Verification did **not** pass. Treat these changes as a starting point, not a finished migration.\n\n'
+      if (outcome.verified)
+        body += '✅ The repository\'s own tests pass with the new version and these changes.\n\n'
+      else if (outcome.unverified)
+        body += `⚠️ **Not tested.** ${escape(outcome.unverified)}. Run the tests before merging.\n\n`
+      else
+        body += '❌ Verification did **not** pass. Treat these changes as a starting point, not a finished migration.\n\n'
 
       if (outcome.verificationOutput && !outcome.verified) {
         const snippet = outcome.verificationOutput

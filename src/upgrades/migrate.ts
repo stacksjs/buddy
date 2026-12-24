@@ -3,8 +3,10 @@ import type { PackageUpdate } from '../types'
 import type { Logger } from '../utils/logger'
 import type { MigrationConfidence, MigrationPlan } from './plan'
 import type { MigrationOutcome } from './report'
+import type { UpgradeVerification } from './verify'
 import { implementMode } from '../agent/modes'
 import { runAgent } from '../agent/runner'
+import { unverifiedReason } from '../agent/stacked'
 import { getDefaultLogger } from '../utils/logger'
 import { buildAnalysisPrompt, MIGRATION_PLAN_SCHEMA, normalizePlan, shouldOpenAsDraft } from './plan'
 import { renderMigrationReport } from './report'
@@ -19,7 +21,7 @@ export interface UpgradeResult {
   /** Whether the pull request should open as a draft */
   draft: boolean
   /** Why the attempt ended where it did */
-  status: 'analysis-only' | 'migrated' | 'migration-failed' | 'skipped'
+  status: 'analysis-only' | 'migrated' | 'unverified' | 'migration-failed' | 'skipped'
 }
 
 /** Inputs to a major-upgrade attempt. */
@@ -50,7 +52,17 @@ export interface UpgradeOptions {
   allowUnisolatedCommands?: boolean
   /** The agent runner; injectable so attempts can be tested without a model */
   agent?: typeof runAgent
+  /** Installs the new version and runs the tests; without it nothing is verified */
+  verify?: () => Promise<UpgradeVerification>
   logger?: Logger
+}
+
+/** A migration whose changes have not been tested yet. */
+export interface UnverifiedUpgrade {
+  /** Whether code was changed, so there is something to test */
+  applied: boolean
+  /** Turn what the tests said into the result to report */
+  conclude: (verification: UpgradeVerification | null) => UpgradeResult
 }
 
 /**
@@ -72,13 +84,28 @@ export interface UpgradeOptions {
  * ```
  */
 export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<UpgradeResult> {
+  const { applied, conclude } = await migrateMajorUpgrade(options)
+  return conclude(applied && options.verify ? await options.verify() : null)
+}
+
+/**
+ * Analyse and migrate one package, leaving the tests to the caller.
+ *
+ * Majors that ship together are tested together: with only one of them
+ * migrated, the tests fail because of the others.
+ *
+ * @param options - The update, its release notes and repository context
+ * @returns What there is to test, and how to conclude once it has been
+ */
+export async function migrateMajorUpgrade(options: UpgradeOptions): Promise<UnverifiedUpgrade> {
+  const settled = (result: UpgradeResult): UnverifiedUpgrade => ({ applied: false, conclude: () => result })
   const logger = options.logger ?? getDefaultLogger()
   const { update } = options
 
   if (!options.ai) {
     // No AI configured: today's behaviour exactly, no report, no draft.
     logger.debug('🔧 Major upgrade analysis skipped: no AI provider configured')
-    return { plan: null, report: '', draft: false, status: 'skipped' }
+    return settled({ plan: null, report: '', draft: false, status: 'skipped' })
   }
 
   const usage = await findUsageSites(update.name, options.files, options.workspace)
@@ -120,17 +147,12 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
   // Analysis-only is the default: changing code is opt-in, because a wrong
   // migration is far more expensive than a missing one.
   if (options.autoMigrate !== true) {
-    return {
-      plan,
-      report: renderMigrationReport(plan, undefined, usage),
-      draft,
-      status: 'analysis-only',
-    }
+    return settled({ plan, report: renderMigrationReport(plan, undefined, usage), draft, status: 'analysis-only' })
   }
 
   if (plan.changes.length === 0) {
     logger.info('🔧 No breaking changes affect this repository; nothing to migrate')
-    return { plan, report: renderMigrationReport(plan, undefined, usage), draft, status: 'analysis-only' }
+    return settled({ plan, report: renderMigrationReport(plan, undefined, usage), draft, status: 'analysis-only' })
   }
 
   const beforeFiles = listGitChangedFiles(options.workspace)
@@ -193,26 +215,37 @@ export async function attemptMajorUpgrade(options: UpgradeOptions): Promise<Upgr
     changedFiles = applied ? knownFiles : []
   }
 
-  const reportedFailure = didAgentReportVerificationFailure(result.output)
-  const verified = result.stopReason === 'completed' && !reportedFailure
-  const outcome: MigrationOutcome = {
-    applied,
-    verified,
-    attempts,
-    changedFiles,
-    unresolved: verified ? [] : plan.changes.map(change => change.action),
-    ...(verified ? {} : { verificationOutput: result.output }),
+  const conclude = (verification: UpgradeVerification | null): UpgradeResult => {
+    const isFinished = result.stopReason === 'completed'
+    // What the agent says about the tests is not evidence; running them is.
+    const verified = isFinished && verification?.passed === true
+    const unverified = isFinished && !verification?.ran
+      ? verification?.reason ?? (verification ? unverifiedReason(verification) : 'The tests were not run')
+      : undefined
+    const outcome: MigrationOutcome = {
+      applied,
+      verified,
+      ...(unverified ? { unverified } : {}),
+      attempts,
+      changedFiles,
+      unresolved: verified || unverified ? [] : plan.changes.map(change => change.action),
+      ...(verified || unverified
+        ? {}
+        : { verificationOutput: isFinished && verification ? verification.output : result.output }),
+    }
+
+    return {
+      plan,
+      outcome,
+      report: renderMigrationReport(plan, outcome, usage),
+      // An unverified migration always opens as a draft, whatever the plan's
+      // confidence said before the work was attempted.
+      draft: draft || !verified,
+      status: verified ? 'migrated' : unverified ? 'unverified' : 'migration-failed',
+    }
   }
 
-  return {
-    plan,
-    outcome,
-    report: renderMigrationReport(plan, outcome, usage),
-    // An unverified migration always opens as a draft, whatever the plan's
-    // confidence said before the work was attempted.
-    draft: draft || !verified,
-    status: verified ? 'migrated' : 'migration-failed',
-  }
+  return { applied, conclude }
 }
 
 /** Turn a plan into the agent's task, fencing changelog-derived notes as untrusted data. */
@@ -242,16 +275,10 @@ function buildMigrationTask(plan: MigrationPlan): string {
     'Change only what these require. A migration commit that also refactors',
     'surrounding code is one a reviewer has to disentangle.',
     '',
+    `The manifests already ask for ${plan.toVersion}, and it is installed where that was possible.`,
     'Run the repository\'s tests when you are done. If they fail and you cannot fix it,',
     'stop and report what failed — do not report success you have not verified.',
   ].filter(Boolean).join('\n')
-}
-
-/** Detect when an agent stopped cleanly only to report that tests/verification failed. */
-function didAgentReportVerificationFailure(output: string): boolean {
-  if (!output?.trim())
-    return false
-  return /\b(?:tests?\s+(?:failed|failing|still\s+fail)|verification\s+failed|could\s+not\s+(?:fix|pass|verify)\s+(?:the\s+)?tests?)\b/i.test(output)
 }
 
 function currentGitHead(workspace: string): string | null {

@@ -1,4 +1,4 @@
-export { attemptMajorUpgrade } from './migrate'
+export { attemptMajorUpgrade, migrateMajorUpgrade } from './migrate'
 export type { UpgradeOptions, UpgradeResult } from './migrate'
 export {
   buildAnalysisPrompt,

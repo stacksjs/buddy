@@ -1,11 +1,13 @@
 import type { AiClient } from '../ai/types'
 import type { BuddyConfig, PackageUpdate } from '../types'
 import type { Logger } from '../utils/logger'
-import type { UpgradeResult } from './migrate'
+import type { UnverifiedUpgrade, UpgradeOptions, UpgradeResult } from './migrate'
+import type { UpgradeTrial, UpgradeVerification } from './verify'
 import { extractManifestComment, stripManifest } from '../pr/pr-manifest'
 import { groupsToRules, resolveRuleEffects } from '../rules/engine'
+import { formatError } from '../utils/errors'
 import { getDefaultLogger } from '../utils/logger'
-import { attemptMajorUpgrade } from './migrate'
+import { migrateMajorUpgrade } from './migrate'
 import { collectSpanNotes, describeSpanGaps } from './span'
 
 /** What analysing a group's majors produced. */
@@ -38,6 +40,10 @@ export interface GroupUpgradeOptions {
     htmlUrl?: string
     isPrerelease?: boolean
   }>>
+  /** Sets up trying the given majors out, before and after they are migrated */
+  trial?: (updates: PackageUpdate[]) => UpgradeTrial
+  /** Runs the migration; injected for testing */
+  agent?: UpgradeOptions['agent']
   logger?: Logger
 }
 
@@ -126,37 +132,44 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
       majorsByName.set(update.name, [update])
   }
 
-  const results: GroupUpgradeOutcome['results'] = []
+  const migrations: Array<{ update: PackageUpdate, gaps: string, migration: UnverifiedUpgrade }> = []
   const skipped: GroupUpgradeOutcome['skipped'] = []
 
   // `autoMigrate` on a package rule was resolved into the effects and read by
   // nobody, so only the repository-wide setting ever reached the migration.
   const rules = [...groupsToRules(options.config.packages?.groups), ...(options.config.packages?.rules ?? [])]
 
-  for (const [name, pkgUpdates] of majorsByName) {
-    const update = pkgUpdates[0]
-    if (!matchesGlobs(name, settings.packages)) {
-      skipped.push({ name, reason: 'not matched by ai.majorUpgrades.packages' })
-      continue
-    }
+  const selected = [...majorsByName].filter(([name]) => {
+    if (matchesGlobs(name, settings.packages))
+      return true
+    skipped.push({ name, reason: 'not matched by ai.majorUpgrades.packages' })
+    return false
+  })
+  const shouldMigrate = (pkgUpdates: PackageUpdate[]): boolean | undefined => {
+    // Merge per-manifest rule effects: explicit `false` blocks, otherwise any `true` enables.
+    const decisions = rules.length > 0
+      ? pkgUpdates.map(item => resolveRuleEffects(item, rules).autoMigrate).filter((v): v is boolean => v !== undefined)
+      : []
+    return decisions.length > 0 ? !decisions.includes(false) : settings.autoMigrate
+  }
 
+  // Installed up front, so that the agent works against the new versions.
+  const migrating = selected.flatMap(([, pkgUpdates]) => shouldMigrate(pkgUpdates) ? pkgUpdates : [])
+  const trial = migrating.length > 0 ? options.trial?.(migrating) : undefined
+  const problem = await trial?.install().catch(error => formatError(error))
+  if (problem)
+    logger.warn(`⚠️ The migration cannot be tested: ${problem}`)
+
+  for (const [, pkgUpdates] of selected) {
+    const update = pkgUpdates[0]
     try {
       const releases = await options.fetchReleases(update.name, update.currentVersion, update.newVersion)
       const span = collectSpanNotes(releases, update.currentVersion, update.newVersion)
       const gaps = describeSpanGaps(span)
 
-      // Merge per-manifest rule effects: explicit `false` blocks, otherwise any `true` enables.
-      const ruleDecisions = rules.length > 0
-        ? pkgUpdates.map(item => resolveRuleEffects(item, rules).autoMigrate).filter((v): v is boolean => v !== undefined)
-        : []
-      const ruled = ruleDecisions.includes(false)
-        ? false
-        : ruleDecisions.includes(true)
-          ? true
-          : undefined
-      const autoMigrate = ruled ?? settings.autoMigrate
+      const autoMigrate = shouldMigrate(pkgUpdates)
 
-      const result = await attemptMajorUpgrade({
+      const migration = await migrateMajorUpgrade({
         update,
         releaseNotes: span.notes,
         files: options.files,
@@ -168,15 +181,11 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
         ...(autoMigrate !== undefined ? { autoMigrate } : {}),
         ...(settings.maxAttempts !== undefined ? { maxAttempts: settings.maxAttempts } : {}),
         ...(settings.draftBelowConfidence ? { draftBelowConfidence: settings.draftBelowConfidence } : {}),
+        ...(options.agent ? { agent: options.agent } : {}),
         logger,
       })
 
-      results.push({
-        update,
-        // The gap note rides with the report so a partial analysis never reads
-        // as a complete one.
-        result: gaps ? { ...result, report: `${gaps}\n\n${result.report}` } : result,
-      })
+      migrations.push({ update, gaps, migration })
     }
     catch (error) {
       // An analysis failure must never block the dependency update itself.
@@ -184,6 +193,24 @@ export async function analyzeGroupMajors(options: GroupUpgradeOptions): Promise<
       skipped.push({ name: update.name, reason: 'analysis failed' })
     }
   }
+
+  // Once, with everything migrated: that is what the pull request contains.
+  let verification: UpgradeVerification | null = null
+  if (trial && migrations.some(entry => entry.migration.applied)) {
+    verification = await trial.verify().catch((error): UpgradeVerification => ({
+      ran: false,
+      passed: false,
+      output: '',
+      reason: `Running the tests failed: ${formatError(error)}`,
+    }))
+  }
+
+  const results = migrations.map(({ update, gaps, migration }) => {
+    const result = migration.conclude(verification)
+    // The gap note rides with the report so a partial analysis never reads
+    // as a complete one.
+    return { update, result: gaps ? { ...result, report: `${gaps}\n\n${result.report}` } : result }
+  })
 
   return {
     report: renderGroupReport(results, skipped),

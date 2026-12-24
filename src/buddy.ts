@@ -98,17 +98,29 @@ export class Buddy {
    * report is a far smaller problem than a blocked dependency update.
    *
    * @param updates - Every update in the group, majors and otherwise
-   * @param root - Base snapshot to search for usage and to migrate in
-   * @returns The report, the draft decision, and the files a migration changed
+   * @param manifests - Manifest changes generated for the group
+   * @returns The report, the draft decision, and what a migration changed
    */
   private async analyzeMajors(
     updates: PackageUpdate[],
-    root: string,
-  ): Promise<{ report: string, draft: boolean, migratedFiles: string[] }> {
+    manifests: FileChange[],
+  ): Promise<{ report: string, draft: boolean, migrated: FileChange[] }> {
     if (!this.config.ai?.majorUpgrades?.enabled || !updates.some(update => update.updateType === 'major'))
-      return { report: '', draft: false, migratedFiles: [] }
+      return { report: '', draft: false, migrated: [] }
+
+    // A checkout of its own: a migration writes to it, and the next group's
+    // pull request must not pick that up.
+    return this.onBaseBranch(snapshot => this.migrateMajors(updates, manifests, snapshot))
+  }
+
+  private async migrateMajors(
+    updates: PackageUpdate[],
+    manifests: FileChange[],
+    { path: root, isolated }: BaseSnapshot,
+  ): Promise<{ report: string, draft: boolean, migrated: FileChange[] }> {
 
     const { analyzeGroupMajors } = await import('./upgrades/wire')
+    const { createUpgradeTrial } = await import('./upgrades/verify')
     const { createAiClient } = await import('./ai')
 
     const { ReleaseNotesFetcher } = await import('./services/release-notes-fetcher')
@@ -122,14 +134,26 @@ export class Buddy {
       files: await listTrackedFiles(root),
       ai: createAiClient(this.config, this.logger),
       fetchReleases: (name, from, to) => fetcher.fetchSpanReleases(name, from, to),
+      // Installing writes to the directory, so only into a throwaway one.
+      ...(isolated
+        ? { trial: majors => createUpgradeTrial(root, majors, manifests, { allowUnisolatedCommands: this.config.ai?.allowUnisolatedCommands === true }) }
+        : {}),
       logger: this.logger,
     })
 
-    return {
-      report: outcome.report,
-      draft: outcome.draft,
-      migratedFiles: [...new Set(outcome.results.flatMap(entry => entry.result.outcome?.changedFiles ?? []))],
+    const migrated: FileChange[] = []
+    for (const path of new Set(outcome.results.flatMap(entry => entry.result.outcome?.changedFiles ?? []))) {
+      // The generated manifest wins: it is the change this pull request is for,
+      // and the lockfile that goes with it is regenerated when it is committed.
+      if (manifests.some(change => change.path === path) || getAllLockFilePaths().includes(basename(path)))
+        continue
+      const file = Bun.file(join(root, path))
+      migrated.push(await file.exists()
+        ? { path, content: await file.text(), type: 'create' }
+        : { path, content: '', type: 'delete' })
     }
+
+    return { report: outcome.report, draft: outcome.draft, migrated }
   }
 
   /**
@@ -213,7 +237,7 @@ export class Buddy {
         return 'unchanged'
       }
 
-      const { prBody, changes } = await this.describeGroup(group, fileUpdates, new PullRequestGenerator(this.config, this.logger, this.projectPath), snapshot.path)
+      const { prBody, changes } = await this.describeGroup(group, fileUpdates, new PullRequestGenerator(this.config, this.logger, this.projectPath))
       await gitProvider.commitChanges(pr.head, this.commitMessageFor(group, '(rebased)'), changes, baseBranch)
 
       const title = this.prTitleFor(group)
@@ -329,13 +353,11 @@ export class Buddy {
    * @param group - Updates the pull request carries
    * @param fileUpdates - Manifest changes generated for the group
    * @param prGenerator - Renderer configured for this repository
-   * @param root - Base snapshot the changes were generated from
    */
   private async describeGroup(
     group: UpdateGroup,
     fileUpdates: FileChange[],
     prGenerator: PullRequestGenerator,
-    root: string,
   ): Promise<{ prBody: string, draft: boolean, changes: FileChange[] }> {
     const startTime = Date.now()
     const generatedBody = await prGenerator.generateBody(group)
@@ -343,20 +365,13 @@ export class Buddy {
 
     // Returns nothing without an AI provider, so the body is byte-identical to
     // the generated one in that case.
-    const upgrade = await this.analyzeMajors(group.updates, root)
-    const changes = [...fileUpdates]
-    for (const path of upgrade.migratedFiles) {
-      // The generated manifest wins: it is the change this pull request is for,
-      // and the lockfile that goes with it is regenerated when it is committed.
-      if (changes.some(change => change.path === path) || getAllLockFilePaths().includes(basename(path)))
-        continue
-      const file = Bun.file(join(root, path))
-      changes.push(await file.exists()
-        ? { path, content: await file.text(), type: 'create' }
-        : { path, content: '', type: 'delete' })
-    }
+    const upgrade = await this.analyzeMajors(group.updates, fileUpdates)
 
-    return { prBody: appendUpgradeReport(generatedBody, upgrade.report), draft: upgrade.draft, changes }
+    return {
+      prBody: appendUpgradeReport(generatedBody, upgrade.report),
+      draft: upgrade.draft,
+      changes: [...fileUpdates, ...upgrade.migrated],
+    }
   }
 
   /**
@@ -1041,7 +1056,7 @@ export class Buddy {
             // calls and a major analysis costs tokens, and most runs find an open
             // pull request that already carries these updates.
             let description: Promise<{ prBody: string, draft: boolean, changes: FileChange[] }> | undefined
-            const describe = () => description ??= this.describeGroup(settled, fileUpdates, prGenerator, snapshot.path)
+            const describe = () => description ??= this.describeGroup(settled, fileUpdates, prGenerator)
 
             const refresh = async (pr: PullRequest): Promise<void> => {
               const { prBody } = await describe()

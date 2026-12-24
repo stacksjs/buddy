@@ -1,6 +1,7 @@
 import type { AiClient } from '../src/ai/types'
 import type { AgentRunResult } from '../src/agent/types'
 import type { PackageUpdate } from '../src/types'
+import type { UpgradeVerification } from '../src/upgrades/verify'
 import { describe, expect, it } from 'bun:test'
 import { attemptMajorUpgrade } from '../src/upgrades/migrate'
 import { Logger } from '../src/utils/logger'
@@ -43,7 +44,13 @@ function scriptedAgent(results: Array<Partial<AgentRunResult>>) {
   return { agent: agent as never, tasks }
 }
 
-function attempt(maxAttempts: number | undefined, results: Array<Partial<AgentRunResult>>) {
+const PASSED: UpgradeVerification = { ran: true, passed: true, output: '12 pass' }
+
+function attempt(
+  maxAttempts: number | undefined,
+  results: Array<Partial<AgentRunResult>>,
+  verify: () => Promise<UpgradeVerification> = async () => PASSED,
+) {
   const { agent, tasks } = scriptedAgent(results)
   return attemptMajorUpgrade({
     update,
@@ -55,6 +62,7 @@ function attempt(maxAttempts: number | undefined, results: Array<Partial<AgentRu
     autoMigrate: true,
     ...(maxAttempts === undefined ? {} : { maxAttempts }),
     agent,
+    verify,
     logger: Logger.silent(),
   }).then(result => ({ result, tasks }))
 }
@@ -116,5 +124,44 @@ describe('migration attempts', () => {
     ])
 
     expect(result.outcome?.applied).toBe(true)
+  })
+})
+
+/**
+ * The report said "the repository's own tests pass" whenever the agent did not
+ * mention a failure, without anybody having run them.
+ */
+describe('migration verdict', () => {
+  it('success case - passing tests make it migrated', async () => {
+    const { result } = await attempt(1, [{ stopReason: 'completed' }])
+
+    expect(result.status).toBe('migrated')
+    expect(result.report).toContain('tests pass')
+  })
+
+  it('failure case - failing tests outweigh what the agent claims', async () => {
+    const { result } = await attempt(1, [{ stopReason: 'completed', output: 'All tests pass!' }], async () =>
+      ({ ran: true, passed: false, output: '1 fail: renders' }))
+
+    expect(result.status).toBe('migration-failed')
+    expect(result.draft).toBe(true)
+    expect(result.report).toContain('did **not** pass')
+    expect(result.report).toContain('1 fail: renders')
+  })
+
+  it('failure case - tests that did not run are never reported as passing', async () => {
+    const { result } = await attempt(1, [{ stopReason: 'completed', output: 'All tests pass!' }], async () =>
+      ({ ran: false, passed: false, output: '', reason: 'bun is not installed here' }))
+
+    expect(result.status).toBe('unverified')
+    expect(result.draft).toBe(true)
+    expect(result.report).toContain('**Not tested.** bun is not installed here')
+    expect(result.report).not.toContain('tests pass')
+  })
+
+  it('edge case - passing tests do not finish a migration that stopped halfway', async () => {
+    const { result } = await attempt(1, [{ stopReason: 'timeout' }])
+
+    expect(result.status).toBe('migration-failed')
   })
 })

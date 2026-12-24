@@ -1126,12 +1126,9 @@ describe('buddy orchestration', () => {
       // guard would catch any network attempt).
       const buddy = new Buddy({ logLevel: 'silent' } as BuddyConfig) as any
 
-      const result = await buddy.analyzeMajors(
-        [makeUpdate({ updateType: 'major', newVersion: '5.0.0' })],
-        os.tmpdir(),
-      )
+      const result = await buddy.analyzeMajors([makeUpdate({ updateType: 'major', newVersion: '5.0.0' })], [])
 
-      expect(result).toEqual({ report: '', draft: false, migratedFiles: [] })
+      expect(result).toEqual({ report: '', draft: false, migrated: [] })
     })
   })
 })
