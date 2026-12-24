@@ -8,7 +8,7 @@ import { getGitHubServerUrl, getRepositoryServerUrl } from '../utils/endpoints'
 import { imageHomepage } from '../registry/oci-client'
 import { getUpdateType, isActionUpdate } from '../utils/helpers'
 import { getDefaultLogger } from '../utils/logger'
-import { balanceDetails, mapOutsideCode, truncateMarkdown } from '../utils/markdown'
+import { balanceDetails, isolateReferences, mapOutsideCode, truncateMarkdown } from '../utils/markdown'
 import { formatSecurityAdvisorySection } from '../utils/security-format'
 import { serializeGroupManifest } from './pr-manifest'
 import { applyTemplate, templateTokensForGroup } from './templates'
@@ -1282,8 +1282,9 @@ export class PullRequestGenerator {
       .replace(/\n{3,}/g, '\n\n')
       .trim()
 
+    const quiet = this.sanitizeMentions(cleaned)
     return balanceDetails(truncateMarkdown(
-      this.sanitizeGitHubReferences(this.sanitizeMentions(cleaned)),
+      this.config?.releaseNotes?.sanitizeReferences === false ? quiet : isolateReferences(quiet),
       this.config?.releaseNotes?.maxBodyLength ?? 1000,
       url ? `*[View full release notes](${url})*` : '…',
     ))
@@ -1302,32 +1303,6 @@ export class PullRequestGenerator {
       /(?<![\w./[])@([A-Z0-9-]+)(?![A-Z0-9-/\]])/gi,
       // Strip '@' in rendered text to prevent any possibility of pings
       (_match, user: string) => `[${user}](https://github.com/${user})`,
-    ))
-  }
-
-  /**
-   * Keep release notes from leaving a cross-reference in other people's issues.
-   * Examples:
-   *   #123, GH-123 and org/repo#123 -> the same in backticks
-   *   https://github.com/org/repo/pull/123 -> `org/repo#123`
-   *   [text](https://github.com/org/repo/pull/123) -> the same link through
-   *   redirect.github.com, which GitHub does not count as a reference
-   */
-  private sanitizeGitHubReferences(text: string): string {
-    // Check if sanitization is enabled (default: true)
-    if (this.config?.releaseNotes?.sanitizeReferences === false)
-      return text
-
-    const isolated = mapOutsideCode(text, prose => prose
-      .replace(/\]\(https?:\/\/(?:www\.)?github\.com\/(?=[^\s/)]+\/[^\s/)]+\/(?:pull|issues|discussions)\/\d)/g, '](https://redirect.github.com/')
-      .replace(
-        /https?:\/\/(?:www\.)?github\.com\/([^\s/)]+)\/([^\s/)]+)\/(?:pull|issues|discussions)\/(\d+)(?:[/#?][^\s)\]>]*)?/g,
-        (_match, owner: string, repo: string, number: string) => `\`${owner}/${repo}#${number}\``,
-      ))
-    // A second pass, because the first one made code of its own.
-    return mapOutsideCode(isolated, prose => prose.replace(
-      /(?<![\w`/.&-])(?:[\w.-]+\/[\w.-]+#|GH-|#)\d+(?![\w-]|\]\()/gi,
-      reference => `\`${reference}\``,
     ))
   }
 

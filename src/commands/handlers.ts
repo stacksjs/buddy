@@ -3,6 +3,7 @@ import type { GitProvider } from '../git/provider'
 import type { BuddyConfig } from '../types'
 import type { CommandContext, CommandHandler, CommandOutcome } from './dispatcher'
 import { createAiClient } from '../ai'
+import { inertText } from '../utils/markdown'
 
 /** Everything the built-in handlers need to act. */
 export interface HandlerDeps {
@@ -160,8 +161,7 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
       // Answered as the reply rather than posted separately: the plan *is* the
       // response to the comment, and `handle-comment` already posts one.
       const plan = await deps.plan(context.number, context.isPullRequest, context.command.args.trim())
-      const { neutralizeMarkers } = await import('../review/marker')
-      return { handled: true, reply: neutralizeMarkers(plan) }
+      return { handled: true, reply: inertText(plan) }
     },
 
     async chat(context): Promise<CommandOutcome> {
@@ -183,9 +183,8 @@ export function createHandlers(deps: HandlerDeps): Record<string, CommandHandler
       }
 
       // The question can ask for anything, including text shaped like the state
-      // Buddy keeps in its own comments.
-      const { neutralizeMarkers } = await import('../review/marker')
-      return { handled: true, reply: neutralizeMarkers(reply) }
+      // Buddy keeps in its own comments, or a mention of the whole team.
+      return { handled: true, reply: inertText(reply) }
     },
   }
 }

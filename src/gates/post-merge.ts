@@ -4,6 +4,7 @@ import type { Logger } from '../utils/logger'
 import { editFileOnBranch } from '../git/edit-file'
 import { isProtectedBranchRefusal } from '../git/provider'
 import { getDefaultLogger } from '../utils/logger'
+import { inertText } from '../utils/markdown'
 import { findLinkedIssues } from './ai-checks'
 
 /** What to do after a pull request merges. */
@@ -156,7 +157,7 @@ export async function runPostMerge(
           const postIssueComment = provider.createIssueComment
             ? (n: number, body: string) => provider.createIssueComment!(n, body)
             : (n: number, body: string) => provider.createComment(n, body)
-          await postIssueComment(number, `Resolved by [#${pr.number}](${pr.url}) — ${pr.title}`)
+          await postIssueComment(number, `Resolved by [#${pr.number}](${pr.url}) — ${inertText(pr.title)}`)
           performed.push(`comment-on-issue-${number}`)
         }
         catch (error) {

@@ -56,6 +56,7 @@ import { findDashboard } from '../src/dashboard/find-dashboard'
 import { formatError } from '../src/utils/errors'
 import { isRefusedToFork } from '../src/utils/job-summary'
 import { Logger } from '../src/utils/logger'
+import { inertText } from '../src/utils/markdown'
 import { baseBranchOf, detectDefaultBranch } from '../src/utils/base-branch'
 import { isBuddyBranch } from '../src/utils/branches'
 import { runStacks, stacksArgs } from '../src/stacks-cli'
@@ -1433,7 +1434,7 @@ cli
             )
             await provider.createPullRequest({
               title: 'chore(buddy): record a learning',
-              body: `Recorded from #${context.number}:\n\n> ${text}`,
+              body: `Recorded from #${context.number}:\n\n> ${inertText(text)}`,
               head: branch,
               base: baseBranch,
               draft: false,

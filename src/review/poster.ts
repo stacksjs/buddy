@@ -2,6 +2,7 @@ import type { ReviewComment } from '../git/provider'
 import type { ReviewFinding, ReviewResult } from './findings'
 import type { ReviewStateInput } from './marker'
 import { redact } from '../ai/redact'
+import { inertText } from '../utils/markdown'
 import { replacementLines } from './findings'
 import { findingMarker, neutralizeMarkers, serializeReviewState } from './marker'
 import { findingId } from './tracking'
@@ -46,7 +47,7 @@ export interface PreparedReview {
  */
 export function renderFinding(finding: ReviewFinding, options?: { suggestions?: boolean }): string {
   const source = finding.tool ? ` \`[${finding.tool}]\`` : ''
-  let body = `**${SEVERITY_BADGE[finding.severity]}** · \`${finding.category}\`${source}\n\n${redact(finding.message)}`
+  let body = `**${SEVERITY_BADGE[finding.severity]}** · \`${finding.category}\`${source}\n\n${inertText(redact(finding.message))}`
 
   if (typeof finding.suggestion === 'string') {
     const lines = replacementLines(finding.suggestion)
@@ -132,7 +133,7 @@ function renderSummary(
   counts: Record<ReviewFinding['severity'], number>,
   state: ReviewStateInput | undefined,
 ): string {
-  let opening = `## 🔍 Review\n\n${result.summary ? redact(result.summary) : '_No summary produced._'}\n\n`
+  let opening = `## 🔍 Review\n\n${result.summary ? inertText(redact(result.summary)) : '_No summary produced._'}\n\n`
 
   const unplaced = result.unplaced ?? []
   const total = result.findings.length + unplaced.length
@@ -228,5 +229,6 @@ function escapeCell(value: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/[\r\n]+/g, ' ')
-    .replace(/#(\d)/g, '#​$1')
+    .replace(/#(\d)/g, '#\u200B$1')
+    .replace(/(^|\s)@(?=\w)/g, '$1@\u200B')
 }

@@ -8,6 +8,7 @@ import { unverifiedReason, verifyChanges } from '../agent/stacked'
 import { fixCiMode } from '../agent/modes'
 import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
+import { inertText } from '../utils/markdown'
 import { classifyFailure, describeFailure } from './classify'
 
 /** What a fix attempt concluded. */
@@ -324,7 +325,7 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
     failure,
     action: 'agent-fix',
     fixed,
-    report: report(failure, [result.output || 'The repair run ended without a conclusion.', ...notes].join('\n\n')),
+    report: report(failure, [inertText(result.output) || 'The repair run ended without a conclusion.', ...notes].join('\n\n')),
   })
 
   const entries = await baseline.changes()

@@ -7,6 +7,7 @@ import { redact } from '../ai/redact'
 import { formatError } from '../utils/errors'
 import { runGit } from '../utils/git'
 import { getDefaultLogger } from '../utils/logger'
+import { inertText } from '../utils/markdown'
 import { assertSafeToInstall, readChangedFiles, takeBaseline, UnsafeInstallError } from './changes'
 import { implementMode } from './modes'
 import { proposeChange } from './publish'
@@ -86,7 +87,7 @@ export async function runBuild(options: BuildOptions): Promise<BuildResult> {
 
   const entries = await baseline.changes()
   const changedFiles = entries.map(entry => entry.path)
-  const summary = redact(result.output).trim()
+  const summary = inertText(redact(result.output)).trim()
 
   if (result.stopReason !== 'completed') {
     return {

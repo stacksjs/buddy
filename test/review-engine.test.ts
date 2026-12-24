@@ -463,6 +463,20 @@ describe('review rendering', () => {
     expect(body).toContain('const token = redact')
   })
 
+  it('failure case - what a model wrote notifies nobody and closes nothing', () => {
+    const { body, comments } = prepareReview({
+      summary: 'Fixes #12, says @alice.',
+      walkthrough: [{ path: 'a.ts', description: 'By @alice for #12' }],
+      findings: [makeFinding({ message: 'Ask @alice about #12.', suggestion: '@Injectable() // #1' })],
+      effort: 1,
+      omittedFiles: [],
+    })
+    expect(comments[0]!.body).toContain('Ask `@alice` about `#12`.')
+    expect(comments[0]!.body).toContain('\n@Injectable() // #1\n')
+    expect(body).toContain('Fixes `#12`, says `@alice`.')
+    expect(body).not.toMatch(/(?<!`)@alice|(?<!`)#12/)
+  })
+
   it('success case - renders a suggestion that deletes the lines', () => {
     expect(renderFinding(makeFinding({ suggestion: '' }))).toEndWith('\n\n```suggestion\n```')
     expect(renderFinding(makeFinding({ suggestion: '\n' }))).toEndWith('\n\n```suggestion\n\n```')

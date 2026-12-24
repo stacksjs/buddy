@@ -15,6 +15,47 @@ export function mapOutsideCode(text: string, change: (prose: string) => string):
 }
 
 /**
+ * Keep text from leaving a cross-reference in issues it only names.
+ *
+ * `#123`, `GH-123` and `org/repo#123` become code, and so does a bare link to
+ * an issue. A link with a label of its own goes through redirect.github.com,
+ * which GitHub does not count as a reference.
+ *
+ * @param text - Markdown
+ */
+export function isolateReferences(text: string): string {
+  const isolated = mapOutsideCode(text, prose => prose
+    .replace(/\]\(https?:\/\/(?:www\.)?github\.com\/(?=[^\s/)]+\/[^\s/)]+\/(?:pull|issues|discussions)\/\d)/g, '](https://redirect.github.com/')
+    .replace(
+      /https?:\/\/(?:www\.)?github\.com\/([^\s/)]+)\/([^\s/)]+)\/(?:pull|issues|discussions)\/(\d+)(?:[/#?][^\s)\]>]*)?/g,
+      (_match, owner: string, repo: string, number: string) => `\`${owner}/${repo}#${number}\``,
+    ))
+  // A second pass, because the first one made code of its own.
+  return mapOutsideCode(isolated, prose => prose.replace(
+    /(?<![\w`/.&-])(?:[\w.-]+\/[\w.-]+#|GH-|#)\d+(?![\w-]|\]\()/gi,
+    reference => `\`${reference}\``,
+  ))
+}
+
+/**
+ * Let text say anything without doing anything.
+ *
+ * For what a model or a contributor wrote, before Buddy posts it under its own
+ * name: it notifies nobody, refers to no issue, closes none, and cannot pass
+ * for a marker Buddy keeps in its comments. Names and numbers stay readable.
+ *
+ * @param text - Markdown
+ */
+export function inertText(text: string): string {
+  const quoted = mapOutsideCode(text.replaceAll('<!--', '&lt;!--'), prose => prose.replace(
+    // Neither an address nor a link's label, and with the package of `@scope/package`.
+    /(?<![\w./[`])@[a-z\d](?:[\w./-]*[\w-])?/gi,
+    mention => `\`${mention}\``,
+  ))
+  return isolateReferences(quoted)
+}
+
+/**
  * Make the `<details>` blocks of third-party text open and close within it.
  *
  * A closer without an opener would end the block around the text, and an
