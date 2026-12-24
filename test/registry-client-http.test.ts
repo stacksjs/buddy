@@ -60,6 +60,12 @@ function baseConfig(overrides: Partial<BuddyConfig> = {}): BuddyConfig {
 
 describe('RegistryClient HTTP behavior', () => {
   let testDir: string
+
+  /** Turn the test directory into a project `bun outdated` can run in. */
+  function writeBunProject(): void {
+    fs.writeFileSync(path.join(testDir, 'package.json'), '{}')
+    fs.writeFileSync(path.join(testDir, 'bun.lock'), '{}')
+  }
   let mockLogger: Logger
   let fetchSpy: any
   let savedEnv: Record<string, string | undefined>
@@ -257,28 +263,7 @@ describe('RegistryClient HTTP behavior', () => {
   })
 
   describe('runBunOutdated', () => {
-    it('parses object-keyed bun outdated --json output with nested {version} fields', async () => {
-      const client = makeClient()
-      const runCommandSpy = spyOn(client as any, 'runCommand').mockResolvedValueOnce(JSON.stringify({
-        'react': { current: { version: '18.0.0 ' }, latest: '18.2.0', workspace: 'apps/web' },
-        'half-formed': { current: '1.0.0' },
-      }))
-
-      const results = await (client as any).runBunOutdated()
-
-      expect(runCommandSpy).toHaveBeenCalledWith('bun', ['outdated', '--json'])
-      expect(results).toEqual([
-        {
-          name: 'react',
-          current: '18.0.0',
-          update: '18.2.0',
-          latest: '18.2.0',
-          workspace: 'apps/web',
-        },
-      ])
-    })
-
-    it('falls back to table parsing when --json output is not JSON, stripping ANSI codes and (dev) suffixes', async () => {
+    it('parses the table, stripping ANSI codes and (dev) suffixes', async () => {
       const esc = String.fromCharCode(27)
       const table = [
         '│ Package │ Current │ Update │ Latest │ Workspace │',
@@ -288,15 +273,11 @@ describe('RegistryClient HTTP behavior', () => {
       ].join('\n')
 
       const client = makeClient()
-      const runCommandSpy = spyOn(client as any, 'runCommand')
-        .mockResolvedValueOnce('error: unknown flag --json')
-        .mockResolvedValueOnce(table)
+      const runCommandSpy = spyOn(client as any, 'runCommand').mockResolvedValueOnce(table)
 
       const results = await (client as any).runBunOutdated()
 
-      expect(runCommandSpy).toHaveBeenCalledTimes(2)
-      expect(runCommandSpy.mock.calls[0][1]).toEqual(['outdated', '--json'])
-      expect(runCommandSpy.mock.calls[1][1]).toEqual(['outdated'])
+      expect(runCommandSpy.mock.calls).toEqual([['bun', ['outdated']]])
       expect(results).toEqual([
         {
           name: 'typescript',
@@ -310,7 +291,20 @@ describe('RegistryClient HTTP behavior', () => {
   })
 
   describe('getOutdatedPackages error handling', () => {
+    it('scans a project with no package.json or no bun.lock without running bun', async () => {
+      for (const manifest of [null, '{"dependencies":{}}']) {
+        if (manifest)
+          fs.writeFileSync(path.join(testDir, 'package.json'), manifest)
+        const client = makeClient()
+        const runCommandSpy = spyOn(client as any, 'runCommand')
+
+        expect(await client.getOutdatedPackages()).toEqual([])
+        expect(runCommandSpy).not.toHaveBeenCalled()
+      }
+    })
+
     it('wraps a total bun outdated failure in PackageRegistryError', async () => {
+      writeBunProject()
       const client = makeClient()
       spyOn(client as any, 'runCommand').mockRejectedValue(new Error('spawn failed'))
 
@@ -397,13 +391,14 @@ describe('RegistryClient HTTP behavior', () => {
 
   describe('getUpdatesForPackages', () => {
     it('passes validated filter tokens through to bun outdated', async () => {
+      writeBunProject()
       const client = makeClient()
-      const runCommandSpy = spyOn(client as any, 'runCommand').mockResolvedValue('[]')
+      const runCommandSpy = spyOn(client as any, 'runCommand').mockResolvedValue('')
 
       const updates = await client.getUpdatesForPackages(['react', '@types/node'])
 
       expect(updates).toEqual([])
-      expect(runCommandSpy).toHaveBeenCalledWith('bun', ['outdated', '--json', 'react', '@types/node'])
+      expect(runCommandSpy).toHaveBeenCalledWith('bun', ['outdated', 'react', '@types/node'])
     })
 
     it('rejects flag injection before any command runs', async () => {
@@ -709,10 +704,8 @@ describe('RegistryClient HTTP behavior', () => {
   })
 
   describe('minimum release age for docker images', () => {
-    it('is conservatively null so minimumReleaseAge allows docker updates', async () => {
-      fetchSpy = stubFetch(async () => {
-        throw new Error('unexpected network call')
-      })
+    it('allows an update whose build date the registry will not say', async () => {
+      fetchSpy = stubFetch(async () => jsonResponse({}, 404))
 
       const client = makeClient(baseConfig({
         packages: { strategy: 'all', minimumReleaseAge: 1440 },
@@ -723,7 +716,6 @@ describe('RegistryClient HTTP behavior', () => {
       const allowed = await client.meetsMinimumReleaseAge('nginx', '1.25', 'docker-image')
       expect(allowed).toBe(true)
       expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('nginx@1.25'))
-      expect(fetchSpy).not.toHaveBeenCalled()
     })
   })
 

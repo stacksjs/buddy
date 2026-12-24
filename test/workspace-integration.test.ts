@@ -1,6 +1,9 @@
 import type { BuddyConfig } from '../src/types'
 import type { Logger } from '../src/utils/logger'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { RegistryClient } from '../src/registry/registry-client'
 
 describe('RegistryClient - Workspace Integration', () => {
@@ -18,7 +21,13 @@ describe('RegistryClient - Workspace Integration', () => {
     },
   }
 
+  let projectDir: string
+
   beforeEach(() => {
+    // `bun outdated` is only worth running beside a Bun lockfile.
+    projectDir = mkdtempSync(join(tmpdir(), 'buddy-monorepo-'))
+    writeFileSync(join(projectDir, 'package.json'), '{}')
+    writeFileSync(join(projectDir, 'bun.lock'), '{}')
     mockLogger = {
       info: mock(),
       warn: mock(),
@@ -27,13 +36,14 @@ describe('RegistryClient - Workspace Integration', () => {
       debug: mock(),
     } as unknown as Logger
 
-    registryClient = new RegistryClient('/test/monorepo', mockLogger, mockConfig)
+    registryClient = new RegistryClient(projectDir, mockLogger, mockConfig)
 
     runCommandSpy = spyOn(registryClient as any, 'runCommand')
     fetchSpy = spyOn(globalThis, 'fetch')
   })
 
   afterEach(() => {
+    rmSync(projectDir, { recursive: true, force: true })
     runCommandSpy?.mockRestore?.()
     fsSpy?.mockRestore?.()
     pathSpy?.mockRestore?.()

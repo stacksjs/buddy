@@ -12,7 +12,8 @@ import { isLocationRange } from '../utils/dependency-file-parser'
 import { getComposerRegistryUrl, getGitHubApiUrl, getNpmRegistryUrl } from '../utils/endpoints'
 import { getUpdateType } from '../utils/helpers'
 import { fetchJsonOrNull, fetchWithTimeout } from '../utils/http'
-import { rewriteNpmRange } from '../utils/npm-range'
+import { npmUpgrades } from '../utils/npm-range'
+import { OciClient, parseImageRef } from './oci-client'
 import { shouldSkipPackageDirectory, shouldSkipRelativePackagePath } from '../utils/package-paths'
 
 export interface BunOutdatedResult {
@@ -29,6 +30,16 @@ interface PackageDeclaration {
   version: string
   dependencyType: 'dependencies' | 'devDependencies' | 'peerDependencies' | 'optionalDependencies'
   workspace?: string
+}
+
+/** Whether one version precedes another, false when either is not semver. */
+function isOlder(version: string, than: string): boolean {
+  try {
+    return Bun.semver.order(version, than) < 0
+  }
+  catch {
+    return false
+  }
 }
 
 /** Whether a name is one of the space-separated names or globs in a filter. */
@@ -135,23 +146,6 @@ function githubHeaders(config?: BuddyConfig): Record<string, string> {
     headers.Authorization = `Bearer ${token}`
 
   return headers
-}
-
-/**
- * Coerce a version field from `bun outdated --json` to a trimmed string.
- *
- * Bun has emitted versions both as bare strings and as `{ version }` objects
- * across releases, so both are accepted rather than silently dropping the row.
- */
-function asVersionString(value: unknown): string {
-  if (typeof value === 'string')
-    return value.trim()
-  if (value && typeof value === 'object' && 'version' in value) {
-    const nested = (value as { version?: unknown }).version
-    if (typeof nested === 'string')
-      return nested.trim()
-  }
-  return ''
 }
 
 export class RegistryClient {
@@ -283,31 +277,26 @@ export class RegistryClient {
     this.logger.info('Checking for outdated packages...')
 
     try {
-      // Skip `bun outdated` when the project clearly uses a different JS lockfile
-      // (npm/yarn/pnpm without bun.lock/bun.lockb) or is a non-JS repo (no package.json
-      // alongside a Composer/Rust/Go/Python/Ruby manifest).
-      const hasRootPackageJson = fs.existsSync(path.join(this.projectPath, 'package.json'))
-      const hasBunLock = fs.existsSync(path.join(this.projectPath, 'bun.lock')) || fs.existsSync(path.join(this.projectPath, 'bun.lockb'))
-      const hasOtherJsLock = fs.existsSync(path.join(this.projectPath, 'package-lock.json'))
-        || fs.existsSync(path.join(this.projectPath, 'yarn.lock'))
-        || fs.existsSync(path.join(this.projectPath, 'pnpm-lock.yaml'))
-      const isNonJsRepo = !hasRootPackageJson && (
-        fs.existsSync(path.join(this.projectPath, 'composer.json'))
-        || fs.existsSync(path.join(this.projectPath, 'Cargo.toml'))
-        || fs.existsSync(path.join(this.projectPath, 'go.mod'))
-        || fs.existsSync(path.join(this.projectPath, 'pyproject.toml'))
-        || fs.existsSync(path.join(this.projectPath, 'Gemfile'))
-      )
-      const shouldRunBunOutdated = !isNonJsRepo && (!hasOtherJsLock || hasBunLock)
+      const filterNames = filter?.split(/\s+/).filter(Boolean) ?? []
+      // Names reach a command line, so a value like `--cwd=/tmp` is refused
+      // whether or not this project ends up running one.
+      for (const name of filterNames)
+        assertSafePkgArg(name, 'package filter')
+
+      // `bun outdated` reads Bun's lockfile and fails without one. Every other
+      // project, Dockerfile-only and workflow-only ones included, is covered by
+      // the manifests it has.
+      const has = (file: string): boolean => fs.existsSync(path.join(this.projectPath, file))
+      const canRunBunOutdated = has('package.json') && (has('bun.lock') || has('bun.lockb'))
 
       // Get updates from bun outdated (compares installed vs available)
-      const bunResults = shouldRunBunOutdated ? await this.runBunOutdated(filter) : []
+      const bunResults = canRunBunOutdated ? await this.runBunOutdated(filterNames) : []
 
       // Get updates from workspace packages
-      const workspaceResults = isNonJsRepo ? [] : await this.getWorkspaceOutdatedPackages(shouldRunBunOutdated)
+      const workspaceResults = await this.getWorkspaceOutdatedPackages(canRunBunOutdated)
 
       // Get updates from package.json comparison (package.json version vs latest available)
-      const packageJsonResults = isNonJsRepo ? [] : await this.getPackageJsonOutdated(filter)
+      const packageJsonResults = await this.getPackageJsonOutdated(filter)
 
       // Merge results, prioritizing bun outdated for current version info
       const allResults = new Map<string, BunOutdatedResult>()
@@ -455,27 +444,13 @@ export class RegistryClient {
   ): VersionCandidate[] {
     const includePrerelease = this.config?.packages?.includePrerelease ?? false
     const deprecated = new Set(metadata?.deprecatedVersions ?? [])
-    const isUpgrade = (version: string): boolean => {
-      try {
-        return Bun.semver.order(version, currentVersion) > 0 && Bun.semver.order(version, latest) < 0
-      }
-      catch {
-        return false
-      }
-    }
+    const older = (metadata?.versions ?? []).filter(version => !deprecated.has(version)
+      && (includePrerelease || !this.isPrerelease(version))
+      && isOlder(version, latest))
 
-    const older = (metadata?.versions ?? [])
-      .filter(version => !deprecated.has(version)
-        && (includePrerelease || !this.isPrerelease(version))
-        && isUpgrade(version))
-      .sort((a, b) => Bun.semver.order(b, a))
-
-    // A version the declared range has no way to adopt, or already covers by
-    // design, would be proposed again on every run and never change a file.
-    const widen = location.dependencyType === 'peerDependencies'
-    return [latest, ...older]
-      .filter(version => rewriteNpmRange(location.version, version, { widen }) !== null)
-      .map(version => ({ version, updateType: getUpdateType(currentVersion, version) }))
+    return npmUpgrades(location.version, currentVersion, [latest, ...older], {
+      widen: location.dependencyType === 'peerDependencies',
+    })
   }
 
   /**
@@ -587,16 +562,13 @@ export class RegistryClient {
 
     const packument = await this.fetchPackument(packageName)
     const includePrerelease = this.config?.packages?.includePrerelease ?? false
-    return Object.keys(packument?.versions ?? {}).filter((version) => {
-      if (!includePrerelease && this.isPrerelease(version))
-        return false
-      try {
-        return Bun.semver.order(version, latest) <= 0
-      }
-      catch {
-        return false
-      }
-    })
+    return Object.entries(packument?.versions ?? {})
+      .filter(([version, manifest]) => version === latest || (
+        !manifest.deprecated
+        && (includePrerelease || !this.isPrerelease(version))
+        && isOlder(version, latest)
+      ))
+      .map(([version]) => version)
   }
 
   /**
@@ -649,45 +621,16 @@ export class RegistryClient {
   }
 
   /**
-   * Run `bun outdated` and parse its results.
+   * Run `bun outdated` and parse the table it prints, which is the only form
+   * it has.
    *
-   * Prefers `--json`, which is stable machine-readable output. The rendered
-   * table is only parsed as a fallback for Bun versions that predate the flag:
-   * that parser depends on box-drawing characters and column positions, so it
-   * silently drops rows when names are truncated or the layout shifts.
-   *
-   * @param filter - Optional space-separated package specs to narrow the check
+   * @param names - Package names to narrow the check to
    * @returns Outdated packages reported by Bun
    * @throws {PackageRegistryError} When the command itself fails
    */
-  private async runBunOutdated(filter?: string): Promise<BunOutdatedResult[]> {
-    const filterArgs: string[] = []
-    if (filter) {
-      // Filter is a space-separated list of package specs from user config / CLI.
-      // Validate each token so a value like `--cwd=/tmp` can't sneak in as an arg.
-      for (const token of filter.split(/\s+/).filter(Boolean)) {
-        assertSafePkgArg(token, 'package filter')
-        filterArgs.push(token)
-      }
-    }
-
+  private async runBunOutdated(names: string[] = []): Promise<BunOutdatedResult[]> {
     try {
-      const jsonOutput = await this.runCommand('bun', ['outdated', '--json', ...filterArgs])
-      const parsed = this.parseBunOutdatedJson(jsonOutput)
-      if (parsed)
-        return parsed
-
-      this.logger.debug('bun outdated --json produced unrecognized output, falling back to table parsing')
-    }
-    catch (error) {
-      // An unknown flag means this Bun predates `--json`; anything else is a
-      // real failure and is re-raised after the fallback attempt fails too.
-      this.logger.debug('bun outdated --json unavailable, falling back to table parsing:', error)
-    }
-
-    try {
-      const output = await this.runCommand('bun', ['outdated', ...filterArgs])
-      return this.parseBunOutdatedOutput(output)
+      return this.parseBunOutdatedOutput(await this.runCommand('bun', ['outdated', ...names]))
     }
     catch (error) {
       this.logger.error('Failed to run bun outdated:', error)
@@ -696,66 +639,7 @@ export class RegistryClient {
     }
   }
 
-  /**
-   * Parse the JSON form of `bun outdated`.
-   *
-   * Accepts both shapes Bun has emitted: a bare array of entries, and an
-   * object keyed by package name. Returns `null` when the output is not JSON
-   * at all, which is the signal to fall back to table parsing.
-   *
-   * @param output - Raw stdout from `bun outdated --json`
-   * @returns Parsed entries, or `null` when the output is not usable JSON
-   */
-  private parseBunOutdatedJson(output: string): BunOutdatedResult[] | null {
-    const trimmed = output.trim()
-    if (!trimmed || (!trimmed.startsWith('[') && !trimmed.startsWith('{')))
-      return null
-
-    let data: unknown
-    try {
-      data = JSON.parse(trimmed)
-    }
-    catch {
-      return null
-    }
-
-    const rows: Array<Record<string, unknown>> = Array.isArray(data)
-      ? data as Array<Record<string, unknown>>
-      : Object.entries(data as Record<string, unknown>).map(([name, value]) => ({
-          name,
-          ...(value && typeof value === 'object' ? value as Record<string, unknown> : {}),
-        }))
-
-    const results: BunOutdatedResult[] = []
-    for (const row of rows) {
-      const name = typeof row.name === 'string' ? row.name : undefined
-      const current = asVersionString(row.current)
-      const latest = asVersionString(row.latest)
-      if (!name || !current || !latest)
-        continue
-
-      const result: BunOutdatedResult = {
-        name,
-        current,
-        update: asVersionString(row.update) || latest,
-        latest,
-      }
-
-      const workspace = typeof row.workspace === 'string' ? row.workspace : undefined
-      if (workspace)
-        result.workspace = workspace
-
-      results.push(result)
-    }
-
-    return results
-  }
-
-  /**
-   * Parse the rendered table form of `bun outdated`.
-   *
-   * Fallback only — see {@link runBunOutdated}.
-   */
+  /** Parse the table `bun outdated` prints. */
   private parseBunOutdatedOutput(output: string): BunOutdatedResult[] {
     const results: BunOutdatedResult[] = []
 
@@ -1795,20 +1679,12 @@ export class RegistryClient {
   }
 
   /**
-   * Get the release date for Docker images
+   * Get the build date of a Docker image
    */
   async getDockerImageReleaseDate(imageName: string, version: string): Promise<Date | null> {
-    try {
-      // For Docker Hub images, we can use the Docker Hub API
-      // This is more complex as it requires authentication for some images
-      // For now, we'll be conservative and allow Docker image updates
-      this.logger.debug(`Docker image release date checking not fully implemented for ${imageName}:${version}`)
-      return null
-    }
-    catch (error) {
-      this.logger.debug(`Failed to get Docker image release date for ${imageName}:${version}:`, error)
-      return null
-    }
+    const registries = this.config?.registries?.docker
+    return new OciClient({ ...(registries ? { registries } : {}), logger: this.logger })
+      .createdAt(parseImageRef(`${imageName.replace(/\s*\(.*\)$/, '')}:${version}`))
   }
 
   /**
