@@ -2,6 +2,7 @@ import type { NotificationConfig } from '../events/sinks'
 import type { BuddyConfig } from '../types'
 import { notificationEnvEntries } from '../events/sinks'
 import { bunInstallStep, updateSetupSteps } from './steps'
+import { expandCron } from '../scheduler/cron'
 
 export interface WorkflowConfig {
   name: string
@@ -53,7 +54,7 @@ export class GitHubActionsTemplate {
 
 on:
   schedule:
-    - cron: '${config.schedule}'
+    - cron: '${expandCron(config.schedule)}'
   workflow_dispatch: # Allow manual triggering
     inputs:
       strategy:

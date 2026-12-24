@@ -35,6 +35,12 @@ GitHub runs scheduled workflows in UTC and does not guarantee the minute — a
 busy period can delay a run — so treat the cron as "about this often" rather
 than "exactly then".
 
+Schedules in `buddy.config.ts` take the same five fields: minute, hour, day of
+month, month and day of week. Lists (`1,15`), ranges (`MON-FRI`), steps
+(`*/6`) and month and weekday names all work. So do `@daily` and its relatives,
+which Buddy writes out in the workflows it generates because GitHub does not
+know them. An expression with seconds is rejected.
+
 The presets `buddy setup` offers differ mostly in this cron:
 
 | Preset | Cadence |

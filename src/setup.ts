@@ -22,6 +22,7 @@ import { getGitHubApiUrl, getGitHubServerUrl } from './utils/endpoints'
 import { formatError } from './utils/errors'
 import { runGit } from './utils/git'
 import { fetchWithTimeout } from './utils/http'
+import { expandCron, isCron } from './scheduler/cron'
 import { getDefaultLogger } from './utils/logger'
 
 const execAsync = promisify(exec)
@@ -1575,7 +1576,8 @@ export function schedulePlan(preset: WorkflowPreset): ScheduleEntry[] {
   const byCron = new Map<string, ScheduledJob[]>()
   const strategyByCron = new Map<string, string>()
 
-  const add = (cron: string | undefined, job: ScheduledJob, strategy?: string): void => {
+  const add = (schedule: string | undefined, job: ScheduledJob, strategy?: string): void => {
+    const cron = schedule && expandCron(schedule)
     if (!cron || cron === 'manual')
       return
 
@@ -3112,7 +3114,11 @@ export async function setupCustomWorkflow(preset: WorkflowPreset, _logger: Logge
     if (schedule === 'custom') {
       schedule = await askText({
         message: 'Enter cron expression (e.g., "0 */4 * * *"):',
-        validate: value => value?.length ? undefined : 'Cron expression is required',
+        validate: (value) => {
+          if (!value?.trim())
+            return 'Cron expression is required'
+          return isCron(value) ? undefined : 'Use five fields: minute, hour, day of month, month, day of week'
+        },
       })
     }
     if (typeof schedule !== 'string') return

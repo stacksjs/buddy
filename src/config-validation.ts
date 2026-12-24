@@ -3,7 +3,9 @@ import type { GitProviderName } from './git/provider'
 import { BUILTIN_ANALYZERS } from './analysis/engine'
 import { EVENT_NAMES } from './events'
 import { IMPLEMENTED_PROVIDERS, PROVIDER_TRACKING_ISSUES } from './git/provider'
+import { parseCron } from './scheduler/cron'
 import { ConfigurationError } from './types'
+import { formatError } from './utils/errors'
 
 const UPDATE_STRATEGIES = ['major', 'minor', 'patch', 'all'] as const
 const MERGE_STRATEGIES = ['merge', 'squash', 'rebase'] as const
@@ -124,8 +126,6 @@ function checkUrl(issues: ConfigIssue[], path: string, value: unknown): void {
   }
 }
 
-const CRON_NUMERIC_FIELD_RE = /^[\d*,/-]+$/
-const CRON_NAMED_FIELD_RE = /^(?:[\d*,/-]+|(?:SUN|MON|TUE|WED|THU|FRI|SAT|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(?:[-,/](?:SUN|MON|TUE|WED|THU|FRI|SAT|JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|\d+))*)$/i
 const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const SECRET_LIKE_RE = /^(?:sk-|AIza|ghp_|gho_|ghu_|ghs_|glpat-)/
 
@@ -168,14 +168,7 @@ function checkTimezone(issues: ConfigIssue[], path: string, value: unknown): voi
   }
 }
 
-/**
- * Validate a cron expression's shape.
- *
- * Deliberately structural rather than semantic: the schedule is handed to
- * GitHub Actions or the local scheduler, which do the real parsing. Catching
- * a wrong field count, stray quotes/newlines, or invalid tokens here turns a
- * broken or YAML-injectable workflow into a startup error.
- */
+/** Check a cron expression with the parser everything that uses one shares. */
 function checkCron(issues: ConfigIssue[], path: string, value: unknown): void {
   if (value === undefined)
     return
@@ -190,24 +183,11 @@ function checkCron(issues: ConfigIssue[], path: string, value: unknown): void {
     })
     return
   }
-  const fields = value.trim().split(/\s+/)
-  if (fields.length !== 5 && fields.length !== 6) {
-    issues.push({
-      path,
-      message: `expected 5 or 6 whitespace-separated fields, got ${fields.length} (${quote(value)})`,
-    })
-    return
+  try {
+    parseCron(value)
   }
-  const offset = fields.length === 6 ? 1 : 0
-  const invalidField = fields.find((field, idx) => {
-    const isMonthOrDow = idx >= offset + 3
-    return isMonthOrDow ? !CRON_NAMED_FIELD_RE.test(field) : !CRON_NUMERIC_FIELD_RE.test(field)
-  })
-  if (invalidField !== undefined) {
-    issues.push({
-      path,
-      message: `invalid cron field ${quote(invalidField)} in ${quote(value)}`,
-    })
+  catch (error) {
+    issues.push({ path, message: `${formatError(error)} (${quote(value)})` })
   }
 }
 

@@ -1,6 +1,6 @@
 import type { PackageRule, RuleEcosystem } from './engine'
 import { isExactName } from './engine'
-import { parseCronWindow } from './schedule'
+import { expandCron, isCron } from '../scheduler/cron'
 
 /** What converting a Renovate `packageRules` array produced. */
 export interface RenovateConversion {
@@ -135,7 +135,7 @@ function isAlways(schedule: unknown): boolean {
 /** A schedule that is one cron expression, which is also how Buddy writes one. */
 function cronSchedule(schedule: unknown): string | null {
   const [entry, ...others] = asStringArray(schedule)
-  return entry && others.length === 0 && !isAlways(entry) && parseCronWindow(entry) ? entry : null
+  return entry && others.length === 0 && !isAlways(entry) && isCron(entry) ? expandCron(entry) : null
 }
 
 /** The workflow preset that runs about as often as a schedule allows. */

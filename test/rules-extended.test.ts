@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test'
 import { validateConfig } from '../src/config-validation'
 import { applyRules, mergeGroupEffects, resolveRuleEffects, ruleMatches } from '../src/rules/engine'
 import { convertRenovateRules } from '../src/rules/renovate'
-import { matchesSchedule, parseCronWindow } from '../src/rules/schedule'
+import { matchesSchedule } from '../src/rules/schedule'
 
 function makeUpdate(overrides: Partial<PackageUpdate> = {}): PackageUpdate {
   return {
@@ -21,32 +21,6 @@ function makeUpdate(overrides: Partial<PackageUpdate> = {}): PackageUpdate {
 const SATURDAY = new Date('2026-08-15T02:00:00Z')
 /** A Tuesday at 14:00 UTC. */
 const TUESDAY = new Date('2026-08-11T14:00:00Z')
-
-describe('cron window parsing', () => {
-  it('success case - expands wildcards, lists, ranges and steps', () => {
-    expect(parseCronWindow('0 0 * * *')?.hours).toEqual(new Set([0]))
-    expect(parseCronWindow('0 1,3 * * *')?.hours).toEqual(new Set([1, 3]))
-    expect(parseCronWindow('0 1-3 * * *')?.hours).toEqual(new Set([1, 2, 3]))
-    expect(parseCronWindow('0 0-6/2 * * *')?.hours).toEqual(new Set([0, 2, 4, 6]))
-  })
-
-  it('failure case - rejects the wrong field count', () => {
-    expect(parseCronWindow('0 0 * *')).toBeNull()
-    expect(parseCronWindow('0 0 * * * *')).toBeNull()
-  })
-
-  it('failure case - rejects out-of-range values', () => {
-    expect(parseCronWindow('0 25 * * *')).toBeNull()
-    expect(parseCronWindow('0 0 32 * *')).toBeNull()
-    expect(parseCronWindow('0 0 * 13 *')).toBeNull()
-  })
-
-  it('failure case - rejects nonsense', () => {
-    expect(parseCronWindow('0 abc * * *')).toBeNull()
-    expect(parseCronWindow('0 3-1 * * *')).toBeNull()
-    expect(parseCronWindow('0 */0 * * *')).toBeNull()
-  })
-})
 
 describe('schedule windows', () => {
   it('success case - a weekend window admits Saturday', () => {
@@ -85,7 +59,6 @@ describe('schedule windows', () => {
 
   it('success case - normalizes POSIX cron Sunday (7) to 0 and tolerates invalid timezones', () => {
     const sunday = new Date('2026-08-16T02:00:00Z')
-    expect(parseCronWindow('0 2 * * 6,7')?.daysOfWeek).toEqual(new Set([6, 0]))
     expect(matchesSchedule('0 2 * * 7', sunday, 'UTC')).toBe(true)
     expect(() => matchesSchedule('0 * * * *', sunday, 'Invalid/Zone')).not.toThrow()
     expect(matchesSchedule('0 * * * *', sunday, 'Invalid/Zone')).toBe(true)

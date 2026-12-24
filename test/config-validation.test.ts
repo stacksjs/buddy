@@ -149,9 +149,11 @@ describe('config-validation', () => {
       expect(pathsOf({ schedule: { cron: '0 9 *' } })).toContain('schedule.cron')
     })
 
-    it('success case - accepts both 5- and 6-field cron expressions', () => {
-      expect(validateConfig({ schedule: { cron: '0 9 * * 1-5' } })).toEqual([])
-      expect(validateConfig({ schedule: { cron: '0 0 9 * * 1-5' } })).toEqual([])
+    it('success case - accepts what the scheduler can run, and nothing else', () => {
+      for (const cron of ['0 9 * * 1-5', '0 9 * * MON-FRI', '@daily'])
+        expect(validateConfig({ schedule: { cron } })).toEqual([])
+      for (const cron of ['0 0 9 * * 1-5', '0 25 * * *', '0 9 * * MON-FOO', '@reboot'])
+        expect(pathsOf({ schedule: { cron } })).toEqual(['schedule.cron'])
     })
 
     it('failure case - rejects an unknown severity', () => {

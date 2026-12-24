@@ -282,6 +282,21 @@ describe('Scheduler', () => {
 
       // Specific month: Jan 15 at 03:00 UTC
       expect(parse('0 3 15 1 *', 'UTC', '2026-08-12T10:00:00Z').toISOString()).toBe('2027-01-15T03:00:00.000Z')
+      expect(parse('0 3 15 1 *', 'UTC', '2027-01-15T03:00:00Z').toISOString()).toBe('2028-01-15T03:00:00.000Z')
+    })
+
+    it('should run once on the days the clocks change', () => {
+      const next = (cron: string, tz: string, from: string): string =>
+        (scheduler as any).parseCronExpression(cron, tz, new Date(from)).toISOString()
+
+      // Berlin has no 02:30 on 2026-03-29; the clock goes from 01:59 to 03:00.
+      expect(next('30 2 * * *', 'Europe/Berlin', '2026-03-28T12:00:00Z')).toBe('2026-03-29T01:00:00.000Z')
+      expect(next('30 2 * * *', 'Europe/Berlin', '2026-03-29T01:00:00Z')).toBe('2026-03-30T00:30:00.000Z')
+      expect(next('30 2 * * MON', 'Europe/Berlin', '2026-03-28T12:00:00Z')).toBe('2026-03-30T00:30:00.000Z')
+      // Cairo skips the hour after midnight.
+      expect(next('15 0 24 4 *', 'Africa/Cairo', '2026-04-20T12:00:00Z')).toBe('2026-04-23T22:00:00.000Z')
+      // Berlin has 02:30 twice on 2026-10-25.
+      expect(next('30 2 * * *', 'Europe/Berlin', '2026-10-25T00:30:00Z')).toBe('2026-10-26T01:30:00.000Z')
     })
 
     it('should stop cleanly without exiting the process or leaking signal listeners', () => {

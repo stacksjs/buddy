@@ -2,6 +2,7 @@ import type { BuddyConfig } from '../types'
 import process from 'node:process'
 import { Buddy } from '../buddy'
 import { Logger } from '../utils/logger'
+import { fallsOnDay, parseCron } from './cron'
 
 export interface ScheduleConfig {
   /** Cron expression for scheduling */
@@ -25,16 +26,6 @@ export interface SchedulerJob {
 }
 
 const MAX_TIMEOUT_MS = 2_147_483_647
-
-interface ParsedCron {
-  minutes: Set<number>
-  hours: Set<number>
-  daysOfMonth: Set<number>
-  months: Set<number>
-  daysOfWeek: Set<number>
-  dayOfMonthWildcard: boolean
-  dayOfWeekWildcard: boolean
-}
 
 export class Scheduler {
   private jobs = new Map<string, SchedulerJob>()
@@ -275,8 +266,6 @@ export class Scheduler {
    */
   private getNextRunTime(cronExpression: string, timezone?: string): Date | null {
     try {
-      // This is a simplified cron parser
-      // In production, you'd want to use a proper cron library like 'node-cron'
       return this.parseCronExpression(cronExpression, timezone)
     }
     catch (error) {
@@ -286,38 +275,12 @@ export class Scheduler {
   }
 
   /**
-   * Full 5-field cron expression parser supporting lists, ranges, steps,
-   * combined syntax (`1,5,10-15`, `0-30/5`, `5/15`), POSIX weekday 7 -> 0,
-   * and DST-aware IANA timezones.
+   * The next time a cron expression is due.
+   *
+   * A time that a change to summer time skips is due right after the change.
    */
   private parseCronExpression(cron: string, timezone?: string, from: Date = new Date()): Date {
-    const parts = cron.trim().split(/\s+/)
-
-    if (parts.length !== 5) {
-      throw new Error('Cron expression must have 5 parts: minute hour day month dayOfWeek')
-    }
-
-    const [minuteStr, hourStr, dayStr, monthStr, dayOfWeekStr] = parts
-    const parsed: ParsedCron = {
-      minutes: new Set(this.parseCronField(minuteStr, 0, 59)),
-      hours: new Set(this.parseCronField(hourStr, 0, 23)),
-      daysOfMonth: new Set(this.parseCronField(dayStr, 1, 31)),
-      months: new Set(this.parseCronField(monthStr, 1, 12)),
-      daysOfWeek: new Set(this.parseCronField(dayOfWeekStr, 0, 7).map(d => (d === 7 ? 0 : d))),
-      dayOfMonthWildcard: dayStr === '*',
-      dayOfWeekWildcard: dayOfWeekStr === '*',
-    }
-
-    if (
-      parsed.minutes.size === 0
-      || parsed.hours.size === 0
-      || parsed.daysOfMonth.size === 0
-      || parsed.months.size === 0
-      || parsed.daysOfWeek.size === 0
-    ) {
-      throw new Error(`Invalid cron field in expression '${cron}'`)
-    }
-
+    const parsed = parseCron(cron)
     const zone = this.resolveTimezone(timezone)
     const formatter = new Intl.DateTimeFormat('en-US', {
       ...(zone ? { timeZone: zone } : {}),
@@ -339,10 +302,10 @@ export class Scheduler {
     while (cursor <= maxEndMs) {
       const z = this.extractZoneParts(formatter, new Date(cursor))
 
-      // On DST fall-back days, skip a repeated local wall-clock minute matching
-      // `from` so a daily job never fires twice for the same local time.
+      // Clocks going back repeat an hour, and a daily job runs once a day.
       if (
-        z.month === fromParts.month
+        cursor - from.getTime() < 3 * 60 * 60_000
+        && z.month === fromParts.month
         && z.day === fromParts.day
         && z.hour === fromParts.hour
         && z.minute === fromParts.minute
@@ -351,24 +314,18 @@ export class Scheduler {
         continue
       }
 
-      if (!parsed.months.has(z.month)) {
+      if (!fallsOnDay(parsed, z)) {
         const remainingMinutes = Math.max(1, (24 - z.hour) * 60 - z.minute)
         cursor += (remainingMinutes > 60 ? remainingMinutes - 60 : remainingMinutes) * 60_000
         continue
       }
 
-      const dayMatches = parsed.dayOfMonthWildcard && parsed.dayOfWeekWildcard
-        ? true
-        : parsed.dayOfMonthWildcard
-          ? parsed.daysOfWeek.has(z.weekday)
-          : parsed.dayOfWeekWildcard
-            ? parsed.daysOfMonth.has(z.day)
-            : parsed.daysOfMonth.has(z.day) || parsed.daysOfWeek.has(z.weekday)
-
-      if (!dayMatches) {
-        const remainingMinutes = Math.max(1, (24 - z.hour) * 60 - z.minute)
-        cursor += (remainingMinutes > 60 ? remainingMinutes - 60 : remainingMinutes) * 60_000
-        continue
+      const before = this.extractZoneParts(formatter, new Date(cursor - 60_000))
+      const now = z.hour * 60 + z.minute
+      const skippedFrom = before.day === z.day ? before.hour * 60 + before.minute + 1 : 0
+      for (let minute = skippedFrom; minute < now; minute++) {
+        if (parsed.hours.has(Math.floor(minute / 60)) && parsed.minutes.has(minute % 60))
+          return new Date(cursor)
       }
 
       if (!parsed.hours.has(z.hour)) {
@@ -443,65 +400,6 @@ export class Scheduler {
     }
 
     return { month, day, weekday, hour, minute }
-  }
-
-  /**
-   * Parse an individual cron field supporting lists, ranges, steps, and
-   * combinations (e.g. `1,5,10-15`, `0-30/5`, `5/15`, `*\/10`).
-   * Returns `[]` for malformed input.
-   */
-  private parseCronField(field: string, min: number, max: number): number[] {
-    const values = new Set<number>()
-    const tokens = field.split(',')
-
-    for (const rawToken of tokens) {
-      const token = rawToken.trim()
-      if (!token)
-        return []
-
-      const slashParts = token.split('/')
-      if (slashParts.length > 2)
-        return []
-
-      const [base, stepStr] = slashParts
-      const step = stepStr !== undefined ? (/^\d+$/.test(stepStr) ? Number(stepStr) : Number.NaN) : 1
-      if (!Number.isInteger(step) || step <= 0)
-        return []
-
-      let rangeStart: number
-      let rangeEnd: number
-
-      if (base === '*') {
-        rangeStart = min
-        rangeEnd = max
-      }
-      else if (base.includes('-')) {
-        const bounds = base.split('-')
-        if (bounds.length !== 2 || !/^\d+$/.test(bounds[0]) || !/^\d+$/.test(bounds[1]))
-          return []
-        rangeStart = Number(bounds[0])
-        rangeEnd = Number(bounds[1])
-        if (!Number.isInteger(rangeStart) || !Number.isInteger(rangeEnd) || rangeEnd < rangeStart)
-          return []
-        if (rangeStart < min || rangeEnd > max)
-          return []
-      }
-      else {
-        if (!/^\d+$/.test(base))
-          return []
-        const single = Number(base)
-        if (!Number.isInteger(single) || single < min || single > max)
-          return []
-        rangeStart = single
-        rangeEnd = stepStr !== undefined ? max : single
-      }
-
-      for (let v = rangeStart; v <= rangeEnd; v += step) {
-        values.add(v)
-      }
-    }
-
-    return [...values].sort((a, b) => a - b)
   }
 
   /**
