@@ -74,6 +74,20 @@ learnings `@buddy remember` has recorded — all read from the base branch, neve
 from the pull request's own, so a branch cannot rewrite the rules its code is
 reviewed against.
 
+### What the model can see
+
+The model gets the diff, and can look at the rest of the repository when a
+finding depends on it: search the files, read them and list directories. That is
+how it notices a caller that a changed function breaks. It sees the pull
+request's own version, whatever is checked out, and never a file git ignores.
+
+It may look up ten things for every part of a review. `ai.review.maxLookups`
+changes that, and `0` limits it to the diff. A model that cannot use tools
+reviews the diff alone.
+
+The pull request's commit is fetched when the checkout does not have it. Where
+that fails, the diff is all there is to go by.
+
 ## Without an API key
 
 With no provider configured, `buddy review` runs the analyzers and says so. That

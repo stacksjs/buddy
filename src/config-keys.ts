@@ -76,6 +76,7 @@ const CONFIG_SHAPE: Shape<BuddyConfig> = {
       paths: ['string'],
       requestChangesOn: 'string',
       maxPasses: 'number',
+      maxLookups: 'number',
       summaryOnly: 'boolean',
       pathFilters: ['string'],
       pathInstructions: [{ path: 'string', instructions: 'string' }],

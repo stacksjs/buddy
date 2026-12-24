@@ -12,6 +12,7 @@ import { formatError } from '../utils/errors'
 import { isRefusedToFork, writeJobSummary } from '../utils/job-summary'
 import { getDefaultLogger } from '../utils/logger'
 import { createPathMatcher } from '../utils/globs'
+import { openCommit } from '../utils/repository-view'
 import { parseUnifiedDiff } from './diff'
 import { defaultIncludePath, findingsAboutChange, reviewDiff } from './engine'
 import { composeInstructions, loadGuidelines } from './guidelines'
@@ -185,7 +186,7 @@ export async function reviewPullRequest(options: RunReviewOptions): Promise<Revi
 
   let hasModelFailed = false
   const pass = ai && (pending.size > 0 || summaryOnly)
-    ? await reviewWithModel(ai, options, { diff, baseRef: pr.base, pending, startAt, summaryOnly, known, changedFiles: [...files.keys()], logger })
+    ? await reviewWithModel(ai, options, { diff, headSha, baseRef: pr.base, pending, startAt, summaryOnly, known, changedFiles: [...files.keys()], logger })
         .catch((error) => {
           // What the analyzers found is worth having without the model. These
           // two asked for the model's part and nothing else.
@@ -342,6 +343,7 @@ async function reviewWithModel(
   options: RunReviewOptions,
   scope: {
     diff: string
+    headSha: string
     baseRef: string
     pending: ReadonlySet<string>
     startAt: ReadonlyMap<string, number>
@@ -365,8 +367,17 @@ async function reviewWithModel(
     loadLearnings(readAtRef, baseRef, undefined, logger),
   ])
 
+  // The checkout is often not the pull request: a comment command runs on the
+  // default branch. Looking something up there would answer about other code.
+  const repository = review?.maxLookups !== 0 && !scope.summaryOnly && ai.acceptsTools !== false
+    ? await openCommit(process.cwd(), scope.headSha)
+    : null
+  if (!repository)
+    logger.debug('🔍 Reviewing the diff without access to the rest of the repository')
+
   return reviewDiff(ai, {
     diff: scope.diff,
+    ...(repository ? { repository, maxLookups: review?.maxLookups } : {}),
     profile: options.profile ?? review?.profile,
     summaryOnly: scope.summaryOnly,
     instructions: composeInstructions({ global: review?.instructions, guidelines }),

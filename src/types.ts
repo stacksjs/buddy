@@ -377,6 +377,11 @@ export interface BuddyConfig {
        * (default: 4)
        */
       maxPasses?: number
+      /**
+       * How many times the model may search or read the rest of the repository
+       * for each of those requests. 0 shows it the diff only. (default: 10)
+       */
+      maxLookups?: number
       /** Post only the summary and walkthrough, no inline findings */
       summaryOnly?: boolean
       /**

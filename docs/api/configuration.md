@@ -475,6 +475,9 @@ interface ReviewSettings {
   /** Requests one review of a large pull request may take (default: 4) */
   maxPasses?: number
 
+  /** Searches and file reads it may do in the rest of the repository per request; 0 for none (default: 10) */
+  maxLookups?: number
+
   /** Post only the summary and walkthrough, no inline findings */
   summaryOnly?: boolean
 

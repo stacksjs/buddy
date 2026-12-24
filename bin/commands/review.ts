@@ -204,6 +204,7 @@ export function registerReviewCommands(cli: CLI): void {
         // no token. The `|| prNumber` that used to sit in this condition is why
         // a pull request review got none of it.
         const { parseUnifiedDiff } = await import('../../src/review/diff')
+        const { openRepository } = await import('../../src/utils/repository-view')
         const changedFiles = parseUnifiedDiff(diff).files
         if (changedFiles.length === 0)
           throw new Error('git reported changes in a format this version cannot read')
@@ -234,6 +235,8 @@ export function registerReviewCommands(cli: CLI): void {
           pathFilters: config.ai?.review?.pathFilters,
           pathInstructions: config.ai?.review?.pathInstructions,
           maxPasses: config.ai?.review?.maxPasses,
+          repository: openRepository(process.cwd(), mode === 'staged' ? 'index' : mode === 'branch' ? { commit: 'HEAD' } : 'working-tree'),
+          maxLookups: config.ai?.review?.maxLookups,
           logger: log,
         }).catch((error) => {
           if (isSummaryOnly)
