@@ -3,10 +3,11 @@ import type {
   EcosystemDependency,
   EcosystemUpdate,
   LatestOptions,
+  PublishedVersion,
   VersionInfo,
 } from './types'
-import { fetchWithTimeout } from '../utils/http'
-import { compareNumeric, detectFiles, escapeRegex, numericUpdateType, regenerateWith } from './shared'
+import { floorOf, rewriteConstraint } from './constraints'
+import { compareNumeric, detectFiles, escapeRegex, fetchRegistryJson, numericUpdateType, regenerateWith } from './shared'
 
 /** Cargo tables that hold dependencies, and what to call them. */
 const DEPENDENCY_TABLES: Array<[RegExp, string]> = [
@@ -87,15 +88,7 @@ export const rustAdapter: EcosystemAdapter = {
 
   async latest(dependency: EcosystemDependency, options: LatestOptions = {}): Promise<VersionInfo | null> {
     const base = options.registryUrl ?? 'https://crates.io'
-    const response = await fetchWithTimeout(
-      `${base}/api/v1/crates/${encodeURIComponent(dependency.name)}`,
-      { headers: { 'User-Agent': 'buddy (https://buddy.sh)', 'Accept': 'application/json' } },
-    ).catch(() => null)
-
-    if (!response?.ok)
-      return null
-
-    const body = await response.json().catch(() => null) as CratesResponse | null
+    const body = await fetchRegistryJson<CratesResponse>(`${base}/api/v1/crates/${encodeURIComponent(dependency.name)}`)
     if (!body?.crate)
       return null
 
@@ -115,21 +108,30 @@ export const rustAdapter: EcosystemAdapter = {
     if (version?.yanked)
       return null
 
+    const versions = (body.versions ?? [])
+      .filter(entry => !entry.yanked && (options.includePrerelease || !entry.num.includes('-')))
+      .map((entry): PublishedVersion => ({
+        version: entry.num,
+        ...(entry.created_at ? { publishedAt: new Date(entry.created_at) } : {}),
+      }))
+
     return {
       latest,
+      versions,
       ...(version?.created_at ? { publishedAt: new Date(version.created_at) } : {}),
       ...(body.crate.repository ? { releaseNotesUrl: `${body.crate.repository}/releases` } : {}),
       ...(body.crate.homepage ? { homepage: body.crate.homepage } : {}),
     }
   },
 
+  rewriteConstraint: (constraint, version) => rewriteConstraint(constraint, version, compareNumeric),
+
   applyUpdate(content: string, update: EcosystemUpdate): string {
     const key = escapeRegex(update.metadata?.alias ?? update.name)
     const current = escapeRegex(update.currentVersion)
-    const operatorMatch = /^\s*(\^|~|>=|<=|>|<|=)?\s*/.exec(update.currentVersion)
-    const operator = operatorMatch?.[1] ?? ''
-    const bareNew = update.newVersion.replace(/^\s*(?:\^|~|>=|<=|>|<|=)\s*/, '')
-    const replacement = operator ? `${operator}${bareNew}` : bareNew
+    const replacement = rewriteConstraint(update.currentVersion, floorOf(update.newVersion) ?? update.newVersion, compareNumeric)
+    if (!replacement)
+      return content
 
     return content
       // name = "1.0"

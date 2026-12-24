@@ -461,6 +461,7 @@ describe('adapter-driven scan', () => {
       async latest() {
         return latest ? { latest } : null
       },
+      rewriteConstraint: rustAdapter.rewriteConstraint,
       applyUpdate: rustAdapter.applyUpdate,
       compareVersions: rustAdapter.compareVersions,
       updateType: rustAdapter.updateType,

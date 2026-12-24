@@ -67,6 +67,7 @@ export function adapterNamed(
   return adapters.find(adapter => adapter.name === name) ?? null
 }
 
+export { floorOf, rewriteConstraint } from './constraints'
 export { goAdapter } from './go'
 export {
   comparePep440,
@@ -95,5 +96,6 @@ export type {
   EcosystemDependency,
   EcosystemUpdate,
   LatestOptions,
+  PublishedVersion,
   VersionInfo,
 } from './types'

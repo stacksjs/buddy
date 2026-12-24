@@ -1,3 +1,4 @@
+import type { ReleaseDate } from '../rules/version-policy'
 import type { Logger } from '../utils/logger'
 
 /** A dependency an adapter found in a manifest. */
@@ -13,11 +14,25 @@ export interface EcosystemDependency {
   metadata?: Record<string, string>
 }
 
+/** One release of a package. */
+export interface PublishedVersion {
+  version: string
+  /** When it was published, for `minimumReleaseAge` */
+  publishedAt?: ReleaseDate
+  /** Artifact hashes, for manifests that pin them */
+  hashes?: string[]
+}
+
 /** What a registry reported about a package. */
 export interface VersionInfo {
   latest: string
   /** When that version was published, for `minimumReleaseAge` */
-  publishedAt?: Date
+  publishedAt?: ReleaseDate
+  /**
+   * Releases that may be proposed, in any order, when a policy rules the
+   * newest one out. A function where listing them takes another request.
+   */
+  versions?: PublishedVersion[] | (() => Promise<PublishedVersion[]>)
   /** Whether the package is deprecated or yanked upstream */
   deprecated?: boolean
   /** Where to read what changed */
@@ -32,6 +47,8 @@ export interface EcosystemUpdate {
   newVersion: string
   section: string
   metadata?: Record<string, string>
+  /** Hashes of {@link newVersion}'s artifacts, for manifests that pin them */
+  hashes?: string[]
 }
 
 /** Options a registry lookup honours. */
@@ -86,9 +103,20 @@ export interface EcosystemAdapter {
    *
    * @param dependency - The dependency to resolve
    * @param options - Registry and pre-release behaviour
-   * @returns The version info, or null when the package is unknown
+   * @returns The version info, or null when the registry does not know the package
+   * @throws When the registry could not answer
    */
   latest: (dependency: EcosystemDependency, options?: LatestOptions) => Promise<VersionInfo | null>
+
+  /**
+   * Rewrite a declared constraint so it adopts a version.
+   *
+   * @param constraint - Constraint as {@link parse} reported it
+   * @param version - Exact version to adopt
+   * @returns The new constraint, or null when it would not change or cannot
+   * admit the version. Such a version is never proposed
+   */
+  rewriteConstraint: (constraint: string, version: string) => string | null
 
   /**
    * Write an update into a manifest, preserving its formatting.

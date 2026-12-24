@@ -1,14 +1,17 @@
 import type { PackageUpdate } from '../types'
 import type { Logger } from '../utils/logger'
-import type { EcosystemAdapter } from './types'
-import { join } from 'node:path'
+import type { UpdateCandidate, VersionCandidate } from '../rules/version-policy'
+import type { EcosystemAdapter, EcosystemDependency, PublishedVersion } from './types'
+import { dirname, join } from 'node:path'
 import { mapWithConcurrency } from '../utils/concurrency'
 import { getDefaultLogger } from '../utils/logger'
-import { BUILTIN_ADAPTERS } from './index'
+import { createPathMatcher } from '../utils/globs'
+import { floorOf } from './constraints'
+import { adapterFor, BUILTIN_ADAPTERS } from './index'
 
 /** What an adapter-driven scan found. */
 export interface AdapterScanResult {
-  updates: PackageUpdate[]
+  updates: UpdateCandidate[]
   /** Every dependency seen, per ecosystem, for reporting */
   dependenciesByEcosystem: Record<string, number>
   /** Adapters that found manifests, with how many */
@@ -23,6 +26,8 @@ export interface AdapterScanOptions {
   includePrerelease?: boolean
   /** Package names to skip */
   ignore?: string[]
+  /** Globs of manifests to skip */
+  ignorePaths?: string[]
   logger?: Logger
 }
 
@@ -45,7 +50,10 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
   const adapters = options.adapters ?? BUILTIN_ADAPTERS
   const ignore = new Set(options.ignore ?? [])
 
-  const updates: PackageUpdate[] = []
+  // A matcher without patterns accepts everything, which here would be to ignore it.
+  const ignoredPaths = options.ignorePaths?.length ? createPathMatcher(options.ignorePaths) : null
+
+  const updates: UpdateCandidate[] = []
   const dependenciesByEcosystem: Record<string, number> = {}
   const manifests: AdapterScanResult['manifests'] = []
 
@@ -53,7 +61,7 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
     let files: string[]
 
     try {
-      files = await adapter.detect(options.dir)
+      files = (await adapter.detect(options.dir)).filter(file => !ignoredPaths?.matches(file))
     }
     catch (error) {
       logger.warn(`⚠️ ${adapter.name}: could not look for manifests: ${error}`)
@@ -79,13 +87,13 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
 
       dependenciesByEcosystem[adapter.name] = (dependenciesByEcosystem[adapter.name] ?? 0) + dependencies.length
 
-      const resolved = await mapWithConcurrency(dependencies, async (dependency) => {
+      const resolved = await mapWithConcurrency(dependencies, async (dependency): Promise<UpdateCandidate | null> => {
         if (ignore.has(dependency.name))
           return null
 
-        // Upper-bound and exclusion constraints (`!=`, `<`, `<=`) do not specify
-        // a floor version to bump from.
-        if (/^\s*(?:!=|<=|<)/.test(dependency.currentVersion))
+        // A constraint that only rules versions out has no floor to raise.
+        const declared = floorOf(dependency.currentVersion)
+        if (!declared)
           return null
 
         try {
@@ -97,35 +105,73 @@ export async function scanEcosystems(options: AdapterScanOptions): Promise<Adapt
           if (!info)
             return null
 
-          // Compared with the ecosystem's own ordering rather than a shared
-          // one, which is the point of the adapter interface: PEP 440 and
-          // semver disagree about which of two versions is newer.
-          const declared = stripOperators(dependency.currentVersion)
-          if (adapter.compareVersions(info.latest, declared) <= 0)
+          const candidates = upgradesFor(adapter, dependency, declared, [
+            { version: info.latest, ...(info.publishedAt ? { publishedAt: info.publishedAt } : {}) },
+            ...(typeof info.versions === 'function' ? [] : info.versions ?? []),
+          ], info.latest)
+          const newest = candidates[0]
+          if (!newest)
             return null
 
+          const { versions } = info
           return {
             name: dependency.name,
             currentVersion: dependency.currentVersion,
-            newVersion: info.latest,
-            updateType: adapter.updateType(declared, info.latest),
+            newVersion: newest.version,
+            updateType: newest.updateType,
             dependencyType: adapter.name as PackageUpdate['dependencyType'],
             file,
+            ...(newest.publishedAt ? { publishedAt: newest.publishedAt } : {}),
+            ...(newest.hashes ? { resolved: { hashes: newest.hashes } } : {}),
+            alternatives: async () => typeof versions === 'function'
+              ? upgradesFor(adapter, dependency, declared, await versions(), newest.version).filter(({ version }) => version !== newest.version)
+              : candidates.slice(1),
             ...(info.releaseNotesUrl ? { releaseNotesUrl: info.releaseNotesUrl } : {}),
             ...(info.homepage ? { homepage: info.homepage } : {}),
-          } as PackageUpdate
+          } satisfies UpdateCandidate
         }
         catch (error) {
-          logger.debug(`${adapter.name}: could not resolve ${dependency.name}: ${error}`)
+          logger.warn(`⚠️ ${adapter.name}: could not check ${dependency.name}: ${error}`)
           return null
         }
       }, 8)
 
-      updates.push(...resolved.filter((update): update is PackageUpdate => update !== null))
+      updates.push(...resolved.filter(update => update !== null))
     }
   }))
 
   return { updates, dependenciesByEcosystem, manifests }
+}
+
+/**
+ * The releases a dependency could move to, newest first.
+ *
+ * Compared with the ecosystem's own ordering rather than a shared one: PEP 440
+ * and semver disagree about which of two versions is newer.
+ */
+function upgradesFor(
+  adapter: EcosystemAdapter,
+  dependency: EcosystemDependency,
+  declared: string,
+  versions: PublishedVersion[],
+  latest: string,
+): Array<VersionCandidate & { hashes?: string[] }> {
+  const isHashed = dependency.metadata?.hashed === 'true'
+  // Later entries carry more detail about a version the registry named twice.
+  const unique = new Map(versions.map(entry => [entry.version, entry]))
+
+  return [...unique.values()]
+    .filter(({ version, hashes }) => adapter.compareVersions(version, declared) > 0
+      && adapter.compareVersions(version, latest) <= 0
+      && adapter.rewriteConstraint(dependency.currentVersion, version) !== null
+      && (!isHashed || Boolean(hashes?.length)))
+    .sort((a, b) => adapter.compareVersions(b.version, a.version))
+    .map(({ version, publishedAt, hashes }) => ({
+      version,
+      updateType: adapter.updateType(declared, version),
+      ...(publishedAt ? { publishedAt } : {}),
+      ...(isHashed && hashes ? { hashes, resolve: async () => ({ hashes }) } : {}),
+    }))
 }
 
 /**
@@ -140,18 +186,31 @@ export function stripOperators(constraint: string): string {
   return match ? match[1] : constraint.trim()
 }
 
+/** Every directory from a manifest's own up to the repository root. */
+function directoriesAbove(file: string): string[] {
+  const directories: string[] = []
+  for (let directory = dirname(file); directory !== '.'; directory = dirname(directory))
+    directories.push(directory)
+  return [...directories, '.']
+}
+
 /**
  * Run every adapter's lockfile regeneration.
+ *
+ * Looks beside each changed manifest and in every directory above it: a
+ * service keeps its own lockfile, and a workspace keeps one at its root.
  *
  * @param dir - Repository root
  * @param ecosystems - Ecosystem names whose manifests changed
  * @param adapters - Adapters to consider
+ * @param manifests - Repository-relative paths of the changed manifests
  * @returns Regenerated lockfiles and notes about any that could not be
  */
 export async function regenerateLockfiles(
   dir: string,
   ecosystems: string[],
   adapters: EcosystemAdapter[] = BUILTIN_ADAPTERS,
+  manifests: string[] = [],
 ): Promise<{ regenerated: string[], notes: string[] }> {
   const regenerated: string[] = []
   const notes: string[] = []
@@ -160,10 +219,15 @@ export async function regenerateLockfiles(
     if (!ecosystems.includes(adapter.name) || !adapter.postWrite)
       continue
 
-    const result = await adapter.postWrite(dir).catch(() => ({ regenerated: [], note: undefined }))
-    regenerated.push(...result.regenerated)
-    if (result.note)
-      notes.push(result.note)
+    const own = manifests.filter(file => adapterFor(file, [adapter]))
+    const directories = new Set(own.length > 0 ? own.flatMap(directoriesAbove) : ['.'])
+
+    for (const directory of directories) {
+      const result = await adapter.postWrite(join(dir, directory)).catch(() => ({ regenerated: [], note: undefined }))
+      regenerated.push(...result.regenerated.map(file => join(directory, file)))
+      if (result.note)
+        notes.push(directory === '.' ? result.note : `${directory}: ${result.note}`)
+    }
   }
 
   return { regenerated, notes }

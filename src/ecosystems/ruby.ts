@@ -5,14 +5,19 @@ import type {
   LatestOptions,
   VersionInfo,
 } from './types'
-import { fetchWithTimeout } from '../utils/http'
-import { compareNumeric, detectFiles, escapeRegex, numericUpdateType, regenerateWith } from './shared'
+import { floorOf, rewriteConstraint } from './constraints'
+import { compareNumeric, detectFiles, escapeRegex, fetchRegistryJson, numericUpdateType, regenerateWith } from './shared'
 
-/** `gem 'rails', '~> 7.0'` — the name (including dotted gems like `aws-sdk-s3` or `net.http`) and its first version constraint. */
-const GEM_LINE = /^\s*gem\s+[\u0022\u0027]([\w.-]+)[\u0022\u0027]\s*(?:,\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027])?/
+/** `gem 'rails', '~> 7.0'` — the name (including dotted gems like `aws-sdk-s3` or `net.http`) and its version constraints. */
+const GEM_LINE = /^\s*gem\s+[\u0022\u0027]([\w.-]+)[\u0022\u0027]\s*((?:,\s*[\u0022\u0027][^\u0022\u0027]+[\u0022\u0027](?!\s*=>)\s*)*)/
 
 /** `spec.add_dependency 'rails', '~> 7.0'` / `s.add_development_dependency 'rspec', '~> 3.12'`. */
-const GEMSPEC_LINE = /^\s*\w+\.add_(runtime_|development_)?dependency\s*\(?\s*[\u0022\u0027]([\w.-]+)[\u0022\u0027]\s*(?:,\s*[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027])?/
+const GEMSPEC_LINE = /^\s*\w+\.add_(runtime_|development_)?dependency\s*\(?\s*[\u0022\u0027]([\w.-]+)[\u0022\u0027]\s*((?:,\s*[\u0022\u0027][^\u0022\u0027]+[\u0022\u0027](?!\s*=>)\s*)*)/
+
+/** The constraints in `, '>= 1.0', '< 2.0'`, joined the way they combine. */
+function joinConstraints(source: string | undefined): string {
+  return [...(source ?? '').matchAll(/[\u0022\u0027]([^\u0022\u0027]+)[\u0022\u0027]/g)].map(match => match[1]!.trim()).join(', ')
+}
 
 /**
  * Which `group` a gem line sits inside, when the file uses blocks.
@@ -61,10 +66,11 @@ export const rubyAdapter: EcosystemAdapter = {
 
       if (isGemspec) {
         const specMatch = GEMSPEC_LINE.exec(withoutComment)
-        if (specMatch?.[2] && specMatch[3]) {
+        const constraints = joinConstraints(specMatch?.[3])
+        if (specMatch?.[2] && constraints) {
           dependencies.push({
             name: specMatch[2],
-            currentVersion: specMatch[3],
+            currentVersion: constraints,
             section: specMatch[1] === 'development_' ? 'devDependencies' : 'dependencies',
             file,
           })
@@ -94,7 +100,8 @@ export const rubyAdapter: EcosystemAdapter = {
 
       // A gem with no constraint floats to whatever bundler resolves; there is
       // no version in the file to update.
-      if (!match[2])
+      const constraints = joinConstraints(match[2])
+      if (!constraints)
         continue
 
       // Path and git gems are not from RubyGems.
@@ -103,7 +110,7 @@ export const rubyAdapter: EcosystemAdapter = {
 
       dependencies.push({
         name: match[1],
-        currentVersion: match[2],
+        currentVersion: constraints,
         section: currentGroup(),
         file,
       })
@@ -114,20 +121,12 @@ export const rubyAdapter: EcosystemAdapter = {
 
   async latest(dependency: EcosystemDependency, options: LatestOptions = {}): Promise<VersionInfo | null> {
     const base = options.registryUrl ?? 'https://rubygems.org'
-    const response = await fetchWithTimeout(
-      `${base}/api/v1/versions/${encodeURIComponent(dependency.name)}.json`,
-      { headers: { 'User-Agent': 'buddy', 'Accept': 'application/json' } },
-    ).catch(() => null)
-
-    if (!response?.ok)
-      return null
-
-    const versions = await response.json().catch(() => null) as Array<{
+    const versions = await fetchRegistryJson<Array<{
       number?: string
       created_at?: string
       prerelease?: boolean
       yanked?: boolean
-    }> | null
+    }>>(`${base}/api/v1/versions/${encodeURIComponent(dependency.name)}.json`)
 
     if (!Array.isArray(versions) || versions.length === 0)
       return null
@@ -143,33 +142,39 @@ export const rubyAdapter: EcosystemAdapter = {
 
     return {
       latest: newest.number,
+      versions: usable.map(entry => ({
+        version: entry.number!,
+        ...(entry.created_at ? { publishedAt: new Date(entry.created_at) } : {}),
+      })),
       ...(newest.created_at ? { publishedAt: new Date(newest.created_at) } : {}),
       homepage: `${base}/gems/${dependency.name}`,
     }
   },
 
+  rewriteConstraint: (constraint, version) => rewriteConstraint(constraint, version, compareNumeric),
+
   applyUpdate(content: string, update: EcosystemUpdate): string {
+    const replacement = rewriteConstraint(update.currentVersion, floorOf(update.newVersion) ?? update.newVersion, compareNumeric)
+    if (!replacement)
+      return content
+
     const name = escapeRegex(update.name)
-    const current = escapeRegex(update.currentVersion)
+    const declaration = new RegExp(
+      `^(\\s*(?:gem\\s+|\\w+\\.add_(?:runtime_|development_)?dependency\\s*\\(?\\s*)[\\u0022\\u0027]${name}[\\u0022\\u0027])((?:\\s*,\\s*[\\u0022\\u0027][^\\u0022\\u0027]+[\\u0022\\u0027](?!\\s*=>))+)`,
+      'gm',
+    )
 
-    // The operator is carried across from the current constraint, so `~> 7.0`
-    // becomes `~> 7.1` rather than a bare pin.
-    const operator = /^\s*(~>|>=|<=|>|<|=)?\s*/.exec(update.currentVersion)?.[1] ?? ''
-    const replacement = operator ? `${operator} ${update.newVersion}` : update.newVersion
+    return content.replace(declaration, (line, declared: string, constraints: string) => {
+      if (joinConstraints(constraints) !== update.currentVersion)
+        return line
 
-    return content
-      .replace(
-        new RegExp(`^(\\s*gem\\s+[\\u0022\\u0027]${name}[\\u0022\\u0027]\\s*,\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gm'),
-        `$1${replacement}$2`,
-      )
-      .replace(
-        new RegExp(`^(\\s*\\w+\\.add_(?:runtime_|development_)?dependency\\s*\\(?\\s*[\\u0022\\u0027]${name}[\\u0022\\u0027]\\s*,\\s*[\\u0022\\u0027])${current}([\\u0022\\u0027])`, 'gm'),
-        `$1${replacement}$2`,
-      )
+      const clauses = replacement.split(',').map(clause => clause.trim())
+      return `${declared}${constraints.replace(/([\u0022\u0027])[^\u0022\u0027]+\1/g, (_, quote) => `${quote}${clauses.shift()}${quote}`)}`
+    })
   },
 
   async postWrite(dir: string): Promise<{ regenerated: string[], note?: string }> {
-    return regenerateWith(dir, [{ lockfile: 'Gemfile.lock', command: ['bundle', 'lock', '--update'] }])
+    return regenerateWith(dir, [{ lockfile: 'Gemfile.lock', command: ['bundle', 'lock'] }])
   },
 
   osvEcosystem: 'RubyGems',

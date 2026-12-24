@@ -3,11 +3,12 @@ import type {
   EcosystemDependency,
   EcosystemUpdate,
   LatestOptions,
+  PublishedVersion,
   VersionInfo,
 } from './types'
-import { fetchWithTimeout } from '../utils/http'
+import { rewriteConstraint } from './constraints'
 import { comparePep440, isPep440Prerelease, pep440UpdateType, splitConstraint } from './pep440'
-import { detectFiles, escapeRegex, regenerateWith } from './shared'
+import { detectFiles, escapeRegex, fetchRegistryJson, regenerateWith } from './shared'
 
 /** `name >= 1.2` / `name[extra]~=1.4` / `name==1.0 ; python_version<"3.9"`. */
 const REQUIREMENT = /^\s*([A-Z0-9][\w.-]*)\s*(\[[^\]]*\])?\s*([<>=!~^].*?)?\s*(?:;.*)?$/i
@@ -25,23 +26,30 @@ const DIRECTIVE = /^\s*(?:-|#|$)/
 function parseRequirements(file: string, content: string): EcosystemDependency[] {
   const dependencies: EcosystemDependency[] = []
 
-  content.split('\n').forEach((line) => {
-    const withoutComment = line.split('#')[0]
+  // A backslash continues a requirement onto the next line, which is how
+  // `pip-compile --generate-hashes` lays out the hashes that belong to it.
+  for (const line of content.replace(/\\\r?\n/g, ' ').split('\n')) {
+    const withoutComment = line.split(/(?:^|\s)#/)[0]!
     if (DIRECTIVE.test(withoutComment))
-      return
+      continue
 
-    const match = REQUIREMENT.exec(withoutComment)
+    const [requirement, ...options] = withoutComment.split(/\s--/)
+    const match = REQUIREMENT.exec(requirement!)
     if (!match?.[1] || !match[3])
-      return
+      continue
 
+    const metadata = {
+      ...(match[2] ? { extras: match[2] } : {}),
+      ...(options.some(option => option.startsWith('hash=')) ? { hashed: 'true' } : {}),
+    }
     dependencies.push({
       name: match[1],
       currentVersion: match[3].trim(),
       section: 'dependencies',
       file,
-      ...(match[2] ? { metadata: { extras: match[2] } } : {}),
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
     })
-  })
+  }
 
   return dependencies
 }
@@ -176,7 +184,11 @@ interface PypiResponse {
     home_page?: string
     project_urls?: Record<string, string>
   }
-  releases?: Record<string, Array<{ upload_time_iso_8601?: string, yanked?: boolean }>>
+  releases?: Record<string, Array<{
+    upload_time_iso_8601?: string
+    yanked?: boolean
+    digests?: { sha256?: string }
+  }>>
 }
 
 /**
@@ -202,15 +214,7 @@ export const pythonAdapter: EcosystemAdapter = {
 
   async latest(dependency: EcosystemDependency, options: LatestOptions = {}): Promise<VersionInfo | null> {
     const base = options.registryUrl ?? 'https://pypi.org'
-    const response = await fetchWithTimeout(
-      `${base}/pypi/${encodeURIComponent(dependency.name)}/json`,
-      { headers: { 'User-Agent': 'buddy', 'Accept': 'application/json' } },
-    ).catch(() => null)
-
-    if (!response?.ok)
-      return null
-
-    const body = await response.json().catch(() => null) as PypiResponse | null
+    const body = await fetchRegistryJson<PypiResponse>(`${base}/pypi/${encodeURIComponent(dependency.name)}/json`)
     if (!body?.info?.version)
       return null
 
@@ -223,65 +227,65 @@ export const pythonAdapter: EcosystemAdapter = {
       || (latest && body.releases?.[latest] && body.releases[latest].length > 0 && body.releases[latest].every(file => file.yanked)),
     )
 
-    if (body.releases && (options.includePrerelease || isLatestYanked)) {
-      const candidates = Object.keys(body.releases)
-        // A yanked release is one the maintainer withdrew; proposing it would
-        // move a repository onto a version its author asked people not to use.
-        .filter((version) => {
-          const releaseFiles = body.releases![version]
-          if (!releaseFiles || releaseFiles.length === 0)
-            return false
-          if (releaseFiles.every(file => file.yanked))
-            return false
-          if (!options.includePrerelease && isPep440Prerelease(version))
-            return false
-          return true
-        })
-        .sort(comparePep440)
+    // A yanked release is one the maintainer withdrew; proposing it would move
+    // a repository onto a version its author asked people not to use.
+    const versions = Object.entries(body.releases ?? {})
+      .filter(([version, files]) => files.some(file => !file.yanked)
+        && (options.includePrerelease || !isPep440Prerelease(version)))
+      .map(([version, files]): PublishedVersion => {
+        const uploaded = files.find(file => file.upload_time_iso_8601)?.upload_time_iso_8601
+        return {
+          version,
+          ...(uploaded ? { publishedAt: new Date(uploaded) } : {}),
+          hashes: files.flatMap(file => file.digests?.sha256 ? [`sha256:${file.digests.sha256}`] : []).sort(),
+        }
+      })
+      .sort((a, b) => comparePep440(a.version, b.version))
 
-      latest = candidates[candidates.length - 1]
-    }
-    else if (isLatestYanked) {
-      latest = undefined
-    }
+    if (isLatestYanked || (options.includePrerelease && versions.length > 0))
+      latest = versions.at(-1)?.version
 
     if (!latest)
       return null
 
-    const files = body.releases?.[latest]
-    const uploaded = files?.find(file => file.upload_time_iso_8601)?.upload_time_iso_8601
+    const publishedAt = versions.find(({ version }) => version === latest)?.publishedAt
 
     return {
       latest,
-      ...(uploaded ? { publishedAt: new Date(uploaded) } : {}),
+      versions,
+      ...(publishedAt ? { publishedAt } : {}),
       ...(body.info.project_urls?.Changelog ? { releaseNotesUrl: body.info.project_urls.Changelog } : {}),
       ...(body.info.home_page ? { homepage: body.info.home_page } : {}),
     }
   },
 
-  applyUpdate(content: string, update: EcosystemUpdate): string {
-    // When a constraint has multiple comma-separated clauses (e.g. `>=2.28.0,<3.0.0`),
-    // only replace the first comparator so upper bounds are preserved intact.
-    const commaIdx = update.currentVersion.indexOf(',')
-    const firstClause = commaIdx === -1 ? update.currentVersion : update.currentVersion.slice(0, commaIdx)
-    const restClauses = commaIdx === -1 ? '' : update.currentVersion.slice(commaIdx)
+  rewriteConstraint: (constraint, version) => rewriteConstraint(constraint, version, comparePep440),
 
-    const { operator } = splitConstraint(firstClause)
+  applyUpdate(content: string, update: EcosystemUpdate): string {
     const name = escapeRegex(update.name)
     const current = escapeRegex(update.currentVersion)
 
-    // The operator is preserved: `~=1.4` staying `~=` rather than becoming
-    // `==` is the difference between a compatible-release pin and an exact one.
-    // Any operator on the incoming version is stripped first, so a caller that
-    // passes `^2.0` rather than `2.0` cannot produce `^^2.0`.
-    const bare = splitConstraint(update.newVersion).version
-    const replacement = `${operator ? `${operator}${bare}` : bare}${restClauses}`
+    // A caller may pass `^2.0` rather than `2.0`; the declared operator wins.
+    const replacement = rewriteConstraint(update.currentVersion, splitConstraint(update.newVersion).version, comparePep440)
+    if (!replacement)
+      return content
+
+    // Hashes name the artifacts of one version, so they move with it or the
+    // install fails verification.
+    const hashed = new RegExp(`^([ \\t]*${name}(?:\\[[^\\]]*\\])?\\s*)${current}((?:[ \\t]*;[^\\n\\\\]*?)?)((?:[ \\t]*\\\\?\\r?\\n?[ \\t]*)--hash=)\\S+(?:[ \\t]*\\\\?\\r?\\n?[ \\t]*--hash=\\S+)*`, 'gim')
+    if (hashed.test(content)) {
+      const { hashes = [] } = update
+      return hashes.length === 0
+        ? content
+        : content.replace(hashed, (_, prefix, marker, separator) =>
+            `${prefix}${replacement}${marker}${hashes.map(hash => `${separator}${hash}`).join('')}`)
+    }
 
     return content
       // requirements.txt and PEP 621 arrays: name followed by the constraint,
       // anchored on a trailing delimiter so `==1.0` cannot corrupt `==1.0.1`.
       .replace(
-        new RegExp(`(^|[\\u0022\\u0027\\s])(${name})(\\[[^\\]]*\\])?(\\s*)${current}(?=$|[\\s,\\u0022\\u0027;#])`, 'gim'),
+        new RegExp(`(^|[\\u0022\\u0027\\s])(${name})(\\[[^\\]]*\\])?(\\s*)${current}(?=$|[\\s\\u0022\\u0027;#])`, 'gim'),
         (_, prefix, matchedName, extras, space) => `${prefix}${matchedName}${extras ?? ''}${space}${replacement}`,
       )
       // Poetry tables: name = "constraint".
@@ -299,7 +303,7 @@ export const pythonAdapter: EcosystemAdapter = {
   async postWrite(dir: string): Promise<{ regenerated: string[], note?: string }> {
     return regenerateWith(dir, [
       { lockfile: 'uv.lock', command: ['uv', 'lock'] },
-      { lockfile: 'poetry.lock', command: ['poetry', 'lock', '--no-update'] },
+      { lockfile: 'poetry.lock', command: ['poetry', 'lock', '--no-update'], fallback: ['poetry', 'lock'] },
     ])
   },
 

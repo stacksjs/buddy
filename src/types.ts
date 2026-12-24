@@ -595,6 +595,8 @@ export interface PackageUpdate {
      * tags. The pin stays a SHA; only its `# vX.Y.Z` comment names the tag.
      */
     sha?: string
+    /** Artifact hashes of {@link newVersion}, for requirements that pin them */
+    hashes?: string[]
   }
   /** Release notes URL */
   releaseNotesUrl?: string

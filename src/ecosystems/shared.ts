@@ -2,6 +2,7 @@ import { Glob } from 'bun'
 import { readdir } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import process from 'node:process'
+import { fetchWithTimeout } from '../utils/http'
 
 /** Directories never worth walking when looking for manifests. */
 const SKIP_DIRECTORIES = new Set([
@@ -70,10 +71,40 @@ export async function detectFiles(dir: string, patterns: string[], maxDepth = 4)
   return found.sort()
 }
 
+/**
+ * Ask a package registry for a JSON document.
+ *
+ * @param url - Endpoint to query
+ * @returns The document, or `null` when the registry has no such package
+ * @throws When the registry could not answer. Reading an outage as an unknown
+ * package would report every dependency as up to date
+ */
+export async function fetchRegistryJson<T>(url: string): Promise<T | null> {
+  const response = await fetchRegistry(url)
+  return response ? await response.json() as T : null
+}
+
+/** {@link fetchRegistryJson} for endpoints that answer in plain text. */
+export async function fetchRegistryText(url: string): Promise<string | null> {
+  const response = await fetchRegistry(url)
+  return response ? await response.text() : null
+}
+
+async function fetchRegistry(url: string): Promise<Response | null> {
+  const response = await fetchWithTimeout(url, { headers: { 'User-Agent': 'buddy (https://buddy.sh)', 'Accept': 'application/json, text/plain' } })
+  if (response.status === 404 || response.status === 410)
+    return null
+  if (!response.ok)
+    throw new Error(`${new URL(url).host} answered ${response.status}`)
+  return response
+}
+
 /** A lockfile and the command that regenerates it. */
 export interface LockfileCommand {
   lockfile: string
   command: string[]
+  /** Command for tool versions that reject the first one */
+  fallback?: string[]
 }
 
 /**
@@ -105,39 +136,14 @@ export async function regenerateWith(
       continue
     }
 
-    let timedOut = false
-    let killTimer: ReturnType<typeof setTimeout> | undefined
-    const proc = Bun.spawn(candidate.command, {
-      cwd: dir,
-      stdin: 'ignore',
-      stdout: 'ignore',
-      stderr: 'ignore',
-      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
-    })
+    let outcome = await runLockCommand(dir, candidate.command)
+    if (outcome === 'failed' && candidate.fallback)
+      outcome = await runLockCommand(dir, candidate.fallback)
 
-    const timeoutTimer = setTimeout(() => {
-      timedOut = true
-      try {
-        proc.kill('SIGTERM')
-      }
-      catch {}
-      killTimer = setTimeout(() => {
-        try {
-          proc.kill('SIGKILL')
-        }
-        catch {}
-      }, 5000)
-    }, 120_000)
-
-    const exitCode = await proc.exited
-    clearTimeout(timeoutTimer)
-    if (killTimer)
-      clearTimeout(killTimer)
-
-    if (!timedOut && exitCode === 0)
+    if (outcome === 'ok')
       regenerated.push(candidate.lockfile)
     else
-      missing.push(`${candidate.lockfile} (\`${candidate.command.join(' ')}\` ${timedOut ? 'timed out' : 'failed'})`)
+      missing.push(`${candidate.lockfile} (\`${candidate.command.join(' ')}\` ${outcome === 'timed-out' ? 'timed out' : 'failed'})`)
   }
 
   return {
@@ -146,6 +152,42 @@ export async function regenerateWith(
       ? { note: `These lockfiles were not regenerated and need updating locally: ${missing.join(', ')}.` }
       : {}),
   }
+}
+
+/** Run one lockfile command, giving up on it after two minutes. */
+async function runLockCommand(dir: string, command: string[]): Promise<'ok' | 'failed' | 'timed-out'> {
+  let timedOut = false
+  let killTimer: ReturnType<typeof setTimeout> | undefined
+  const proc = Bun.spawn(command, {
+    cwd: dir,
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'ignore',
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
+  })
+
+  const timeoutTimer = setTimeout(() => {
+    timedOut = true
+    try {
+      proc.kill('SIGTERM')
+    }
+    catch {}
+    killTimer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL')
+      }
+      catch {}
+    }, 5000)
+  }, 120_000)
+
+  const exitCode = await proc.exited
+  clearTimeout(timeoutTimer)
+  if (killTimer)
+    clearTimeout(killTimer)
+
+  if (timedOut)
+    return 'timed-out'
+  return exitCode === 0 ? 'ok' : 'failed'
 }
 
 /** Whether a command exists on this runner. */

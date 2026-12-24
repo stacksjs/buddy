@@ -1,11 +1,14 @@
 import type { PackageUpdate } from '../types'
 
+/** A publish date, or how to look it up where that costs a request. */
+export type ReleaseDate = Date | (() => Promise<Date | null>)
+
 /** A version an update could move to. */
 export interface VersionCandidate {
   version: string
   updateType: PackageUpdate['updateType']
   /** When it was published, where the registry says */
-  publishedAt?: Date
+  publishedAt?: ReleaseDate
   /** Values that belong to this version alone, looked up once it is chosen */
   resolve?: () => Promise<PackageUpdate['resolved'] | null>
 }
@@ -19,13 +22,13 @@ export interface VersionCandidate {
  */
 export interface UpdateCandidate extends PackageUpdate {
   /** When {@link PackageUpdate.newVersion} was published */
-  publishedAt?: Date
+  publishedAt?: ReleaseDate
   /** Older versions that are still upgrades, newest first. Only asked for when the newest is refused */
   alternatives?: () => VersionCandidate[] | Promise<VersionCandidate[]>
 }
 
 /** Decides whether an update may be proposed at the version it carries. */
-export type VersionCheck = (update: PackageUpdate, publishedAt?: Date) => boolean | Promise<boolean>
+export type VersionCheck = (update: PackageUpdate, publishedAt?: ReleaseDate) => boolean | Promise<boolean>
 
 /**
  * Settle an update on the newest version the policy allows.

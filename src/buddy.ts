@@ -28,7 +28,7 @@ import { appendUpgradeReport } from './upgrades/wire'
 import { EventBus } from './events/bus'
 import { createSinks } from './events/sinks'
 import type { PackageRule } from './rules/engine'
-import type { UpdateCandidate } from './rules/version-policy'
+import type { ReleaseDate, UpdateCandidate } from './rules/version-policy'
 import { settleVersion } from './rules/version-policy'
 import { applyRules, groupsToRules, mergeGroupEffects, resolveRuleEffects, strategyAllows } from './rules/engine'
 import { applyTemplate, templateTokensForGroup } from './pr/templates'
@@ -343,6 +343,7 @@ export class Buddy {
           ? { includePrerelease: this.config.packages.includePrerelease }
           : {}),
         ...(this.config.packages?.ignore ? { ignore: this.config.packages.ignore } : {}),
+        ...(this.config.packages?.ignorePaths ? { ignorePaths: this.config.packages.ignorePaths } : {}),
         logger: this.logger,
       })
       if (adapterScan.manifests.length > 0) {
@@ -2133,6 +2134,7 @@ export class Buddy {
             currentVersion: update.currentVersion,
             newVersion: update.newVersion,
             section: update.dependencyType,
+            ...(update.resolved?.hashes ? { hashes: update.resolved.hashes } : {}),
           })
         }
 
@@ -2193,7 +2195,7 @@ export class Buddy {
       return []
     }
 
-    const { regenerated, notes } = await regenerateLockfiles(root, ecosystems)
+    const { regenerated, notes } = await regenerateLockfiles(root, ecosystems, undefined, changes.map(change => change.path))
 
     // A missing tool is reported rather than swallowed: the pull request will
     // carry a manifest its lockfile does not match, and that is worth saying.
@@ -2294,18 +2296,22 @@ export class Buddy {
   }
 
   /** Whether a version has been public for as long as the configuration asks. */
-  private async isOldEnough(update: PackageUpdate, rules: PackageRule[], publishedAt?: Date): Promise<boolean> {
+  private async isOldEnough(update: PackageUpdate, rules: PackageRule[], publishedAt?: ReleaseDate): Promise<boolean> {
     // A rule can hold a package longer, or shorter, than the repository does.
     const required = resolveRuleEffects(update, rules).minimumReleaseAge
       ?? this.config.packages?.minimumReleaseAge
       ?? 0
 
-    return required === 0 || this.registryClient.meetsMinimumReleaseAge(
+    if (required === 0)
+      return true
+
+    const published = typeof publishedAt === 'function' ? await publishedAt() : publishedAt
+    return this.registryClient.meetsMinimumReleaseAge(
       update.name,
       update.newVersion,
       update.dependencyType,
       required,
-      publishedAt,
+      published ?? undefined,
     )
   }
 

@@ -5,8 +5,7 @@ import type {
   LatestOptions,
   VersionInfo,
 } from './types'
-import { fetchWithTimeout } from '../utils/http'
-import { compareNumeric, detectFiles, escapeRegex, numericUpdateType, regenerateWith } from './shared'
+import { compareNumeric, detectFiles, escapeRegex, fetchRegistryJson, fetchRegistryText, numericUpdateType, regenerateWith } from './shared'
 
 /** `example.com/mod/v2 v2.1.0` inside a require block or on a require line. */
 const REQUIRE_LINE = /^\s*(?:require\s+)?([\w.~-]+(?:\.[\w.~-]+)*\/[^\s]+)\s+(v[\w.+-]+)\s*(\/\/.*)?$/
@@ -18,6 +17,12 @@ const REQUIRE_LINE = /^\s*(?:require\s+)?([\w.~-]+(?:\.[\w.~-]+)*\/[^\s]+)\s+(v[
  * about which commit to move to, not a version bump, so they are left alone.
  */
 const PSEUDO_VERSION = /^v\d+\.\d+\.\d+-(?:[\w.-]+\.)?\d{14}-[a-f0-9]{12}(?:\+incompatible)?$/
+
+/** What the module proxy says about one version. */
+interface GoVersionInfo {
+  Version?: string
+  Time?: string
+}
 
 /**
  * Go modules, from `go.mod`.
@@ -78,15 +83,7 @@ export const goAdapter: EcosystemAdapter = {
     // The proxy lower-cases module paths, encoding upper-case letters as `!x`.
     const encoded = dependency.name.replace(/[A-Z]/g, letter => `!${letter.toLowerCase()}`)
 
-    const response = await fetchWithTimeout(
-      `${base}/${encoded}/@latest`,
-      { headers: { 'User-Agent': 'buddy', 'Accept': 'application/json' } },
-    ).catch(() => null)
-
-    if (!response?.ok)
-      return null
-
-    const body = await response.json().catch(() => null) as { Version?: string, Time?: string } | null
+    const body = await fetchRegistryJson<GoVersionInfo>(`${base}/${encoded}/@latest`)
     if (!body?.Version)
       return null
 
@@ -98,10 +95,24 @@ export const goAdapter: EcosystemAdapter = {
     return {
       latest: body.Version,
       ...(body.Time ? { publishedAt: new Date(body.Time) } : {}),
+      versions: async () => (await fetchRegistryText(`${base}/${encoded}/@v/list`) ?? '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(version => version && (options.includePrerelease || !version.includes('-')))
+        .map(version => ({
+          version,
+          publishedAt: async () => {
+            const info = await fetchRegistryJson<GoVersionInfo>(`${base}/${encoded}/@v/${version}.info`)
+            return info?.Time ? new Date(info.Time) : null
+          },
+        })),
       releaseNotesUrl: `https://pkg.go.dev/${dependency.name}@${body.Version}`,
       homepage: `https://pkg.go.dev/${dependency.name}`,
     }
   },
+
+  // `go.mod` names minimum versions, never ranges.
+  rewriteConstraint: (constraint, version) => constraint === version ? null : version,
 
   applyUpdate(content: string, update: EcosystemUpdate): string {
     const name = escapeRegex(update.name)
