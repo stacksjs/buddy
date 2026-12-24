@@ -44,7 +44,10 @@ afterEach(async () => {
 describe('repositories without a package.json', () => {
   it('scans a repository that holds only a Dockerfile', async () => {
     await Bun.write(join(root, 'Dockerfile'), 'FROM node:20.1.0-alpine\n')
-    stubFetch({ '/tags/list': { tags: ['20.1.0-alpine', '20.2.0-alpine', '22.0.0-alpine', '22.1.0'] } })
+    stubFetch({
+      '/tags/list': { tags: ['20.1.0-alpine', '20.2.0-alpine', '22.0.0-alpine', '22.1.0'] },
+      'endoflife.date/api/nodejs': [{ cycle: '22', lts: '2024-10-29' }, { cycle: '20', lts: '2023-10-24' }],
+    })
 
     const { updates } = await buddyFor().scanForUpdates()
     expect(updates.map(update => [update.name, update.newVersion])).toEqual([['node', '22.0.0-alpine']])
