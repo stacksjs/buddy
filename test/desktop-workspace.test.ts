@@ -260,7 +260,18 @@ test('stops everything a command started when it takes too long', async () => {
   expect(result.error).toContain('Stopped after')
   const survivor = Number(result.output.trim())
   expect(survivor).toBeGreaterThan(0)
-  expect(() => process.kill(survivor, 0)).toThrow()
+  // A killed process keeps its ID until the system has cleaned up after it.
+  const isRunning = (): boolean => {
+    try {
+      return process.kill(survivor, 0)
+    }
+    catch {
+      return false
+    }
+  }
+  for (const deadline = Date.now() + 3_000; isRunning() && Date.now() < deadline;)
+    await Bun.sleep(20)
+  expect(isRunning()).toBe(false)
 })
 
 test('does not wait for what a finished command left in the background', async () => {
