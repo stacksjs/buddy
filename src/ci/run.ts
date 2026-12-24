@@ -11,6 +11,7 @@ import type { PullRequest } from '../types'
 import type { BuddyConfig } from '../types'
 import type { GitProvider } from '../git/provider'
 import type { Logger } from '../utils/logger'
+import type { ChangedEntry } from '../agent/changes'
 import type { FailureKind } from './classify'
 import { assertSupports, supports } from '../git/provider'
 import { formatError } from '../utils/errors'
@@ -124,6 +125,11 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   const canReadRuns = supports(provider, 'ciRuns', 'listWorkflowRuns')
   const canRerun = supports(provider, 'ciRuns', 'rerunWorkflowRun')
 
+  // A repair is committed on top of what is checked out. Anywhere but the head
+  // of the branch, that would push unrelated commits onto it, or be refused.
+  const analysisOnly = Boolean(options.analysisOnly)
+    || Boolean(pullRequest && !options.dryRun && !await isAtHeadOf(provider, pullRequest, workspace, logger))
+
   const { createAiClient } = await import('../ai')
 
   const outcome = await attemptFix({
@@ -134,10 +140,10 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
     ...(pullRequest?.head ? { branch: pullRequest.head } : {}),
     // The agent edits files. Where there is no branch to edit, it must not run
     // at all rather than run against whatever happens to be checked out.
-    ai: options.analysisOnly ? null : createAiClient(config, logger),
+    ai: analysisOnly ? null : createAiClient(config, logger),
     logger,
     dryRun: Boolean(options.dryRun),
-    analysisOnly: Boolean(options.analysisOnly),
+    analysisOnly,
     ...(canReadRuns
       ? {
           checkBase: (kind: FailureKind) => failsOnBaseBranch(
@@ -152,7 +158,12 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
         }
       : {}),
     ...(canRerun ? { rerun: () => provider.rerunWorkflowRun!(runId) } : {}),
-    ...(options.analysisOnly ? {} : { regenerateLockfile: () => regenerateLockfile(workspace, logger, pullRequest?.head) }),
+    ...(analysisOnly
+      ? {}
+      : {
+          regenerateLockfile: () => regenerateLockfile(workspace, logger, pullRequest?.head),
+          publish: changes => publishFix(changes, { workspace, baseBranch, logger, ...(pullRequest ? { branch: pullRequest.head } : {}) }),
+        }),
   })
 
   logger.info(`\n${outcome.report}\n`)
@@ -196,6 +207,56 @@ export async function runFixCi(options: RunFixCiOptions): Promise<string> {
   })
 
   return `${outcome.action}${outcome.fixed ? ' (fixed)' : ''}`
+}
+
+/** Whether the workspace has the pull request's latest commit checked out. */
+async function isAtHeadOf(provider: GitProvider, pr: PullRequest, workspace: string, logger: Logger): Promise<boolean> {
+  const { runGit } = await import('../utils/git')
+  try {
+    const [head, checkedOut] = await Promise.all([
+      provider.getPullRequestHeadSha(pr.number),
+      runGit(['rev-parse', '--verify', 'HEAD'], workspace),
+    ])
+    if (head === checkedOut.trim())
+      return true
+    logger.warn(`⚠️ ${workspace} is not at the head of ${pr.head}; diagnosing without repairing`)
+  }
+  catch (error) {
+    logger.warn(`⚠️ Could not compare the checkout with ${pr.head}; diagnosing without repairing: ${formatError(error)}`)
+  }
+  return false
+}
+
+/** Commit an agent's changes, lock files included, and push them to the branch under repair. */
+async function publishFix(
+  changes: { entries: ChangedEntry[], commit: string },
+  context: { workspace: string, baseBranch: string, branch?: string, logger: Logger },
+): Promise<boolean> {
+  const { workspace, baseBranch, logger } = context
+  const { missingLockFiles, regenerateLockFiles } = await import('../utils/lock-file')
+  const { commitAndPush, runGit } = await import('../utils/git')
+  const paths = changes.entries.map(entry => entry.path)
+
+  try {
+    const branch = context.branch ?? (await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], workspace)).trim()
+    if (branch === baseBranch) {
+      logger.warn(`⚠️ Not pushing a repair straight to ${baseBranch}`)
+      return false
+    }
+
+    if (missingLockFiles(paths, workspace).length > 0) {
+      const { lockFiles, failures } = await regenerateLockFiles(paths, workspace)
+      if (failures.length > 0)
+        throw new Error(`Could not regenerate the lock files: ${failures.join('; ')}`)
+      paths.push(...lockFiles)
+    }
+
+    return await commitAndPush(paths, 'fix: repair the failing CI run', workspace, branch, { onto: changes.commit })
+  }
+  catch (error) {
+    logger.warn(`⚠️ Could not push the repair: ${formatError(error)}`)
+    return false
+  }
 }
 
 /**

@@ -1,7 +1,10 @@
 import type { AiClient } from '../ai/types'
 import type { Logger } from '../utils/logger'
 import type { ClassifiedFailure, FailureKind } from './classify'
+import type { ChangedEntry } from '../agent/changes'
+import { takeBaseline } from '../agent/changes'
 import { runAgent, wrapUntrusted } from '../agent/runner'
+import { verifyChanges } from '../agent/stacked'
 import { fixCiMode } from '../agent/modes'
 import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
@@ -52,6 +55,14 @@ export interface FixOptions {
    */
   regenerateLockfile?: () => Promise<LockfileRepair>
   /**
+   * Put an agent's changes on the branch under repair.
+   *
+   * @returns Whether they got there
+   */
+  publish?: (changes: { entries: ChangedEntry[], commit: string }) => Promise<boolean>
+  /** Command that verifies an agent's repair, else the project's test script */
+  testCommand?: string[]
+  /**
    * Re-run the failing jobs.
    *
    * Only reached for a transient failure. A re-run happens against the
@@ -65,8 +76,8 @@ export interface FixOptions {
    * Diagnose without repairing, because the caller has nowhere to repair.
    *
    * Distinct from `dryRun`, which is a choice someone made. This is a
-   * constraint: answering an `@buddy fix-ci` comment runs on the default
-   * branch, so rewriting a lock file or letting the agent edit files would
+   * constraint: the checkout is not the branch under repair, as when an
+   * `@buddy fix-ci` comment is answered from the default branch, so rewriting a lock file or letting the agent edit files would
    * change the wrong tree entirely. Re-running a flake is still fine — that is
    * an API call, not a change to a checkout.
    */
@@ -135,7 +146,7 @@ function lockfileReport(regenerated: boolean, pushed: boolean, unsupported?: boo
  * @param failure - The classified failure
  */
 function analysisOnlyNote(failure: ClassifiedFailure): string {
-  const shared = 'Repairs run on the pull request\'s branch, and answering a comment runs on the default branch, '
+  const shared = 'Repairs start from the head of the pull request\'s branch, and this run has something else checked out, '
     + 'so anything I changed here would land on the wrong tree. '
 
   if (failure.kind === 'lockfile-drift') {
@@ -274,6 +285,7 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
     }
   }
 
+  const baseline = await takeBaseline(options.workspace)
   const result = await runAgent(options.ai, {
     mode: fixCiMode,
     task: [
@@ -295,12 +307,36 @@ export async function attemptFix(options: FixOptions): Promise<FixOutcome> {
     logger,
   })
 
-  return {
+  const conclude = (fixed: boolean, ...notes: string[]): FixOutcome => ({
     failure,
     action: 'agent-fix',
-    fixed: result.stopReason === 'completed',
-    report: report(failure, redact(result.output || 'The repair run ended without a conclusion.')),
+    fixed,
+    report: report(failure, [result.output || 'The repair run ended without a conclusion.', ...notes].join('\n\n')),
+  })
+
+  const entries = await baseline.changes()
+  if (result.stopReason !== 'completed')
+    return conclude(false, `The run stopped early (${result.stopReason}), so nothing was pushed.`)
+  // An explanation is a legitimate answer; it is just not a repair.
+  if (entries.length === 0)
+    return conclude(false, 'No files were changed.')
+
+  const verification = await verifyChanges(options.workspace, options.testCommand)
+  if (verification.ran && !verification.passed) {
+    const fence = safeFence(verification.output)
+    return conclude(
+      false,
+      'The project\'s tests still fail with this change, so it was not pushed.',
+      `<details><summary>Test output</summary>\n\n${fence}\n${verification.output}\n${fence}\n\n</details>`,
+    )
   }
+
+  const pushed = await options.publish?.({ entries, commit: baseline.commit }) ?? false
+  const files = entries.map(entry => `\`${entry.path}\``).join(', ')
+  if (!pushed)
+    return conclude(false, `Changed ${files}, but could not push it to the branch. The change is in the workspace only.`)
+
+  return conclude(true, `Pushed a commit changing ${files}.${verification.ran ? ' The project\'s tests pass with it.' : ' No test script was found, so it is unverified.'}`)
 }
 
 /** Choose a backtick fence longer than any run of backticks inside `content`. */

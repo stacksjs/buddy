@@ -8,6 +8,14 @@ export interface SimpleFileUpdate { path: string, content: string }
 
 const GIT_TIMEOUT_MS = 120_000
 
+/**
+ * Git flags for operations buddy does on its own account.
+ *
+ * The repository's hooks belong to the people working in it: they expect
+ * installed dependencies and an interactive author, and buddy has neither.
+ */
+export const NO_HOOKS: readonly string[] = ['-c', 'core.hooksPath=/dev/null']
+
 function isValidBranchRef(branch: string): boolean {
   if (!branch || branch.startsWith('-') || branch.startsWith('/') || branch.endsWith('/') || branch.endsWith('.') || branch.endsWith('.lock'))
     return false
@@ -141,12 +149,28 @@ async function ensureGitAuthorArgs(cwd?: string): Promise<string[]> {
 
 /**
  * Commit the given paths and push them to the current (or specified) branch.
+ *
+ * @param paths - Repository-relative paths, deleted ones included
+ * @param message - Commit message
+ * @param cwd - Checkout to commit in
+ * @param branch - Branch to push to, the current one by default
+ * @param options - How to commit
+ * @param options.onto - Commit to build on, dropping any made on top of it since
+ * @returns Whether there was anything to push
  */
-export async function commitAndPush(paths: string[], message: string, cwd?: string, branch?: string): Promise<boolean> {
+export async function commitAndPush(
+  paths: string[],
+  message: string,
+  cwd?: string,
+  branch?: string,
+  options: { onto?: string } = {},
+): Promise<boolean> {
   if (paths.length === 0)
     return false
 
   const cleanPaths = paths.map(path => normalizeRepositoryPath(path))
+  if (options.onto)
+    await runGit(['reset', '--quiet', options.onto], cwd)
   await runGit(['add', '--', ...cleanPaths], cwd)
 
   // Nothing staged for the requested paths means regeneration produced identical files.
@@ -159,12 +183,12 @@ export async function commitAndPush(paths: string[], message: string, cwd?: stri
     throw new Error('Cannot push without a valid target branch name')
 
   const authorArgs = await ensureGitAuthorArgs(cwd)
-  await runGit([...authorArgs, 'commit', '-m', message, '--', ...cleanPaths], cwd)
+  await runGit([...NO_HOOKS, ...authorArgs, 'commit', '-m', message, '--', ...cleanPaths], cwd)
 
   // Pushing HEAD to refs/heads/<branch> works on detached HEAD checkouts
   // (standard in GitHub Actions `pull_request` and GitLab CI) and avoids
   // ambiguity with tags sharing the branch name.
-  await runGit(['push', 'origin', `HEAD:refs/heads/${targetBranch}`], cwd)
+  await runGit([...NO_HOOKS, 'push', 'origin', `HEAD:refs/heads/${targetBranch}`], cwd)
 
   return true
 }

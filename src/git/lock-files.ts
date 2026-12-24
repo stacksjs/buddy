@@ -2,7 +2,7 @@ import type { FileChange } from '../types'
 import type { Logger } from '../utils/logger'
 import { Buffer } from 'node:buffer'
 import { join } from 'node:path'
-import { normalizeRepositoryPath } from '../utils/file-changes'
+import { fileChangeBytes, normalizeRepositoryPath } from '../utils/file-changes'
 import { isLockfileManifest, missingLockFiles, regenerateLockFiles } from '../utils/lock-file'
 import { withBaseSnapshot } from '../utils/worktree'
 
@@ -54,7 +54,7 @@ export async function withLockFiles(files: FileChange[], context: LockFileContex
       if (file.type === 'delete')
         await Bun.file(target).delete().catch(() => {})
       else
-        await Bun.write(target, file.encoding === 'base64' ? Buffer.from(file.content, 'base64') : file.content)
+        await Bun.write(target, fileChangeBytes(file))
     }
 
     const { lockFiles, failures } = await regenerateLockFiles(changed, snapshot.path)

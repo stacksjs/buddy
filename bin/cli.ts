@@ -3104,21 +3104,16 @@ cli
             continue
           }
 
-          const { BUILTIN_TOOLS, createReadIssueTool, getFinishingTouch, runAgent } = await import('../src/agent')
-          const touch = getFinishingTouch('autofix')
-
-          const result = await runAgent(ai, {
-            mode: touch.mode,
-            task: `${touch.buildTask({ files: [] })}\n\nCall \`read_issue\` to see what was asked for.`,
-            tools: [...BUILTIN_TOOLS, createReadIssueTool(provider, issueNumber, false)],
-            context: { workspace: process.cwd(), baseBranch: config.repository?.baseBranch ?? 'main' },
+          const { runBuild } = await import('../src/agent')
+          const { comment } = await runBuild({
+            provider,
+            issue,
+            ai,
+            workspace: process.cwd(),
+            baseBranch: config.repository?.baseBranch ?? 'main',
             logger,
           })
-
-          await commentOnIssue(
-            issueNumber,
-            result.output || `I could not finish that (${result.stopReason}).`,
-          )
+          await commentOnIssue(issueNumber, comment)
           logger.success(`✅ Ran ${action}`)
         }
 

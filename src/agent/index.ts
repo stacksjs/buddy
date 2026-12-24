@@ -6,6 +6,10 @@ export {
   planMode,
   reviewMode,
 } from './modes'
+export { buildBranchName, runBuild } from './build'
+export type { BuildOptions, BuildResult } from './build'
+export { readChangedFiles, takeBaseline } from './changes'
+export type { ChangedEntry, WorkspaceBaseline } from './changes'
 export { runPlan } from './plan'
 export type { RunPlanOptions } from './plan'
 export { runAgent, wrapUntrusted } from './runner'

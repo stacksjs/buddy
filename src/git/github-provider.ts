@@ -11,13 +11,14 @@ import { inflateRawSync } from 'node:zlib'
 import { mapWithConcurrency } from '../utils/concurrency'
 import { getGitHubApiUrl } from '../utils/endpoints'
 import { formatError, GitHubApiError } from '../utils/errors'
-import { assertUpdateTargetsExist, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
+import { assertUpdateTargetsExist, fileChangeBytes, FileChangeValidationError, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { isLockfileManifest, missingLockFiles, regenerateLockFiles } from '../utils/lock-file'
 import { LockfileRegenerationError } from './lock-files'
 import { getDefaultLogger } from '../utils/logger'
 import { isBuddyBranch } from '../utils/branches'
-import { copyRegistryCredentials, NO_HOOKS } from '../utils/worktree'
+import { NO_HOOKS } from '../utils/git'
+import { copyRegistryCredentials } from '../utils/worktree'
 
 /** Attributes a commit to the Actions bot without touching any git config. */
 const BOT_IDENTITY = [
@@ -476,7 +477,7 @@ export class GitHubProvider implements GitProvider {
         }
         else {
           // Bun.write creates parent directories automatically and is async
-          await Bun.write(join(worktree, cleanPath), file.content)
+          await Bun.write(join(worktree, cleanPath), fileChangeBytes(file))
           await this.runCommand('git', ['add', '--', cleanPath], undefined, worktree)
           updatedPaths.push(cleanPath)
         }
@@ -626,7 +627,7 @@ export class GitHubProvider implements GitProvider {
         else {
           // Create blob for file content
           const blob = await this.apiRequest(`POST /repos/${this.owner}/${this.repo}/git/blobs`, {
-            content: Buffer.from(file.content).toString('base64'),
+            content: fileChangeBytes(file).toString('base64'),
             encoding: 'base64',
           })
 

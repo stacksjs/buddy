@@ -3,11 +3,10 @@ import type { GitProvider } from '../git/provider'
 import type { PullRequest } from '../types'
 import type { Logger } from '../utils/logger'
 import type { FinishingTouch } from './tasks'
-import { lstat, realpath } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
 import process from 'node:process'
 import { redact } from '../ai/redact'
 import { getDefaultLogger } from '../utils/logger'
+import { changedSince, readChangedFiles, takeBaseline } from './changes'
 import { runAgent, wrapUntrusted } from './runner'
 
 /** How a finishing touch was delivered. */
@@ -160,6 +159,7 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
 
   logger.info(`✨ Running finishing touch '${touch.name}' on PR #${pullRequest.number}`)
 
+  const baseline = await takeBaseline(options.workspace)
   const agentResult = await runAgent(options.ai, {
     mode: touch.mode,
     task: touch.buildTask({
@@ -174,10 +174,9 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
     logger,
   })
 
-  // Derived from git rather than from the agent's own account of what it did.
-  // An agent that reports a file it did not touch, or omits one it did, would
-  // otherwise decide what gets committed.
-  const changedEntries = await detectChangedEntries(options.workspace)
+  // A stacked pull request that removes a contributor's file is a much larger
+  // claim than one that edits it, so deletions are left out.
+  const changedEntries = (await baseline.changes()).filter(entry => entry.type !== 'delete')
   const changedFiles = changedEntries.map(entry => entry.path)
 
   if (changedFiles.length === 0) {
@@ -257,97 +256,15 @@ export async function runStackedTouch(options: StackedOptions): Promise<StackedR
   }
 }
 
-interface ChangedEntry {
-  path: string
-  type: 'create' | 'update'
-}
-
 /**
- * Files the working tree has modified or created, according to git.
- *
- * Uses `-uall -z` so files inside new directories are enumerated individually
- * and paths with spaces or non-ASCII characters are never C-quoted.
- * Deletions are excluded: a stacked pull request that removes a contributor's
- * file is a much larger claim than one that edits it.
- */
-async function detectChangedEntries(workspace: string): Promise<ChangedEntry[]> {
-  const proc = Bun.spawn(['git', 'status', '--porcelain', '-uall', '-z'], {
-    cwd: workspace,
-    stdout: 'pipe',
-    stderr: 'ignore',
-  })
-
-  const [stdout, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    proc.exited,
-  ])
-
-  if (exitCode !== 0 || !stdout)
-    return []
-
-  const entries: ChangedEntry[] = []
-  const tokens = stdout.split('\0')
-
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]
-    if (!token)
-      continue
-
-    const status = token.slice(0, 2)
-    const path = token.slice(3)
-
-    // In `-z` mode, renames/copies emit a second NUL-delimited path (the old path).
-    if (status[0] === 'R' || status[0] === 'C')
-      i++
-
-    // ` D`/`D ` are deletions; `??` or `A ` is a newly created file.
-    if (status.includes('D') || !path)
-      continue
-
-    const type: 'create' | 'update' = (status === '??' || status[0] === 'A') ? 'create' : 'update'
-    entries.push({ path, type })
-  }
-
-  return entries
-}
-
-/**
- * Files the working tree has modified, according to git.
+ * Files that differ from the last commit, deletions aside.
  *
  * @param workspace - Repository directory
- * @returns Repository-relative paths
+ * @returns Repository-relative paths, none outside a repository
  */
 export async function detectChangedFiles(workspace: string): Promise<string[]> {
-  return (await detectChangedEntries(workspace)).map(entry => entry.path)
-}
-
-/** Read the agent's changed regular files back for committing, rejecting symlinks and path escapes. */
-async function readChangedFiles(
-  workspace: string,
-  entries: ChangedEntry[],
-): Promise<Array<{ path: string, content: string, type: 'create' | 'update' }>> {
-  const files: Array<{ path: string, content: string, type: 'create' | 'update' }> = []
-  const workspaceReal = await realpath(workspace).catch(() => resolve(workspace))
-
-  for (const entry of entries) {
-    const fullPath = resolve(workspaceReal, entry.path)
-    if (fullPath !== workspaceReal && !fullPath.startsWith(`${workspaceReal}${sep}`))
-      continue
-
-    const stats = await lstat(fullPath).catch(() => null)
-    if (!stats || stats.isSymbolicLink() || !stats.isFile())
-      continue
-
-    const resolvedReal = await realpath(fullPath).catch(() => null)
-    if (!resolvedReal || !resolvedReal.startsWith(`${workspaceReal}${sep}`))
-      continue
-
-    const file = Bun.file(fullPath)
-    if (await file.exists())
-      files.push({ path: entry.path, content: await file.text(), type: entry.type })
-  }
-
-  return files
+  const entries = await changedSince(workspace, 'HEAD').catch(() => [])
+  return entries.filter(entry => entry.type !== 'delete').map(entry => entry.path)
 }
 
 /** Body for a stacked pull request. */

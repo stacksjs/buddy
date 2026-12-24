@@ -1,4 +1,5 @@
 import type { FileChange } from '../types'
+import { Buffer } from 'node:buffer'
 import { posix } from 'node:path'
 
 export class FileChangeValidationError extends Error {
@@ -6,6 +7,11 @@ export class FileChangeValidationError extends Error {
     super(message)
     this.name = 'FileChangeValidationError'
   }
+}
+
+/** A change's content as the bytes to write. */
+export function fileChangeBytes(file: FileChange): Buffer<ArrayBuffer> {
+  return Buffer.from(file.content, file.encoding ?? 'utf8')
 }
 
 /**

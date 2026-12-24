@@ -37,16 +37,16 @@ Report each finding with its file, line, severity, and why it matters. Say
 plainly when you find nothing worth reporting rather than inventing findings.`,
 }
 
-/** Implementation work: may edit files, run commands, and commit to a branch. */
+/** Implementation work: may edit files and run commands. */
 export const implementMode: AgentMode = {
   name: 'implement',
   tiers: ['read', 'write', 'shell', 'git', 'comment'],
   maxToolCalls: 120,
   playbook: `${SHARED_PREAMBLE}
 
-Your task is to make the requested change. You may read and write files, run
-commands, and commit to the working branch. You may never commit to the base
-branch.
+Your task is to make the requested change. You may read and write files and run
+commands. Leave your changes in the working tree: Buddy commits what you changed
+and delivers it for review.
 
 Verify your work before reporting it done: run the project's tests or build if
 one exists. Report failures honestly with the output rather than claiming
@@ -65,7 +65,10 @@ Your task is to diagnose a failing CI run and fix it if the fix is clear.
 Read the failure logs first and identify the root cause before changing
 anything. A signal that pattern-matches a known failure may have a different
 cause. If the failure also exists on the base branch, it is not this change's
-fault — report that instead of patching around it.`,
+fault — report that instead of patching around it.
+
+Leave your changes in the working tree: Buddy runs the project's tests, commits
+what you changed and pushes it.`,
 }
 
 /** Research and planning, with no ability to change anything. */

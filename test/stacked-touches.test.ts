@@ -51,13 +51,15 @@ function pr(overrides: Partial<PullRequest> = {}): PullRequest {
   }
 }
 
-/** A client whose agent run does nothing but report a stop reason. */
-function stubClient(stopReason: 'end' | 'refusal' = 'end'): AiClient {
+/** A client whose agent run ends at once, after writing `edit` to the seed file if given. */
+function stubClient(stopReason: 'end' | 'refusal' = 'end', edit?: string): AiClient {
   return {
     provider: 'anthropic',
     model: 'test',
     tokensUsed: 0,
     async complete(): Promise<AiResponse> {
+      if (edit !== undefined)
+        await writeFile(join(root, 'seed.txt'), edit)
       return {
         text: 'done',
         toolCalls: [],
@@ -144,6 +146,21 @@ describe('stacked branch naming', () => {
 })
 
 describe('stacked delivery', () => {
+  it('leaves out what was already different before the run', async () => {
+    await writeFile(join(root, 'mine.txt'), 'work in progress\n')
+    const result = await runStackedTouch({
+      provider: await provider(),
+      pullRequest: pr(),
+      touch: FINISHING_TOUCHES.docstrings,
+      ai: stubClient('end', 'edited\n'),
+      workspace: root,
+      testCommand: ['true'],
+      logger: Logger.silent(),
+    })
+
+    expect(result.changedFiles).toEqual(['seed.txt'])
+  })
+
   async function provider(): Promise<GitProvider> {
     const memory = new InMemoryProvider({ draftPullRequests: true })
     await memory.createBranch('contributor/feature', 'main')
@@ -165,14 +182,13 @@ describe('stacked delivery', () => {
   })
 
   it('success case - a verified change opens a stacked pull request', async () => {
-    await writeFile(join(root, 'seed.txt'), 'edited by the agent\n')
 
     const memory = await provider()
     const result = await runStackedTouch({
       provider: memory,
       pullRequest: pr(),
       touch: FINISHING_TOUCHES.docstrings,
-      ai: stubClient(),
+      ai: stubClient('end', 'edited by the agent\n'),
       workspace: root,
       testCommand: ['true'],
       logger: Logger.silent(),
@@ -189,13 +205,12 @@ describe('stacked delivery', () => {
   it('failure case - failing tests degrade to suggestions, not a branch', async () => {
     // A stacked PR that does not build is worse than a comment, because it
     // looks finished.
-    await writeFile(join(root, 'seed.txt'), 'edited\n')
 
     const result = await runStackedTouch({
       provider: await provider(),
       pullRequest: pr(),
       touch: FINISHING_TOUCHES.docstrings,
-      ai: stubClient(),
+      ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['false'],
       logger: Logger.silent(),
@@ -207,13 +222,12 @@ describe('stacked delivery', () => {
   })
 
   it('success case - an unverifiable repository still stacks, and says so', async () => {
-    await writeFile(join(root, 'seed.txt'), 'edited\n')
 
     const result = await runStackedTouch({
       provider: await provider(),
       pullRequest: pr(),
       touch: FINISHING_TOUCHES.docstrings,
-      ai: stubClient(),
+      ai: stubClient('end', 'edited\n'),
       workspace: root,
       logger: Logger.silent(),
     })
@@ -224,13 +238,12 @@ describe('stacked delivery', () => {
 
   it('failure case - a suggestion-only touch never opens a branch', async () => {
     // `plan` produces a plan, not an implementation.
-    await writeFile(join(root, 'seed.txt'), 'edited\n')
 
     const result = await runStackedTouch({
       provider: await provider(),
       pullRequest: pr(),
       touch: FINISHING_TOUCHES.plan,
-      ai: stubClient(),
+      ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
       logger: Logger.silent(),
@@ -242,7 +255,6 @@ describe('stacked delivery', () => {
   it('failure case - a provider error falls back to suggestions', async () => {
     // The work is done; losing it because a branch could not be pushed would
     // waste it.
-    await writeFile(join(root, 'seed.txt'), 'edited\n')
 
     const broken = await provider()
     broken.createBranch = async () => {
@@ -253,7 +265,7 @@ describe('stacked delivery', () => {
       provider: broken,
       pullRequest: pr(),
       touch: FINISHING_TOUCHES.docstrings,
-      ai: stubClient(),
+      ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
       logger: Logger.silent(),
@@ -264,14 +276,13 @@ describe('stacked delivery', () => {
   })
 
   it('success case - the stacked body explains what merging it does', async () => {
-    await writeFile(join(root, 'seed.txt'), 'edited\n')
 
     const memory = await provider()
     const result = await runStackedTouch({
       provider: memory,
       pullRequest: pr(),
       touch: FINISHING_TOUCHES.docstrings,
-      ai: stubClient(),
+      ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
       logger: Logger.silent(),
@@ -284,7 +295,6 @@ describe('stacked delivery', () => {
   it('success case - the contributor branch is never written to directly', async () => {
     // The whole safety argument: agent-authored commits must not appear under
     // someone else's name on a branch they are responsible for.
-    await writeFile(join(root, 'seed.txt'), 'edited\n')
 
     const memory = new InMemoryProvider()
     await memory.createBranch('contributor/feature', 'main')
@@ -294,7 +304,7 @@ describe('stacked delivery', () => {
       provider: memory,
       pullRequest: pr(),
       touch: FINISHING_TOUCHES.docstrings,
-      ai: stubClient(),
+      ai: stubClient('end', 'edited\n'),
       workspace: root,
       testCommand: ['true'],
       logger: Logger.silent(),

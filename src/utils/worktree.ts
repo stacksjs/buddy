@@ -4,15 +4,7 @@ import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatError } from './errors'
-import { runGit } from './git'
-
-/**
- * Git flags for operations in a throwaway worktree.
- *
- * The repository's hooks belong to the people working in it: they expect
- * installed dependencies and an interactive author, and a worktree has neither.
- */
-export const NO_HOOKS: readonly string[] = ['-c', 'core.hooksPath=/dev/null']
+import { NO_HOOKS, runGit } from './git'
 
 /**
  * Registry credentials a project usually keeps out of version control.

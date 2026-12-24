@@ -7,12 +7,11 @@ import type {
   ReviewSubmission,
   ReviewSubmissionResult,
 } from './provider'
-import { Buffer } from 'node:buffer'
 import { basename } from 'node:path'
 import process from 'node:process'
 import { BUDDY_BRANCH_PREFIXES, isBuddyBranch } from '../utils/branches'
 import { formatError } from '../utils/errors'
-import { normalizeRepositoryPath } from '../utils/file-changes'
+import { fileChangeBytes, normalizeRepositoryPath } from '../utils/file-changes'
 import { fetchWithTimeout } from '../utils/http'
 import { getDefaultLogger } from '../utils/logger'
 import { withLockFiles } from './lock-files'
@@ -285,7 +284,7 @@ export class BitbucketProvider implements GitProvider {
       if (file.type === 'delete')
         params.append('files', file.path)
       else if (file.encoding && params instanceof FormData)
-        params.append(`/${file.path}`, new Blob([Buffer.from(file.content, 'base64')]), basename(file.path))
+        params.append(`/${file.path}`, new Blob([fileChangeBytes(file)]), basename(file.path))
       else
         params.append(`/${file.path}`, file.content)
     }

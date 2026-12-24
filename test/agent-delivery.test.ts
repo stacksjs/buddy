@@ -1,0 +1,203 @@
+import type { AiClient, AiResponse } from '../src/ai/types'
+import type { GitProvider } from '../src/git/provider'
+import type { PullRequest } from '../src/types'
+import type { GitFixture } from './fixtures/git-repo'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { chmodSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import * as ai from '../src/ai'
+import { runBuild } from '../src/agent/build'
+import { readChangedFiles, takeBaseline } from '../src/agent/changes'
+import { runFixCi } from '../src/ci/run'
+import { NO_CAPABILITIES } from '../src/git/provider'
+import { Logger } from '../src/utils/logger'
+import { createGitFixture } from './fixtures/git-repo'
+import { InMemoryProvider } from './git/in-memory-provider'
+
+const TYPE_ERROR_LOG = `src/app.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.`
+const logger = Logger.silent()
+
+let fixture: GitFixture
+
+beforeEach(() => {
+  fixture = createGitFixture({
+    'package.json': JSON.stringify({ name: 'app', scripts: { test: 'grep -q fixed app.txt' } }),
+    'app.txt': 'broken\n',
+    'old.txt': 'old\n',
+  })
+})
+afterEach(() => fixture.dispose())
+
+const path = (name: string): string => join(fixture.checkout, name)
+
+/** A model that does its work while answering, then says so. */
+function worker(work: () => void, stopReason: AiResponse['stopReason'] = 'end'): AiClient {
+  return {
+    provider: 'anthropic',
+    model: 'test',
+    tokensUsed: 0,
+    async complete(): Promise<AiResponse> {
+      work()
+      return { text: 'Swapped the text.', toolCalls: [], stopReason, usage: { inputTokens: 1, outputTokens: 1 }, model: 'test' }
+    },
+  }
+}
+
+describe('tracking what an agent changed', () => {
+  it('sees every kind of change, committed or not', async () => {
+    writeFileSync(path('mine.txt'), 'already here')
+    const baseline = await takeBaseline(fixture.checkout)
+
+    writeFileSync(path('app.txt'), 'fixed\n')
+    writeFileSync(path('new file.txt'), 'new\n')
+    rmSync(path('old.txt'))
+    fixture.git(fixture.checkout, 'commit', '--quiet', '-m', 'the agent committed', 'app.txt')
+
+    expect((await baseline.changes()).sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: 'app.txt', type: 'update' },
+      { path: 'new file.txt', type: 'create' },
+      { path: 'old.txt', type: 'delete' },
+    ])
+  })
+
+  it('reads binaries faithfully and never follows a link', async () => {
+    const baseline = await takeBaseline(fixture.checkout)
+    const bytes = new Uint8Array([0, 255, 128])
+    writeFileSync(path('icon.png'), bytes)
+    symlinkSync('/etc/hosts', path('link.txt'))
+
+    expect(await readChangedFiles(fixture.checkout, await baseline.changes())).toEqual([
+      { path: 'icon.png', type: 'create', content: Buffer.from(bytes).toString('base64'), encoding: 'base64' },
+    ])
+  })
+})
+
+describe('fix-ci', () => {
+  let comments: string[]
+
+  function repair(client: AiClient, overrides: { headSha?: string, branch?: string } = {}): Promise<string> {
+    comments = []
+    const pr = { number: 7, title: 'x', body: '', head: 'feature', base: 'main', state: 'open' } as PullRequest
+    const provider = {
+      capabilities: () => ({ ...NO_CAPABILITIES, ciLogs: true }),
+      getPullRequests: async () => [pr],
+      getPullRequestHeadSha: async () => overrides.headSha ?? fixture.git(fixture.checkout, 'rev-parse', 'HEAD'),
+      getWorkflowRunLogs: async () => TYPE_ERROR_LOG,
+      createComment: async (_number: number, body: string) => { comments.push(body) },
+      updatePullRequest: async () => pr,
+    } as unknown as GitProvider
+
+    const create = spyOn(ai, 'createAiClient').mockReturnValue(client)
+    return runFixCi({ config: {}, provider, prNumber: 7, runId: 1, workspace: fixture.checkout, logger })
+      .finally(() => create.mockRestore())
+  }
+
+  beforeEach(() => {
+    fixture.git(fixture.checkout, 'checkout', '--quiet', '-b', 'feature')
+    fixture.git(fixture.checkout, 'push', '--quiet', 'origin', 'feature')
+  })
+
+  const remote = (file: string): string => fixture.git(fixture.remote, 'show', `feature:${file}`)
+
+  it('pushes a repair the tests agree with, as one commit', async () => {
+    const status = await repair(worker(() => {
+      writeFileSync(path('app.txt'), 'fixed\n')
+      rmSync(path('old.txt'))
+      fixture.git(fixture.checkout, 'commit', '--quiet', '-am', 'wip')
+      writeFileSync(path('note.txt'), 'why\n')
+    }))
+
+    expect(status).toBe('agent-fix (fixed)')
+    expect(remote('app.txt')).toBe('fixed')
+    expect(fixture.git(fixture.remote, 'log', '--format=%s', 'main..feature')).toBe('fix: repair the failing CI run')
+    expect(fixture.git(fixture.remote, 'diff', '--name-status', 'main', 'feature')).toBe('M\tapp.txt\nA\tnote.txt\nD\told.txt')
+    expect(comments[0]).toContain('Pushed a commit changing')
+  })
+
+  it('does not push one they disagree with', async () => {
+    const status = await repair(worker(() => writeFileSync(path('app.txt'), 'still broken\n')))
+
+    expect(status).toBe('agent-fix')
+    expect(remote('app.txt')).toBe('broken')
+    expect(comments[0]).toContain('tests still fail')
+  })
+
+  it('does not call an explanation or an interrupted run a fix', async () => {
+    expect(await repair(worker(() => {}))).toBe('agent-fix')
+    expect(comments[0]).toContain('No files were changed')
+
+    expect(await repair(worker(() => writeFileSync(path('app.txt'), 'fixed\n'), 'max_tokens'))).toBe('agent-fix')
+    expect(comments[0]).toContain('nothing was pushed')
+    expect(remote('app.txt')).toBe('broken')
+  })
+
+  it('reports a push that was refused', async () => {
+    const hook = join(fixture.remote, 'hooks', 'pre-receive')
+    writeFileSync(hook, '#!/bin/sh\nexit 1\n')
+    chmodSync(hook, 0o755)
+
+    expect(await repair(worker(() => writeFileSync(path('app.txt'), 'fixed\n')))).toBe('agent-fix')
+    expect(comments[0]).toContain('could not push')
+  })
+
+  it('changes nothing when something else is checked out', async () => {
+    let asked = false
+    const status = await repair(worker(() => { asked = true }), { headSha: 'f'.repeat(40) })
+
+    expect(asked).toBe(false)
+    expect(status).toBe('reported')
+    expect(comments[0]).toContain('something else checked out')
+  })
+})
+
+describe('building an issue', () => {
+  let provider: InMemoryProvider
+  const build = (client: AiClient) => runBuild({
+    provider,
+    issue: { number: 12, title: 'Fix the text' },
+    ai: client,
+    workspace: fixture.checkout,
+    baseBranch: 'main',
+    logger,
+  })
+
+  beforeEach(async () => {
+    provider = new InMemoryProvider()
+    await provider.commitChanges('main', 'seed', [{ path: 'app.txt', type: 'create', content: 'broken\n' }], 'main')
+  })
+
+  it('opens a draft pull request, and updates it when asked again', async () => {
+    const { pullRequest, comment } = await build(worker(() => writeFileSync(path('app.txt'), 'fixed\n')))
+
+    expect(pullRequest).toMatchObject({ head: 'buddy/issue-12', base: 'main', draft: true })
+    expect(pullRequest!.body).toStartWith('Closes #12.')
+    expect(pullRequest!.body).toContain('Swapped the text.')
+    expect(pullRequest!.body).toContain('tests pass')
+    expect(comment).toContain(`#${pullRequest!.number}`)
+    expect(await provider.getFileContent('app.txt', 'buddy/issue-12')).toBe('fixed\n')
+
+    fixture.git(fixture.checkout, 'checkout', '--quiet', '--', '.')
+    const again = await build(worker(() => writeFileSync(path('app.txt'), 'nope\n')))
+    expect(again.pullRequest!.number).toBe(pullRequest!.number)
+    expect(again.pullRequest!.body).toContain('do **not** pass')
+  })
+
+  it('opens none without a finished change', async () => {
+    const idle = await build(worker(() => {}))
+    expect(idle).toEqual({ changedFiles: [], comment: 'Swapped the text.' })
+
+    const interrupted = await build(worker(() => writeFileSync(path('app.txt'), 'half'), 'max_tokens'))
+    expect(interrupted.comment).toContain('could not finish')
+    expect(await provider.getPullRequests('open')).toEqual([])
+  })
+
+  it('does not write over what landed in the meantime', async () => {
+    const { pullRequest, comment } = await build(worker(() => {
+      fixture.pushAsTeammate({ 'app.txt': 'theirs\n' })
+      writeFileSync(path('app.txt'), 'fixed\n')
+    }))
+
+    expect(pullRequest).toBeUndefined()
+    expect(comment).toContain('`app.txt`')
+  })
+})
