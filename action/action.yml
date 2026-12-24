@@ -26,9 +26,9 @@ inputs:
     required: false
     default: '2'
   version:
-    description: Version of buddy to run.
+    description: Version of buddy to run. The one of the action when left out, so that pinning the action pins both.
     required: false
-    default: latest
+    default: ''
   verbose:
     description: Log diagnostics to stderr.
     required: false
@@ -45,9 +45,9 @@ runs:
   using: composite
   steps:
     - name: Set up Bun
-      uses: oven-sh/setup-bun@v2
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
-        bun-version: latest
+        bun-version: 1.4.4
 
     - name: Run Buddy
       id: run
@@ -108,7 +108,8 @@ runs:
           args+=(--verbose)
         fi
 
-        version="${BUDDY_VERSION:-latest}"
+        # The action is checked out whole, so the release it belongs to is known.
+        version="${BUDDY_VERSION:-$(bun -p 'require(process.argv[1]).version' "$GITHUB_ACTION_PATH/../package.json")}"
         if [[ ! "$version" =~ ^[A-Za-z0-9._+-]+$ ]]; then
           echo "::error::Invalid Buddy version: $version"
           exit 1

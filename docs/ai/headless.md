@@ -68,7 +68,8 @@ Hand the output to a script through `env:`, as above. Written straight into
 enough to run whatever follows it.
 
 The action is a thin wrapper over the CLI — `bunx @buddysh/buddy run` in any step
-does the same thing.
+does the same thing. It runs the Buddy release it is part of, so pinning the
+action to a tag or a commit pins both; `version:` picks another one.
 
 ## Output escaping
 

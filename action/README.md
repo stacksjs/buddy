@@ -48,7 +48,7 @@ The supported schema subset is `type`, `required`, `properties`, `items` and
 | `output-schema` | JSON Schema the output must satisfy                      |
 | `model`         | Model override                                           |
 | `retries`       | Schema retries before failing (default `2`)              |
-| `version`       | buddy version to run (default `latest`)              |
+| `version`       | buddy version to run (default: the release the action is part of) |
 | `verbose`       | Log diagnostics to stderr                                |
 
 ## Without the action
