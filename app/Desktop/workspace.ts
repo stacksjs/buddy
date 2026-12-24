@@ -13,14 +13,22 @@ const MAX_PAGES_PER_REPO = 5
 const activeChildren = new Set<ReturnType<typeof Bun.spawn>>()
 let exitHookRegistered = false
 
+/** How long a stopped command gets to stop what it started itself. */
+const STOP_GRACE_MS = 2_000
+
+/** Signal a command and everything it started, which share a process group. */
+function stopGroup(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void {
+  try { process.kill(-pid, signal) }
+  catch {}
+}
+
 function trackChild(child: ReturnType<typeof Bun.spawn>): void {
   activeChildren.add(child)
   if (!exitHookRegistered) {
     exitHookRegistered = true
     process.once('exit', () => {
       for (const proc of activeChildren) {
-        try { proc.kill() }
-        catch {}
+        stopGroup(proc.pid, 'SIGTERM')
       }
       activeChildren.clear()
     })
@@ -120,18 +128,33 @@ export interface Checkout {
 }
 
 export async function command(args: string[], options: { cwd?: string, env?: Record<string, string | undefined>, timeout?: number, input?: string } = {}): Promise<{ code: number, output: string, error: string }> {
+  const timeout = options.timeout ?? 20_000
   const child = Bun.spawn(args, {
     cwd: options.cwd,
     env: options.env ?? desktopEnvironment,
     stdin: options.input === undefined ? 'ignore' : Buffer.from(options.input),
     stdout: 'pipe',
     stderr: 'pipe',
-    timeout: options.timeout ?? 20_000,
+    detached: true,
   })
   trackChild(child)
+  let isTimedOut = false
+  let killing: ReturnType<typeof setTimeout> | undefined
+  const stopping = setTimeout(() => {
+    isTimedOut = true
+    stopGroup(child.pid, 'SIGTERM')
+    killing = setTimeout(() => stopGroup(child.pid, 'SIGKILL'), STOP_GRACE_MS)
+  }, timeout)
+  // Nothing a command left in the background outlives it, or holds its output open.
+  const exited = child.exited.finally(() => {
+    clearTimeout(stopping)
+    clearTimeout(killing)
+    stopGroup(child.pid, 'SIGKILL')
+  })
   try {
-    const [code, output, error] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
-    return { code, output, error }
+    const [code, output, error] = await Promise.all([exited, new Response(child.stdout).text(), new Response(child.stderr).text()])
+    if (!isTimedOut) return { code, output, error }
+    return { code: code || 124, output, error: `${error}\nStopped after ${Math.round(timeout / 1000)} seconds.`.trimStart() }
   }
   finally {
     activeChildren.delete(child)
@@ -345,6 +368,8 @@ export function createWorkspace(): Workspace {
       if (!active || (refresh && !active.loading)) {
         let pending = starting.get(status)
         if (!pending) {
+          // A sync also picks up projects registered since the last one.
+          if (refresh) checkouts = undefined
           pending = start(status, gen).finally(() => {
             if (starting.get(status) === pending)
               starting.delete(status)

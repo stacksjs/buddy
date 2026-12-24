@@ -15,11 +15,15 @@ export interface ReviewFixPreview {
   fixes: ProposedFix[]
 }
 
+/** The text that takes the line's place: without the line break a model ends it with. */
+export function replacementText(replacement: string): string {
+  return replacement.replace(/\r\n/g, '\n').replace(/\n$/, '')
+}
+
 /** Render the line replacement as a unified diff against the reviewed commit. */
 export function renderProposedFix({ path, line, original, replacement }: ProposedFix): string {
   const normalizedOriginal = original.replace(/\r$/, '')
-  const normalizedReplacement = replacement.replace(/\r\n/g, '\n').replace(/\n$/, '')
-  const lines = normalizedReplacement.split('\n')
+  const lines = replacementText(replacement).split('\n')
   const separator = path.includes(' ') ? '\t' : ''
   return [
     `--- a/${path}${separator}`,
@@ -60,7 +64,7 @@ export async function previewReviewFixes(ai: AiClient, diff: ParsedDiff, finding
   })
   const isAcceptableReplacement = (replacement: string, original: string): boolean =>
     Boolean(replacement.trim())
-    && replacement !== original
+    && replacementText(replacement) !== original
     && replacement.length <= 8_000
     && !/^\s*```/.test(replacement)
 
@@ -112,6 +116,6 @@ export async function previewReviewFixes(ai: AiClient, diff: ParsedDiff, finding
     if (seenAnchors.has(anchor))
       return []
     seenAnchors.add(anchor)
-    return [{ path: finding.path, line: finding.line, original, replacement }]
+    return [{ path: finding.path, line: finding.line, original, replacement: replacementText(replacement) }]
   })
 }

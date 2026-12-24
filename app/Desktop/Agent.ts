@@ -8,7 +8,7 @@ import { actions, type ActionId } from '../../resources/native/actions'
 import type { ItemKind, ItemState } from '../../resources/native/model'
 import { redact } from '../../src/ai/redact'
 import type { ReviewFixPreview } from '../../src/review/preview'
-import { commitAppliedFix, testAppliedFix, type FixCheck, type FixCommit } from './fix-verification'
+import { commitAppliedFix, removeFixWorktree, testAppliedFix, type FixCheck, type FixCommit } from './fix-verification'
 import { applyReviewFix, availableFixes, recoverReviewFixes } from './review-fixes'
 import { command, createWorkspace, desktopEnvironment, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from './workspace'
 
@@ -33,6 +33,7 @@ const dataDir = process.env.STACKS_DESKTOP_DATA_DIR || join(homedir(), '.buddy',
 const historyFile = join(dataDir, 'runs.json')
 const runs: Run[] = []
 const activeFixes = new Set<string>()
+const worktreeRoot = join(dataDir, 'worktrees')
 try {
   if (historyFile) {
     const saved = JSON.parse(readFileSync(historyFile, 'utf8')) as Run[]
@@ -105,6 +106,16 @@ async function checkoutFor(run: Run) {
   return checkouts[0]
 }
 
+/** Remove the worktrees of a run that leaves the history, except those somebody worked in. */
+async function removeWorktreesOf(run: Run): Promise<void> {
+  for (const [index, worktree] of Object.entries(run.appliedFixes ?? {})) {
+    const fix = run.fixPreview?.fixes[Number(index)]
+    if (!run.fixPreview || !fix || !existsSync(worktree)) continue
+    try { await removeFixWorktree(worktree, worktreeRoot, run.fixPreview.headSha, fix, run.fixCommits?.[Number(index)]) }
+    catch (failure) { console.warn(`Kept ${worktree}: ${redact(failure instanceof Error ? failure.message : String(failure))}`) }
+  }
+}
+
 async function startRun(request: Request) {
   const body = await request.json().catch(() => null) as { action?: string, project?: string, repository?: string, number?: number, kind?: string, confirmed?: boolean } | null
   if (!body || typeof body.action !== 'string' || !Object.hasOwn(actions, body.action)) return respond({ message: 'Select a Buddy action.' }, 400)
@@ -133,7 +144,7 @@ async function startRun(request: Request) {
   runs.unshift(run)
   if (runs.length > 50) {
     const index = runs.findLastIndex(item => item.status !== 'running' && !Array.from(activeFixes).some(key => key.startsWith(`${item.id}/`)))
-    if (index >= 0) runs.splice(index, 1)
+    if (index >= 0) void removeWorktreesOf(runs.splice(index, 1)[0])
   }
   saveRuns()
   const token = workspace.token()
@@ -172,7 +183,7 @@ async function startRun(request: Request) {
   return respond(run, 202)
 }
 
-async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') {
+async function manageFix(request: Request, action: 'apply' | 'test' | 'commit' | 'remove') {
   const body = await request.json().catch(() => null) as { runId?: string, fixIndex?: number, confirmed?: boolean, message?: string } | null
   if (!body || typeof body.runId !== 'string' || typeof body.fixIndex !== 'number' || !Number.isSafeInteger(body.fixIndex) || body.fixIndex < 0)
     return respond({ message: 'Select a saved fix in Runs.' }, 400)
@@ -183,7 +194,7 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
   const fix = preview?.fixes[fixIndex]
   if (!run?.number || !preview || !fix) return respond({ message: 'This fix is no longer available. Run the preview again.' }, 404)
   if (!dataDir) return respond({ message: 'The Buddy data folder is unavailable.' }, 500)
-  const root = join(dataDir, 'worktrees')
+  const root = worktreeRoot
   let worktree = run.appliedFixes?.[fixIndex]
   if (worktree && !existsSync(worktree)) {
     delete run.appliedFixes?.[fixIndex]
@@ -193,7 +204,7 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
   }
   if (action === 'apply' && worktree) return respond({ path: worktree })
   if (action !== 'apply' && !worktree) return respond({ message: 'Apply the fix in a worktree first.' }, 409)
-  if (run.fixCommits?.[fixIndex]) {
+  if (worktree && run.fixCommits?.[fixIndex] && action !== 'remove') {
     if (action === 'test')
       return respond({ message: 'This fix has already been committed.' }, 409)
     return respond(run.fixCommits[fixIndex])
@@ -229,6 +240,15 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
     return respond(check, 202)
   }
   try {
+    if (action === 'remove' && worktree) {
+      const commit = run.fixCommits?.[fixIndex]
+      const branch = await removeFixWorktree(worktree, root, preview.headSha, fix, commit)
+      if (commit && branch) commit.branch = branch
+      delete run.appliedFixes?.[fixIndex]
+      delete run.fixChecks?.[fixIndex]
+      saveRuns()
+      return respond({ removed: true, ...(branch ? { branch } : {}) })
+    }
     if (action === 'commit' && worktree) {
       const commit = await commitAppliedFix(worktree, root, preview.headSha, fix, message)
       run.fixCommits = { ...run.fixCommits, [fixIndex]: commit }
@@ -238,6 +258,8 @@ async function manageFix(request: Request, action: 'apply' | 'test' | 'commit') 
     const checkout = await checkoutFor(run)
     const path = await applyReviewFix(checkout, run.number, preview.headSha, fix, root)
     run.appliedFixes = { ...run.appliedFixes, [fixIndex]: path }
+    // A new worktree starts from the reviewed commit; an earlier commit stays on its branch.
+    delete run.fixCommits?.[fixIndex]
     saveRuns()
     return respond({ path })
   }
@@ -295,6 +317,7 @@ export default async function handleNativeRequest(request: Request): Promise<Res
       if (url.pathname === '/api/runs/apply-fix') return await manageFix(request, 'apply')
       if (url.pathname === '/api/runs/test-fix') return await manageFix(request, 'test')
       if (url.pathname === '/api/runs/commit-fix') return await manageFix(request, 'commit')
+      if (url.pathname === '/api/runs/remove-fix') return await manageFix(request, 'remove')
     }
     return respond({ message: 'Not found.' }, 404)
   }

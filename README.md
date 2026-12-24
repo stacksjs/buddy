@@ -102,8 +102,10 @@ native AppKit controls and runs its own local agent.
   Open **Review diff** on a proposed fix, then select **Apply in new worktree**
   to leave the patch uncommitted in a separate worktree at the reviewed commit.
   **Run tests** finds related Bun tests in that worktree. Once they pass,
-  **Commit fix** commits the patch locally with the message you enter.
-  Copy the worktree path to continue in your editor.
+  **Commit fix** commits the patch locally, on a `review-fix/…` branch, with the
+  message you enter. Copy the worktree path to continue in your editor.
+  **Remove worktree** deletes the folder unless it has changes of your own; Buddy
+  does the same when a run leaves the history.
   Buddy uses your project’s configured AI provider when available. Projects
   without a configured provider can use your existing Codex sign-in and model.
 - **Tools** runs Buddy’s existing local review, dependency, report, audit, and
@@ -462,6 +464,7 @@ echo "https://discord.com/api/webhooks/YOUR/DISCORD/WEBHOOK" > .buddy/discord-we
 ```bash
 # Set environment variables
 export JIRA_API_TOKEN="your-jira-api-token"
+export JIRA_EMAIL="you@your-org.com"  # Account the token belongs to; leave out on Jira Data Center
 export JIRA_BASE_URL="https://your-org.atlassian.net"
 export JIRA_PROJECT_KEY="BUDDY"  # Optional, defaults to BUDDY
 ```

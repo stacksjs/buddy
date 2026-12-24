@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import handleNativeRequest from '../app/Desktop/Agent'
-import { commitAppliedFix, testAppliedFix } from '../app/Desktop/fix-verification'
+import { commitAppliedFix, removeFixWorktree, testAppliedFix } from '../app/Desktop/fix-verification'
 import { applyReviewFix, recoverReviewFixes } from '../app/Desktop/review-fixes'
-import { command, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
+import { command, createWorkspace, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
 import { parseCodexReview } from '../src/ai/providers/codex-cli'
 import { addedDiffLines, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
 import { reviewReport, testResultLabel } from '../resources/native/report'
@@ -171,6 +171,24 @@ test('applies, tests and commits only the reviewed patch in a detached worktree'
     expect(readFileSync(join(noEolWorktree, 'no-eol.ts'), 'utf8')).toBe('first\nfixed')
     const noEolCommit = await commitAppliedFix(noEolWorktree, worktrees, noEolSha, noEolFix, 'fix: no-eol')
     expect(await git(['rev-parse', 'HEAD'], noEolWorktree)).toBe(noEolCommit.sha)
+
+    // A model often ends its replacement with a line break, which is not part of the line.
+    const eolFix = { ...fix, replacement: 'after\n' }
+    const eolWorktree = await applyReviewFix(checkout, 44, headSha, eolFix, worktrees)
+    expect(readFileSync(join(eolWorktree, filename), 'utf8')).toBe('start\nafter\nend\n')
+
+    // Removing keeps a worktree somebody worked in, and a commit on its branch.
+    writeFileSync(join(eolWorktree, 'notes.txt'), 'mine')
+    await expect(removeFixWorktree(eolWorktree, worktrees, headSha, eolFix)).rejects.toThrow('only the reviewed')
+    rmSync(join(eolWorktree, 'notes.txt'))
+    expect(await removeFixWorktree(eolWorktree, worktrees, headSha, eolFix)).toBeUndefined()
+    writeFileSync(join(worktree, 'notes.txt'), 'mine')
+    await expect(removeFixWorktree(worktree, worktrees, headSha, fix, commit)).rejects.toThrow('changes made after')
+    rmSync(join(worktree, 'notes.txt'))
+    expect(await removeFixWorktree(worktree, worktrees, headSha, fix, commit)).toBe(commit.branch)
+    expect([existsSync(eolWorktree), existsSync(worktree)]).toEqual([false, false])
+    expect(await git(['rev-parse', commit.branch!])).toBe(commit.sha)
+    expect((await git(['worktree', 'list'])).split('\n')).toHaveLength(2)
   }
   finally { rmSync(directory, { recursive: true, force: true }) }
 }, 30_000)
@@ -232,3 +250,59 @@ test('registers and removes non-Stacks checkouts and supports dynamic excluded a
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('stops everything a command started when it takes too long', async () => {
+  const started = Date.now()
+  const result = await command(['sh', '-c', 'sleep 30 & echo $!; wait'], { timeout: 300 })
+
+  expect(Date.now() - started).toBeLessThan(5_000)
+  expect(result.code).not.toBe(0)
+  expect(result.error).toContain('Stopped after')
+  const survivor = Number(result.output.trim())
+  expect(survivor).toBeGreaterThan(0)
+  expect(() => process.kill(survivor, 0)).toThrow()
+})
+
+test('does not wait for what a finished command left in the background', async () => {
+  const started = Date.now()
+  const result = await command(['sh', '-c', 'sleep 30 & echo done'], { timeout: 10_000 })
+
+  expect([result.code, result.output]).toEqual([0, 'done\n'])
+  expect(Date.now() - started).toBeLessThan(5_000)
+})
+
+test('finds newly registered projects when syncing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'buddy-sync-'))
+  const saved = { file: process.env.BUDDY_PROJECTS_FILE, token: process.env.GH_TOKEN }
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async () => Response.json([])) as unknown as typeof fetch
+  process.env.BUDDY_PROJECTS_FILE = join(dir, 'projects.json')
+  process.env.GH_TOKEN = 'test-token'
+  try {
+    const workspace = createWorkspace()
+    const before = await workspace.feed('open')
+    const repo = join(dir, 'late')
+    mkdirSync(repo)
+    await command(['git', 'init', '-q'], { cwd: repo })
+    await command(['git', 'remote', 'add', 'origin', 'https://github.com/acme/late.git'], { cwd: repo })
+    // Registered by the CLI, which this process does not hear about.
+    const entry = { id: 'buddy-late', name: 'late', path: repo }
+    writeFileSync(join(dir, 'projects.json'), JSON.stringify([entry]))
+    while ((await workspace.feed('open')).loading)
+      await Bun.sleep(5)
+
+    const after = await workspace.feed('open', true)
+    expect(before.projects.some(project => project.id === entry.id)).toBe(false)
+    expect(after.projects.some(project => project.id === entry.id)).toBe(true)
+  }
+  finally {
+    globalThis.fetch = realFetch
+    for (const [name, value] of [['BUDDY_PROJECTS_FILE', saved.file], ['GH_TOKEN', saved.token]] as const) {
+      if (value === undefined)
+        delete process.env[name]
+      else
+        process.env[name] = value
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+}, 20_000)

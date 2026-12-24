@@ -637,7 +637,7 @@ onMount(() => {
                     </View>
                   </View>
                   <View :if="!fix.worktree" class="flex-row items-center gap-[12px] pt-[3px]">
-                    <Text class="flex-1 text-[11px]" :style="{color: colors().muted}" :text="'Apply the patch to a separate local worktree.'" />
+                    <Text class="flex-1 text-[11px]" :style="{color: colors().muted}" :text="fix.commit?.branch ? 'Committed on ' + fix.commit.branch + '. Applying again starts over in a new worktree.' : 'Apply the patch to a separate local worktree.'" />
                     <Button :title="applyingFix() === fix.key ? 'Applying…' : 'Apply in new worktree'" appearance="mac" variant="primary" :disabled="!!applyingFix()" :testID="'apply-fix-' + fix.index" @click="manageFix(fix, 'apply')" />
                   </View>
                 </View>
@@ -645,8 +645,9 @@ onMount(() => {
                 <View :if="fix.worktree" class="px-[14px] py-[12px] gap-[8px] border-t" :style="{borderColor: colors().line}">
                   <View class="flex-row items-center gap-[9px]">
                     <Icon :symbol="fix.commit ? 'checkmark.seal.fill' : 'folder'" class="w-[15px] h-[15px] shrink-0" :style="{color: fix.commit ? colors().success : colors().accent}" />
-                    <Text class="flex-1 text-[13px] font-semibold" :style="{color: colors().text}" :text="fix.commit ? 'Committed locally · ' + fix.commit.sha.slice(0, 12) : 'Applied to local worktree'" :testID="'applied-fix-' + fix.index" />
+                    <Text class="flex-1 text-[13px] font-semibold" :style="{color: colors().text}" :text="fix.commit ? 'Committed locally · ' + (fix.commit.branch || fix.commit.sha.slice(0, 12)) : 'Applied to local worktree'" :testID="'applied-fix-' + fix.index" />
                     <Button :title="copyFeedback()?.key === fix.key ? copyFeedback().text : 'Copy path'" appearance="mac" accessibilityLabel="Copy worktree path" :testID="'worktree-path-' + fix.index" @click="copyWorktree(fix)" />
+                    <Button title="Remove worktree" appearance="mac" :disabled="!!applyingFix() || fix.check?.status === 'running'" :testID="'remove-fix-' + fix.index" @click="manageFix(fix, 'remove')" />
                   </View>
                   <Text :if="fix.commit?.message" class="text-[12px]" :style="{color: colors().text}" :text="fix.commit.message" selectable="true" />
                   <Text class="text-[11px]" :style="{color: colors().muted}" :text="fix.worktree" selectable="true" />

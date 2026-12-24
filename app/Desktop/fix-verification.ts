@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { redact } from '../../src/ai/redact'
-import type { ProposedFix } from '../../src/review/preview'
+import { replacementText, type ProposedFix } from '../../src/review/preview'
 import { reviewGit } from './review-fixes'
 import { command, desktopEnvironment } from './workspace'
 
@@ -16,18 +16,26 @@ export interface FixCheck {
 export interface FixCommit {
   sha: string
   message: string
+  /** Local branch that keeps the commit once its worktree is gone */
+  branch?: string
 }
 
 function cleanOutput(output: string): string {
   return redact(stripVTControlCharacters(output)).trim().slice(-24_000)
 }
 
-/** Verify that the worktree has exactly the approved, unstaged replacement. */
-export async function requireAppliedFix(worktree: string, root: string, head: string, fix: ProposedFix): Promise<string> {
+/** Resolve a saved worktree, which has to be one Buddy created. */
+function fixWorktree(worktree: string, root: string): string {
   if (!existsSync(worktree) || !existsSync(root)) throw new Error('Buddy could not find the saved fix worktree.')
   const path = realpathSync(worktree)
   if (dirname(path) !== realpathSync(root) || !lstatSync(join(path, '.git'), { throwIfNoEntry: false })?.isFile())
     throw new Error('The saved fix folder is not a Buddy worktree.')
+  return path
+}
+
+/** Verify that the worktree has exactly the approved, unstaged replacement. */
+export async function requireAppliedFix(worktree: string, root: string, head: string, fix: ProposedFix): Promise<string> {
+  const path = fixWorktree(worktree, root)
 
   const [location, branch, status, before, summary] = await Promise.all([
     reviewGit(path, ['rev-parse', '--show-toplevel', 'HEAD']),
@@ -43,7 +51,7 @@ export async function requireAppliedFix(worktree: string, root: string, head: st
 
   const original = before.output.split('\n')
   if (original[fix.line - 1] !== fix.original) throw new Error('The saved patch no longer matches the reviewed commit.')
-  original[fix.line - 1] = fix.replacement
+  original[fix.line - 1] = replacementText(fix.replacement)
   const file = join(path, fix.path)
   if (!lstatSync(file, { throwIfNoEntry: false })?.isFile() || realpathSync(file) !== file || readFileSync(file, 'utf8') !== original.join('\n'))
     throw new Error('The file has changed since the fix was applied.')
@@ -112,5 +120,45 @@ export async function commitAppliedFix(worktree: string, root: string, head: str
   if (result.code !== 0) throw new Error(cleanOutput(result.error || result.output) || 'Git could not commit the fix.')
   const commit = await reviewGit(path, ['rev-parse', 'HEAD'])
   if (commit.code !== 0) throw new Error('Git committed the patch, but Buddy could not read the new commit ID.')
-  return { sha: commit.output.trim(), message }
+  const sha = commit.output.trim()
+  return { sha, message, branch: await keepOnBranch(path, sha) }
+}
+
+/** Point a branch at a commit, which nothing else would once the worktree is gone. */
+async function keepOnBranch(path: string, sha: string): Promise<string> {
+  const branch = `review-fix/${sha.slice(0, 12)}`
+  const result = await reviewGit(path, ['branch', '--force', '--no-track', branch, sha])
+  if (result.code !== 0) throw new Error(`Git committed ${sha.slice(0, 12)}, but could not create a branch for it. ${cleanOutput(result.error)}`)
+  return branch
+}
+
+/**
+ * Remove a fix worktree that holds nothing but what Buddy put there.
+ *
+ * @param fix - The fix the worktree was created for
+ * @param commit - Its commit, when it was committed
+ * @returns Branch that keeps the commit, when there is one
+ * @throws When the worktree has other changes or commits
+ */
+export async function removeFixWorktree(worktree: string, root: string, head: string, fix: ProposedFix, commit?: FixCommit): Promise<string | undefined> {
+  const path = fixWorktree(worktree, root)
+  let branch: string | undefined
+  if (commit) {
+    const [current, status] = await Promise.all([
+      reviewGit(path, ['rev-parse', 'HEAD']),
+      reviewGit(path, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
+    ])
+    if (current.code !== 0 || current.output.trim() !== commit.sha || status.code !== 0 || status.output)
+      throw new Error('The worktree has changes made after the fix was committed. Remove it yourself once you no longer need them.')
+    branch = await keepOnBranch(path, commit.sha)
+  }
+  else {
+    await requireAppliedFix(path, root, head, fix)
+  }
+
+  const repository = await reviewGit(path, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  if (repository.code !== 0) throw new Error('Buddy could not find the repository of the worktree.')
+  const removed = await reviewGit(root, ['--git-dir', repository.output.trimEnd(), 'worktree', 'remove', '--force', '--', path])
+  if (removed.code !== 0) throw new Error(`Git could not remove the worktree. ${cleanOutput(removed.error)}`)
+  return branch
 }
