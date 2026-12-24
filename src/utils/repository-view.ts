@@ -43,6 +43,9 @@ export interface RepositoryView {
 const MAX_OUTPUT_BYTES = 4_000_000
 const TIMEOUT_MS = 20_000
 
+/** Room for the name of every file there is, which only its directories are taken from. */
+const MAX_LISTING_BYTES = 200_000_000
+
 /** Matches to return, in all and from one file. */
 const MAX_MATCHES = 100
 const MAX_MATCHES_PER_FILE = 20
@@ -64,7 +67,7 @@ export function openRepository(root: string, source: RepositorySource): Reposito
   /** The files at or below a path, for the versions git keeps no tree of. */
   const filesAt = async (path?: string): Promise<string[]> => {
     const scope = source === 'index' ? ['--cached'] : ['--cached', '--others', '--exclude-standard']
-    const output = await run(root, ['ls-files', '-z', ...scope, ...path ? ['--', `:(literal)${path}`] : []])
+    const output = await run(root, ['ls-files', '-z', ...scope, ...path ? ['--', `:(literal)${path}`] : []], [0], MAX_LISTING_BYTES)
     return output.text.split('\0').filter(Boolean)
   }
 
@@ -88,7 +91,8 @@ export function openRepository(root: string, source: RepositorySource): Reposito
       // git grep exits with 1 when nothing matched.
       ], [0, 1])
 
-      const found = text.split('\n').flatMap((entry): SearchMatch[] => {
+      // The last line of a search that was cut short may be half of one.
+      const found = text.split('\n').slice(0, isCut ? -1 : undefined).flatMap((entry): SearchMatch[] => {
         const [name, line, ...rest] = entry.split('\0')
         if (!name || !line || rest.length === 0)
           return []
@@ -108,7 +112,7 @@ export function openRepository(root: string, source: RepositorySource): Reposito
       const name = normalizeRepositoryPath(path)
       const content = source === 'working-tree'
         ? (await filesAt(name)).includes(name) ? await readInside(root, name) : null
-        : await run(root, ['cat-file', 'blob', `${commit ?? ':0'}:./${name}`]).then(({ text }) => text, () => null)
+        : await readBlob(root, `${commit ?? ':0'}:./${name}`)
       if (content?.includes('\0'))
         throw new Error(`Not a text file: ${name}`)
       return content
@@ -193,26 +197,40 @@ async function readInside(root: string, name: string): Promise<string | null> {
   if (!info?.isFile())
     return null
   const inside = relative(await realpath(root), await realpath(target))
-  return inside.startsWith(`..${sep}`) || inside === '..' ? null : await Bun.file(target).text()
+  if (inside.startsWith(`..${sep}`) || inside === '..')
+    return null
+  if (info.size > MAX_OUTPUT_BYTES)
+    throw new Error(`Too large to read: ${name}`)
+  return await Bun.file(target).text()
+}
+
+/** Read a file git has, or null when it has no such file. */
+async function readBlob(root: string, object: string): Promise<string | null> {
+  const blob = await run(root, ['cat-file', 'blob', object]).catch(() => null)
+  if (blob?.isCut)
+    throw new Error(`Too large to read: ${object.slice(object.indexOf('./') + 2)}`)
+  return blob?.text ?? null
 }
 
 /** Run git, keeping what fits of its output. */
-async function run(root: string, args: string[], expected: number[] = [0]): Promise<{ text: string, isCut: boolean }> {
+async function run(root: string, args: string[], expected: number[] = [0], maxBuffer = MAX_OUTPUT_BYTES): Promise<{ text: string, isCut: boolean }> {
   const child = Bun.spawn(['git', ...args], {
     cwd: root,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
-    maxBuffer: MAX_OUTPUT_BYTES,
+    maxBuffer,
     timeout: TIMEOUT_MS,
   })
   const [text, detail, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
-  // Killed for saying too much, which still leaves all it said until then.
-  if (exitCode === null && text.length > 0)
-    return { text: text.slice(0, text.lastIndexOf('\n') + 1), isCut: true }
-  if (exitCode === null)
-    throw new Error(`git ${args[0]} took too long`)
+  // Killed for saying too much, or for taking too long. What it said until
+  // then still counts.
+  if (child.signalCode) {
+    if (!text)
+      throw new Error(`git ${args[0]} took too long`)
+    return { text, isCut: true }
+  }
   if (!expected.includes(exitCode))
     throw new Error(redact(detail).trim().replace(/^fatal: /, '') || `git ${args[0]} exited with code ${exitCode}`)
   return { text, isCut: false }

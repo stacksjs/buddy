@@ -92,6 +92,24 @@ describe('openRepository', () => {
   })
 })
 
+describe('more than fits', () => {
+  it('edge case - a search that prints too much returns what came first', async () => {
+    writeFileSync(join(fixture.checkout, 'huge.txt'), `needle ${'x'.repeat(200)}\n`.repeat(40_000))
+    const { matches, isCut } = await openRepository(fixture.checkout, 'working-tree').search({ pattern: 'needle' })
+
+    expect(isCut).toBe(true)
+    expect(matches[0]).toMatchObject({ path: 'huge.txt', line: 1 })
+  })
+
+  it('failure case - says so about a file it cannot return whole', async () => {
+    writeFileSync(join(fixture.checkout, 'huge.txt'), 'x'.repeat(5_000_000))
+    fixture.git(fixture.checkout, 'add', 'huge.txt')
+
+    for (const source of ['index', 'working-tree'] as const)
+      await expect(openRepository(fixture.checkout, source).read('huge.txt')).rejects.toThrow('Too large to read: huge.txt')
+  })
+})
+
 describe('openCommit', () => {
   it('success case - fetches a commit nobody has checked out, changing nothing else', async () => {
     fixture.pushAsTeammate({ 'src/late.ts': 'late()\n' })
