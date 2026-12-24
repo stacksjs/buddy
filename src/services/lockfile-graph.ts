@@ -19,6 +19,7 @@ const IGNORED_DIRS = new Set([
 
 const LOCKFILE_NAMES = new Set([
   'bun.lock',
+  'bun.lockb',
   'package-lock.json',
   'pnpm-lock.yaml',
   'yarn.lock',
@@ -103,6 +104,8 @@ export interface LockfilePackage {
 export interface LockfileScanResult {
   lockfiles: string[]
   packages: LockfilePackage[]
+  /** Lockfiles whose packages could not be read, each with the reason */
+  unreadable: Array<{ file: string, reason: string }>
 }
 
 /**
@@ -1185,6 +1188,41 @@ export function parseLockfile(path: string, content: string, context: LockfileCo
   }
 }
 
+/**
+ * Why a lockfile's packages cannot be read, if they cannot.
+ *
+ * {@link parseLockfile} returns no packages for one it does not understand,
+ * which looks the same as a project without dependencies.
+ *
+ * @param path - Lockfile path; only the file name is considered
+ * @param content - Lockfile content
+ * @returns The reason, or null when the lockfile can be read
+ */
+export function lockfileProblem(path: string, content: string): string | null {
+  const name = path.split('/').pop() ?? ''
+  if (name === 'bun.lockb')
+    return 'it is in Bun\'s old binary format; `bun install --save-text-lockfile` writes a readable one'
+  if (/^<{7} /m.test(content))
+    return 'it has unresolved merge conflicts'
+
+  if (name === 'pnpm-lock.yaml') {
+    const version = /^lockfileVersion:\s*['"]?([\d.]+)/m.exec(content)?.[1]
+    if (!version)
+      return 'it does not say which format it is in'
+    return Number.parseFloat(version) < 6 ? `format ${version} is not supported; pnpm 8 and later write a newer one` : null
+  }
+
+  if (['bun.lock', 'package-lock.json', 'pantry.lock', 'composer.lock', 'Pipfile.lock'].includes(name)) {
+    try {
+      parseJsonc(content)
+    }
+    catch {
+      return 'it is not valid JSON'
+    }
+  }
+  return null
+}
+
 /** Read a file, or undefined when it is missing or unreadable. */
 function readOptional(path: string): string | undefined {
   try {
@@ -1206,22 +1244,31 @@ export function scanLockfilePackages(
 ): LockfileScanResult {
   const lockfiles: string[] = []
   const packages: LockfilePackage[] = []
+  const unreadable: LockfileScanResult['unreadable'] = []
 
   if (!existsSync(rootDir))
-    return { lockfiles, packages }
+    return { lockfiles, packages, unreadable }
 
-  for (const path of discoverLockfiles(rootDir)) {
-    const content = readOptional(join(rootDir, path))
-    if (content === undefined)
+  const discovered = discoverLockfiles(rootDir)
+  for (const path of discovered) {
+    // Bun reads the text lockfile when both are there.
+    if (path.endsWith('bun.lockb') && discovered.includes(path.slice(0, -1)))
       continue
 
-    const ecosystem = lockfileEcosystem(path)
     lockfiles.push(path)
+    const content = readOptional(join(rootDir, path))
+    const reason = content === undefined ? 'it cannot be opened' : lockfileProblem(path, content)
+    if (content === undefined || reason) {
+      unreadable.push({ file: path, reason: reason ?? '' })
+      continue
+    }
+
+    const ecosystem = lockfileEcosystem(path)
     packages.push(...parseLockfile(path, content, {
       directNames: ecosystem ? directNamesByEcosystem?.get(ecosystem) : undefined,
       goMod: ecosystem === 'Go' ? readOptional(join(rootDir, dirname(path), 'go.mod')) : undefined,
     }))
   }
 
-  return { lockfiles, packages }
+  return { lockfiles, packages, unreadable }
 }
