@@ -107,6 +107,14 @@ silently do nothing, they are capabilities: `reopenPullRequest` is absent from
 the Bitbucket provider entirely, so a caller that gates on the flag degrades
 and a caller that does not gets a `TypeError` at the point of the mistake.
 
+Bitbucket identifies people by account ID or uuid only. Put those in
+`pullRequest.reviewers`; a nickname works when exactly one member of the
+workspace has it and the token may list members.
+
+Its API cannot move a branch either, so refreshing a pull request rebuilds the
+branch with git. That needs a checkout with the repository as `origin` and a
+token with write access to it, both of which a pipeline has.
+
 `supports()` checks both the flag and the method's presence, so a provider
 that declares a capability it did not implement is treated as not having it
 rather than producing a `TypeError` at the call site.
