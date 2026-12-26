@@ -1,4 +1,5 @@
 import type { NativeClipboard } from './browser-clipboard'
+import { alignedTable, fenced } from './aligned-table'
 import { writeClipboardText } from './browser-clipboard'
 import { setTranscriptCodeWrap } from './transcript-markdown'
 
@@ -48,6 +49,24 @@ function tableCsv(table: HTMLTableElement): string {
   }).join(',')).join('\n')
 }
 
+async function writeForChat(target: Element, native: NativeClipboard | undefined, table: HTMLTableElement): Promise<void> {
+  const aligned = alignedTable([...table.rows].map(row => [...row.cells].map(cell => tableCell(cell, false))),
+    [...table.rows[0]?.cells ?? []].map(cell => cell.style.textAlign))
+  const text = fenced(aligned)
+  const clipboard = target.ownerDocument.defaultView?.navigator.clipboard
+  // The native bridge carries one format, and every chat app reads the fence.
+  if (native || !clipboard?.write || typeof ClipboardItem === 'undefined') {
+    await writeClipboardText(target, text, native)
+    return
+  }
+  const block = target.ownerDocument.createElement('pre')
+  block.textContent = aligned
+  await clipboard.write([new ClipboardItem({
+    'text/html': new Blob(['<meta charset="utf-8">' + block.outerHTML], { type: 'text/html' }),
+    'text/plain': new Blob([text], { type: 'text/plain' }),
+  })])
+}
+
 async function writeHtml(target: Element, native: NativeClipboard | undefined, html: string): Promise<void> {
   const richHtml = '<meta charset="utf-8">' + html
   if (native?.writeHTML) {
@@ -84,6 +103,7 @@ export async function useTranscriptControl(target: EventTarget | null, native?: 
   const table = copy.closest('.transcript-table')?.querySelector('table')
   if (!table) return
   if (format === 'html') await writeHtml(copy, native, table.outerHTML)
+  else if (format === 'chat') await writeForChat(copy, native, table)
   else await writeClipboardText(copy, format === 'csv' ? tableCsv(table) : tableMarkdown(table), native)
   const details = copy.closest('details')
   if (details) {

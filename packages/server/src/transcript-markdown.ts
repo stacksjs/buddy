@@ -59,6 +59,7 @@ markdown.renderer.rules.table_close = () => `</table></div><details class="trans
   <button type="button" data-copy-table="markdown">Copy as Markdown</button>
   <button type="button" data-copy-table="csv">Copy as CSV</button>
   <button type="button" data-copy-table="html">Copy as HTML</button>
+  <button type="button" data-copy-table="chat">Copy for chat apps</button>
   </div></details></div>\n`
 
 export function renderTranscriptMarkdown(source: string): string {
