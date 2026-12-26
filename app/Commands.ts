@@ -38,4 +38,5 @@ export default {
   'devices': 'Devices',
   'worktrees': 'Worktrees',
   'workflows': 'Workflows',
+  'service': 'Service',
 } satisfies CommandRegistry
