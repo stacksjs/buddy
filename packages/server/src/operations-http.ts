@@ -9,13 +9,16 @@ import { Database } from 'bun:sqlite'
 import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type NextPromptContext } from './composer-enhancements'
 import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
+import { cancelForgejoAutoMerge, enableForgejoAutoMerge, listGitLabPipelineJobs, retryFailedGitLabPipelineJobs, retryGitLabJob, type ForgejoMergeMethod } from './forge-ci-automerge'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, type GuestAccessScope } from './hosted-relay'
+import { JiraCloudClient } from './jira-issues'
 import { loadEffectivePolicy } from './managed-policy'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
 import { readRepositoryBody } from './repository-commit'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
+import { normalizeQuestionTopic, resolveThreadMcpServers, resolveThreadSkills, ThreadCapabilitiesStore } from './thread-capabilities'
 import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
 import { prepareReadAloudSegments, renderTableAsSvgImage } from './transcript-read-aloud'
 import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
@@ -44,6 +47,10 @@ export const operationRoutes = new Set([
   '/api/files/markdown-preview',
   '/api/transcript/read-aloud',
   '/api/transcript/table-image',
+  '/api/threads/capabilities',
+  '/api/jira/issues',
+  '/api/forges/gitlab/ci',
+  '/api/forges/forgejo/auto-merge',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -53,6 +60,7 @@ export class OperationStores {
   readonly guests: GuestAccessStore
   readonly consent: NativeHistoryConsentStore
   readonly threadGroups: ThreadGroupStore
+  readonly threadCapabilities: ThreadCapabilitiesStore
   readonly previewAuth = new PreviewAuthVault()
 
   constructor(databasePath: string) {
@@ -60,6 +68,7 @@ export class OperationStores {
     this.guests = new GuestAccessStore(this.db)
     this.consent = new NativeHistoryConsentStore(this.db)
     this.threadGroups = new ThreadGroupStore(this.db)
+    this.threadCapabilities = new ThreadCapabilitiesStore(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
         id TEXT PRIMARY KEY,
@@ -437,6 +446,142 @@ export async function respondOperations(
       aligns: Array.isArray(body.aligns) ? body.aligns as string[] : undefined,
     })
     return json({ mimeType: 'image/svg+xml', svg })
+  }
+
+  if (url.pathname === '/api/threads/capabilities') {
+    const sessionId = Number(url.searchParams.get('session') ?? '0')
+    if (!Number.isSafeInteger(sessionId) || sessionId <= 0 || !state.sessions.has(sessionId)) {
+      return json({ error: 'missing-session' }, 404)
+    }
+    if (request.method === 'GET') {
+      const override = stores.threadCapabilities.get(sessionId)
+      const session = state.sessions.get(sessionId)!
+      const workspace = state.workspaces.get(session.workspaceId)
+      const profile = workspace ? state.profiles.get(workspace.profileId) : undefined
+      const mcpServers = resolveThreadMcpServers(profile?.mcpServers ?? [], override)
+      const availableSkills = url.searchParams.getAll('skill')
+      const skills = resolveThreadSkills(availableSkills, override)
+      return json({ override, mcpServers, skills })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    if (body.action === 'clear') {
+      return json({ cleared: stores.threadCapabilities.clear(sessionId) })
+    }
+    const override = stores.threadCapabilities.set(sessionId, {
+      enabledMcpServers: Array.isArray(body.enabledMcpServers) ? body.enabledMcpServers as string[] : undefined,
+      disabledMcpServers: Array.isArray(body.disabledMcpServers) ? body.disabledMcpServers as string[] : undefined,
+      enabledSkills: Array.isArray(body.enabledSkills) ? body.enabledSkills as string[] : undefined,
+      disabledSkills: Array.isArray(body.disabledSkills) ? body.disabledSkills as string[] : undefined,
+    })
+    return json({ override, topicExample: normalizeQuestionTopic({ topic: typeof body.topic === 'string' ? body.topic : undefined }) })
+  }
+
+  if (url.pathname === '/api/jira/issues') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.siteUrl !== 'string' || typeof body.email !== 'string' || typeof body.apiToken !== 'string') {
+      return json({ error: 'invalid' }, 400)
+    }
+    try {
+      const client = new JiraCloudClient({
+        siteUrl: body.siteUrl,
+        email: body.email,
+        apiToken: body.apiToken,
+      })
+      const action = typeof body.action === 'string' ? body.action : 'search'
+      if (action === 'search') {
+        const result = await client.searchIssues({
+          jql: typeof body.jql === 'string' ? body.jql : undefined,
+          maxResults: typeof body.maxResults === 'number' ? body.maxResults : undefined,
+          nextPageToken: typeof body.nextPageToken === 'string' ? body.nextPageToken : undefined,
+        })
+        return json(result)
+      }
+      if (action === 'get' && typeof body.issueKey === 'string') {
+        return json({ issue: await client.getIssue(body.issueKey) })
+      }
+      if (action === 'transitions' && typeof body.issueKey === 'string') {
+        return json({ transitions: await client.listTransitions(body.issueKey) })
+      }
+      if (action === 'transition' && typeof body.issueKey === 'string' && typeof body.transitionId === 'string') {
+        await client.transitionIssue(body.issueKey, body.transitionId)
+        return json({ transitioned: true })
+      }
+      if (action === 'comment' && typeof body.issueKey === 'string' && typeof body.comment === 'string') {
+        return json({ comment: await client.addComment(body.issueKey, body.comment) }, 201)
+      }
+      if (action === 'create' && typeof body.projectKey === 'string' && typeof body.summary === 'string') {
+        const created = await client.createIssue({
+          projectKey: body.projectKey,
+          summary: body.summary,
+          description: typeof body.description === 'string' ? body.description : undefined,
+          issueType: typeof body.issueType === 'string' ? body.issueType : undefined,
+          labels: Array.isArray(body.labels) ? body.labels.filter((l): l is string => typeof l === 'string') : undefined,
+        })
+        return json({ issue: created }, 201)
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'jira-error' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/forges/gitlab/ci') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.projectPath !== 'string' || typeof body.token !== 'string') {
+      return json({ error: 'invalid' }, 400)
+    }
+    const config = {
+      host: typeof body.host === 'string' ? body.host : undefined,
+      projectPath: body.projectPath,
+      token: body.token,
+    }
+    try {
+      if (body.action === 'list-jobs' && typeof body.pipelineId === 'number') {
+        return json({ jobs: await listGitLabPipelineJobs(config, body.pipelineId) })
+      }
+      if (body.action === 'retry-job' && typeof body.jobId === 'number') {
+        return json({ job: await retryGitLabJob(config, body.jobId) })
+      }
+      if (body.action === 'retry-failed' && typeof body.pipelineId === 'number') {
+        return json({ jobs: await retryFailedGitLabPipelineJobs(config, body.pipelineId) })
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'gitlab-ci-error' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/forges/forgejo/auto-merge') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.baseUrl !== 'string' || typeof body.owner !== 'string'
+      || typeof body.repo !== 'string' || typeof body.token !== 'string' || typeof body.prNumber !== 'number') {
+      return json({ error: 'invalid' }, 400)
+    }
+    const config = {
+      baseUrl: body.baseUrl,
+      owner: body.owner,
+      repo: body.repo,
+      token: body.token,
+    }
+    try {
+      if (body.action === 'cancel') {
+        return json(await cancelForgejoAutoMerge(config, body.prNumber))
+      }
+      return json(await enableForgejoAutoMerge(config, body.prNumber, {
+        method: typeof body.method === 'string' ? body.method as ForgejoMergeMethod : undefined,
+        deleteBranchAfterMerge: typeof body.deleteBranchAfterMerge === 'boolean' ? body.deleteBranchAfterMerge : undefined,
+      }))
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'forgejo-error' }, 400)
+    }
   }
 
   return json({ error: 'not-found' }, 404)
