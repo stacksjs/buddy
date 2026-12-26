@@ -54,7 +54,6 @@ A search of the Harness source found no implementation of these.
 - Load a custom frontend ([#51214](https://github.com/pingdotgg/t3code/pull/51214))
 - Duplicate browser tabs ([#29681](https://github.com/pingdotgg/t3code/pull/29681))
 - Read EPUB files with captions and narration ([#44015](https://github.com/pingdotgg/t3code/pull/44015))
-- Localize the interface ([#41463](https://github.com/pingdotgg/t3code/pull/41463))
 
 ### Integrations
 
@@ -66,6 +65,7 @@ A search of the Harness source found no implementation of these.
 
 Harness has related code. Compare the behavior before starting work.
 
+- Localize the interface ([#41463](https://github.com/pingdotgg/t3code/pull/41463))
 - Several repositories in one project ([#35925](https://github.com/pingdotgg/t3code/pull/35925))
 - Several Linear accounts and teams ([#39179](https://github.com/pingdotgg/t3code/pull/39179))
 - Read and retry GitLab CI jobs ([#45027](https://github.com/pingdotgg/t3code/pull/45027))
