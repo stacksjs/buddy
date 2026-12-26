@@ -104,6 +104,12 @@ function createFinder(transcript: HTMLElement, bodies: () => Iterable<HTMLElemen
 
   const observer = new MutationObserver(() => {
     if (!pattern || refreshTimer !== undefined) return
+    // Output replaces the whole screen, and its highlights, on every frame.
+    // Searching again before the browser paints keeps them from flickering.
+    if (newestFirst) {
+      refresh(false)
+      return
+    }
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined
       refresh(false)
