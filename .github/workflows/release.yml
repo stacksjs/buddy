@@ -40,3 +40,26 @@ jobs:
         uses: stacksjs/action-releaser@v1.2.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  macos-dmg:
+    runs-on: macos-15
+    needs: release
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@485c7b102fe14f8af00b57441a13dc3daa1505e7 # v0.10.39
+        with:
+          version: '0.11.231'
+          install: 'false'
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check Packaging Prerequisites
+        run: bun --config=/dev/null scripts/package-macos-dmg.ts --check-prereqs
+
+      - name: Verify Packaging Plan
+        run: bun --config=/dev/null scripts/package-macos-dmg.ts --dry-run

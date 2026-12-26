@@ -28,6 +28,8 @@ export { checkPreviewAccess, ExternalRepositoryRegistry, parseProjectPreviewTarg
 export type { ExternalRepositoryEntry, PreviewAccessCheck, PreviewActorRole, ProjectPreviewTarget, SparseRewindPlan } from './preview-policy'
 export { GUEST_ACCESS_SCOPES, GuestAccessStore, selectEnvironmentRoute, startHostedRelay } from './hosted-relay'
 export type { EnvironmentRouteKind, GuestAccessScope, GuestGrant, HostedRelayHandle, LinkedEnvironment, LinkedEnvironmentRoute } from './hosted-relay'
+export { compareSemver, craftUpdaterBridgeConfig, parseSemver, selectUpdateRelease, verifyArtifactChecksum } from './desktop-updater'
+export type { CraftUpdaterBridgePayload, DistributionTarget, ReleaseArtifact, ReleaseChannel, ReleaseManifest, UpdateCheckResult } from './desktop-updater'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'
