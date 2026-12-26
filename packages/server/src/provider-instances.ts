@@ -71,7 +71,15 @@ function launchConfig(row: ProviderRow, workspacePath?: string): SavedProviderLa
   }
 }
 
-function providerSettings(row: Pick<ProviderRow, 'config'>): { name?: unknown, chatGptClientId?: unknown, codexSharedHome?: unknown, kiroCredentialId?: unknown, enabled?: unknown } {
+function providerSettings(row: Pick<ProviderRow, 'config'>): {
+  name?: unknown
+  chatGptClientId?: unknown
+  codexSharedHome?: unknown
+  kiroCredentialId?: unknown
+  enabled?: unknown
+  accent?: unknown
+  disabledWorkspaces?: unknown
+} {
   try {
     const parsed = JSON.parse(row.config ?? '{}')
     return parsed && typeof parsed === 'object' ? parsed : {}
@@ -79,6 +87,19 @@ function providerSettings(row: Pick<ProviderRow, 'config'>): { name?: unknown, c
   catch {
     return {}
   }
+}
+
+const ACCENT_COLOR = /^#[\da-f]{6}$/iu
+
+function accountAccent(row: Pick<ProviderRow, 'config'>): string | undefined {
+  const { accent } = providerSettings(row)
+  return typeof accent === 'string' && ACCENT_COLOR.test(accent.trim()) ? accent.trim().toLowerCase() : undefined
+}
+
+function disabledWorkspaceIds(row: Pick<ProviderRow, 'config'>): number[] {
+  const { disabledWorkspaces } = providerSettings(row)
+  if (!Array.isArray(disabledWorkspaces)) return []
+  return disabledWorkspaces.filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
 }
 
 function accountName(row: Pick<ListedProviderRow, 'config' | 'id'>): string {
@@ -302,4 +323,82 @@ export function removeSavedProvider(databasePath: string, profileId: number, acc
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
   if (!hasProviderTable(db)) return false
   return db.query('DELETE FROM provider_instances WHERE id = ? AND profile_id = ?').run(accountId, profileId).changes === 1
+}
+
+/** Set or clear a saved provider account's hex accent color (e.g. `#3b82f6`). */
+export function setSavedProviderAccent(databasePath: string, profileId: number, accountId: number, accent: string | null): boolean {
+  const clean = accent === null || accent === '' ? null : accent.trim().toLowerCase()
+  if (clean !== null && !ACCENT_COLOR.test(clean))
+    throw new Error('Choose a 6-digit hex accent color such as #3b82f6.')
+  using db = new Database(databasePath, { readwrite: true })
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+  if (!hasProviderTable(db)) return false
+  return db.transaction(() => {
+    const row = db.query<Pick<ProviderRow, 'config'>, [number, number]>(
+      'SELECT config FROM provider_instances WHERE id = ? AND profile_id = ?',
+    ).get(accountId, profileId)
+    if (!row) return false
+    const settings = providerSettings(row)
+    delete settings.accent
+    const next = clean ? { ...settings, accent: clean } : settings
+    return db.query('UPDATE provider_instances SET config = ? WHERE id = ? AND profile_id = ?')
+      .run(JSON.stringify(next), accountId, profileId).changes === 1
+  }).immediate()
+}
+
+/** Enable or disable a saved provider account for a specific workspace/project. */
+export function setSavedProviderProjectEnabled(
+  databasePath: string,
+  profileId: number,
+  accountId: number,
+  workspaceId: number,
+  enabled: boolean,
+): boolean {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0) return false
+  using db = new Database(databasePath, { readwrite: true })
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+  if (!hasProviderTable(db)) return false
+  return db.transaction(() => {
+    const row = db.query<Pick<ProviderRow, 'config'>, [number, number]>(
+      'SELECT config FROM provider_instances WHERE id = ? AND profile_id = ?',
+    ).get(accountId, profileId)
+    if (!row) return false
+    const settings = providerSettings(row)
+    const disabled = new Set(disabledWorkspaceIds(row))
+    if (enabled) disabled.delete(workspaceId)
+    else disabled.add(workspaceId)
+    delete settings.disabledWorkspaces
+    const next = disabled.size > 0 ? { ...settings, disabledWorkspaces: [...disabled].sort((a, b) => a - b) } : settings
+    return db.query('UPDATE provider_instances SET config = ? WHERE id = ? AND profile_id = ?')
+      .run(JSON.stringify(next), accountId, profileId).changes === 1
+  }).immediate()
+}
+
+/** Check whether a saved provider account is enabled globally and for a given workspace. */
+export function readSavedProviderMeta(
+  databasePath: string,
+  profileId: number,
+  accountId: number,
+): { enabled: boolean, accent?: string, disabledWorkspaces: number[] } | null {
+  using db = new Database(databasePath, { readonly: true })
+  if (!hasProviderTable(db)) return null
+  const row = db.query<Pick<ProviderRow, 'config'>, [number, number]>(
+    'SELECT config FROM provider_instances WHERE id = ? AND profile_id = ?',
+  ).get(accountId, profileId)
+  if (!row) return null
+  return {
+    enabled: accountEnabled(row),
+    accent: accountAccent(row),
+    disabledWorkspaces: disabledWorkspaceIds(row),
+  }
+}
+
+/** CLI logout command specification for native provider accounts. */
+export function providerLogoutCommand(kind: DriverKind): { binary: string, args: string[] } | null {
+  if (kind === 'claude') return { binary: 'claude', args: ['auth', 'logout'] }
+  if (kind === 'codex') return { binary: 'codex', args: ['logout'] }
+  if (kind === 'cursor') return { binary: 'cursor-agent', args: ['logout'] }
+  if (kind === 'grok') return { binary: 'grok', args: ['logout'] }
+  if (kind === 'antigravity') return { binary: 'agy', args: ['auth', 'logout'] }
+  return null
 }

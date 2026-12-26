@@ -12,12 +12,110 @@
  * the same account rather than a new one. Only the session goes.
  */
 import type { HarnessState } from '@harness/engine'
+import { createHash, randomBytes } from 'node:crypto'
+import { hashesMatch, hashToken } from './access'
 
 export interface ManagedDisconnect {
   /** Threads stopped because the credential they launched with is going away. */
   stopped: number[]
   /** Whether OpenAI confirmed the revocation. The host credential goes either way. */
   revoked: boolean
+}
+
+export interface ManagedChatGptPendingAuth {
+  state: string
+  nonce: string
+  codeVerifier: string
+  codeChallenge: string
+  profileId: number
+  accountId: number
+  clientId: string
+  redirectUri: string
+  authorizationUrl: string
+  expiresAt: number
+}
+
+/**
+ * In-app PKCE OAuth flow coordinator for connecting a Managed ChatGPT plan
+ * directly from Providers settings without requiring a terminal.
+ */
+export class ManagedChatGptBrowserFlow {
+  private readonly pending = new Map<string, ManagedChatGptPendingAuth>()
+
+  start(input: {
+    profileId: number
+    accountId: number
+    clientId: string
+    redirectUri: string
+    issuerUrl?: string
+    now?: number
+    ttlMs?: number
+  }): ManagedChatGptPendingAuth {
+    const now = input.now ?? Date.now()
+    this.sweep(now)
+    const state = randomBytes(24).toString('base64url')
+    const nonce = randomBytes(16).toString('base64url')
+    const codeVerifier = randomBytes(32).toString('base64url')
+    const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url')
+    const issuer = (input.issuerUrl ?? 'https://auth.openai.com').replace(/\/+$/, '')
+    const url = new URL(`${issuer}/oauth/authorize`)
+    url.searchParams.set('response_type', 'code')
+    url.searchParams.set('client_id', input.clientId)
+    url.searchParams.set('redirect_uri', input.redirectUri)
+    url.searchParams.set('scope', 'openid profile email offline_access')
+    url.searchParams.set('state', state)
+    url.searchParams.set('nonce', nonce)
+    url.searchParams.set('code_challenge', codeChallenge)
+    url.searchParams.set('code_challenge_method', 'S256')
+
+    const entry: ManagedChatGptPendingAuth = {
+      state,
+      nonce,
+      codeVerifier,
+      codeChallenge,
+      profileId: input.profileId,
+      accountId: input.accountId,
+      clientId: input.clientId,
+      redirectUri: input.redirectUri,
+      authorizationUrl: url.toString(),
+      expiresAt: now + (input.ttlMs ?? 10 * 60_000),
+    }
+    this.pending.set(hashToken(state), entry)
+    return entry
+  }
+
+  cancel(state: string): boolean {
+    return this.pending.delete(hashToken(state))
+  }
+
+  async complete<T>(
+    state: string,
+    code: string,
+    exchange: (pending: ManagedChatGptPendingAuth, code: string) => Promise<T>,
+    now = Date.now(),
+  ): Promise<{ ok: true, result: T, pending: ManagedChatGptPendingAuth } | { ok: false, error: 'invalid_state' | 'expired_state' | 'exchange_failed' }> {
+    const stateHash = hashToken(state)
+    const entry = this.pending.get(stateHash)
+    if (!entry || !hashesMatch(hashToken(entry.state), stateHash))
+      return { ok: false, error: 'invalid_state' }
+    // One-use state: delete before exchanging the code.
+    this.pending.delete(stateHash)
+    if (entry.expiresAt <= now)
+      return { ok: false, error: 'expired_state' }
+    try {
+      const result = await exchange(entry, code)
+      return { ok: true, result, pending: entry }
+    }
+    catch {
+      return { ok: false, error: 'exchange_failed' }
+    }
+  }
+
+  private sweep(now: number) {
+    for (const [key, entry] of this.pending) {
+      if (entry.expiresAt <= now) this.pending.delete(key)
+    }
+  }
 }
 
 /**
