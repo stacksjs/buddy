@@ -1099,7 +1099,7 @@ The preliminary audit establishes ownership and Harness baseline evidence. The s
 Several parity modules landed on December 26, 2026. This is how far each one reaches:
 
 - **Connected to the host:** scheduled tasks with webhooks, workflow definition reload, and the MCP integration routes. Policy, storage maintenance, guest links, and settings export and import have host-only HTTP routes. `app/Commands/Service.ts` generates the background service.
-- **Partly connected:** the Antigravity, Muse Code, and fx drivers are registered and the database accepts them, but the workspace agent picker does not list them.
+- **Partly connected:** Antigravity, Muse Code, and fx appear in the agent picker, Settings, and Usage, and `scripts/drive-agent-picker.ts` checks the first two surfaces. Antigravity and fx run over ACP and have been tested with fixture CLIs only. Muse Code cannot run yet: it needs a driver for the session protocol behind `muse serve`, so Harness shows it as unusable and says why.
 - **Tested helpers with no caller in the app yet:** the custom ACP agent registry, voice dictation, multi-forge adapters and combined pull request planning, preview access and sparse rewind, usage pricing and pace, the hosted relay server and environment failover, locale and scoped preference resolution, the desktop update resolver, and the helpers in `workspace-parity.ts`.
 
 A helper counts toward a workflow once a person can reach it in Harness and the row records the evidence.
