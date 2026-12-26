@@ -6,6 +6,7 @@
 import type { HarnessState } from '@harness/engine'
 import { AcpAgentRegistry, type CustomAcpAgentEntry } from '@harness/drivers'
 import { Database } from 'bun:sqlite'
+import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type NextPromptContext } from './composer-enhancements'
 import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
@@ -28,6 +29,9 @@ export const operationRoutes = new Set([
   '/api/desktop/update-check',
   '/api/locale/menus',
   '/api/composer/commands',
+  '/api/composer/secrets',
+  '/api/composer/attach-folder',
+  '/api/composer/suggestions',
   '/api/host/health',
   '/api/usage/consent',
 ])
@@ -228,6 +232,50 @@ export async function respondOperations(
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
     const query = url.searchParams.get('q') ?? ''
     return json({ commands: filterComposerCommands(query) })
+  }
+
+  if (url.pathname === '/api/composer/secrets') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.prompt !== 'string') return json({ error: 'invalid' }, 400)
+    const prepared = await prepareSecretMessage(body.prompt)
+    // Never return resolved secret values over HTTP; report redacted stored text + missing refs.
+    return json({
+      storedPrompt: prepared.storedPrompt,
+      secretLabels: prepared.secretLabels,
+      missing: prepared.missing.map(ref => ({ kind: ref.kind, provider: ref.provider, raw: ref.raw })),
+      ready: prepared.missing.length === 0,
+    })
+  }
+
+  if (url.pathname === '/api/composer/attach-folder') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    const workspaceId = Number(body?.workspaceId)
+    const workspace = state.workspaces.get(workspaceId)
+    if (!workspace || !workspace.trusted) return json({ error: 'untrusted-workspace' }, 403)
+    const folder = typeof body?.folder === 'string' ? body.folder : '.'
+    try {
+      const attachment = collectFolderAttachment(workspace.path, folder)
+      return json({ attachment })
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/composer/suggestions') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    const context: NextPromptContext = {
+      lastTurnAuthor: body.lastTurnAuthor === 'human' ? 'human' : 'system',
+      changedFilesCount: typeof body.changedFilesCount === 'number' ? body.changedFilesCount : 0,
+      lastTurnFailed: body.lastTurnFailed === true,
+      hasOpenPullRequest: body.hasOpenPullRequest === true,
+      mentionsTests: body.mentionsTests === true,
+    }
+    return json({ suggestions: suggestNextPrompts(context) })
   }
 
   if (url.pathname === '/api/host/health') {

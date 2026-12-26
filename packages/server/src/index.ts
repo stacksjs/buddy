@@ -35,6 +35,8 @@ export type { HostTelemetrySample, HostTelemetryThresholds, HostWarning, HostWar
 export { usageWorkspace } from './usage'
 export { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore } from './usage-consent'
 export type { NativeConsentRecord, NativeConsentScope } from './usage-consent'
+export { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, supportsVoiceAudioInput, validateVoiceRecording } from './composer-enhancements'
+export type { FolderAttachmentFile, FolderAttachmentResult, NextPromptContext, PreparedSecretMessage } from './composer-enhancements'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'
