@@ -859,6 +859,7 @@ defineClientPayload({
           </button>
         </div>
       </div>
+      @include('../partials/harness-terminal-find')
       <div data-terminal-pane-picker role="group" aria-label="Terminals in split" :hidden="visibleTerminalTabs().length < 2">
         <button :for="pane in visibleTerminalTabs()" :key="pane.key" type="button" :aria-pressed="pane.key === terminalTabs().activeKey ? 'true' : 'false'" @click="focusTerminalPane(pane.key)" :text="'Terminal ' + pane.number"></button>
       </div>
@@ -911,6 +912,7 @@ defineClientPayload({
         <button type="button" role="menuitem" :disabled="!terminalActionSelection() || !draftToolsReady() || startPending() || !promptRef.current || promptRef.current.form?.hidden" @click="runTerminalAction('chat', $event)">Add to chat</button>
         <button type="button" role="menuitem" :disabled="!terminalActionSelection()" @click="runTerminalAction('copy', $event)">Copy</button>
         <button type="button" role="menuitem" :disabled="!terminalActionWritable()" @click="runTerminalAction('paste', $event)">Paste</button>
+        <button type="button" role="menuitem" :disabled="!terminalActionHasOutput()" @click="runTerminalAction('find', $event)">Find</button>
         <button type="button" role="menuitem" :disabled="!terminalActionHasOutput()" @click="runTerminalAction('all', $event)">Select all</button>
         <button type="button" role="menuitem" :disabled="!terminalActionHasOutput()" @click="runTerminalAction('read', $event)">Select visible text</button>
         <button type="button" role="menuitem" :disabled="!terminalActionHasOutput()" @click="runTerminalAction('latest', $event)">Jump to latest</button>
@@ -4465,6 +4467,78 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   }
 
   onDestroy(() => transcriptFinder?.close())
+
+  const terminalFindInput = useRef('terminalFindInputBox')
+  const terminalFindOpen = state(false)
+  const terminalFindQuery = state('')
+  const terminalFindIndex = state(-1)
+  const terminalFindCount = state(0)
+  const terminalFindStatus = derived(() => terminalFindQuery().trim()
+    ? (terminalFindIndex() + 1) + '/' + terminalFindCount()
+    : '')
+  let terminalFinder = null
+  let terminalFindKey = null
+
+  function openTerminalFind() {
+    terminalFindOpen.set(true)
+    void nextTick(() => {
+      terminalFindInput.current?.focus({ preventScroll: true })
+      terminalFindInput.current?.select()
+    })
+  }
+
+  async function searchTerminal() {
+    if (!codecUrl) return
+    const { createTerminalFinder } = await import(codecUrl)
+    const key = terminalTabs().activeKey
+    const viewport = terminalFindOpen() && terminalPanelElement(`[data-terminal-host="${key}"]`)
+    if (!viewport) return
+    if (key !== terminalFindKey) terminalFinder?.close()
+    if (key !== terminalFindKey || !terminalFinder) {
+      terminalFindKey = key
+      terminalFinder = createTerminalFinder(viewport, (index, count) => {
+        terminalFindIndex.set(index)
+        terminalFindCount.set(count)
+      })
+    }
+    terminalFinder.search(terminalFindQuery())
+  }
+
+  function findTerminalText(event) {
+    if (event.isComposing) return
+    terminalFindQuery.set(event.currentTarget.value)
+    void searchTerminal()
+  }
+
+  function stepTerminalFind(direction) { terminalFinder?.step(direction) }
+
+  function stopTerminalFind() {
+    terminalFinder?.close()
+    terminalFinder = null
+    terminalFindKey = null
+    terminalFindOpen.set(false)
+    terminalFindQuery.set('')
+    terminalFindIndex.set(-1)
+    terminalFindCount.set(0)
+  }
+
+  function closeTerminalFind() {
+    stopTerminalFind()
+    void nextTick(focusActiveTerminalTab)
+  }
+
+  function terminalFindKeydown(event) {
+    if (event.isComposing || event.keyCode === 229) return
+    const field = event.target === terminalFindInput.current
+    if (event.key === 'Escape') closeTerminalFind()
+    else if (field && event.key === 'Enter') stepTerminalFind(event.shiftKey ? 1 : -1)
+    else if (matchedCommand(event, true) === 'terminal.find') terminalFindInput.current?.select()
+    else return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  onDestroy(() => terminalFinder?.close())
 
   const termSurface = useRef('termSurface')
   const termHeaderToggle = useRef('termHeaderToggle')
@@ -11291,6 +11365,14 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     if (tab) pasteTerminalEvent(tab.key, event)
   }
 
+  // Find follows the active pane, and ends with the dock.
+  effect(() => {
+    const key = terminalTabs().activeKey
+    if (!terminalFindOpen()) return
+    if (!termOpen() || !key) stopTerminalFind()
+    else if (key !== terminalFindKey) requestAnimationFrame(() => void searchTerminal())
+  })
+
   function terminalPanelElement(selector) {
     return termSurface.current?.closest('[data-terminal]')?.querySelector(selector)
   }
@@ -11438,6 +11520,11 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     if (action === 'read') {
       terminalReadableText.set(dock.visibleText(key))
       terminalPanelElement('[data-terminal-text-dialog]')?.showModal()
+      return
+    }
+    if (action === 'find') {
+      selectTerminalPane(key)
+      openTerminalFind()
       return
     }
     dock.focus(key)
@@ -11918,6 +12005,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     else if (command === 'terminal.new') addTerminalTab()
     else if (command === 'terminal.split') addTerminalTab('columns')
     else if (command === 'terminal.splitVertical') addTerminalTab('rows')
+    else if (command === 'terminal.find' && tab) openTerminalFind()
     else if (command === 'terminal.redraw' && tab) terminalController()?.input(tab, '\x0c')
     else if (command === 'terminal.close') void endTerminal()
   }

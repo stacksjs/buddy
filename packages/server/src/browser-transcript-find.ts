@@ -6,12 +6,15 @@ interface Match {
 const MESSAGE_BODY = '[data-user-prompt], [data-response], [data-steering-text]'
 const NON_MESSAGE_TEXT = 'button, summary, [hidden], [aria-hidden="true"], .sr-only'
 
-function collectMatches(transcript: HTMLElement, pattern: RegExp): Match[] {
+function transcriptMessages(transcript: HTMLElement): HTMLElement[] {
+  const hidden = transcript.dataset.toolVisibility === 'zen' ? 'full' : 'answer'
+  return [...transcript.querySelectorAll<HTMLElement>(MESSAGE_BODY)].filter(message => message.dataset.responseVariant !== hidden)
+}
+
+function collectMatches(bodies: Iterable<HTMLElement>, pattern: RegExp): Match[] {
   const matches: Match[] = []
-  const document = transcript.ownerDocument
-  const zen = transcript.dataset.toolVisibility === 'zen'
-  for (const message of transcript.querySelectorAll<HTMLElement>(MESSAGE_BODY)) {
-    if (message.dataset.responseVariant === (zen ? 'full' : 'answer')) continue
+  for (const message of bodies) {
+    const document = message.ownerDocument
     const nodes: Array<{ node: Text, offset: number }> = []
     const walker = document.createTreeWalker(message, NodeFilter.SHOW_TEXT)
     let text = ''
@@ -39,7 +42,19 @@ function collectMatches(transcript: HTMLElement, pattern: RegExp): Match[] {
   return matches
 }
 
-export function createTranscriptFinder(transcript: HTMLElement, publish: (index: number, count: number) => void) {
+type PublishMatches = (index: number, count: number) => void
+
+export function createTranscriptFinder(transcript: HTMLElement, publish: PublishMatches) {
+  return createFinder(transcript, () => transcriptMessages(transcript), 'harness-find', publish)
+}
+
+/** Searches one terminal's screen and scrollback, starting from the newest line. */
+export function createTerminalFinder(viewport: HTMLElement, publish: PublishMatches) {
+  const screen = () => viewport.querySelectorAll<HTMLElement>('[data-terminal-screen]')
+  return createFinder(viewport, screen, 'harness-terminal-find', publish, true)
+}
+
+function createFinder(transcript: HTMLElement, bodies: () => Iterable<HTMLElement>, highlight: string, publish: PublishMatches, newestFirst = false) {
   const highlights = typeof Highlight === 'undefined' ? undefined : CSS.highlights
   const marked = highlights ? new Highlight() : undefined
   const current = highlights ? new Highlight() : undefined
@@ -79,8 +94,9 @@ export function createTranscriptFinder(transcript: HTMLElement, publish: (index:
   }
 
   function refresh(reset: boolean): void {
-    matches = pattern ? collectMatches(transcript, pattern) : []
-    index = matches.length ? Math.max(0, Math.min(reset ? 0 : index, matches.length - 1)) : -1
+    matches = pattern ? collectMatches(bodies(), pattern) : []
+    const first = newestFirst ? matches.length - 1 : 0
+    index = matches.length ? Math.max(0, Math.min(reset || index < 0 ? first : index, matches.length - 1)) : -1
     marked?.clear()
     for (const match of matches) marked?.add(match.range)
     paint(reset)
@@ -102,8 +118,8 @@ export function createTranscriptFinder(transcript: HTMLElement, publish: (index:
       const text = query.trim()
       pattern = text ? new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu') : undefined
       if (marked && current) {
-        highlights?.set('harness-find-result', marked)
-        highlights?.set('harness-find-current', current)
+        highlights?.set(highlight + '-result', marked)
+        highlights?.set(highlight + '-current', current)
       }
       refresh(true)
     },
@@ -117,8 +133,8 @@ export function createTranscriptFinder(transcript: HTMLElement, publish: (index:
       observer.disconnect()
       clearTimeout(refreshTimer)
       active?.message.removeAttribute('data-find-current')
-      if (highlights?.get('harness-find-result') === marked) highlights?.delete('harness-find-result')
-      if (highlights?.get('harness-find-current') === current) highlights?.delete('harness-find-current')
+      if (highlights?.get(highlight + '-result') === marked) highlights?.delete(highlight + '-result')
+      if (highlights?.get(highlight + '-current') === current) highlights?.delete(highlight + '-current')
       matches = []
       active = undefined
     },

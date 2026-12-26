@@ -1,4 +1,4 @@
-/** Drives the Files pane in a real browser against a scratch project. */
+/** Drives the Files pane and terminal search in a real browser against a scratch project. */
 import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -99,6 +99,44 @@ try {
   await capture('files-phone')
   await page.setViewportSize({ width: 1440, height: 900 })
   await files.getByRole('button', { name: 'Close workspace files' }).click()
+
+  // Terminal
+  await page.locator('[data-header-terminal]').click()
+  const terminal = page.locator('[data-terminal-host]').first()
+  const screen = terminal.locator('[data-terminal-screen]')
+  await screen.filter({ hasText: /\S/ }).waitFor()
+  await terminal.focus()
+  await page.keyboard.type('for i in $(seq 1 200); do echo "line $i needle"; done; echo finished')
+  await page.keyboard.press('Enter')
+  await screen.filter({ hasText: 'line 200 needle' }).waitFor()
+  await terminal.focus()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Alt+Shift+F')
+  const find = page.getByRole('search', { name: 'Find in terminal' })
+  const field = find.getByRole('searchbox')
+  await field.fill('NEEDLE')
+  await find.getByRole('status').filter({ hasText: /^(20[1-9])\/\1$/ }).waitFor()
+  const current = () => page.evaluate(() => {
+    const [range] = [...CSS.highlights.get('harness-terminal-find-current')!] as Range[]
+    return range?.startContainer.parentElement?.closest('[data-terminal-screen]') ? range.toString() : ''
+  })
+  assert.equal(await current(), 'needle')
+  const scrolled = () => terminal.evaluate(element => element.scrollTop)
+  const bottom = await scrolled()
+  for (let step = 0; step < 60; step++) await field.press('Enter')
+  assert.ok(await scrolled() < bottom, 'stepping back scrolls into history')
+  await capture('terminal-find')
+  await field.press('Shift+Enter')
+  await field.fill('no such output')
+  await find.getByRole('status').filter({ hasText: '0/0' }).waitFor()
+  assert.ok(await find.getByRole('button', { name: 'Next match' }).isDisabled())
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await capture('terminal-find-phone')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await field.press('Escape')
+  assert.equal(await find.isVisible(), false)
+  assert.ok(await terminal.evaluate(element => element === document.activeElement))
+  assert.equal(await page.evaluate(() => CSS.highlights.has('harness-terminal-find-result')), false)
 
   assert.deepEqual(errors, [])
   console.log(`workspace tools passed in ${engine.name()} ${colorScheme}`)

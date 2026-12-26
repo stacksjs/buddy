@@ -223,6 +223,15 @@ export const keybindingCommands: readonly KeybindingCommand[] = [
     scope: 'terminal',
   },
   {
+    id: 'terminal.find',
+    label: 'Find in terminal',
+    description: 'Search the output of the focused terminal.',
+    chord: 'Alt+Shift+F',
+    appleChord: 'Mod+F',
+    scope: 'terminal',
+    defaultWhenAvailable: true,
+  },
+  {
     id: 'terminal.redraw',
     label: 'Redraw terminal',
     description: 'Ask the focused shell or program to redraw its screen.',

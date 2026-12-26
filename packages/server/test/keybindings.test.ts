@@ -348,6 +348,16 @@ describe('matching a keypress', () => {
     expect(matchCommand(rebound.bindings, press({ code: 'KeyL', meta: true, shift: true }), terminal)).toBe('terminal.redraw')
   })
 
+  it('searches the terminal or the thread depending on which has focus', () => {
+    const apple = { apple: true, craft: true }
+    const chord = press({ code: 'KeyF', key: 'f', meta: true })
+    expect(matchCommand(defaultKeybindings(apple), chord, apple)).toBe('transcript.find')
+    expect(matchCommand(defaultKeybindings(apple), chord, { ...apple, terminalFocus: true })).toBe('terminal.find')
+    // Control+F moves the cursor in a shell, so other platforms use a chord shells leave alone.
+    expect(matchCommand(defaultKeybindings(), press({ code: 'KeyF', key: 'f', ctrl: true }), { terminalFocus: true })).toBeNull()
+    expect(matchCommand(defaultKeybindings(), press({ code: 'KeyF', key: 'F', alt: true, shift: true }), { terminalFocus: true })).toBe('terminal.find')
+  })
+
   it('keeps browser-reserved new and close chords out of defaults and formats Craft accelerators', () => {
     const browser = defaultKeybindings({ apple: true })
     expect(browser['terminal.new']).toBe('Alt+Shift+N')
