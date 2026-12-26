@@ -136,6 +136,21 @@ export interface ViewProps {
   sinceSeq: number
 }
 
+const STATIC_KEYBINDINGS: ViewProps['keybindings'] = keybindingCommands.map((command) => {
+  const chord = parseChord(command.chord)
+  const appleChord = parseChord(command.appleChord ?? command.chord)
+  return {
+    id: command.id,
+    label: command.label,
+    description: command.description,
+    chord: command.chord,
+    scope: command.scope,
+    apple: command.desktopDefault ? 'Unassigned' : appleChord ? formatChord(appleChord, true) : command.chord,
+    other: command.desktopDefault ? 'Unassigned' : chord ? formatChord(chord, false) : command.chord,
+    aria: chord && !command.desktopDefault ? ariaKeyshortcuts(chord) : '',
+  }
+})
+
 export function parseFreshDraftId(value?: string | null): string | null {
   return value && /^web_[a-z0-9]{1,16}_[a-z0-9]{1,6}$/u.test(value) ? value : null
 }
@@ -181,13 +196,34 @@ export function viewProps(state: HarnessState, options: {
   settingsSection?: SettingsSection
   diffColorScheme?: DiffColorScheme
 }): ViewProps {
-  const profiles = [...state.profiles.values()].map((profile) => {
+  const active = options.sessionId ? state.sessions.get(options.sessionId) : undefined
+  const activeWorkspace = active && state.workspaces.get(active.workspaceId)
+  const requestedWorkspace = !active && options.workspaceId ? state.workspaces.get(options.workspaceId) : undefined
+
+  // Single O(S) pass over sessions grouped by profileId, avoiding O(P * S) scans.
+  const sessionsByProfile = new Map<number, SessionState[]>()
+  for (const session of state.sessions.values()) {
+    const ws = state.workspaces.get(session.workspaceId)
+    if (!ws) continue
+    let bucket = sessionsByProfile.get(ws.profileId)
+    if (!bucket) {
+      bucket = []
+      sessionsByProfile.set(ws.profileId, bucket)
+    }
+    bucket.push(session)
+  }
+
+  const profileList = [...state.profiles.values()]
+  const selectedProfileId = requestedWorkspace?.profileId ?? options.profileId ?? activeWorkspace?.profileId ?? profileList[0]?.id
+  const activeSpaceIndex = Math.max(0, profileList.findIndex(p => p.id === selectedProfileId))
+
+  const profiles = profileList.map((profile, index) => {
     const workspaces = profile.workspaceIds
       .map(id => state.workspaces.get(id))
       .filter((w): w is NonNullable<typeof w> => Boolean(w))
 
-    const workspaceIds = new Set(workspaces.map(w => w.id))
-    const profileSessions = [...state.sessions.values()].filter(session => workspaceIds.has(session.workspaceId))
+    const profileSessions = sessionsByProfile.get(profile.id) ?? []
+    const deferred = Math.abs(index - activeSpaceIndex) > 1
     const sessions = profileSessions
       .map(session => ({
         id: session.id,
@@ -214,20 +250,19 @@ export function viewProps(state: HarnessState, options: {
         trusted: w.trusted,
       })),
       sessions,
-      sidebar: threadSidebarLayout(profile.id, workspaces, profileSessions),
+      // Spaces more than one swipe away render empty deferred shells and load on
+      // navigation, so skip building their sidebar sections on every SSR pass.
+      sidebar: deferred ? [] : threadSidebarLayout(profile.id, workspaces, profileSessions),
     }
   })
 
-  const active = options.sessionId ? state.sessions.get(options.sessionId) : undefined
   const checkpointStarts = new Map<number, SessionState['checkpoints'][number]>()
   const checkpointEnds = new Map<number, SessionState['checkpoints'][number]>()
   for (const point of active?.checkpoints ?? []) {
     if (point.kind === 'turn-start' && !checkpointStarts.has(point.turnId)) checkpointStarts.set(point.turnId, point)
     if (point.kind === 'turn-end') checkpointEnds.set(point.turnId, point)
   }
-  const activeWorkspace = active && state.workspaces.get(active.workspaceId)
   const activeWorkspaceTrusted = activeWorkspace?.trusted
-  const requestedWorkspace = !active && options.workspaceId ? state.workspaces.get(options.workspaceId) : undefined
   const selectedProfile = profiles.find(p => p.id === (requestedWorkspace?.profileId ?? options.profileId))
     ?? profiles.find(p => active && p.sessions.some(session => session.id === active.id))
     ?? profiles[0]
@@ -282,20 +317,7 @@ export function viewProps(state: HarnessState, options: {
     projectSettings: { ...(settingsWorkspaceId === undefined ? undefined : state.workspaces.get(settingsWorkspaceId)?.settings) },
     profileSettingsId: settingsProfileId ?? 0,
     profileSettings: { ...(settingsProfileId === undefined ? undefined : state.profiles.get(settingsProfileId)?.settings) },
-    keybindings: keybindingCommands.map((command) => {
-      const chord = parseChord(command.chord)
-      const appleChord = parseChord(command.appleChord ?? command.chord)
-      return {
-        id: command.id,
-        label: command.label,
-        description: command.description,
-        chord: command.chord,
-        scope: command.scope,
-        apple: command.desktopDefault ? 'Unassigned' : appleChord ? formatChord(appleChord, true) : command.chord,
-        other: command.desktopDefault ? 'Unassigned' : chord ? formatChord(chord, false) : command.chord,
-        aria: chord && !command.desktopDefault ? ariaKeyshortcuts(chord) : '',
-      }
-    }),
+    keybindings: STATIC_KEYBINDINGS,
     activeProfile: String(selectedProfile?.id ?? ''),
     missingThread: options.missingThread === true,
     draftWorkspace,
@@ -467,6 +489,15 @@ function resolveView(): string | null {
   return viewPath
 }
 
+let cachedRenderer: {
+  cwd: string
+  renderView: typeof import('@stacksjs/stx/build-views').renderView
+  ui: Record<string, unknown>
+  componentsDir: string
+} | null = null
+
+let cachedMarkdownRenderer: typeof import('./transcript-markdown').renderTranscriptMarkdown | null = null
+
 export async function renderHarnessView(props: ViewProps): Promise<string | null> {
   const path = resolveView()
   if (!path) return null
@@ -477,7 +508,10 @@ export async function renderHarnessView(props: ViewProps): Promise<string | null
 
   // Inject generated Markdown after stx has processed the template, so its
   // content cannot become a template directive or interpolation.
-  const { renderTranscriptMarkdown } = await import('./transcript-markdown')
+  if (!cachedMarkdownRenderer) {
+    cachedMarkdownRenderer = (await import('./transcript-markdown')).renderTranscriptMarkdown
+  }
+  const renderTranscriptMarkdown = cachedMarkdownRenderer
   const byTurn = new Map(responses.map(turn => [String(turn.id), turn]))
   return new HTMLRewriter().on('[data-ssr-response]', {
     element(element) {
@@ -498,29 +532,24 @@ export async function renderHarnessView(props: ViewProps): Promise<string | null
 }
 
 export async function renderHarnessTemplate(path: string, props: Record<string, unknown>, options: { autoShell?: boolean, externalizePageSetup?: boolean } = {}) {
-  // Socket-only hosts never need the renderer. Web requests load its STX
-  // subpath directly so rendering does not also load the other SDK features.
-  const { renderView } = await import('@stacksjs/stx/build-views')
-  // The app's stx config, loaded explicitly: `renderView` builds its options
-  // from `defaultConfig` alone and never reads `config/ui.ts`, so without
-  // this spread the config was decorative — `autoShell`, `app.head` and
-  // `stateDir` all unreachable, and the page shipped as a bare fragment with
-  // no doctype, no title and no charset (stx-standards §2, §4).
-  const uiPath = join(process.cwd(), 'config/ui.ts')
-  const ui = existsSync(uiPath) ? (await import(uiPath)).default : {}
-  // `renderView` resolves components by filename, and searches only the app's
-  // own directories plus stx's built-ins — so `<Sidebar>` renders as a
-  // "component not found" block unless it is pointed at the library.
-  //
-  // It must point at `src/`, not `dist/`: the published dist ships hashed
-  // filenames (`Sidebar-56px4jha.stx`) that plain-name lookup cannot find,
-  // while `src/ui/<name>/<Name>.stx` keeps the tag name. That is also what the
-  // package's own stx plugin registers, so this matches how a configured stx
-  // build resolves them.
-  return renderView(path, props, {
-    ...ui,
+  const cwd = process.cwd()
+  if (!cachedRenderer || cachedRenderer.cwd !== cwd) {
+    // Socket-only hosts never need the renderer. Web requests load its STX
+    // subpath directly so rendering does not also load the other SDK features.
+    const { renderView } = await import('@stacksjs/stx/build-views')
+    const uiPath = join(cwd, 'config/ui.ts')
+    const ui = existsSync(uiPath) ? (await import(uiPath)).default as Record<string, unknown> : {}
+    cachedRenderer = {
+      cwd,
+      renderView,
+      ui,
+      componentsDir: join(cwd, 'node_modules/@stacksjs/components/src/ui'),
+    }
+  }
+  return cachedRenderer.renderView(path, props, {
+    ...cachedRenderer.ui,
     ...options,
     buildMode: 'serve',
-    componentsDir: join(process.cwd(), 'node_modules/@stacksjs/components/src/ui'),
+    componentsDir: cachedRenderer.componentsDir,
   })
 }

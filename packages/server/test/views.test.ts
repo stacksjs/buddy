@@ -711,3 +711,17 @@ it('renders checkboxes for shared metadata and radios for single-assignee tracke
     process.chdir(previousCwd)
   }
 }, 30_000)
+
+it('skips sidebar section layout for deferred profiles more than one space away', () => {
+  const state = emptyState()
+  for (let id = 1; id <= 4; id++) {
+    state.profiles.set(id, profile({ id, name: `Space ${id}`, position: id, workspaceIds: [id * 10] }))
+    state.workspaces.set(id * 10, { id: id * 10, profileId: id, path: `/tmp/ws-${id}`, trusted: true })
+    state.sessions.set(id * 100, session({ id: id * 100, workspaceId: id * 10, turns: [] }))
+  }
+  const props = viewProps(state, { profileId: 1, serverUrl: 'ws://localhost/ws' })
+  expect(props.profiles[0]!.sidebar.length).toBeGreaterThan(0)
+  expect(props.profiles[1]!.sidebar.length).toBeGreaterThan(0)
+  expect(props.profiles[2]!.sidebar).toEqual([])
+  expect(props.profiles[3]!.sidebar).toEqual([])
+})
