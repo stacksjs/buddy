@@ -14,6 +14,7 @@ const stableVersion = /^\d+\.\d+\.\d+(?:\+[\w.-]+)?$/u
 const packageByDriver: Partial<Record<DriverKind, string>> = {
   claude: '@anthropic-ai/claude-code',
   codex: '@openai/codex',
+  copilot: '@github/copilot',
   pi: '@earendil-works/pi-coding-agent',
 }
 

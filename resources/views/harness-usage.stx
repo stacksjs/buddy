@@ -285,6 +285,7 @@ if (limitUrl) void refreshLimits()
   --usage-claude: #8e563f;
   --usage-grok: #736f44;
   --usage-opencode: #75658b;
+  --usage-copilot: #4d6f5a;
   width: min(100%, 75rem);
   min-height: calc(100dvh - 3rem);
   background: #fff;
@@ -299,6 +300,7 @@ if (limitUrl) void refreshLimits()
   --usage-claude: #db9980;
   --usage-grok: #bec28e;
   --usage-opencode: #bba7cf;
+  --usage-copilot: #9fc7ae;
   background: #181a1e;
 }
 [data-usage-header] {
@@ -348,6 +350,7 @@ if (limitUrl) void refreshLimits()
 [data-usage-provider="claude"] { background: var(--usage-claude); }
 [data-usage-provider="opencode"] { background: var(--usage-opencode); }
 [data-usage-provider="cursor"] { background: var(--usage-output); }
+[data-usage-provider="copilot"] { background: var(--usage-copilot); }
 [data-usage-provider="grok"] { background: var(--usage-grok); }
 [data-usage-mix] {
   display: flex;
