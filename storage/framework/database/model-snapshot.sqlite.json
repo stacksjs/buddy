@@ -540,7 +540,10 @@
               "grok",
               "kiro",
               "pi",
-              "copilot"
+              "copilot",
+              "antigravity",
+              "muse",
+              "fx"
             ]
           },
           {
@@ -674,7 +677,10 @@
               "grok",
               "kiro",
               "pi",
-              "copilot"
+              "copilot",
+              "antigravity",
+              "muse",
+              "fx"
             ]
           },
           {
@@ -999,7 +1005,7 @@
       }
     ]
   },
-  "hash": "78a86a5271b462d4b4fe56ec7ffb9365cf6a5387d6f0257bff1a9db2259a938c",
+  "hash": "01e840b875bbfd4eeb7e1e4486363c361a87662c1b923b5cd75e2657a70fbf82",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-26T22:07:40.707Z"
+  "updatedAt": "2026-12-26T23:38:12.587Z"
 }
