@@ -2065,6 +2065,8 @@ defineClientPayload({
       <h3 data-workspace-focus-target data-settings-section="archived" tabindex="-1">Archived threads</h3>
       @if(archivedThreads.length)
         <ul data-archived-threads class="my-0 list-none">
+        <input type="search" aria-label="Search archived threads" placeholder="Search archived threads" @input="searchArchivedThreads" autocomplete="off" spellcheck="false" class="mb-3 px-3 min-h-11 w-full text-[13px] bg-transparent border border-black/10 rounded-md dark:border-white/15" />
+        <p role="status" hidden :hidden="!archivedSearchEmpty()" class="mb-3 text-[12px] text-neutral-600 dark:text-neutral-300">No archived threads match.</p>
           @foreach(archivedThreads as archived)
             <li class="flex gap-3 items-center mb-2 text-[13px]" data-archived-thread="{{ archived.id }}">
               <a href="/s/{{ archived.id }}" class="flex-1 min-w-0 truncate">{{ archived.title }}</a>
@@ -4028,6 +4030,16 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const visibleKeybindings = derived(() => settingsSelection() === 'keybindings' ? keybindings : [])
   const settingsQuery = state('')
   const settingsResults = derived(() => {
+  const archivedSearchEmpty = state(false)
+  function searchArchivedThreads(event) {
+    const words = event.currentTarget.value.toLowerCase().split(/\s+/).filter(Boolean)
+    const rows = [...event.currentTarget.closest('[data-settings-pane]').querySelectorAll('[data-archived-thread]')]
+    for (const row of rows) {
+      const title = row.querySelector('a').textContent.toLowerCase()
+      row.hidden = !words.every(word => title.includes(word))
+    }
+    archivedSearchEmpty.set(rows.every(row => row.hidden))
+  }
     const query = settingsQuery().trim().toLowerCase()
     return settingsSections.filter(section => section.label.toLowerCase().includes(query) || section.id.includes(query)
       || (section.id === 'threads' && ['snooze options', 'auto-settle inactive threads'].some(label => label.includes(query)))
