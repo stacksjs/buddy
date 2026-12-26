@@ -111,6 +111,32 @@ export default function (cli: CLI) {
     .action(async (profile: string, name: string) => {
       await mutate({ type: 'mcp.setEnabled', profileId: Number(profile), name, enabled: false }, `disabled ${name}`)
     })
+
+  cli
+    .command('mcp:secrets [profile]', 'Audit secret references (${VAR}, op://, secret://) across MCP servers')
+    .action(async (profile?: string) => {
+      const { resolveForDriverAsync, secretReferencesOf } = await import('@harness/server')
+      const engine = await boot()
+      const wanted = profile ? Number(profile) : null
+      let missingTotal = 0
+      for (const p of engine.current.profiles.values()) {
+        if (wanted !== null && p.id !== wanted) continue
+        console.log(`${p.name} (${p.id})`)
+        const refs = p.mcpServers.flatMap(server => secretReferencesOf(server).map(ref => ({ server: server.name, ref })))
+        if (!refs.length) {
+          console.log('   no secret references')
+          continue
+        }
+        const resolved = await resolveForDriverAsync(p.mcpServers)
+        const missingSet = new Set(resolved.missing.map(m => m.raw))
+        for (const { server, ref } of refs) {
+          const ok = !missingSet.has(ref.raw)
+          if (!ok) missingTotal++
+          console.log(`   ${ok ? 'ok' : 'missing'} ${server.padEnd(16)} ${ref.provider.padEnd(10)} ${ref.raw}`)
+        }
+      }
+      process.exit(missingTotal === 0 ? ExitCode.Success : ExitCode.FatalError)
+    })
 }
 
 /** `KEY=value,OTHER=value` — the shape both `--env` and `--header` take. */

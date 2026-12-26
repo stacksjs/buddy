@@ -101,6 +101,7 @@ import { loadWorkspaceReviewComments, pullRequestWorkspace, renderPullRequestMar
 import type { PullRequestLabelDraft, PullRequestLabelEditor, PullRequestLifecycleDraft, PullRequestReplyDraft, PullRequestReviewerDraft, PullRequestReviewerEditor } from './pull-request-workspace'
 import { TerminalHistoryStore } from './terminal-history'
 import { WorkspaceTerminals } from './workspace-terminals'
+import { mcpIntegrationRoutes, McpIntegrationStores, respondMcpIntegrations } from './mcp-integrations-http'
 import { requestedDefinitionSource, workflowForm, workflowThreadId, workflowWorkspace } from './workflows/workspace'
 import { respondWorkflows, workflowRoutes } from './workflows/http'
 import { workflowRunId } from './workflows/signals'
@@ -293,6 +294,7 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
   const providerModelNames = new ProviderModelNames()
   const projectScripts = new ProjectScripts(databasePath)
   const projectSetup = new ProjectSetup(databasePath)
+  const mcpIntegrations = new McpIntegrationStores(databasePath)
   const settlementAbort = new AbortController()
   const chatGptCredentials = new ChatGptCredentialStore(options.chatGptCredentialDirectory ?? chatGptCredentialDirectory(), options.chatGptTransport)
   const kiroCredentials = new KiroCredentialStore(options.kiroCredentialDirectory ?? kiroCredentialDirectory())
@@ -3629,6 +3631,13 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
         return promptLinkProjects(engine.current, url.searchParams, request.signal)
       }
 
+      if (mcpIntegrationRoutes.has(url.pathname)) {
+        const site = request.headers.get('sec-fetch-site')
+        if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')
+          || site === 'cross-site' || site === 'same-site') return new Response(null, { status: 403 })
+        return respondMcpIntegrations(mcpIntegrations, engine.current, request, url)
+      }
+
       if (workflowRoutes.has(url.pathname)) {
         const site = request.headers.get('sec-fetch-site')
         if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')
@@ -4354,6 +4363,7 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
       savedProviders.close()
       projectScripts.close()
       projectSetup.close()
+      mcpIntegrations.close()
       projectClones.close()
       workflows?.stop()
       threadSearchHistory.close()
@@ -4403,6 +4413,7 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
       savedProviders.close()
       projectScripts.close()
       projectSetup.close()
+      mcpIntegrations.close()
       projectClones.close()
       workflows?.stop()
       threadSearchHistory.close()

@@ -1,9 +1,14 @@
+import { emptyState } from '@harness/engine'
 import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { McpServer } from '../src/mcp'
 import { ExternalAgentStore, validateExternalAgentScopes } from '../src/external-agents'
 import { resolveForDriverAsync, secretReferencesOf } from '../src/mcp'
 import { McpConnectorAuthStore, prepareMcpAppSurface } from '../src/mcp-apps'
+import { McpIntegrationStores, respondMcpIntegrations } from '../src/mcp-integrations-http'
 import { isValidOnePasswordReference, parseSecretReferences, redactSecretValues, resolveSecretString } from '../src/secret-references'
 
 describe('secret references and redaction', () => {
@@ -187,5 +192,72 @@ describe('external agent enrollment and scoped tokens', () => {
     expect(store.revoke(1, enrolled.agent.id, now + 2000)).toBe(true)
     expect(store.authenticate(enrolled.token, 'threads:read', now + 2500)).toEqual({ ok: false, error: 'revoked' })
     db.close()
+  })
+
+  it('serves connector, external agent, and secret check HTTP routes without leaking secrets', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-mcp-http-'))
+    const stores = new McpIntegrationStores(join(dir, 'state.sqlite'))
+    try {
+      const state = emptyState()
+      state.profiles.set(1, {
+        id: 1,
+        name: 'Work',
+        icon: '',
+        tint: '',
+        position: 1,
+        workspaceIds: [],
+        mcpServers: [{
+          name: 'linear',
+          transport: 'http',
+          url: 'https://mcp.linear.example',
+          headers: { Authorization: 'Bearer ${MISSING_LINEAR_TOKEN_TEST}' },
+          enabled: true,
+        }],
+      })
+
+      const listUrl = new URL('http://127.0.0.1/api/mcp/connectors?profile=1')
+      const listed = await respondMcpIntegrations(stores, state, new Request(listUrl), listUrl)
+      expect(listed.status).toBe(200)
+      expect(await listed.json()).toMatchObject({
+        profileId: 1,
+        servers: [{ name: 'linear', secretReferences: [{ kind: 'env', raw: '${MISSING_LINEAR_TOKEN_TEST}' }] }],
+      })
+
+      const checkUrl = new URL('http://127.0.0.1/api/secrets/check?profile=1')
+      const checked = await respondMcpIntegrations(stores, state, new Request(checkUrl, { method: 'POST' }), checkUrl)
+      expect(checked.status).toBe(200)
+      expect(await checked.json()).toMatchObject({
+        profileId: 1,
+        checked: 1,
+        missing: [{ raw: '${MISSING_LINEAR_TOKEN_TEST}' }],
+      })
+
+      const agentUrl = new URL('http://127.0.0.1/api/external-agents?profile=1')
+      const enroll = await respondMcpIntegrations(stores, state, new Request(agentUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'enroll', name: 'Bot', scopes: ['threads:read'] }),
+      }), agentUrl)
+      expect(enroll.status).toBe(201)
+      const enrolled = (await enroll.json()) as { agent: { id: string }, token: string }
+      expect(enrolled.token.startsWith('hag_')).toBe(true)
+
+      const agentsList = await respondMcpIntegrations(stores, state, new Request(agentUrl), agentUrl)
+      const listText = await agentsList.text()
+      expect(listText).toContain(enrolled.agent.id)
+      expect(listText).not.toContain(enrolled.token)
+
+      const revoke = await respondMcpIntegrations(stores, state, new Request(agentUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'revoke', id: enrolled.agent.id }),
+      }), agentUrl)
+      expect(revoke.status).toBe(200)
+      expect(await revoke.json()).toMatchObject({ id: enrolled.agent.id, revoked: true })
+    }
+    finally {
+      stores.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
