@@ -9,6 +9,7 @@
  * and a schedule can never disagree about when 09:00 is.
  */
 
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { nextScheduleAt } from './schedules'
 
 export type ScheduledTaskSchedule =
@@ -16,6 +17,8 @@ export type ScheduledTaskSchedule =
   | { mode: 'once', runAt: number }
   | { mode: 'interval', everyMs: number }
   | { mode: 'webhook' }
+
+export type ScheduledTaskWorktree = 'default' | 'new' | 'none'
 
 export type ScheduledTask = {
   id: string
@@ -26,6 +29,20 @@ export type ScheduledTask = {
   project: number | null
   enabled: boolean
   schedule: ScheduledTaskSchedule
+  /** Optional provider driver override (e.g. 'claude', 'codex'). */
+  driver: string | null
+  /** Optional model override passed to the agent thread. */
+  model: string | null
+  /** Worktree strategy: default workspace setting, new isolated worktree, or direct checkout. */
+  worktree: ScheduledTaskWorktree
+  /** Optional existing thread to continue instead of opening a new one. */
+  threadId: number | null
+  /** Optional HMAC-SHA256 shared secret for webhook tasks (stored on host, never echoed). */
+  webhookSecret: string | null
+  /** Optional event or header=value delivery filter for webhook tasks. */
+  deliveryFilter: string | null
+  /** Optional header name or key expression used to coalesce duplicate webhook deliveries. */
+  coalesceKey: string | null
   createdAt: number
   updatedAt: number
   /** When it is next due, or null when nothing is owed: a webhook task, or a past single run. */
@@ -46,12 +63,20 @@ export type ScheduledTaskInput = {
   weekdays?: unknown
   runAt?: unknown
   everyMinutes?: unknown
+  driver?: unknown
+  model?: unknown
+  worktree?: unknown
+  threadId?: unknown
+  webhookSecret?: unknown
+  deliveryFilter?: unknown
+  coalesceKey?: unknown
 }
 
 /** What a save refused, in the terms the page and the endpoint both report. */
 export type ScheduledTaskProblem =
   | 'id' | 'title' | 'prompt' | 'project' | 'mode'
   | 'time-of-day' | 'weekdays' | 'run-at' | 'run-at-missing' | 'interval'
+  | 'driver' | 'model' | 'worktree' | 'thread' | 'webhook-secret' | 'delivery-filter' | 'coalesce-key'
 
 export const scheduledTaskId = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/u
 export const maxScheduledTaskPrompt = 100_000
@@ -180,6 +205,22 @@ export type ScheduledTaskFields = {
   prompt: string
   project: number | null
   enabled: boolean
+  driver: string | null
+  model: string | null
+  worktree: ScheduledTaskWorktree
+  threadId: number | null
+  webhookSecret: string | null
+  deliveryFilter: string | null
+  coalesceKey: string | null
+}
+
+const optionalText = (value: unknown, max: number): string | null | undefined => {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (trimmed.length > max || /\p{Cc}/u.test(trimmed)) return undefined
+  return trimmed
 }
 
 /** The fields of a save that are not the schedule, read the same way for both. */
@@ -192,9 +233,53 @@ export function readScheduledTaskFields(input: ScheduledTaskInput): ScheduledTas
   if (!prompt || prompt.length > maxScheduledTaskPrompt) return { error: 'prompt' as const }
   const supplied = input.project === undefined || input.project === null || input.project === '' ? null : Number(input.project)
   if (supplied !== null && (!Number.isSafeInteger(supplied) || supplied < 1)) return { error: 'project' as const }
+  const driver = optionalText(input.driver, 64)
+  if (driver === undefined) return { error: 'driver' as const }
+  const model = optionalText(input.model, 200)
+  if (model === undefined) return { error: 'model' as const }
+  const rawWorktree = input.worktree === undefined || input.worktree === null || input.worktree === '' ? 'default' : input.worktree
+  if (rawWorktree !== 'default' && rawWorktree !== 'new' && rawWorktree !== 'none') return { error: 'worktree' as const }
+  const threadId = input.threadId === undefined || input.threadId === null || input.threadId === '' ? null : Number(input.threadId)
+  if (threadId !== null && (!Number.isSafeInteger(threadId) || threadId < 1)) return { error: 'thread' as const }
+  const webhookSecret = optionalText(input.webhookSecret, 256)
+  if (webhookSecret === undefined) return { error: 'webhook-secret' as const }
+  const deliveryFilter = optionalText(input.deliveryFilter, 256)
+  if (deliveryFilter === undefined) return { error: 'delivery-filter' as const }
+  const coalesceKey = optionalText(input.coalesceKey, 128)
+  if (coalesceKey === undefined) return { error: 'coalesce-key' as const }
   // Absent means enabled: a form that has never shown the checkbox should not
   // save a task that silently never fires.
   const enabled = input.enabled === undefined ? true
     : input.enabled === true || input.enabled === 'on' || input.enabled === '1' || input.enabled === 'true'
-  return { id, title, prompt, project: supplied, enabled }
+  return {
+    id, title, prompt, project: supplied, enabled,
+    driver, model, worktree: rawWorktree, threadId, webhookSecret, deliveryFilter, coalesceKey,
+  }
+}
+
+const signatureHeaders = ['x-harness-signature-256', 'x-hub-signature-256']
+const eventHeaders = ['x-harness-event', 'x-github-event', 'x-gitlab-event', 'x-gitea-event']
+
+/** Verify an HMAC-SHA256 webhook signature against the raw request body. */
+export function verifyScheduledTaskSignature(secret: string, body: string, headers: Record<string, string>): boolean {
+  const header = signatureHeaders.map(name => headers[name]).find(Boolean)
+  if (!header) return false
+  const hex = header.startsWith('sha256=') ? header.slice(7).trim() : header.trim()
+  if (!/^[\da-f]{64}$/iu.test(hex)) return false
+  const expected = createHmac('sha256', secret).update(body).digest()
+  const actual = Buffer.from(hex, 'hex')
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+/** Check whether a webhook request matches an optional `header=value` or event-name filter. */
+export function matchesScheduledTaskFilter(filter: string | null | undefined, headers: Record<string, string>): boolean {
+  if (!filter) return true
+  const eq = filter.indexOf('=')
+  if (eq > 0) {
+    const name = filter.slice(0, eq).trim().toLowerCase()
+    const expected = filter.slice(eq + 1).trim()
+    return (headers[name] ?? '').trim() === expected
+  }
+  const expected = filter.trim()
+  return eventHeaders.some(name => (headers[name] ?? '').trim() === expected)
 }

@@ -368,6 +368,9 @@ if (workflowCanPoll) {
                 @elseif(task.nextAt)
                   <span>Next run <time datetime="{{ task.nextAt }}" data-workflow-task-next>{{ task.next }}</time></span>
                 @endif
+                @if(task.webhookPath)
+                  <span>Webhook <code data-workflow-task-webhook>{{ task.webhookPath }}</code></span>
+                @endif
                 @if(task.lastFiredAt)
                   <span>Last run <time datetime="{{ task.lastFiredAt }}" data-workflow-task-last>{{ task.lastFired }}</time></span>
                 @endif
@@ -440,6 +443,22 @@ if (workflowCanPoll) {
           <input id="task-run-at" type="datetime-local" name="runAt" value="{{ taskForm.runAt }}" data-workflow-task-run-at>
           <label class="text-sm" for="task-every">Minutes between runs</label>
           <input id="task-every" type="number" name="everyMinutes" min="1" step="1" value="{{ taskForm.everyMinutes }}" data-workflow-task-every>
+          <label class="text-sm" for="task-model">Model override (optional)</label>
+          <input id="task-model" name="model" value="{{ taskForm.model }}" maxlength="200" placeholder="Workspace default" data-workflow-task-model>
+          <label class="text-sm" for="task-worktree">Checkout strategy</label>
+          <select id="task-worktree" name="worktree" data-workflow-task-worktree>
+            @foreach(taskWorktrees as item)
+              <option value="{{ item.value }}" @if(item.current)selected@endif>{{ item.label }}</option>
+            @endforeach
+          </select>
+          <label class="text-sm" for="task-thread">Continue existing thread ID (optional)</label>
+          <input id="task-thread" type="number" name="threadId" min="1" step="1" value="{{ taskForm.threadId }}" data-workflow-task-thread-id>
+          <label class="text-sm" for="task-webhook-secret">Webhook HMAC secret (optional)</label>
+          <input id="task-webhook-secret" type="password" name="webhookSecret" value="" autocomplete="off" placeholder="Leave blank to keep existing" data-workflow-task-webhook-secret>
+          <label class="text-sm" for="task-delivery-filter">Webhook event or header=value filter (optional)</label>
+          <input id="task-delivery-filter" name="deliveryFilter" value="{{ taskForm.deliveryFilter }}" maxlength="256" placeholder="e.g. push or x-github-event=issues" data-workflow-task-delivery-filter>
+          <label class="text-sm" for="task-coalesce-key">Webhook coalesce header (optional)</label>
+          <input id="task-coalesce-key" name="coalesceKey" value="{{ taskForm.coalesceKey }}" maxlength="128" placeholder="e.g. x-deploy-id" data-workflow-task-coalesce-key>
         </fieldset>
         <label class="flex gap-2 items-center text-sm">
           <input type="checkbox" name="enabled" value="1" @if(taskForm.enabled)checked@endif data-workflow-task-enabled>Run it on its schedule

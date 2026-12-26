@@ -1,18 +1,22 @@
-import type { WorkflowAgentRuntime } from '../src/workflows/agent'
+import type { WorkflowAgentOptions, WorkflowAgentRuntime } from '../src/workflows/agent'
 import { emptyState } from '@harness/engine'
 import { Database } from 'bun:sqlite'
 import { expect, it } from 'bun:test'
+import { createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { respondWorkflows } from '../src/workflows/http'
 import { WorkflowRunner } from '../src/workflows/runner'
+import { respondWorkflowWebhook } from '../src/workflows/webhooks'
 import { workflowForm, workflowWorkspace } from '../src/workflows/workspace'
 import {
+  matchesScheduledTaskFilter,
   nextScheduledTaskAt,
   readLocalDateTime,
   readScheduledTaskSchedule,
   shouldFireScheduledTask,
+  verifyScheduledTaskSignature,
   writeLocalDateTime,
 } from '../src/workflows/scheduled-tasks'
 
@@ -25,12 +29,12 @@ function profileState() {
 }
 
 function fakeAgents() {
-  const prepared: { key: string, profile: number, project?: number, title: string, brief: string }[] = []
+  const prepared: { key: string, profile: number, project?: number, title: string, brief: string, options: WorkflowAgentOptions }[] = []
   let launches = 0
   let nextSession = 100
   const runtime: WorkflowAgentRuntime = {
     async prepare(input) {
-      prepared.push({ key: input.key, profile: input.profile, project: input.project, title: input.title, brief: input.brief })
+      prepared.push({ key: input.key, profile: input.profile, project: input.project, title: input.title, brief: input.brief, options: input.options })
       return { sessionId: nextSession++, turnId: 1, created: true, launch: () => { launches++ } }
     },
     async ending() { return null },
@@ -350,5 +354,112 @@ it('saves, edits, pauses and removes a task from the Tasks page', async () => {
       .toBe('That task is no longer here. Check the list for this profile.')
     // A task addressed with something that is not a task id is a bad request.
     expect((await post({ action: 'task-remove', task: 'report' })).response?.status).toBe(400)
+  })
+})
+
+it('issues webhook URLs, verifies signatures, filters events, and coalesces duplicate deliveries', async () => {
+  await withRunner(async (runner, _directory, agents) => {
+    const secret = 'top-secret-hmac-key'
+    const saved = runner.saveScheduledTask(1, {
+      title: 'Deploy monitor',
+      prompt: 'Inspect the latest deployment event.',
+      mode: 'webhook',
+      driver: 'claude',
+      model: 'claude-sonnet-4',
+      worktree: 'new',
+      webhookSecret: secret,
+      deliveryFilter: 'deploy',
+      coalesceKey: 'x-deploy-id',
+    })
+    expect('task' in saved).toBe(true)
+    if (!('task' in saved)) return
+    expect(saved.task.webhookPath).toMatch(/^\/api\/hooks\/st-[\da-f]{64}\/[A-Z\da-z_-]{43}$/u)
+    expect(saved.task.hasWebhookSecret).toBe(true)
+    expect(saved.task.model).toBe('claude-sonnet-4')
+    expect(saved.task.worktree).toBe('new')
+
+    const hookUrl = new URL('http://127.0.0.1' + saved.task.webhookPath!)
+    const body = JSON.stringify({ sha: 'abc123', status: 'ok' })
+    const sig = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
+
+    expect(verifyScheduledTaskSignature(secret, body, { 'x-harness-signature-256': sig })).toBe(true)
+    expect(verifyScheduledTaskSignature(secret, body, { 'x-harness-signature-256': 'sha256=' + '0'.repeat(64) })).toBe(false)
+    expect(matchesScheduledTaskFilter('deploy', { 'x-harness-event': 'deploy' })).toBe(true)
+    expect(matchesScheduledTaskFilter('x-env=prod', { 'x-env': 'prod' })).toBe(true)
+    expect(matchesScheduledTaskFilter('x-env=prod', { 'x-env': 'staging' })).toBe(false)
+
+    // Missing signature is rejected with 401.
+    const unsigned = await respondWorkflowWebhook(runner, new Request(hookUrl, {
+      method: 'POST', headers: { 'x-harness-event': 'deploy' }, body,
+    }), hookUrl, true, true)
+    expect(unsigned.status).toBe(401)
+    expect(agents.prepared).toHaveLength(0)
+
+    // Non-matching event filter is acknowledged without launching a turn.
+    const filtered = await respondWorkflowWebhook(runner, new Request(hookUrl, {
+      method: 'POST', headers: { 'x-harness-signature-256': sig, 'x-harness-event': 'ping' }, body,
+    }), hookUrl, true, true)
+    expect(filtered.status).toBe(200)
+    expect(await filtered.json()).toMatchObject({ taskId: saved.task.id, filtered: true, sessionId: null })
+    expect(agents.prepared).toHaveLength(0)
+
+    // Matching signed webhook fires once with configured driver, model, and worktree.
+    const fired = await respondWorkflowWebhook(runner, new Request(hookUrl, {
+      method: 'POST',
+      headers: { 'x-harness-signature-256': sig, 'x-harness-event': 'deploy', 'x-deploy-id': 'dep-42' },
+      body,
+    }), hookUrl, true, true)
+    expect(fired.status).toBe(202)
+    expect(await fired.json()).toMatchObject({ taskId: saved.task.id, filtered: false, sessionId: 100, replayed: false })
+    expect(agents.prepared).toHaveLength(1)
+    expect(agents.prepared[0]!.options).toMatchObject({ driver: 'claude', model: 'claude-sonnet-4', isolate: true })
+    expect(agents.prepared[0]!.brief).toContain('Inspect the latest deployment event.')
+    expect(agents.prepared[0]!.brief).toContain('abc123')
+
+    // Replayed delivery with the same coalesce header returns the existing session without re-firing.
+    const replayed = await respondWorkflowWebhook(runner, new Request(hookUrl, {
+      method: 'POST',
+      headers: { 'x-harness-signature-256': sig, 'x-harness-event': 'deploy', 'x-deploy-id': 'dep-42' },
+      body,
+    }), hookUrl, true, true)
+    expect(replayed.status).toBe(202)
+    expect(await replayed.json()).toMatchObject({ taskId: saved.task.id, sessionId: 100, replayed: true })
+    expect(agents.prepared).toHaveLength(1)
+
+    // Pausing the task disables webhook firing.
+    runner.setScheduledTaskEnabled(1, saved.task.id, false)
+    const paused = await respondWorkflowWebhook(runner, new Request(hookUrl, {
+      method: 'POST',
+      headers: { 'x-harness-signature-256': sig, 'x-harness-event': 'deploy', 'x-deploy-id': 'dep-43' },
+      body,
+    }), hookUrl, true, true)
+    expect(paused.status).toBe(404)
+  })
+})
+
+it('passes thread continuation and checkout strategy when firing scheduled tasks', async () => {
+  await withRunner(async (runner, directory, agents) => {
+    const saved = runner.saveScheduledTask(1, {
+      title: 'Follow up existing thread',
+      prompt: 'Check build status again.',
+      mode: 'interval',
+      everyMinutes: '10',
+      threadId: 77,
+    })
+    expect('task' in saved).toBe(true)
+    if (!('task' in saved)) return
+
+    const db = new Database(join(directory, 'state.sqlite'))
+    try {
+      db.query('UPDATE harness_scheduled_tasks SET next_at = ? WHERE id = ?').run(Date.now() - 1000, saved.task.id)
+    }
+    finally {
+      db.close()
+    }
+
+    runner.wake()
+    await settle(() => agents.prepared.length > 0)
+    expect(agents.prepared).toHaveLength(1)
+    expect(agents.prepared[0]!.options).toEqual({ brief: 'Check build status again.', thread: { sessionId: 77 } })
   })
 })

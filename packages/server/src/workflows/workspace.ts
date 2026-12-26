@@ -48,6 +48,13 @@ export type TaskDraft = {
   runAt: string
   everyMinutes: string
   weekdays: string[]
+  driver: string
+  model: string
+  worktree: string
+  threadId: string
+  webhookSecret: string
+  deliveryFilter: string
+  coalesceKey: string
   message: string
 }
 
@@ -55,10 +62,18 @@ const taskModes = [
   { key: 'fixed', label: 'At a time of day' },
   { key: 'once', label: 'Once, at a date and time' },
   { key: 'interval', label: 'Every so often' },
+  { key: 'webhook', label: 'When its webhook is called' },
+]
+const taskWorktrees = [
+  { key: 'default', label: 'Workspace default' },
+  { key: 'new', label: 'New isolated worktree' },
+  { key: 'none', label: 'Direct project checkout' },
 ]
 const emptyTaskDraft: TaskDraft = {
   id: '', title: '', prompt: '', project: '', enabled: true,
-  mode: 'fixed', timeOfDay: '09:00', runAt: '', everyMinutes: '15', weekdays: ['0', '1', '2', '3', '4', '5', '6'], message: '',
+  mode: 'fixed', timeOfDay: '09:00', runAt: '', everyMinutes: '15', weekdays: ['0', '1', '2', '3', '4', '5', '6'],
+  driver: '', model: '', worktree: 'default', threadId: '', webhookSecret: '', deliveryFilter: '', coalesceKey: '',
+  message: '',
 }
 const taskProblems: Record<string, string> = {
   id: 'That task is no longer here. Open it again from the list.',
@@ -72,6 +87,13 @@ const taskProblems: Record<string, string> = {
   'run-at': 'Enter a date and time for the single run.',
   'run-at-missing': 'The host’s clock skips that hour, so nothing could run in it. Pick another time.',
   interval: 'Enter whole minutes, at least one and at most a year.',
+  driver: 'Choose a valid provider name.',
+  model: 'Enter a valid model identifier.',
+  worktree: 'Choose a valid worktree strategy.',
+  thread: 'Enter a valid existing thread ID.',
+  'webhook-secret': 'Enter a webhook secret under 256 characters.',
+  'delivery-filter': 'Enter a valid delivery filter.',
+  'coalesce-key': 'Enter a valid coalesce header name.',
 }
 
 /** The form filled in from a task that is being edited. */
@@ -91,6 +113,13 @@ function taskDraftFrom(task: ScheduledTaskView): TaskDraft {
     everyMinutes: schedule.mode === 'interval' ? String(schedule.everyMs / 60_000) : emptyTaskDraft.everyMinutes,
     weekdays: schedule.mode === 'fixed' && schedule.weekdays.length
       ? schedule.weekdays.map(String) : emptyTaskDraft.weekdays,
+    driver: task.driver ?? '',
+    model: task.model ?? '',
+    worktree: task.worktree ?? 'default',
+    threadId: task.threadId === null ? '' : String(task.threadId),
+    webhookSecret: '',
+    deliveryFilter: task.deliveryFilter ?? '',
+    coalesceKey: task.coalesceKey ?? '',
   }
 }
 
@@ -416,7 +445,11 @@ export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, p
     tasks: tasks.map(task => ({
       id: task.id, title: task.title, prompt: task.prompt,
       cadence: taskCadence(task, timeZone),
-      state: !task.enabled ? 'Paused' : task.schedule.mode === 'webhook' ? 'No address issued yet' : '',
+      state: !task.enabled ? 'Paused' : task.schedule.mode === 'webhook' && !task.webhookPath ? 'No address issued yet' : '',
+      webhookPath: task.webhookPath ?? '',
+      hasWebhookSecret: task.hasWebhookSecret,
+      model: task.model ?? '',
+      worktree: task.worktree,
       nextAt: task.nextAt ?? '', next: task.nextAt ? date.format(new Date(task.nextAt)) : '',
       lastFiredAt: task.lastFiredAt ?? '', lastFired: task.lastFiredAt ? date.format(new Date(task.lastFiredAt)) : '',
       threadHref: taskThreadHref(state, profile, task.lastSessionId),
@@ -428,6 +461,7 @@ export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, p
       enableValue: task.enabled ? '' : '1',
     })),
     taskModes: taskModes.map(item => ({ ...item, value: item.key, current: item.key === taskForm.mode })),
+    taskWorktrees: taskWorktrees.map(item => ({ ...item, value: item.key, current: item.key === taskForm.worktree })),
     taskWeekdays: weekdays.map((label, day) => ({ value: String(day), label, checked: taskForm.weekdays.includes(String(day)) })),
     taskProjects: [...state.workspaces.values()].filter(workspace => workspace.profileId === profile && workspace.trusted && !workspace.scratch)
       .map(workspace => ({ id: String(workspace.id), name: basename(workspace.path), path: workspace.path,
@@ -503,7 +537,11 @@ export async function workflowForm(runner: WorkflowRunner, profile: number, requ
       // An unchecked box sends nothing at all, so the value is what says yes.
       enabled: form.getAll('enabled').includes('1'),
       mode: form.get('mode') ?? '', timeOfDay: form.get('timeOfDay') ?? '', runAt: form.get('runAt') ?? '',
-      everyMinutes: form.get('everyMinutes') ?? '', weekdays: form.getAll('weekdays'), message: '',
+      everyMinutes: form.get('everyMinutes') ?? '', weekdays: form.getAll('weekdays'),
+      driver: form.get('driver') ?? '', model: form.get('model') ?? '',
+      worktree: form.get('worktree') ?? 'default', threadId: form.get('threadId') ?? '',
+      webhookSecret: form.get('webhookSecret') ?? '', deliveryFilter: form.get('deliveryFilter') ?? '',
+      coalesceKey: form.get('coalesceKey') ?? '', message: '',
     }
     const result = runner.saveScheduledTask(profile, { ...draft, id: draft.id || undefined })
     // A refused save keeps the form as it was typed. A prompt is too long to

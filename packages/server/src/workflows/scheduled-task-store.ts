@@ -1,5 +1,7 @@
 import type { Database } from 'bun:sqlite'
-import type { ScheduledTask, ScheduledTaskSchedule } from './scheduled-tasks'
+import type { ScheduledTask, ScheduledTaskSchedule, ScheduledTaskWorktree } from './scheduled-tasks'
+import { randomBytes } from 'node:crypto'
+import { hashToken } from '../access'
 import { nextScheduledTaskAt } from './scheduled-tasks'
 
 type TaskRow = {
@@ -10,11 +12,24 @@ type TaskRow = {
   project: number | null
   enabled: number
   schedule: string
+  driver: string | null
+  model: string | null
+  worktree: string | null
+  thread_id: number | null
+  webhook_secret: string | null
+  delivery_filter: string | null
+  coalesce_key: string | null
   created_at: number
   updated_at: number
   next_at: number | null
   last_fired_at: number | null
   last_session_id: number | null
+}
+
+type TaskHookRow = {
+  task_id: string
+  hook_id: string
+  token: string
 }
 
 export type ScheduledTaskSave = {
@@ -24,9 +39,17 @@ export type ScheduledTaskSave = {
   project: number | null
   enabled: boolean
   schedule: ScheduledTaskSchedule
+  driver?: string | null
+  model?: string | null
+  worktree?: ScheduledTaskWorktree
+  threadId?: number | null
+  webhookSecret?: string | null
+  deliveryFilter?: string | null
+  coalesceKey?: string | null
 }
 
 function present(row: TaskRow): ScheduledTask {
+  const worktree = row.worktree === 'new' || row.worktree === 'none' ? row.worktree : 'default'
   return {
     id: row.id,
     profile: row.profile,
@@ -35,6 +58,13 @@ function present(row: TaskRow): ScheduledTask {
     project: row.project,
     enabled: row.enabled === 1,
     schedule: JSON.parse(row.schedule) as ScheduledTaskSchedule,
+    driver: row.driver ?? null,
+    model: row.model ?? null,
+    worktree,
+    threadId: row.thread_id ?? null,
+    webhookSecret: row.webhook_secret ?? null,
+    deliveryFilter: row.delivery_filter ?? null,
+    coalesceKey: row.coalesce_key ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     nextAt: row.next_at,
@@ -58,13 +88,47 @@ export class ScheduledTaskStore {
       CREATE TABLE IF NOT EXISTS harness_scheduled_tasks (
         id TEXT PRIMARY KEY, profile INTEGER NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
         project INTEGER, enabled INTEGER NOT NULL DEFAULT 1, schedule TEXT NOT NULL,
+        driver TEXT, model TEXT, worktree TEXT NOT NULL DEFAULT 'default',
+        thread_id INTEGER, webhook_secret TEXT, delivery_filter TEXT, coalesce_key TEXT,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
         next_at INTEGER, last_fired_at INTEGER, last_session_id INTEGER
       );
       CREATE INDEX IF NOT EXISTS harness_scheduled_task_due
         ON harness_scheduled_tasks (next_at) WHERE next_at IS NOT NULL;
       CREATE INDEX IF NOT EXISTS harness_scheduled_task_profile ON harness_scheduled_tasks (profile);
+      CREATE TABLE IF NOT EXISTS harness_scheduled_task_hooks (
+        task_id TEXT PRIMARY KEY,
+        hook_id TEXT NOT NULL UNIQUE,
+        token TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS harness_scheduled_task_deliveries (
+        task_id TEXT NOT NULL,
+        delivery_key TEXT NOT NULL,
+        delivered_at INTEGER NOT NULL,
+        session_id INTEGER,
+        PRIMARY KEY (task_id, delivery_key)
+      );
     `)
+    this.ensureColumns()
+  }
+
+  private ensureColumns() {
+    const existing = new Set(
+      this.db.query<{ name: string }, []>('PRAGMA table_info(harness_scheduled_tasks)').all().map(col => col.name),
+    )
+    const additions: [string, string][] = [
+      ['driver', 'TEXT'],
+      ['model', 'TEXT'],
+      ['worktree', "TEXT NOT NULL DEFAULT 'default'"],
+      ['thread_id', 'INTEGER'],
+      ['webhook_secret', 'TEXT'],
+      ['delivery_filter', 'TEXT'],
+      ['coalesce_key', 'TEXT'],
+    ]
+    for (const [name, ddl] of additions) {
+      if (!existing.has(name))
+        this.db.exec(`ALTER TABLE harness_scheduled_tasks ADD COLUMN ${name} ${ddl}`)
+    }
   }
 
   list(profile: number): ScheduledTask[] {
@@ -80,6 +144,71 @@ export class ScheduledTaskStore {
     return row ? present(row) : null
   }
 
+  readById(id: string) {
+    const row = this.db.query<TaskRow, [string]>(
+      'SELECT * FROM harness_scheduled_tasks WHERE id = ?',
+    ).get(id)
+    return row ? present(row) : null
+  }
+
+  /**
+   * Ensure a webhook task has a stable hook id and secret path token.
+   */
+  ensureWebhook(taskId: string): { hookId: string, token: string } {
+    const existing = this.db.query<TaskHookRow, [string]>(
+      'SELECT task_id, hook_id, token FROM harness_scheduled_task_hooks WHERE task_id = ?',
+    ).get(taskId)
+    if (existing) return { hookId: existing.hook_id, token: existing.token }
+    const hookId = 'st-' + hashToken(taskId)
+    const token = randomBytes(32).toString('base64url')
+    this.db.query('INSERT OR IGNORE INTO harness_scheduled_task_hooks (task_id, hook_id, token) VALUES (?, ?, ?)')
+      .run(taskId, hookId, token)
+    const row = this.db.query<TaskHookRow, [string]>(
+      'SELECT task_id, hook_id, token FROM harness_scheduled_task_hooks WHERE task_id = ?',
+    ).get(taskId)!
+    return { hookId: row.hook_id, token: row.token }
+  }
+
+  webhookFor(taskId: string): { hookId: string, token: string } | null {
+    const row = this.db.query<TaskHookRow, [string]>(
+      'SELECT task_id, hook_id, token FROM harness_scheduled_task_hooks WHERE task_id = ?',
+    ).get(taskId)
+    return row ? { hookId: row.hook_id, token: row.token } : null
+  }
+
+  findWebhook(hookId: string): { task: ScheduledTask, token: string } | null {
+    const hook = this.db.query<TaskHookRow, [string]>(
+      'SELECT task_id, hook_id, token FROM harness_scheduled_task_hooks WHERE hook_id = ?',
+    ).get(hookId)
+    if (!hook) return null
+    const task = this.readById(hook.task_id)
+    return task ? { task, token: hook.token } : null
+  }
+
+  /**
+   * Atomically claim a webhook delivery key so replays and coalesced bursts only start one turn.
+   */
+  claimWebhookDelivery(taskId: string, deliveryKey: string, now: number): { accepted: boolean, sessionId: number | null } {
+    const inserted = this.db.query(
+      'INSERT OR IGNORE INTO harness_scheduled_task_deliveries (task_id, delivery_key, delivered_at) VALUES (?, ?, ?)',
+    ).run(taskId, deliveryKey, now).changes === 1
+    if (inserted) {
+      this.db.query('UPDATE harness_scheduled_tasks SET last_fired_at = ?, last_session_id = NULL WHERE id = ?')
+        .run(now, taskId)
+      return { accepted: true, sessionId: null }
+    }
+    const existing = this.db.query<{ session_id: number | null }, [string, string]>(
+      'SELECT session_id FROM harness_scheduled_task_deliveries WHERE task_id = ? AND delivery_key = ?',
+    ).get(taskId, deliveryKey)
+    return { accepted: false, sessionId: existing?.session_id ?? null }
+  }
+
+  recordWebhookSession(taskId: string, deliveryKey: string, sessionId: number) {
+    this.db.query('UPDATE harness_scheduled_task_deliveries SET session_id = ? WHERE task_id = ? AND delivery_key = ?')
+      .run(sessionId, taskId, deliveryKey)
+    this.recordThread(taskId, sessionId)
+  }
+
   /**
    * Write a task, new or edited. A disabled task keeps no next time: it is not
    * owed a firing, and storing one would fire it the moment it was enabled
@@ -88,23 +217,46 @@ export class ScheduledTaskStore {
   save(profile: number, input: ScheduledTaskSave, now: number): ScheduledTask | null {
     const next = input.enabled ? nextScheduledTaskAt(input.schedule, now) : null
     const schedule = JSON.stringify(input.schedule)
+    const driver = input.driver ?? null
+    const model = input.model ?? null
+    const worktree = input.worktree ?? 'default'
+    const threadId = input.threadId ?? null
+    const deliveryFilter = input.deliveryFilter ?? null
+    const coalesceKey = input.coalesceKey ?? null
     if (input.id === null) {
       const id = crypto.randomUUID()
+      const webhookSecret = input.webhookSecret ?? null
       this.db.query(`INSERT INTO harness_scheduled_tasks
-        (id, profile, title, prompt, project, enabled, schedule, created_at, updated_at, next_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, profile, input.title, input.prompt, input.project, input.enabled ? 1 : 0, schedule, now, now, next)
+        (id, profile, title, prompt, project, enabled, schedule, driver, model, worktree, thread_id, webhook_secret, delivery_filter, coalesce_key, created_at, updated_at, next_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, profile, input.title, input.prompt, input.project, input.enabled ? 1 : 0, schedule,
+          driver, model, worktree, threadId, webhookSecret, deliveryFilter, coalesceKey, now, now, next)
+      if (input.schedule.mode === 'webhook') this.ensureWebhook(id)
       return this.read(profile, id)
     }
+    const existing = this.read(profile, input.id)
+    if (!existing) return null
+    // Preserve an existing secret when an edit form leaves the secret input blank.
+    const webhookSecret = input.webhookSecret === undefined ? existing.webhookSecret : (input.webhookSecret ?? existing.webhookSecret)
     const changed = this.db.query(`UPDATE harness_scheduled_tasks
-      SET title = ?, prompt = ?, project = ?, enabled = ?, schedule = ?, updated_at = ?, next_at = ?
+      SET title = ?, prompt = ?, project = ?, enabled = ?, schedule = ?, driver = ?, model = ?, worktree = ?,
+          thread_id = ?, webhook_secret = ?, delivery_filter = ?, coalesce_key = ?, updated_at = ?, next_at = ?
       WHERE profile = ? AND id = ?`)
-      .run(input.title, input.prompt, input.project, input.enabled ? 1 : 0, schedule, now, next, profile, input.id).changes
-    return changed === 1 ? this.read(profile, input.id) : null
+      .run(input.title, input.prompt, input.project, input.enabled ? 1 : 0, schedule,
+        driver, model, worktree, threadId, webhookSecret, deliveryFilter, coalesceKey, now, next, profile, input.id).changes
+    if (changed !== 1) return null
+    if (input.schedule.mode === 'webhook') this.ensureWebhook(input.id)
+    else this.db.query('DELETE FROM harness_scheduled_task_hooks WHERE task_id = ?').run(input.id)
+    return this.read(profile, input.id)
   }
 
   remove(profile: number, id: string) {
-    return this.db.query('DELETE FROM harness_scheduled_tasks WHERE profile = ? AND id = ?').run(profile, id).changes === 1
+    const removed = this.db.query('DELETE FROM harness_scheduled_tasks WHERE profile = ? AND id = ?').run(profile, id).changes === 1
+    if (removed) {
+      this.db.query('DELETE FROM harness_scheduled_task_hooks WHERE task_id = ?').run(id)
+      this.db.query('DELETE FROM harness_scheduled_task_deliveries WHERE task_id = ?').run(id)
+    }
+    return removed
   }
 
   /**

@@ -16,7 +16,7 @@ export interface WorkflowWebhook {
 }
 
 export const workflowHookPrefix = '/api/hooks/'
-const hookRoute = /^\/api\/hooks\/(wf-[\da-f]{64})\/([A-Z\da-z_-]{43})$/u
+const hookRoute = /^\/api\/hooks\/((?:wf|st)-[\da-f]{64})\/([A-Z\da-z_-]{43})$/u
 const hookName = /^[a-z\d][a-z\d._-]{0,79}$/iu
 const limit = 1024 * 1024
 const methods = ['GET', 'POST', 'PUT', 'PATCH']
@@ -77,8 +77,10 @@ export async function respondWorkflowWebhook(runner: WorkflowRunner | null, requ
   if (body === null) return json({ error: 'body_too_large_or_unreadable' }, 413, { connection: 'close' })
 
   const fields = Object.fromEntries([...request.headers].filter(([name]) => !privateHeaders.has(name)))
-  const delivered = deliver({ method: request.method, headers: fields, query: url.search.slice(1), body })
+  const delivered = await deliver({ method: request.method, headers: fields, query: url.search.slice(1), body })
   if ('runId' in delivered) return json(delivered, 202)
+  if ('taskId' in delivered) return json(delivered, delivered.filtered ? 200 : 202)
+  if (delivered.error === 'invalid_signature') return json(delivered, 401)
   if (delivered.error === 'rate_limited') return json(delivered, 429, { 'retry-after': '60' })
   return json(delivered, delivered.error === 'invalid_request' ? 400 : 404)
 }

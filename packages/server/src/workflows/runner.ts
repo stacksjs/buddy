@@ -1,3 +1,4 @@
+import type { DriverKind } from '@harness/contract'
 import type { WorkflowAgent, WorkflowAgentAttempt, WorkflowAgentEnding, WorkflowAgentOptions, WorkflowAgentResult, WorkflowAgentRuntime } from './agent'
 import type { WorkflowDuration } from './duration'
 import type { WaitOutcome, WorkflowAnswer, WorkflowJson, WorkflowQuestionOptions, WorkflowWaitOptions } from './signals'
@@ -17,7 +18,7 @@ import { agentWait } from './agent-store'
 import { cleanupStep, loadWorkflowDefinitions, workflowName, workflowSourceHash } from './definitions'
 import { sleepDuration } from './duration'
 import { scheduleKey, schedulePauseKey } from './schedules'
-import { readScheduledTaskFields, readScheduledTaskSchedule, scheduledTaskId, shouldFireScheduledTask } from './scheduled-tasks'
+import { matchesScheduledTaskFilter, readScheduledTaskFields, readScheduledTaskSchedule, scheduledTaskId, shouldFireScheduledTask, verifyScheduledTaskSignature } from './scheduled-tasks'
 import { signalValidator } from './signal-schema'
 import { questionRequest, signalAddress, validWaitTimeout, waitName } from './signals'
 import { presentRun, WorkflowStore } from './store'
@@ -34,21 +35,31 @@ export type DefinitionSourceResult =
   | { workflow: string, file: string, revision: string, changed: boolean, truncated: boolean, baseline: string, source: string }
 
 /** A task as the app reads it: the times as instants, like every other view here. */
-export type ScheduledTaskView = Omit<ScheduledTask, 'createdAt' | 'updatedAt' | 'nextAt' | 'lastFiredAt'> & {
+export type ScheduledTaskView = Omit<ScheduledTask, 'createdAt' | 'updatedAt' | 'nextAt' | 'lastFiredAt' | 'webhookSecret'> & {
   createdAt: string
   updatedAt: string
   nextAt: string | null
   lastFiredAt: string | null
+  webhookPath: string | null
+  hasWebhookSecret: boolean
 }
 
 export type ScheduledTaskResult =
   | { error: ScheduledTaskProblem | 'missing' }
   | { task: ScheduledTaskView }
 
-function presentScheduledTask(task: ScheduledTask): ScheduledTaskView {
+function presentScheduledTask(task: ScheduledTask, webhook: { hookId: string, token: string } | null): ScheduledTaskView {
   const iso = (at: number | null) => at === null ? null : new Date(at).toISOString()
-  return { ...task, createdAt: new Date(task.createdAt).toISOString(), updatedAt: new Date(task.updatedAt).toISOString(),
-    nextAt: iso(task.nextAt), lastFiredAt: iso(task.lastFiredAt) }
+  const { webhookSecret, ...rest } = task
+  return {
+    ...rest,
+    createdAt: new Date(task.createdAt).toISOString(),
+    updatedAt: new Date(task.updatedAt).toISOString(),
+    nextAt: iso(task.nextAt),
+    lastFiredAt: iso(task.lastFiredAt),
+    webhookPath: task.schedule.mode === 'webhook' && webhook ? workflowHookPrefix + webhook.hookId + '/' + webhook.token : null,
+    hasWebhookSecret: Boolean(webhookSecret),
+  }
 }
 
 export type DefinitionSaveResult =
@@ -248,8 +259,52 @@ export class WorkflowRunner {
   }
 
   webhookDelivery(id: string, token: string) {
+    if (this.stopped) return null
+    if (id.startsWith('st-')) {
+      const found = this.store.tasks.findWebhook(id)
+      if (!found || !hashesMatch(hashToken(found.token), hashToken(token))
+        || !this.state().profiles.has(found.task.profile)) return null
+      return async (request: WorkflowWebhookRequest) => {
+        if (this.stopped) return { error: 'hook_not_found' as const }
+        const current = this.store.tasks.readById(found.task.id)
+        if (!current || !current.enabled || current.schedule.mode !== 'webhook'
+          || !this.state().profiles.has(current.profile)) return { error: 'hook_not_found' as const }
+        if (current.webhookSecret && !verifyScheduledTaskSignature(current.webhookSecret, request.body, request.headers))
+          return { error: 'invalid_signature' as const }
+        if (!matchesScheduledTaskFilter(current.deliveryFilter, request.headers))
+          return { taskId: current.id, filtered: true as const, sessionId: null, replayed: false }
+        const deliveryHeaders = ['x-github-delivery', 'x-gitea-delivery', 'x-gitlab-event-uuid', 'linear-delivery', 'webhook-id', 'idempotency-key']
+        const coalesceHeader = current.coalesceKey?.toLowerCase()
+        const coalesceValue = coalesceHeader ? request.headers[coalesceHeader] : undefined
+        const sentHeader = deliveryHeaders.find(name => request.headers[name])
+        const deliveryKey = coalesceValue
+          ? hashToken('coalesce:' + coalesceHeader + ':' + coalesceValue)
+          : sentHeader
+            ? hashToken('sender:' + sentHeader + ':' + request.headers[sentHeader])
+            : hashToken('request:' + crypto.randomUUID())
+        const claimed = this.store.tasks.claimWebhookDelivery(current.id, deliveryKey, Date.now())
+        if (!claimed.accepted)
+          return { taskId: current.id, filtered: false as const, sessionId: claimed.sessionId, replayed: true }
+        const agents = this.agents
+        if (!agents) return { taskId: current.id, filtered: false as const, sessionId: null, replayed: false }
+        const payloadNote = request.body.trim() ? `\n\nWebhook payload (${request.method}):\n${request.body.slice(0, 16_000)}` : ''
+        const brief = current.prompt + payloadNote
+        const launched = await agents.prepare({
+          key: 'scheduled-task-hook/' + current.id + '/' + deliveryKey,
+          profile: current.profile,
+          project: current.project ?? undefined,
+          title: current.title,
+          options: this.scheduledTaskAgentOptions(current, brief),
+          brief,
+          ensureAlive: () => {},
+        })
+        this.store.tasks.recordWebhookSession(current.id, deliveryKey, launched.sessionId)
+        launched.launch()
+        return { taskId: current.id, filtered: false as const, sessionId: launched.sessionId, replayed: false }
+      }
+    }
     const registered = this.webhooks.get(id)
-    if (this.stopped || !registered || !hashesMatch(registered.tokenHash, hashToken(token))
+    if (!registered || !hashesMatch(registered.tokenHash, hashToken(token))
       || !this.state().profiles.has(registered.hook.profile)) return null
     const { definition, hook } = registered
     return (request: WorkflowWebhookRequest) => {
@@ -389,13 +444,30 @@ export class WorkflowRunner {
     return { workflow, schedule, paused }
   }
 
+  private scheduledTaskAgentOptions(task: ScheduledTask, brief: string): WorkflowAgentOptions {
+    if (task.threadId !== null)
+      return { brief, thread: { sessionId: task.threadId } }
+    return {
+      brief,
+      ...(task.project === null ? {} : { project: task.project }),
+      ...(task.driver === null ? {} : { driver: task.driver as DriverKind }),
+      ...(task.model === null ? {} : { model: task.model }),
+      ...(task.worktree === 'new' ? { isolate: true } : task.worktree === 'none' ? { isolate: false } : {}),
+    }
+  }
+
+  private presentTask(task: ScheduledTask): ScheduledTaskView {
+    const hook = task.schedule.mode === 'webhook' ? this.store.tasks.webhookFor(task.id) : null
+    return presentScheduledTask(task, hook)
+  }
+
   /**
    * Every task saved in this profile, newest firing state included. The host's
    * zone comes with them, because a fixed time is stored without one: the clock
    * it is read against is the host's, and only the host can say which that is.
    */
   listScheduledTasks(profile: number) {
-    return { tasks: this.store.tasks.list(profile).map(presentScheduledTask), timeZone: this.zone }
+    return { tasks: this.store.tasks.list(profile).map(task => this.presentTask(task)), timeZone: this.zone }
   }
 
   /**
@@ -410,7 +482,7 @@ export class WorkflowRunner {
     const saved = this.store.tasks.save(profile, { ...fields, schedule }, Date.now())
     if (!saved) return { error: 'missing' as const }
     queueMicrotask(() => this.wake())
-    return { task: presentScheduledTask(saved) }
+    return { task: this.presentTask(saved) }
   }
 
   setScheduledTaskEnabled(profile: number, id: unknown, enabled: unknown): ScheduledTaskResult {
@@ -418,7 +490,7 @@ export class WorkflowRunner {
     const task = this.store.tasks.setEnabled(profile, id, enabled, Date.now())
     if (!task) return { error: 'missing' as const }
     if (enabled) queueMicrotask(() => this.wake())
-    return { task: presentScheduledTask(task) }
+    return { task: this.presentTask(task) }
   }
 
   removeScheduledTask(profile: number, id: unknown) {
@@ -532,7 +604,7 @@ export class WorkflowRunner {
             profile: task.profile,
             project: task.project ?? undefined,
             title: task.title,
-            options: { brief: task.prompt, ...(task.project === null ? {} : { project: task.project }) },
+            options: this.scheduledTaskAgentOptions(task, task.prompt),
             brief: task.prompt,
             ensureAlive: () => {},
           })
