@@ -6,6 +6,7 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } fr
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { terminalLinkUrl } from '@harness/ansi'
+import { decodeText } from './legacy-text'
 
 const PREVIEW_BYTES = 256 * 1024
 const PREVIEW_LINES = 5000
@@ -148,7 +149,8 @@ async function readFilePreview(file: FileHandle, path: string, size: number): Pr
   const bytes = data.subarray(0, Math.min(bytesRead, PREVIEW_BYTES))
   try {
     if (bytes.includes(0)) throw new Error('Binary data')
-    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: size > PREVIEW_BYTES })
+    const decoded = decodeText(bytes, size > PREVIEW_BYTES)
+    if (decoded === null) throw new Error('Binary data')
     const lines = decoded.split(/\r?\n/u)
     const truncated = size > PREVIEW_BYTES || lines.length > PREVIEW_LINES
     const html = ['.html', '.htm'].includes(extname(path).toLowerCase())

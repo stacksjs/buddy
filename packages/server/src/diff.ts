@@ -29,6 +29,7 @@ import { join } from 'node:path'
 import { snapshotTree } from './checkpoint'
 import { parseWorkspacePatch } from './diff-patch'
 import { workspaceGitEnvironment } from './git-environment'
+import { decodePatch, decodeText } from './legacy-text'
 import { listTurnAuthoredPaths } from './turn-attribution'
 
 export interface FileChange {
@@ -66,7 +67,7 @@ export interface WorkspaceDiff {
 }
 
 /** Read changes without letting status or diff rewrite the live index. */
-function git(cwd: string, args: string[], limit = Infinity, stdin?: string): Promise<{ ok: boolean, out: string }> {
+function git(cwd: string, args: string[], limit = Infinity, stdin?: string, decode = (bytes: Buffer) => bytes.toString('utf8')): Promise<{ ok: boolean, out: string }> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>
     try {
@@ -78,19 +79,24 @@ function git(cwd: string, args: string[], limit = Infinity, stdin?: string): Pro
       return resolve({ ok: false, out: '' })
     }
 
-    let out = ''
+    const chunks: Buffer[] = []
+    let size = 0
+    const output = () => decode(Buffer.concat(chunks))
     // A repository with a huge diff must not hang the page. The cap is on time,
     // not bytes, because the byte cap belongs with the caller that renders it.
-    const timer = setTimeout(() => { child.kill(); resolve({ ok: false, out }) }, 5000)
-    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
-      if (out.length + chunk.length > limit) {
+    const timer = setTimeout(() => { child.kill(); resolve({ ok: false, out: output() }) }, 5000)
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (size + chunk.length > limit) {
         child.kill()
         resolve({ ok: false, out: '' })
       }
-      else out += chunk
+      else {
+        chunks.push(chunk)
+        size += chunk.length
+      }
     })
     child.on('error', () => { clearTimeout(timer); resolve({ ok: false, out: '' }) })
-    child.on('close', code => { clearTimeout(timer); resolve({ ok: code === 0, out }) })
+    child.on('close', code => { clearTimeout(timer); resolve({ ok: code === 0, out: output() }) })
     child.stdin?.on('error', () => {})
     child.stdin?.end(stdin)
   })
@@ -293,13 +299,13 @@ export async function summarizeTurnFiles(path: string, turn: Pick<WorkspaceRevie
 async function readPatch(path: string, range: string[], ignoreWhitespace: boolean, selected?: FileChange[]) {
   const args = ['-c', 'diff.suppressBlankEmpty=false', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index',
     ...(ignoreWhitespace ? ['--ignore-all-space'] : []), '--src-prefix=a/', '--dst-prefix=b/', '--output-indicator-old=-', '--output-indicator-new=+', '--output-indicator-context= ', ...range]
-  if (!selected) return git(path, args)
+  if (!selected) return git(path, args, Infinity, undefined, decodePatch)
   let out = ''
   let paths = new Set<string>()
   let size = 0
   const flush = async () => {
     if (!paths.size) return true
-    const patch = await git(path, [...args, '--', ...paths])
+    const patch = await git(path, [...args, '--', ...paths], Infinity, undefined, decodePatch)
     out += patch.out
     paths = new Set()
     size = 0
@@ -391,7 +397,7 @@ export async function workspaceDiffContext(path: string, diff: WorkspaceDiff, fi
   const size = await git(path, ['cat-file', '-s', object])
   if (size.ok && Number(size.out) > MAX_PATCH_BYTES)
     return Response.json({ error: 'This file is too large to expand in Changes.' }, { status: 413, headers })
-  const blob = await git(path, ['cat-file', 'blob', object], MAX_PATCH_BYTES)
+  const blob = await git(path, ['cat-file', 'blob', object], MAX_PATCH_BYTES, undefined, bytes => decodeText(bytes) ?? bytes.toString('utf8'))
   if (!blob.ok || blob.out.includes('\0'))
     return Response.json({ error: 'Git could not read text context for this file.' }, { status: 404, headers })
   return Response.json({ text: blob.out }, { headers })
