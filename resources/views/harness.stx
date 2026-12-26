@@ -7475,9 +7475,9 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     kiro: 'kiro-cli login',
     pi: 'pi',
     copilot: 'copilot login',
-    antigravity: 'agy auth login',
+    antigravity: 'agy login',
     muse: 'muse login',
-    fx: 'fx auth status',
+    fx: 'fx login',
   }
 
   // Live feedback on what each driver can actually do right now: the server

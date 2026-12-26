@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CursorDriver, GrokDriver, OpenCodeDriver } from '../src/acp'
 import { AcpAgentRegistry } from '../src/acp-registry'
 import { runConformance } from '../src/conformance'
-import { AntigravityDriver, FxDriver, MuseDriver, parseAntigravityStatus } from '../src/extra-providers'
+import { AntigravityDriver, FxDriver, MuseDriver } from '../src/extra-providers'
 import { resolveDriver } from '../src/registry'
 
 /**
  * Create a self-contained executable fixture CLI speaking ACP over stdio.
- * Supports `--version`, auth probes (`status`, `models`, `auth status --json`),
+ * Supports `--version`, auth probes (`status`, `models`, `login --status`),
  * `initialize`, `session/new`, `session/prompt`, `session/cancel`, and tool calls.
  */
-function makeAcpFixture(dir: string, options: { signedOut?: boolean, quotaJson?: Record<string, unknown> } = {}): string {
+function makeAcpFixture(dir: string, options: { signedOut?: boolean } = {}): string {
   const scriptPath = join(dir, 'fake-acp-cli.mjs')
   const code = `#!/usr/bin/env bun
 const args = process.argv.slice(2)
@@ -29,15 +29,7 @@ if (args[0] === 'models') {
   console.log(${JSON.stringify(options.signedOut ? 'You are not authenticated.' : 'grok-4')})
   process.exit(0)
 }
-if (args[0] === 'auth' && args[1] === 'status') {
-  console.log(${JSON.stringify(JSON.stringify(options.quotaJson ?? {
-    authMode: options.signedOut ? 'unauthenticated' : 'google',
-    authenticated: !options.signedOut,
-    tier: 'pro',
-    quota: { remainingPct: 72, resetsAt: '2026-12-27T00:00:00Z' },
-  }))})
-  process.exit(0)
-}
+if (args[0] === 'login' && args[1] === '--status') process.exit(${options.signedOut ? 1 : 0})
 
 const readline = await import('node:readline')
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
@@ -111,7 +103,7 @@ rl.on('line', (line) => {
 }
 
 describe('ACP provider conformance and custom ACP registry', () => {
-  it('passes probe, signed-out, missing binary, and tool-call turns for Cursor, Grok, OpenCode, Antigravity, Muse, and fx', async () => {
+  it('passes probe, signed-out, missing binary, and tool-call turns for Cursor, Grok, OpenCode, Antigravity, and fx', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-acp-providers-'))
     try {
       const readyBin = makeAcpFixture(dir)
@@ -124,14 +116,8 @@ describe('ACP provider conformance and custom ACP registry', () => {
       expect((await GrokDriver.probe({ workspacePath: dir, binaryPath: signedOutBin })).status).toBe('unauthenticated')
       expect((await AntigravityDriver.probe({ workspacePath: dir, binaryPath: signedOutBin })).status).toBe('unauthenticated')
 
-      // Antigravity ready probe includes quota and reset time.
-      const agyProbe = await AntigravityDriver.probe({ workspacePath: dir, binaryPath: readyBin })
-      expect(agyProbe.status).toBe('ready')
-      expect(agyProbe.message).toContain('72% remaining')
-      expect(agyProbe.message).toContain('resets 2026-12-27T00:00:00Z')
-
       // All ACP drivers pass a full tool-call turn through the shared ACP client.
-      for (const driver of [CursorDriver, GrokDriver, OpenCodeDriver, AntigravityDriver, MuseDriver, FxDriver]) {
+      for (const driver of [CursorDriver, GrokDriver, OpenCodeDriver, AntigravityDriver, FxDriver]) {
         expect(resolveDriver(driver.kind)).toBe(driver)
         const probe = await driver.probe({ workspacePath: dir, binaryPath: readyBin })
         expect(probe.status).toBe('ready')
@@ -165,13 +151,64 @@ describe('ACP provider conformance and custom ACP registry', () => {
     }
   })
 
-  it('parses Antigravity Google, enterprise, and API-key auth modes', () => {
-    expect(parseAntigravityStatus(JSON.stringify({ authMode: 'enterprise', tier: 'enterprise', quota: { remainingPct: 88, resetsAt: '2026-12-28T00:00:00Z' } })))
-      .toEqual({ authMode: 'enterprise', remainingPct: 88, resetsAt: '2026-12-28T00:00:00Z', tier: 'enterprise' })
-    expect(parseAntigravityStatus('', { GEMINI_API_KEY: 'key-123' }))
-      .toEqual({ authMode: 'api-key', remainingPct: null, resetsAt: null, tier: 'api-key' })
-    expect(parseAntigravityStatus('Not logged in', {}))
-      .toEqual({ authMode: 'unauthenticated', remainingPct: null, resetsAt: null, tier: null })
+  it('starts Antigravity and fx with the arguments and model options their CLIs document', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-acp-launch-'))
+    try {
+      const log = join(dir, 'calls.jsonl')
+      const bin = join(dir, 'recorder.mjs')
+      writeFileSync(bin, `#!/usr/bin/env bun
+import { appendFileSync } from 'node:fs'
+const record = value => appendFileSync(${JSON.stringify(log)}, JSON.stringify(value) + '\\n')
+record({ args: process.argv.slice(2) })
+const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n')
+for await (const line of console) {
+  const { id, method, params } = JSON.parse(line)
+  if (method === 'session/set_config_option') record({ configId: params.configId, value: params.value })
+  if (id === undefined) continue
+  if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+  else if (method === 'session/new') send({ id, result: { sessionId: 'recorded' } })
+  else if (method === 'session/prompt') send({ id, result: { stopReason: 'end_turn' } })
+  else send({ id, result: {} })
+}
+`)
+      chmodSync(bin, 0o755)
+      const calls = async (driver: typeof FxDriver, model: string) => {
+        writeFileSync(log, '')
+        const instance = await driver.create({ workspacePath: dir, binaryPath: bin, model })
+        try {
+          const types: string[] = []
+          for await (const event of instance.startTurn({ text: 'hello' })) types.push(event.type)
+          expect(types).toContain('turn-complete')
+        }
+        finally {
+          await instance.stop()
+        }
+        return readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+      }
+      expect(await calls(AntigravityDriver, 'default')).toEqual([{ args: ['acp'] }])
+      expect(await calls(AntigravityDriver, 'gemini')).toEqual([{ args: ['acp'] }, { configId: 'model', value: 'gemini' }])
+      expect(await calls(FxDriver, 'default')).toEqual([{ args: ['acp'] }])
+      expect(await calls(FxDriver, 'grok')).toEqual([{ args: ['acp', '--model', 'grok'] }])
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports an installed Muse Code as unsupported instead of ready', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-muse-'))
+    try {
+      const bin = makeAcpFixture(dir)
+      const probe = await MuseDriver.probe({ workspacePath: dir, binaryPath: bin })
+      expect(probe.status).toBe('failed')
+      expect(probe.message).toContain('cannot run Muse Code yet')
+      expect((await MuseDriver.probe({ workspacePath: dir, binaryPath: join(dir, 'missing') })).status).toBe('unavailable')
+      expect(resolveDriver('muse')).toBe(MuseDriver)
+      await expect(MuseDriver.create({ workspacePath: dir, binaryPath: bin })).rejects.toThrow('cannot run Muse Code yet')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('registers, serializes, probes, and runs custom ACP agents', async () => {

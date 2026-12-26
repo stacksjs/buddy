@@ -114,7 +114,7 @@ describe('saved provider account accent, per-project enablement, and logout spec
 
       expect(providerLogoutCommand('claude')).toEqual({ binary: 'claude', args: ['auth', 'logout'] })
       expect(providerLogoutCommand('codex')).toEqual({ binary: 'codex', args: ['logout'] })
-      expect(providerLogoutCommand('antigravity')).toEqual({ binary: 'agy', args: ['auth', 'logout'] })
+      expect(providerLogoutCommand('antigravity')).toEqual({ binary: 'agy', args: ['logout'] })
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

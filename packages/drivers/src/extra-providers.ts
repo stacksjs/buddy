@@ -1,135 +1,60 @@
 /**
- * Additional ACP-backed providers: Antigravity, Muse Code, and fx.
+ * Additional providers: Antigravity, fx, and Muse Code.
  *
- * Antigravity supports Google sign-in, Workspace/Enterprise accounts, and API
- * key authentication, and surfaces quota reset times when reported by the CLI.
+ * Antigravity and fx speak ACP over stdio. Muse Code speaks its own session
+ * protocol, so it is registered but reports why it cannot run yet.
+ *
+ * Launch arguments and sign-in commands follow each vendor's CLI reference
+ * (antigravity.google/docs/cli/reference, fx.sh/docs/using-fx/cli,
+ * dev.meta.ai/docs/muse-code), checked on 2026-12-26.
  */
 
 import type { Driver, DriverConfig, ProbeResult } from './types'
 import { createAcpDriver } from './acp'
 import { probeBinary, runQuiet } from './cli-driver'
 
-export type AntigravityAuthMode = 'google' | 'enterprise' | 'api-key' | 'unauthenticated'
-
-export interface AntigravityQuotaStatus {
-  authMode: AntigravityAuthMode
-  remainingPct: number | null
-  resetsAt: string | null
-  tier: string | null
-}
-
-/**
- * Parse Antigravity CLI auth and quota output (JSON or key-value lines).
- */
-export function parseAntigravityStatus(
-  output: string,
-  env: Record<string, string | undefined> = process.env,
-): AntigravityQuotaStatus {
-  const trimmed = output.trim()
-  if (trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed) as {
-        authMode?: string
-        tier?: string
-        authenticated?: boolean
-        quota?: { remainingPct?: number, resetsAt?: string }
-        resetsAt?: string
-        remainingPct?: number
-      }
-      const mode: AntigravityAuthMode = parsed.authMode === 'enterprise'
-        ? 'enterprise'
-        : parsed.authMode === 'api-key'
-          ? 'api-key'
-          : parsed.authenticated === false
-            ? 'unauthenticated'
-            : 'google'
-      const remaining = typeof parsed.quota?.remainingPct === 'number'
-        ? parsed.quota.remainingPct
-        : typeof parsed.remainingPct === 'number'
-          ? parsed.remainingPct
-          : null
-      const resetsAt = typeof parsed.quota?.resetsAt === 'string'
-        ? parsed.quota.resetsAt
-        : typeof parsed.resetsAt === 'string'
-          ? parsed.resetsAt
-          : null
-      return {
-        authMode: mode,
-        remainingPct: remaining,
-        resetsAt,
-        tier: typeof parsed.tier === 'string' ? parsed.tier : null,
-      }
-    }
-    catch {}
-  }
-
-  if (env.AGY_API_KEY?.trim() || env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) {
-    return { authMode: 'api-key', remainingPct: null, resetsAt: null, tier: 'api-key' }
-  }
-  if (/not (?:logged|signed) in|unauthenticated/i.test(trimmed)) {
-    return { authMode: 'unauthenticated', remainingPct: null, resetsAt: null, tier: null }
-  }
-  const authMode: AntigravityAuthMode = /enterprise|workspace/i.test(trimmed) ? 'enterprise' : 'google'
-  const pctMatch = trimmed.match(/(\d+(?:\.\d+)?)%\s*(?:remaining|left)/i)
-  const resetMatch = trimmed.match(/resets?\s*(?:at|:)\s*(\S+)/i)
-  return {
-    authMode,
-    remainingPct: pctMatch ? Number(pctMatch[1]) : null,
-    resetsAt: resetMatch ? resetMatch[1]! : null,
-    tier: authMode === 'enterprise' ? 'enterprise' : null,
-  }
-}
+const ANTIGRAVITY_LOGIN = 'Run `agy login`, or set GEMINI_API_KEY on this host.'
 
 const antigravityBase = createAcpDriver({
   kind: 'antigravity',
   binary: 'agy',
-  acpArgs: config => config.model && config.model !== 'default' ? ['acp', '--model', config.model] : ['acp'],
+  acpArgs: () => ['acp'],
   sessionBehavior: {
-    loginHint: 'Run `agy auth login` or set GEMINI_API_KEY.',
+    // `--model` belongs to the interactive CLI. The ACP server takes the model
+    // as a session option instead.
+    configure: config => config.model && config.model !== 'default' ? [{ configId: 'model', value: config.model }] : [],
+    loginHint: ANTIGRAVITY_LOGIN,
   },
 })
 
 export const AntigravityDriver: Driver = {
-  kind: 'antigravity',
+  ...antigravityBase,
   async probe(config: DriverConfig): Promise<ProbeResult> {
-    const binary = config.binaryPath ?? 'agy'
-    const base = await probeBinary(binary, config.home)
-    if (base.status !== 'ready') return base
-    const status = await runQuiet(binary, ['auth', 'status', '--json'], config.home)
-    const parsed = parseAntigravityStatus(status.output)
-    if (!status.ok && parsed.authMode === 'unauthenticated') {
-      return { ...base, status: 'unauthenticated', message: 'run `agy auth login` or set GEMINI_API_KEY' }
-    }
-    if (parsed.authMode === 'unauthenticated') {
-      return { ...base, status: 'unauthenticated', message: 'run `agy auth login` or set GEMINI_API_KEY' }
-    }
-    const detailParts = [
-      parsed.tier ? `tier: ${parsed.tier}` : parsed.authMode,
-      parsed.remainingPct !== null ? `${parsed.remainingPct}% remaining` : null,
-      parsed.resetsAt ? `resets ${parsed.resetsAt}` : null,
-    ].filter(Boolean)
-    return {
-      ...base,
-      ...(detailParts.length ? { message: detailParts.join(' · ') } : {}),
-    }
+    const result = await antigravityBase.probe(config)
+    // An API key or a Google Cloud project signs in without a saved account.
+    if (result.status !== 'ready' || process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_CLOUD_PROJECT?.trim()) return result
+    // Exits 0 when signed in and 1 otherwise. `agy acp` reuses that sign-in.
+    const login = await runQuiet(config.binaryPath ?? 'agy', ['login', '--status'], config.home)
+    return login.ok ? result : { ...result, status: 'unauthenticated', message: ANTIGRAVITY_LOGIN }
   },
-  create: config => antigravityBase.create(config),
 }
 
-export const MuseDriver: Driver = createAcpDriver({
+const MUSE_UNSUPPORTED = 'Harness cannot run Muse Code yet. Muse Code uses its own session protocol instead of ACP.'
+
+export const MuseDriver: Driver = {
   kind: 'muse',
-  binary: 'muse',
-  acpArgs: config => config.model && config.model !== 'default' ? ['acp', '--model', config.model] : ['acp'],
-  sessionBehavior: {
-    loginHint: 'Run `muse login` to authenticate.',
+  async probe(config: DriverConfig): Promise<ProbeResult> {
+    const result = await probeBinary(config.binaryPath ?? 'muse', config.home)
+    return result.status === 'ready' ? { ...result, status: 'failed', message: MUSE_UNSUPPORTED } : result
   },
-})
+  create: () => Promise.reject(new Error(MUSE_UNSUPPORTED)),
+}
 
 export const FxDriver: Driver = createAcpDriver({
   kind: 'fx',
   binary: 'fx',
   acpArgs: config => config.model && config.model !== 'default' ? ['acp', '--model', config.model] : ['acp'],
-  sessionBehavior: {
-    loginHint: 'Check `fx auth status` to sign in.',
-  },
+  // fx signs in to each model backend separately, so one signed-out backend
+  // does not mean fx is unusable. A refused session carries the hint instead.
+  sessionBehavior: { loginHint: 'Run `fx login` to sign in.' },
 })

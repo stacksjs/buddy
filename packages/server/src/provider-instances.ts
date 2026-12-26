@@ -399,6 +399,6 @@ export function providerLogoutCommand(kind: DriverKind): { binary: string, args:
   if (kind === 'codex') return { binary: 'codex', args: ['logout'] }
   if (kind === 'cursor') return { binary: 'cursor-agent', args: ['logout'] }
   if (kind === 'grok') return { binary: 'grok', args: ['logout'] }
-  if (kind === 'antigravity') return { binary: 'agy', args: ['auth', 'logout'] }
+  if (kind === 'antigravity') return { binary: 'agy', args: ['logout'] }
   return null
 }
