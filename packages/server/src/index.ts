@@ -26,6 +26,8 @@ export { parseForgeRemote, planCombinedPullRequests, prRowQuickActions } from '.
 export type { CombinedPrPlanItem, CombinedPrRepoInput, ForgeKind, ParsedForgeRemote, PrQuickActionId, PrRowState } from './forge-adapters'
 export { checkPreviewAccess, ExternalRepositoryRegistry, parseProjectPreviewTargets, planSparseRewind } from './preview-policy'
 export type { ExternalRepositoryEntry, PreviewAccessCheck, PreviewActorRole, ProjectPreviewTarget, SparseRewindPlan } from './preview-policy'
+export { GUEST_ACCESS_SCOPES, GuestAccessStore, selectEnvironmentRoute, startHostedRelay } from './hosted-relay'
+export type { EnvironmentRouteKind, GuestAccessScope, GuestGrant, HostedRelayHandle, LinkedEnvironment, LinkedEnvironmentRoute } from './hosted-relay'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'
