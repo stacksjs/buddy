@@ -54,7 +54,7 @@ export default defineModel({
     driverKind: {
       order: 3,
       fillable: true,
-      validation: { rule: schema.enum(['claude', 'codex', 'cursor', 'opencode', 'grok', 'kiro', 'pi', 'copilot']) },
+      validation: { rule: schema.enum(['claude', 'codex', 'cursor', 'opencode', 'grok', 'kiro', 'pi', 'copilot', 'antigravity', 'muse', 'fx']) },
       factory: () => 'claude',
     },
 

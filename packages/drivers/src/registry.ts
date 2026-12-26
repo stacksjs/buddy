@@ -15,18 +15,22 @@ import { CursorDriver, GrokDriver, OpenCodeDriver } from './acp'
 import { ClaudeDriver } from './claude'
 import { CodexDriver } from './codex'
 import { CopilotDriver } from './copilot'
+import { AntigravityDriver, FxDriver, MuseDriver } from './extra-providers'
 import { KiroDriver } from './kiro'
 import { probePi } from './pi-discovery'
 import { PiSession } from './pi-session'
 
 export const registry: Record<DriverKind, Driver> = {
+  antigravity: AntigravityDriver,
   claude: ClaudeDriver,
   codex: CodexDriver,
   copilot: CopilotDriver,
   cursor: CursorDriver,
+  fx: FxDriver,
   grok: GrokDriver,
   opencode: OpenCodeDriver,
   kiro: KiroDriver,
+  muse: MuseDriver,
   pi: {
     kind: 'pi',
     supportsHandoffHistory: true,

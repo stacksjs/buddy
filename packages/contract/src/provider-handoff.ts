@@ -16,12 +16,15 @@ export interface ProviderHandoff {
 
 /** How each CLI is named to the user, so one spelling serves every surface. */
 export const providerNames: Record<DriverKind, string> = {
+  antigravity: 'Antigravity',
   claude: 'Claude Code',
   codex: 'Codex',
   copilot: 'GitHub Copilot',
   cursor: 'Cursor',
+  fx: 'fx',
   grok: 'Grok',
   kiro: 'Kiro',
+  muse: 'Muse Code',
   opencode: 'OpenCode',
   pi: 'Pi',
 }

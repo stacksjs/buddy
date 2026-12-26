@@ -1465,7 +1465,7 @@ declare module '@stacksjs/database' {
       created_at: string
       updated_at: string | null
       profile_id: number
-      driver_kind: "claude" | "codex" | "cursor" | "opencode" | "grok" | "kiro" | "pi" | "copilot"
+      driver_kind: "claude" | "codex" | "cursor" | "opencode" | "grok" | "kiro" | "pi" | "copilot" | "antigravity" | "muse" | "fx"
       config: string
       status: "unknown" | "ready" | "unauthenticated" | "unavailable" | "failed"
       binary_path: string
@@ -1660,7 +1660,7 @@ declare module '@stacksjs/database' {
       updated_at: string | null
       workspace_id: number
       title: string
-      driver_kind: "claude" | "codex" | "cursor" | "opencode" | "grok" | "kiro" | "pi" | "copilot"
+      driver_kind: "claude" | "codex" | "cursor" | "opencode" | "grok" | "kiro" | "pi" | "copilot" | "antigravity" | "muse" | "fx"
       provider_session_id: string
       state: "idle" | "running" | "awaiting-approval" | "awaiting-input" | "stopped" | "failed"
       runtime_mode: string
