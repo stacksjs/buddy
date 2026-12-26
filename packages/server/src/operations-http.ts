@@ -8,6 +8,7 @@ import { AcpAgentRegistry, type CustomAcpAgentEntry } from '@harness/drivers'
 import { Database } from 'bun:sqlite'
 import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
+import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, type GuestAccessScope } from './hosted-relay'
 import { loadEffectivePolicy } from './managed-policy'
 import { readRepositoryBody } from './repository-commit'
@@ -26,6 +27,7 @@ export const operationRoutes = new Set([
   '/api/desktop/update-check',
   '/api/locale/menus',
   '/api/composer/commands',
+  '/api/host/health',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -222,6 +224,17 @@ export async function respondOperations(
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
     const query = url.searchParams.get('q') ?? ''
     return json({ commands: filterComposerCommands(query) })
+  }
+
+  if (url.pathname === '/api/host/health') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const sample = sampleHostTelemetry(process.cwd())
+    const warnings = evaluateHostWarnings(sample)
+    return json({
+      telemetry: sample,
+      summary: formatHostTelemetrySummary(sample),
+      warnings,
+    })
   }
 
   return json({ error: 'not-found' }, 404)

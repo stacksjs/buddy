@@ -30,6 +30,8 @@ export { GUEST_ACCESS_SCOPES, GuestAccessStore, selectEnvironmentRoute, startHos
 export type { EnvironmentRouteKind, GuestAccessScope, GuestGrant, HostedRelayHandle, LinkedEnvironment, LinkedEnvironmentRoute } from './hosted-relay'
 export { compareSemver, craftUpdaterBridgeConfig, parseSemver, selectUpdateRelease, verifyArtifactChecksum } from './desktop-updater'
 export type { CraftUpdaterBridgePayload, DistributionTarget, ReleaseArtifact, ReleaseChannel, ReleaseManifest, UpdateCheckResult } from './desktop-updater'
+export { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
+export type { HostTelemetrySample, HostTelemetryThresholds, HostWarning, HostWarningKind } from './host-telemetry'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'
