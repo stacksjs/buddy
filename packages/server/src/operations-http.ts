@@ -12,10 +12,12 @@ import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adap
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, type GuestAccessScope } from './hosted-relay'
 import { loadEffectivePolicy } from './managed-policy'
+import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
 import { readRepositoryBody } from './repository-commit'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
+import { prepareReadAloudSegments, renderTableAsSvgImage } from './transcript-read-aloud'
 import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
 import { filterComposerCommands } from './workspace-parity'
 
@@ -38,6 +40,10 @@ export const operationRoutes = new Set([
   '/api/thread-groups',
   '/api/threads/next',
   '/api/threads/bulk',
+  '/api/preview/unlock',
+  '/api/files/markdown-preview',
+  '/api/transcript/read-aloud',
+  '/api/transcript/table-image',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -47,6 +53,7 @@ export class OperationStores {
   readonly guests: GuestAccessStore
   readonly consent: NativeHistoryConsentStore
   readonly threadGroups: ThreadGroupStore
+  readonly previewAuth = new PreviewAuthVault()
 
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
@@ -382,6 +389,54 @@ export async function respondOperations(
     catch (error) {
       return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
     }
+  }
+
+  if (url.pathname === '/api/preview/unlock') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.url !== 'string') return json({ error: 'invalid' }, 400)
+    try {
+      if (body.action === 'lock') {
+        return json({ locked: stores.previewAuth.lock(body.url) })
+      }
+      if (typeof body.token === 'string') {
+        const origin = stores.previewAuth.unlockBearer(body.url, body.token)
+        return json({ unlocked: true, origin })
+      }
+      if (typeof body.username === 'string' && typeof body.password === 'string') {
+        const origin = stores.previewAuth.unlockBasic(body.url, body.username, body.password)
+        return json({ unlocked: true, origin })
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/files/markdown-preview') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.path !== 'string' || typeof body.content !== 'string') return json({ error: 'invalid' }, 400)
+    return json(renderMarkdownFilePreview(body.path, body.content))
+  }
+
+  if (url.pathname === '/api/transcript/read-aloud') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.markdown !== 'string') return json({ error: 'invalid' }, 400)
+    return json({ segments: prepareReadAloudSegments(body.markdown) })
+  }
+
+  if (url.pathname === '/api/transcript/table-image') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || !Array.isArray(body.rows)) return json({ error: 'invalid' }, 400)
+    const svg = renderTableAsSvgImage(body.rows as string[][], {
+      theme: body.theme === 'dark' ? 'dark' : 'light',
+      aligns: Array.isArray(body.aligns) ? body.aligns as string[] : undefined,
+    })
+    return json({ mimeType: 'image/svg+xml', svg })
   }
 
   return json({ error: 'not-found' }, 404)

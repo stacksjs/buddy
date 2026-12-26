@@ -268,6 +268,24 @@ export function navigatePreviewTab(tab: PreviewTab, url: string): PreviewTab {
   return { ...tab, history, index: history.length - 1 }
 }
 
+/** Duplicate an existing preview tab beside the source tab (T3 Code v0.1.18 #29681). */
+export function duplicatePreviewTab(preview: BrowserPreview, tabId: number): BrowserPreview {
+  if (preview.tabs.length >= MAX_PREVIEW_TABS) return preview
+  const sourceIndex = preview.tabs.findIndex(tab => tab.id === tabId)
+  if (sourceIndex < 0) return preview
+  const source = preview.tabs[sourceIndex]!
+  const nextId = preview.tabs.reduce((max, tab) => Math.max(max, tab.id), 0) + 1
+  const copy: PreviewTab = {
+    id: nextId,
+    history: [...source.history],
+    index: source.index,
+    ...(source.viewport ? { viewport: { ...source.viewport } } : {}),
+  }
+  const tabs = [...preview.tabs]
+  tabs.splice(sourceIndex + 1, 0, copy)
+  return { tabs, active: nextId }
+}
+
 export interface PreviewCaptureRectangle {
   x: number
   y: number
