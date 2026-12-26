@@ -8,6 +8,33 @@ export interface SavedTerminalScope {
   resumeKey: string
 }
 
+/**
+ * Trim a serialized terminal row array so it stays within `maxBytes` while
+ * detaching the retained string from any oversized parent buffer for GC.
+ */
+export function trimTerminalHistoryRows(
+  rowsJson: string,
+  maxBytes: number = terminalHistory.scrollbackBytes,
+): string {
+  const cap = Math.max(2, Math.floor(maxBytes))
+  if (Buffer.byteLength(rowsJson, 'utf8') <= cap) return rowsJson
+  try {
+    const parsed = JSON.parse(rowsJson)
+    if (!Array.isArray(parsed)) return '[]'
+    let start = Math.floor(parsed.length / 2)
+    let trimmed = JSON.stringify(parsed.slice(start))
+    while (start < parsed.length && Buffer.byteLength(trimmed, 'utf8') > cap) {
+      start = Math.min(parsed.length, start + Math.max(1, Math.floor((parsed.length - start) / 2)))
+      trimmed = JSON.stringify(parsed.slice(start))
+    }
+    if (Buffer.byteLength(trimmed, 'utf8') > cap) return '[]'
+    return Buffer.from(trimmed, 'utf8').toString('utf8')
+  }
+  catch {
+    return '[]'
+  }
+}
+
 /** Local display history, separate from the workspace event log and network exports. */
 export class TerminalHistoryStore {
   private readonly db: Database
@@ -39,8 +66,9 @@ export class TerminalHistoryStore {
   }
 
   write(scope: SavedTerminalScope, rows: string): void {
+    const bounded = trimTerminalHistoryRows(rows, terminalHistory.scrollbackBytes)
     this.db.query('UPDATE harness_terminal_history SET rows_json = ? WHERE workspace_id = ? AND session_id = ? AND resume_key = ?')
-      .run(rows, scope.workspaceId, scope.sessionId, scope.resumeKey)
+      .run(bounded, scope.workspaceId, scope.sessionId, scope.resumeKey)
   }
 
   remove(scope: SavedTerminalScope): void {

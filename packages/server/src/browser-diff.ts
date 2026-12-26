@@ -88,8 +88,8 @@ const MOCK_DIRS = new Set([
 
 const TEST_NAME =
   /(\.(test|spec|e2e|eval|stories)\.[^.]+$|_(test|spec)\.[^.]+$|^test_.+\.py$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)/i
-// Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not.
-const CLASS_TEST_NAME = /(Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)$/
+// Case-sensitive: `FooTest.java` and `OrderTests.fs` are test files, `Latest.java` is not.
+const CLASS_TEST_NAME = /(Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|fs|fsx|php|swift|m)$/
 const TEST_DIRS = new Set([
   '__tests__',
   '__test__',

@@ -244,7 +244,9 @@ export function readScheduledTaskFields(input: ScheduledTaskInput): ScheduledTas
   const webhookSecret = optionalText(input.webhookSecret, 256)
   if (webhookSecret === undefined) return { error: 'webhook-secret' as const }
   const deliveryFilter = optionalText(input.deliveryFilter, 256)
-  if (deliveryFilter === undefined) return { error: 'delivery-filter' as const }
+  if (deliveryFilter === undefined || (deliveryFilter !== null && !isValidDeliveryFilter(deliveryFilter))) {
+    return { error: 'delivery-filter' as const }
+  }
   const coalesceKey = optionalText(input.coalesceKey, 128)
   if (coalesceKey === undefined) return { error: 'coalesce-key' as const }
   // Absent means enabled: a form that has never shown the checkbox should not
@@ -271,13 +273,51 @@ export function verifyScheduledTaskSignature(secret: string, body: string, heade
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }
 
-/** Check whether a webhook request matches an optional `header=value` or event-name filter. */
-export function matchesScheduledTaskFilter(filter: string | null | undefined, headers: Record<string, string>): boolean {
+/** Validate webhook delivery filters, rejecting empty or trailing dot path segments. */
+export function isValidDeliveryFilter(filter: string): boolean {
+  const trimmed = filter.trim()
+  if (!trimmed) return false
+  const eq = trimmed.indexOf('=')
+  if (eq === 0) return false
+  const key = (eq > 0 ? trimmed.slice(0, eq) : trimmed).trim()
+  if (!key) return false
+  if (key.includes('.')) {
+    const segments = key.split('.')
+    if (segments.some(segment => segment.trim().length === 0)) return false
+  }
+  return true
+}
+
+function readJsonDotPath(root: unknown, segments: string[]): unknown {
+  let cursor: unknown = root
+  for (const segment of segments) {
+    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) return undefined
+    if (!Object.prototype.hasOwnProperty.call(cursor, segment)) return undefined
+    cursor = (cursor as Record<string, unknown>)[segment]
+  }
+  return cursor
+}
+
+/** Check whether a webhook request matches an optional `header=value`, `body.path=value`, or event-name filter. */
+export function matchesScheduledTaskFilter(
+  filter: string | null | undefined,
+  headers: Record<string, string>,
+  payload?: unknown,
+): boolean {
   if (!filter) return true
+  if (!isValidDeliveryFilter(filter)) return false
   const eq = filter.indexOf('=')
   if (eq > 0) {
-    const name = filter.slice(0, eq).trim().toLowerCase()
+    const rawKey = filter.slice(0, eq).trim()
     const expected = filter.slice(eq + 1).trim()
+    if (rawKey.includes('.')) {
+      const segments = rawKey.split('.')
+      const pathSegments = (segments[0] === 'body' || segments[0] === 'payload') ? segments.slice(1) : segments
+      if (pathSegments.length === 0) return false
+      const resolved = readJsonDotPath(payload, pathSegments)
+      return resolved !== undefined && String(resolved).trim() === expected
+    }
+    const name = rawKey.toLowerCase()
     return (headers[name] ?? '').trim() === expected
   }
   const expected = filter.trim()

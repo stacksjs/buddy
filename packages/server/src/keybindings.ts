@@ -316,6 +316,25 @@ const CODE_KEYS: Record<string, string> = {
   Space: 'Space',
 }
 
+/**
+ * macOS US keyboard Option and Option+Shift composed glyphs back to canonical
+ * base keys when `event.code` is absent or unmapped.
+ */
+const MACOS_US_OPTION_GLYPHS: Record<string, string> = {
+  // Option + letter
+  'å': 'A', '∫': 'B', 'ç': 'C', '∂': 'D', '´': 'E', 'ƒ': 'F', '©': 'G',
+  '˙': 'H', 'ˆ': 'I', '∆': 'J', '˚': 'K', '¬': 'L', 'µ': 'M', '˜': 'N',
+  'ø': 'O', 'π': 'P', 'œ': 'Q', '®': 'R', 'ß': 'S', '†': 'T', '¨': 'U',
+  '√': 'V', '∑': 'W', '≈': 'X', '¥': 'Y', 'Ω': 'Z',
+  // Option + Shift + letter
+  'Å': 'A', 'ı': 'B', 'Ç': 'C', 'Î': 'D', 'Ï': 'F', '˝': 'G', 'Ó': 'H',
+  'Ô': 'J', '': 'K', 'Ò': 'L', 'Â': 'M', 'Ø': 'O', '∏': 'P', 'Œ': 'Q',
+  '‰': 'R', 'Í': 'S', 'ˇ': 'T', 'Á': 'Y', '◊': 'V', '„': 'W', '˛': 'X',
+  '¸': 'Z',
+  // Option + Shift + punctuation
+  '”': '[', '’': ']', '¯': ',', '˘': '.', '¿': '/', '±': '=', '\u2013': '-', '\u2014': '-',
+}
+
 /** Named keys a chord may use on their own, with their canonical spelling. */
 const NAMED_KEYS: Record<string, string> = {
   enter: 'Enter',
@@ -598,7 +617,8 @@ export function chordFromEvent(event: KeyboardEvent): Chord | null {
   const fromCode = /^Key[A-Z]$/.test(event.code)
     ? event.code.slice(3)
     : /^Digit[0-9]$/.test(event.code) ? event.code.slice(5) : CODE_KEYS[event.code]
-  const key = canonicalKey(fromCode ?? event.key)
+  const fromMacGlyph = !fromCode && event.altKey ? MACOS_US_OPTION_GLYPHS[event.key] : undefined
+  const key = canonicalKey(fromCode ?? fromMacGlyph ?? event.key)
   if (!key) return null
   const chord: Chord = {
     key,
