@@ -539,7 +539,8 @@
               "opencode",
               "grok",
               "kiro",
-              "pi"
+              "pi",
+              "copilot"
             ]
           },
           {
@@ -672,7 +673,8 @@
               "opencode",
               "grok",
               "kiro",
-              "pi"
+              "pi",
+              "copilot"
             ]
           },
           {
@@ -997,7 +999,7 @@
       }
     ]
   },
-  "hash": "78fab32dfedf3fdc5a7471389356cc85032e50f482d54e7f3fc8358e608a0bbd",
+  "hash": "78a86a5271b462d4b4fe56ec7ffb9365cf6a5387d6f0257bff1a9db2259a938c",
   "dialect": "sqlite",
-  "updatedAt": "2026-11-29T07:48:19.345Z"
+  "updatedAt": "2026-12-26T22:07:40.707Z"
 }

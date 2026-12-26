@@ -18,6 +18,7 @@ export interface ProviderHandoff {
 export const providerNames: Record<DriverKind, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
+  copilot: 'GitHub Copilot',
   cursor: 'Cursor',
   grok: 'Grok',
   kiro: 'Kiro',

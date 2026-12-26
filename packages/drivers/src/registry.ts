@@ -14,6 +14,7 @@ import type { Driver } from './types'
 import { CursorDriver, GrokDriver, OpenCodeDriver } from './acp'
 import { ClaudeDriver } from './claude'
 import { CodexDriver } from './codex'
+import { CopilotDriver } from './copilot'
 import { KiroDriver } from './kiro'
 import { probePi } from './pi-discovery'
 import { PiSession } from './pi-session'
@@ -21,6 +22,7 @@ import { PiSession } from './pi-session'
 export const registry: Record<DriverKind, Driver> = {
   claude: ClaudeDriver,
   codex: CodexDriver,
+  copilot: CopilotDriver,
   cursor: CursorDriver,
   grok: GrokDriver,
   opencode: OpenCodeDriver,
