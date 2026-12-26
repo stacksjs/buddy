@@ -27,7 +27,13 @@ writeFileSync(join(workspacePath, 'novel.txt'), Buffer.from('xOO6wyzKwL3noaPV4sr
 }
 process.env.HARNESS_TERMINAL_SHELL = '/bin/bash'
 process.env.HISTFILE = join(root, 'bash-history')
-const server = await serve({ port: 0, databasePath })
+const server = await serve({ port: 0, databasePath, resolveDriver: kind => ({
+  kind,
+  probe: async () => ({ status: 'ready', models: kind !== 'codex' ? [] : [{
+    id: 'fixture', name: 'Fixture', isDefault: true, reasoningEfforts: ['low', 'medium', 'high'], defaultReasoningEffort: 'medium', speedTiers: [],
+  }] }),
+  create: async () => { throw new Error('This drive starts no turns.') },
+}) })
 const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const output = process.env.HARNESS_SCREENSHOT_DIR
@@ -199,6 +205,33 @@ try {
   await page.getByRole('button', { name: 'Until I wake it' }).click()
   await page.locator(`[data-section-id^="snoozed-"] a[href="/s/${derivedId('tools-third')}"]`).waitFor({ state: 'attached' })
   assert.equal(server.engine.current.sessions.get(derivedId('tools-third'))?.navigation?.snoozedUntil, snoozeUntilWoken)
+
+  // Search archived threads
+  await dispatch('archive-first', { type: 'session.organize', sessionId: derivedId('tools-session'), action: 'archive' })
+  await dispatch('archive-second', { type: 'session.organize', sessionId: derivedId('tools-second'), action: 'archive' })
+  await page.goto(base + '/settings/archived')
+  const archived = page.locator('[data-archived-thread]')
+  const archiveSearch = page.getByRole('searchbox', { name: 'Search archived threads' })
+  await archiveSearch.fill('THREAD sec')
+  await archived.filter({ hasText: 'First thread' }).waitFor({ state: 'hidden' })
+  assert.ok(await archived.filter({ hasText: 'Second thread' }).isVisible())
+  await capture('archived-search')
+  await archiveSearch.fill('nothing like this')
+  await page.getByText('No archived threads match.').waitFor()
+
+  // Reasoning effort
+  await dispatch('tools-model', { type: 'session.create', workspaceId: derivedId('tools-project'), driverKind: 'codex', model: 'fixture' })
+  await visit('tools-model')
+  const model = page.locator('[data-model-picker-trigger]')
+  await model.filter({ hasText: 'Fixture' }).waitFor()
+  await composer.focus()
+  await page.keyboard.press('Control+Shift+Period')
+  await model.filter({ hasText: 'High' }).waitFor()
+  for (const label of ['Medium', 'Low', 'Low']) {
+    await page.keyboard.press('Control+Shift+Comma')
+    await model.filter({ hasText: label }).waitFor()
+  }
+  assert.equal(await composer.inputValue(), '')
 
   assert.deepEqual(errors, [])
   console.log(`workspace tools passed in ${engine.name()} ${colorScheme}`)
