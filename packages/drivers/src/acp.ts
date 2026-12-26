@@ -51,13 +51,14 @@ interface Frame {
  * Declaring a capability we do not serve would hang the agent on a request
  * nothing answers.
  */
-export function initializeParams(): Record<string, unknown> {
+export function initializeParams(meta?: Record<string, unknown>): Record<string, unknown> {
   return {
     protocolVersion: 1,
     clientCapabilities: {
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
       elicitation: { form: {} },
+      ...(meta ? { _meta: meta } : {}),
     },
   }
 }
@@ -233,6 +234,9 @@ function acpApprovalChoices(options: unknown): Array<ToolApprovalChoice> {
   return choices
 }
 
+/** The code ACP reserves for a session refused because nobody is signed in. */
+const AUTH_REQUIRED = -32000
+
 interface PendingPermission {
   rpcId: number | string
   choices: ToolApprovalChoice[]
@@ -248,6 +252,14 @@ interface AcpSessionBehavior {
   }
   oneTimeAutoApproval?: boolean
   createUpdateFilter?: () => AcpUpdateFilter
+  /** Vendor extensions to request in the client capabilities. */
+  clientCapabilitiesMeta?: Record<string, unknown>
+  /** Which configured MCP servers the agent accepts from a client. */
+  acceptsMcpServer?: (server: ResolvedMcpServer) => boolean
+  /** Added to an authentication error, which names no way to sign in. */
+  loginHint?: string
+  /** A prompt error that repeats until the agent process is replaced. */
+  needsNewProcess?: (error: NonNullable<Frame['error']>) => boolean
   compaction?: {
     method: string
     advertised: (result: Frame['result']) => boolean
@@ -277,7 +289,7 @@ interface AcpUpdate {
 type AcpUpdateFilter = (params?: {
   sessionId?: string
   update?: AcpUpdate
-}) => boolean
+}, method?: string) => boolean
 
 interface AcpSelectOption {
   id: string
@@ -410,7 +422,7 @@ class AcpInstance implements ProviderInstance {
       child.kill()
     })
 
-    const initialized = await this.request('initialize', initializeParams())
+    const initialized = await this.request('initialize', initializeParams(this.behavior.clientCapabilitiesMeta))
     if (initialized.error)
       throw new Error(readableAcpError(initialized.error))
     if (this.child === child) {
@@ -507,12 +519,17 @@ class AcpInstance implements ProviderInstance {
   }
 
   private onNotification(frame: Frame, shouldIgnoreUpdate?: AcpUpdateFilter): void {
-    if (frame.method !== 'session/update') return
+    if (frame.method !== 'session/update') {
+      // A vendor notification never reaches the transcript, but it can say who
+      // a later update belongs to.
+      shouldIgnoreUpdate?.(frame.params, frame.method)
+      return
+    }
     if (this.sessionId && frame.params?.sessionId && frame.params.sessionId !== this.sessionId) return
     const update = frame.params?.update
     if (update?.sessionUpdate === 'config_option_update') this.updateConfigOptions(update.configOptions)
     // Internal tool calls can start during replay and finish during a new turn.
-    if (shouldIgnoreUpdate?.(frame.params)) return
+    if (shouldIgnoreUpdate?.(frame.params, frame.method)) return
     if (this.replaying || this.compacting) return
     const prompt = this.activePrompt
     if (prompt && this.queue === prompt.queue && !prompt.queue.closed && frame.params?.sessionId === this.sessionId && update) {
@@ -590,6 +607,11 @@ class AcpInstance implements ProviderInstance {
     return result
   }
 
+  private mcpServers(): unknown[] {
+    const accepts = this.behavior.acceptsMcpServer
+    return mcpServersParam(accepts ? this.config.mcpServers?.filter(accepts) : this.config.mcpServers)
+  }
+
   private send(frame: Record<string, unknown>): void {
     this.child?.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...frame })}\n`)
   }
@@ -653,7 +675,7 @@ class AcpInstance implements ProviderInstance {
       const loaded = await this.request('session/load', {
         sessionId: providerSessionId,
         cwd: this.config.workspacePath,
-        mcpServers: mcpServersParam(this.config.mcpServers),
+        mcpServers: this.mcpServers(),
       }, { timeout: 15_000 })
       const reportedId = loaded.result?.sessionId
       if (!loaded.error && !loaded.transportError && loaded.result !== undefined
@@ -757,7 +779,7 @@ class AcpInstance implements ProviderInstance {
     const result = await this.request('session/fork', {
       sessionId: input.providerSessionId,
       cwd: this.config.workspacePath,
-      mcpServers: mcpServersParam(this.config.mcpServers),
+      mcpServers: this.mcpServers(),
       _meta: fork.metadata(input.providerTurnId),
     })
     if (result.error?.code === -32601) return null
@@ -793,11 +815,13 @@ class AcpInstance implements ProviderInstance {
       const revision = this.configRevision
       const created = await this.request('session/new', {
         cwd: this.config.workspacePath,
-        mcpServers: mcpServersParam(this.config.mcpServers),
+        mcpServers: this.mcpServers(),
       })
       if (queue.closed || this.queue !== queue) return
       if (created.error) {
-        queue.finish({ type: 'error', message: readableAcpError(created.error) })
+        const message = readableAcpError(created.error)
+        const hint = created.error.code === AUTH_REQUIRED ? this.behavior.loginHint : undefined
+        queue.finish({ type: 'error', message: hint ? `${message.replace(/[.\s]+$/u, '')}. ${hint}` : message })
         return
       }
       this.sessionId = created.result?.sessionId ?? null
@@ -876,6 +900,8 @@ class AcpInstance implements ProviderInstance {
     this.cancelInputs()
     if (done.error) {
       queue.finish({ type: 'error', message: readableAcpError(done.error) })
+      // The next turn starts a process that loads the same conversation.
+      if (this.queue === queue && this.behavior.needsNewProcess?.(done.error)) await this.closeProcess()
       return
     }
     const terminal = terminalOf(done.result)
