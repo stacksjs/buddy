@@ -3975,6 +3975,16 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const workspaceFileColumn = state(0)
   const workspaceFileJump = state('')
   const workspaceFileNotice = state('')
+  const workspaceFileSelection = state(null)
+  // A line opened from a link or the line box can be quoted without a mouse.
+  const workspaceQuoteLines = derived(() => workspaceFilePreview()?.lines
+    ? workspaceFileSelection() ?? (workspaceFileLine() ? { start: workspaceFileLine(), end: workspaceFileLine() } : null)
+    : null)
+  const workspaceQuoteLabel = derived(() => {
+    const lines = workspaceQuoteLines()
+    if (!lines) return ''
+    return lines.start === lines.end ? 'Quote line ' + lines.start : 'Quote lines ' + lines.start + '-' + lines.end
+  })
   const workspaceFileSearch = useRef('workspaceFileSearchBox')
   const workspaceFileClose = useRef('workspaceFileCloseBox')
   const workspaceFileSource = useRef('workspaceFileSourceBox')
@@ -9228,6 +9238,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     workspaceFileMode.set('source')
     workspaceFileLine.set(0)
     workspaceFileColumn.set(0)
+    workspaceFileSelection.set(null)
     workspaceFileJump.set('')
     workspaceFileNotice.set('')
     const request = workspaceFilesController?.openFile(path)
@@ -9269,6 +9280,34 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       workspaceFileNotice.set('Link copied.')
     }
     catch { workspaceFileNotice.set('Could not copy the link.') }
+  }
+
+  async function copyWorkspacePath(event, path) {
+    try {
+      await workspaceFilesTools.copyWorkspaceFilePath(event.currentTarget, workspaceFileState().root, path, desktop()?.clipboard)
+      workspaceFileNotice.set('Path copied.')
+    }
+    catch { workspaceFileNotice.set('Could not copy the path.') }
+  }
+
+  useEventListener('selectionchange', () => {
+    if (!workspaceFilesOpen() || !workspaceFilePreview()?.lines) return
+    const selected = workspaceFilesTools?.selectedWorkspaceLines(workspaceFileSource.current) ?? null
+    const previous = workspaceFileSelection()
+    if (selected?.start !== previous?.start || selected?.end !== previous?.end) workspaceFileSelection.set(selected)
+  }, { target: document })
+
+  function quoteWorkspaceFile() {
+    const lines = workspaceQuoteLines()
+    const box = promptRef.current
+    if (!lines || !box || box.form?.hidden || box.readOnly || startPending()) {
+      workspaceFileNotice.set('Open the message box to quote these lines.')
+      return
+    }
+    workspaceFilesTools.quoteWorkspaceLines(box, workspaceFileSelected(), workspaceFilePreview().text, lines)
+    promptEdited()
+    workspaceFileNotice.set('Added to your message.')
+    box.focus({ preventScroll: true })
   }
 
   onMount(async () => {

@@ -1663,6 +1663,12 @@ html:has(> body > :is([data-pr-workspace], [data-issue-workspace])), body:has(> 
 [data-workspace-files-tree] input { min-height: 30px; }
 [data-workspace-opened-folder]:not([hidden]) { display: flex; align-items: center; gap: 4px; padding: 4px 8px 0; }
 [data-workspace-file-entries] { flex: 1; overflow: auto; margin: 0; padding: 0 4px 6px; }
+[data-workspace-file-entries] li { position: relative; }
+[data-workspace-path-copy]:not([hidden]) { position: absolute; inset-block: 0; inset-inline-end: 2px; margin-block: auto; background: var(--workspace-hover); }
+@media (hover: hover) {
+  [data-workspace-file-entries] li:not(:hover, :focus-within) [data-workspace-path-copy] { opacity: 0; }
+}
+@media (hover: none) { [data-workspace-file-entries] li [data-workspace-file-row] { padding-inline-end: 48px; } }
 [data-workspace-file-row] {
   display: flex; align-items: center; gap: 5px; min-height: 30px; width: 100%; min-width: 0;
   padding-inline: calc(6px + min(var(--workspace-file-depth, 0), 8) * 10px) 6px;

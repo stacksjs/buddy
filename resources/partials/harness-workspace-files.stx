@@ -29,6 +29,9 @@
               <span aria-hidden="true" class="shrink-0 size-4" :class="row.kind === 'directory' ? (row.open ? 'i-hugeicons-arrow-down-01' : 'i-hugeicons-arrow-right-01') : row.kind === 'more' ? 'i-hugeicons-more-horizontal' : 'i-hugeicons-file-02'"></span>
               <span class="truncate" :text="row.kind === 'more' ? 'Load more' : row.name"></span>
             </button>
+            <button type="button" data-workspace-path-copy hidden :hidden="row.kind === 'more'" class="harness-icon-button" :aria-label="'Copy path of ' + row.name" title="Copy path" @click="copyWorkspacePath($event, row.path)">
+              <span class="size-4 i-hugeicons-copy-01" aria-hidden="true"></span>
+            </button>
           </li>
         </template>
       </ul>
@@ -42,6 +45,9 @@
           <h3 ref="workspaceFileHeadingBox" tabindex="-1" class="font-semibold text-xs truncate" :title="workspaceFileSelected()" :text="workspaceFileSelected().split('/').pop()"></h3>
           <p class="text-[11px] truncate opacity-70" :hidden="!workspaceFileSelected().includes('/')" :text="workspaceFileSelected()"></p>
         </div>
+        <button type="button" data-workspace-file-path :disabled="!workspaceFileState()?.root" class="harness-icon-button" @click="copyWorkspacePath($event, workspaceFileSelected())" aria-label="Copy file path" title="Copy file path">
+          <span class="size-4 i-hugeicons-copy-01" aria-hidden="true"></span>
+        </button>
         <button type="button" data-workspace-file-link :disabled="!workspaceFilePreview()" class="harness-icon-button" @click="copySelectedWorkspaceFileLink" aria-label="Copy file link" title="Copy file link">
           <span class="size-4 i-hugeicons-link-01" aria-hidden="true"></span>
         </button>
@@ -63,6 +69,7 @@
           <input type="number" aria-label="Line number" inputmode="numeric" placeholder="Line" min="1" :max="workspaceFilePreview()?.lines || 1" required :value="workspaceFileJump()" @input="workspaceFileJump.set($event.currentTarget.value)">
           <button type="submit">Go</button>
         </form>
+        <button type="button" data-workspace-file-quote hidden :hidden="workspaceFileMode() !== 'source' || !workspaceQuoteLines()" @mousedown="$event.preventDefault()" @click="quoteWorkspaceFile" :text="workspaceQuoteLabel()"></button>
         <span class="text-xs" hidden :hidden="!workspaceFileColumn()" :text="'Column ' + workspaceFileColumn()"></span>
       </div>
       <p role="status" class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.previewBusy">Loading preview…</p>

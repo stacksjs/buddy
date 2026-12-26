@@ -1,14 +1,17 @@
 import type { NativeClipboard } from './browser-clipboard'
 import type { WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceTerminalTarget } from './workspace-files'
 import { writeClipboardText } from './browser-clipboard'
+import { fileLink } from './browser-file-mentions'
 
 type Scope = { session: string } | { workspace: string }
-type Folder = { entries: WorkspaceFileEntry[], next: number | null, truncated: boolean }
+type Folder = { root: string, entries: WorkspaceFileEntry[], next: number | null, truncated: boolean }
 type Row = WorkspaceFileEntry & { depth: number, open?: boolean } | { kind: 'more', path: string, depth: number }
 
 type ViewFile = WorkspaceFilePreview & { content: string, download: string, numbers: string, lines: number }
 
 export interface WorkspaceFilesState {
+  /** The project folder on the host, once a folder has been listed. */
+  root: string
   rows: Row[]
   query: string
   folder: string
@@ -28,7 +31,7 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
   let searchRequest: AbortController | undefined
   let searchDelay: ReturnType<typeof setTimeout> | undefined
   let current: WorkspaceFilesState = {
-    rows: [], query: '', folder: '', treeBusy: false, treeError: '', selected: '', preview: null, previewBusy: false, previewError: '',
+    root: '', rows: [], query: '', folder: '', treeBusy: false, treeError: '', selected: '', preview: null, previewBusy: false, previewError: '',
   }
 
   function set(patch: Partial<WorkspaceFilesState>): void {
@@ -79,6 +82,7 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
         folder.entries = Array.from(unique.values())
       }
       folders.set(path, folder)
+      if (folder.root !== current.root) set({ root: folder.root })
       if (!current.query.trim()) showTree()
     }
     catch {
@@ -202,6 +206,56 @@ export function copyWorkspaceFileLink(element: Element, path: string, line: numb
   else url.searchParams.delete('column')
   url.hash = ''
   return writeClipboardText(element, url.href, native)
+}
+
+/** The full path on the host, for pasting into another app. */
+export function workspaceFilePath(root: string, path: string): string {
+  const windows = /^(?:[a-z]:)?\\/iu.test(root) || /^[a-z]:/iu.test(root)
+  const separator = windows ? '\\' : '/'
+  return root.replace(/[\\/]+$/u, '') + separator + (windows ? path.replaceAll('/', separator) : path)
+}
+
+export function copyWorkspaceFilePath(element: Element, root: string, path: string, native?: NativeClipboard): Promise<void> {
+  return writeClipboardText(element, workspaceFilePath(root, path), native)
+}
+
+export interface WorkspaceLines {
+  start: number
+  end: number
+}
+
+/** Whole lines touched by the selection inside the source view. */
+export function selectedWorkspaceLines(element: HTMLElement | null | undefined): WorkspaceLines | null {
+  const node = element?.querySelector('pre[data-workspace-source-text]')?.firstChild
+  const selection = element?.ownerDocument.getSelection()
+  if (!node || !selection || selection.isCollapsed || !selection.rangeCount) return null
+  const range = selection.getRangeAt(0)
+  if (range.startContainer !== node && range.endContainer !== node) return null
+  const text = node.textContent ?? ''
+  // A drag can begin or finish outside the text, which selects up to that edge.
+  const from = range.startContainer === node ? range.startOffset : 0
+  const to = range.endContainer === node ? range.endOffset : text.length
+  return linesBetween(text, from, to)
+}
+
+export function linesBetween(text: string, from: number, to: number): WorkspaceLines | null {
+  if (to <= from) return null
+  const line = (offset: number) => text.slice(0, offset).split('\n').length
+  // Dragging to the start of the next line does not select that line.
+  return { start: line(from), end: line(text[to - 1] === '\n' ? to - 1 : to) }
+}
+
+/** Put the lines in the message at the caret, as a link and a code block. */
+export function quoteWorkspaceLines(editor: HTMLTextAreaElement, path: string, source: string, { start, end }: WorkspaceLines): void {
+  const code = source.split('\n').slice(start - 1, end).join('\n')
+  const fence = '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/gu), match => match[0].length + 1)))
+  const extension = /\.([a-z0-9]+)$/iu.exec(path)?.[1]?.toLowerCase() ?? ''
+  const { selectionStart, selectionEnd, value } = editor
+  const before = value.slice(0, selectionStart)
+  const gap = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+  const lines = start === end ? `line ${start}` : `lines ${start}-${end}`
+  const quote = `${gap}${fileLink(path)}, ${lines}:\n${fence}${extension}\n${code}\n${fence}\n`
+  editor.setRangeText(quote, selectionStart, selectionEnd, 'end')
 }
 
 export function scrollWorkspaceFileLine(element: HTMLElement | undefined, line: number, column = 0): void {

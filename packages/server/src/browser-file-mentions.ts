@@ -42,7 +42,7 @@ function sameMention(left: FileMention | null, right: FileMention | null): boole
   return Boolean(left && right && left.start === right.start && left.end === right.end && left.query === right.query)
 }
 
-function fileLink(path: string): string {
+export function fileLink(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1).replace(/[\\\[\]*_&<>]/gu, '\\$&').replace(/\s+/gu, ' ')
   const encoded = path.split('/').map(segment => encodeURIComponent(segment)).join('/').replace(/[()]/gu, character => character === '(' ? '%28' : '%29')
   return `[${name}](${encoded})`

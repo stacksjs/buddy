@@ -38,7 +38,7 @@ export { clearPromptLink, linkedTurn, matchingLinkedModel, readPromptLink, store
 export { newThreadLink, threadLink } from './packages/server/src/prompt-links'
 export { readClipboardText, writeClipboardText } from './packages/server/src/browser-clipboard'
 export { createFileMentionPicker } from './packages/server/src/browser-file-mentions'
-export { createWorkspaceFiles, workspaceFileLocation, copyWorkspaceFileLink, scrollWorkspaceFileLine } from './packages/server/src/browser-workspace-files'
+export { createWorkspaceFiles, workspaceFileLocation, copyWorkspaceFileLink, copyWorkspaceFilePath, quoteWorkspaceLines, scrollWorkspaceFileLine, selectedWorkspaceLines } from './packages/server/src/browser-workspace-files'
 export { MAX_PREVIEW_TABS, PREVIEW_DEVICE_PRESETS, PREVIEW_INK_COLOR, PREVIEW_INK_OUTLINE, annotateBrowserPreview, canEmbedBrowserPreview, captureBrowserPreview, captureHostPreview, clipPreviewCrop, cropBrowserPreview, navigatePreviewTab, normalizePreviewElement, normalizePreviewViewport, previewAddress, previewCropFromPoints, previewCropPoint, previewEmbeddedPoint, previewInkPath, previewViewportScale, previewViewportStyle, recentPreviewAddresses, reloadPreviewFrame, resizePreviewFromHandle, resizePreviewViewport, restoreBrowserPreview, waitForProjectPreview, watchPreviewArea, watchPreviewServers } from './packages/server/src/browser-preview'
 export { PREVIEW_RECORDING_SECONDS, canRecordBrowserPreview, recordBrowserPreview, recordHostPreview } from './packages/server/src/browser-preview-recording'
 export { canOpenPreviewWindow, openPreviewWindow } from './packages/server/src/browser-preview-window'

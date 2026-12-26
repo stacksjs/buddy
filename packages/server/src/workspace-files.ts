@@ -115,7 +115,7 @@ async function resolveTerminalTarget(workspace: string, root: string, value: str
     : { path, kind: 'file', line: target.line, column: target.line ? target.column : 0 }
 }
 
-async function listFolder(root: string, path: string, params: URLSearchParams): Promise<Response> {
+async function listFolder(workspace: string, root: string, path: string, params: URLSearchParams): Promise<Response> {
   const folder = await resolveWorkspaceEntry(root, path)
   const handle = folder ? await opendir(folder).catch(() => null) : null
   if (!handle) return unavailable()
@@ -129,7 +129,7 @@ async function listFolder(root: string, path: string, params: URLSearchParams): 
   entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.kind === 'directory' ? -1 : 1))
   const offset = Math.max(0, Math.min(DIRECTORY_LIMIT, Number.parseInt(params.get('offset') ?? '0', 10) || 0))
   const next = offset + DIRECTORY_PAGE
-  return Response.json({ entries: entries.slice(offset, next), next: next < entries.length ? next : null, truncated: inspected > DIRECTORY_LIMIT }, { headers })
+  return Response.json({ root: workspace, entries: entries.slice(offset, next), next: next < entries.length ? next : null, truncated: inspected > DIRECTORY_LIMIT }, { headers })
 }
 
 function fileMedia(data: Buffer): string | null {
@@ -189,7 +189,7 @@ export async function respondWorkspaceFile(workspace: string, url: URL, request:
     const target = await resolveTerminalTarget(workspace, root, path, url.searchParams.get('cwd'))
     return target ? Response.json(target, { headers }) : unavailable()
   }
-  if (url.pathname === '/workspace-files/tree') return listFolder(root, path, url.searchParams)
+  if (url.pathname === '/workspace-files/tree') return listFolder(workspace, root, path, url.searchParams)
   const target = path ? await resolveWorkspaceEntry(root, path) : null
   if (!target) return unavailable()
   const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
