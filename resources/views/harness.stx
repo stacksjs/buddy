@@ -1440,6 +1440,9 @@ defineClientPayload({
             <option value="kiro">Kiro</option>
             <option value="pi">Pi</option>
             <option value="copilot">GitHub Copilot</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="muse">Muse Code</option>
+            <option value="fx">fx</option>
           </select>
         </div>
         <div data-settings-field data-profile-driver-field :hidden="!profileSettingsId">
@@ -1460,6 +1463,9 @@ defineClientPayload({
             <option value="kiro">Kiro</option>
             <option value="pi">Pi</option>
             <option value="copilot">GitHub Copilot</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="muse">Muse Code</option>
+            <option value="fx">fx</option>
           </select>
         </div>
         <div data-settings-field data-project-driver-field :hidden="!projectSettingsId">
@@ -1480,6 +1486,9 @@ defineClientPayload({
             <option value="kiro">Kiro</option>
             <option value="pi">Pi</option>
             <option value="copilot">GitHub Copilot</option>
+            <option value="antigravity">Antigravity</option>
+            <option value="muse">Muse Code</option>
+            <option value="fx">fx</option>
           </select>
         </div>
         <div data-settings-field>
@@ -1642,6 +1651,27 @@ defineClientPayload({
           <span class="min-w-0 truncate">GitHub Copilot</span>
           <span data-agent-state class="text-[11px] opacity-60">checking…</span>
           <button type="button" data-agent-login data-kind="copilot" @click="loginAgent" hidden class="px-2 py-0.5 text-[11px] border border-black/10 rounded-[6px] dark:border-white/15">Log in</button>
+          <p data-agent-reason hidden class="col-span-3 mt-0.5 break-words text-[11px] text-neutral-600 dark:text-neutral-300"></p>
+          <p data-agent-compatibility hidden class="col-span-3 mt-0.5 break-words text-[11px] text-amber-700 dark:text-amber-300"></p>
+        </li>
+        <li data-agent-row="antigravity" class="grid gap-x-2 grid-cols-[1fr_auto_auto] items-center py-1 text-[13px]">
+          <span class="min-w-0 truncate">Antigravity</span>
+          <span data-agent-state class="text-[11px] opacity-60">checking…</span>
+          <button type="button" data-agent-login data-kind="antigravity" @click="loginAgent" hidden class="px-2 py-0.5 text-[11px] border border-black/10 rounded-[6px] dark:border-white/15">Log in</button>
+          <p data-agent-reason hidden class="col-span-3 mt-0.5 break-words text-[11px] text-neutral-600 dark:text-neutral-300"></p>
+          <p data-agent-compatibility hidden class="col-span-3 mt-0.5 break-words text-[11px] text-amber-700 dark:text-amber-300"></p>
+        </li>
+        <li data-agent-row="muse" class="grid gap-x-2 grid-cols-[1fr_auto_auto] items-center py-1 text-[13px]">
+          <span class="min-w-0 truncate">Muse Code</span>
+          <span data-agent-state class="text-[11px] opacity-60">checking…</span>
+          <button type="button" data-agent-login data-kind="muse" @click="loginAgent" hidden class="px-2 py-0.5 text-[11px] border border-black/10 rounded-[6px] dark:border-white/15">Log in</button>
+          <p data-agent-reason hidden class="col-span-3 mt-0.5 break-words text-[11px] text-neutral-600 dark:text-neutral-300"></p>
+          <p data-agent-compatibility hidden class="col-span-3 mt-0.5 break-words text-[11px] text-amber-700 dark:text-amber-300"></p>
+        </li>
+        <li data-agent-row="fx" class="grid gap-x-2 grid-cols-[1fr_auto_auto] items-center py-1 text-[13px]">
+          <span class="min-w-0 truncate">fx</span>
+          <span data-agent-state class="text-[11px] opacity-60">checking…</span>
+          <button type="button" data-agent-login data-kind="fx" @click="loginAgent" hidden class="px-2 py-0.5 text-[11px] border border-black/10 rounded-[6px] dark:border-white/15">Log in</button>
           <p data-agent-reason hidden class="col-span-3 mt-0.5 break-words text-[11px] text-neutral-600 dark:text-neutral-300"></p>
           <p data-agent-compatibility hidden class="col-span-3 mt-0.5 break-words text-[11px] text-amber-700 dark:text-amber-300"></p>
         </li>
@@ -6886,8 +6916,8 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   // Settings. The one setting is device-local — which agent this machine
   // starts sessions with — so it lives in localStorage, not the event log:
   // a preference of this keyboard, not a fact about the project.
-  const KNOWN_DRIVERS = ['claude', 'codex', 'opencode', 'cursor', 'grok', 'kiro', 'pi', 'copilot']
-  const DRIVER_LABELS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', grok: 'Grok', kiro: 'Kiro', pi: 'Pi', copilot: 'GitHub Copilot' }
+  const KNOWN_DRIVERS = ['claude', 'codex', 'opencode', 'cursor', 'grok', 'kiro', 'pi', 'copilot', 'antigravity', 'muse', 'fx']
+  const DRIVER_LABELS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', grok: 'Grok', kiro: 'Kiro', pi: 'Pi', copilot: 'GitHub Copilot', antigravity: 'Antigravity', muse: 'Muse Code', fx: 'fx' }
   const providerAccounts = state([])
   const defaultProviders = state([])
   const providerCatalog = state('loading')
@@ -7445,6 +7475,9 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     kiro: 'kiro-cli login',
     pi: 'pi',
     copilot: 'copilot login',
+    antigravity: 'agy auth login',
+    muse: 'muse login',
+    fx: 'fx auth status',
   }
 
   // Live feedback on what each driver can actually do right now: the server

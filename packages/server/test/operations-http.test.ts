@@ -78,6 +78,54 @@ describe('host-privileged operational HTTP routes', () => {
         bundle: { preferences: { locale: 'ja' } },
         recoveredFields: ['preferences.appearance'],
       })
+
+      // Custom ACP agent registry routes
+      const acpUrl = new URL('http://127.0.0.1/api/acp/agents')
+      const registered = await respondOperations(stores, state, dbPath, new Request(acpUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'register', id: 'local-bot', name: 'Local Bot', binary: 'local-bot', args: ['acp'] }),
+      }), acpUrl)
+      expect(registered.status).toBe(201)
+      const acpList = await respondOperations(stores, state, dbPath, new Request(acpUrl), acpUrl)
+      expect(await acpList.json()).toMatchObject({ agents: [{ id: 'local-bot', name: 'Local Bot' }] })
+      const acpRemove = await respondOperations(stores, state, dbPath, new Request(acpUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'remove', id: 'local-bot' }),
+      }), acpUrl)
+      expect(acpRemove.status).toBe(200)
+
+      // Combined multi-forge PR planner, updater check, localized menus, and slash commands
+      const prUrl = new URL('http://127.0.0.1/api/forges/plan-combined-pr')
+      const prPlan = await respondOperations(stores, state, dbPath, new Request(prUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Release sync',
+          repositories: [{ label: 'API', remoteUrl: 'git@github.com:stacksjs/harness.git', branch: 'feat/x', baseBranch: 'main', aheadCommits: 2 }],
+        }),
+      }), prUrl)
+      expect(prPlan.status).toBe(200)
+      expect(await prPlan.json()).toMatchObject({ plan: [{ forge: 'github', repository: 'stacksjs/harness' }] })
+
+      const updateUrl = new URL('http://127.0.0.1/api/desktop/update-check')
+      const updateRes = await respondOperations(stores, state, dbPath, new Request(updateUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ currentVersion: '0.0.31', releases: [] }),
+      }), updateUrl)
+      expect(updateRes.status).toBe(200)
+      expect(await updateRes.json()).toMatchObject({ result: { status: 'up-to-date' } })
+
+      const localeUrl = new URL('http://127.0.0.1/api/locale/menus?locale=de')
+      const localeRes = await respondOperations(stores, state, dbPath, new Request(localeUrl), localeUrl)
+      expect(await localeRes.json()).toMatchObject({ menus: { settings: 'Einstellungen' } })
+
+      const cmdUrl = new URL('http://127.0.0.1/api/composer/commands?q=comp')
+      const cmdRes = await respondOperations(stores, state, dbPath, new Request(cmdUrl), cmdUrl)
+      const cmdData = await cmdRes.json() as { commands: { name: string }[] }
+      expect(cmdData.commands[0]?.name).toBe('compact')
     }
     finally {
       stores.close()

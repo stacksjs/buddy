@@ -4,12 +4,16 @@
  */
 
 import type { HarnessState } from '@harness/engine'
+import { AcpAgentRegistry, type CustomAcpAgentEntry } from '@harness/drivers'
 import { Database } from 'bun:sqlite'
+import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
+import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, type GuestAccessScope } from './hosted-relay'
 import { loadEffectivePolicy } from './managed-policy'
 import { readRepositoryBody } from './repository-commit'
-import { exportSettingsBundle, importSettingsBundle, type EnvironmentScopedPreferences } from './settings-i18n'
+import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
+import { filterComposerCommands } from './workspace-parity'
 
 export const operationRoutes = new Set([
   '/api/policy',
@@ -17,6 +21,11 @@ export const operationRoutes = new Set([
   '/api/guest-links',
   '/api/settings/export',
   '/api/settings/import',
+  '/api/acp/agents',
+  '/api/forges/plan-combined-pr',
+  '/api/desktop/update-check',
+  '/api/locale/menus',
+  '/api/composer/commands',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -28,6 +37,33 @@ export class OperationStores {
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
     this.guests = new GuestAccessStore(this.db)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
+        id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `)
+  }
+
+  listAcpAgents(): CustomAcpAgentEntry[] {
+    const rows = this.db.query<{ payload: string }, []>(
+      'SELECT payload FROM harness_custom_acp_agents ORDER BY id',
+    ).all()
+    return AcpAgentRegistry.fromJSON(rows.map(row => JSON.parse(row.payload))).list()
+  }
+
+  saveAcpAgent(input: Partial<CustomAcpAgentEntry>): CustomAcpAgentEntry {
+    const registry = new AcpAgentRegistry()
+    const entry = registry.register(input)
+    this.db.query(`INSERT INTO harness_custom_acp_agents (id, payload, updated_at)
+      VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`)
+      .run(entry.id, JSON.stringify(entry), Date.now())
+    return entry
+  }
+
+  removeAcpAgent(id: string): boolean {
+    return this.db.query('DELETE FROM harness_custom_acp_agents WHERE id = ?').run(id.trim().toLowerCase()).changes === 1
   }
 
   close() {
@@ -125,6 +161,67 @@ export async function respondOperations(
     if (raw === null) return json({ error: 'invalid' }, 400)
     const result = importSettingsBundle(raw)
     return json(result, result.ok ? 200 : 400)
+  }
+
+  if (url.pathname === '/api/acp/agents') {
+    if (request.method === 'GET') {
+      return json({ agents: stores.listAcpAgents() })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    if (body.action === 'register') {
+      try {
+        const agent = stores.saveAcpAgent(body as Partial<CustomAcpAgentEntry>)
+        return json({ agent }, 201)
+      }
+      catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+      }
+    }
+    if (body.action === 'remove') {
+      if (typeof body.id !== 'string') return json({ error: 'invalid' }, 400)
+      const removed = stores.removeAcpAgent(body.id)
+      return json({ id: body.id, removed }, removed ? 200 : 404)
+    }
+    return json({ error: 'invalid' }, 400)
+  }
+
+  if (url.pathname === '/api/forges/plan-combined-pr') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || !Array.isArray(body.repositories) || typeof body.title !== 'string') return json({ error: 'invalid' }, 400)
+    const plan = planCombinedPullRequests(
+      body.repositories as CombinedPrRepoInput[],
+      body.title,
+      typeof body.issueReference === 'string' ? body.issueReference : undefined,
+    )
+    return json({ plan })
+  }
+
+  if (url.pathname === '/api/desktop/update-check') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.currentVersion !== 'string') return json({ error: 'invalid' }, 400)
+    const channel: ReleaseChannel = body.channel === 'beta' ? 'beta' : 'stable'
+    const target = (typeof body.target === 'string' ? body.target : `${process.platform}-${process.arch}`) as DistributionTarget
+    const releases = Array.isArray(body.releases) ? body.releases as ReleaseManifest[] : []
+    return json({
+      bridge: craftUpdaterBridgeConfig({ currentVersion: body.currentVersion, channel }),
+      result: selectUpdateRelease({ currentVersion: body.currentVersion, channel, target, releases }),
+    })
+  }
+
+  if (url.pathname === '/api/locale/menus') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const locale = url.searchParams.get('locale')
+    return json({ menus: localizedDesktopMenus(locale) })
+  }
+
+  if (url.pathname === '/api/composer/commands') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const query = url.searchParams.get('q') ?? ''
+    return json({ commands: filterComposerCommands(query) })
   }
 
   return json({ error: 'not-found' }, 404)

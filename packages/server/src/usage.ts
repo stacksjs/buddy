@@ -1,7 +1,9 @@
 import type { DriverKind } from '@harness/contract'
 import type { HarnessState, SqliteStore } from '@harness/engine'
 import type { NativeUsageFeed, NativeUsageRecord } from './native-usage'
+import { loadEffectivePolicy } from './managed-policy'
 import { workspaceReturn } from './settings-location'
+import { estimateCostMicros } from './usage-pricing'
 
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
@@ -146,11 +148,16 @@ export function usageWorkspace(store: SqliteStore, state: ProfileOptions, params
   const completed = new Map<string, Completion[]>()
   const linkedSessions = new Map<string, { sessionId: number, profileId?: number }>()
   const nativeKey = (driver: DriverKind, id: string) => JSON.stringify([driver, id])
+  const customRates = loadEffectivePolicy().customPricingRates
+  let estimatedCostMicrosTotal = 0
 
   function recordUsage(driver: DriverKind, model: string, session: string, at: number, amounts: UsageAmounts) {
     if ((provider && driver !== provider) || (activeModel && model !== activeModel) || at > now) return
     const bucket = buckets.get(bucketOf(at))
     if (!bucket) return
+    estimatedCostMicrosTotal += amounts.cost > 0
+      ? amounts.cost
+      : estimateCostMicros(model, amounts, customRates)
     const key = JSON.stringify([driver, model])
     let modelTotal = models.get(key)
     if (!modelTotal) {
@@ -281,6 +288,8 @@ export function usageWorkspace(store: SqliteStore, state: ProfileOptions, params
     limitsUrl: `/drivers?workspace=${limitWorkspace}&profile=${limitProfile}&usage=1`,
     totalLabel: metric === 'cost' ? 'Recorded cost' : 'Total tokens',
     total: showMetric(all),
+    estimatedCost: estimatedCostMicrosTotal > 0 ? usd(estimatedCostMicrosTotal) : '',
+    estimatedCostMicros: estimatedCostMicrosTotal,
     sessions: distinctSessions.size,
     trendLabel: (period === 1 ? 'Hourly' : 'Daily') + (metric === 'cost' ? ' recorded cost' : ' processed tokens'),
     inputWidth: inputShare * 100,

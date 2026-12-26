@@ -101,6 +101,7 @@ import { loadWorkspaceReviewComments, pullRequestWorkspace, renderPullRequestMar
 import type { PullRequestLabelDraft, PullRequestLabelEditor, PullRequestLifecycleDraft, PullRequestReplyDraft, PullRequestReviewerDraft, PullRequestReviewerEditor } from './pull-request-workspace'
 import { TerminalHistoryStore } from './terminal-history'
 import { WorkspaceTerminals } from './workspace-terminals'
+import { loadEffectivePolicy } from './managed-policy'
 import { mcpIntegrationRoutes, McpIntegrationStores, respondMcpIntegrations } from './mcp-integrations-http'
 import { operationRoutes, OperationStores, respondOperations } from './operations-http'
 import { requestedDefinitionSource, workflowForm, workflowThreadId, workflowWorkspace } from './workflows/workspace'
@@ -2763,7 +2764,8 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
     }
   }
 
-  const allowWorkflowWebhooks = options.workflowWebhooks !== false && process.env.HARNESS_WORKFLOW_WEBHOOKS !== '0'
+  const effectivePolicy = loadEffectivePolicy()
+  const allowWorkflowWebhooks = options.workflowWebhooks !== false && process.env.HARNESS_WORKFLOW_WEBHOOKS !== '0' && effectivePolicy.allowWorkflowWebhooks
   const workflowLocation = options.workflowDirectory ?? process.env.HARNESS_WORKFLOWS
   const workflows = workflowLocation
     ? await (await import('./workflows/runner')).WorkflowRunner.open(workflowLocation, databasePath, () => engine.current,

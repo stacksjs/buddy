@@ -286,6 +286,9 @@ if (limitUrl) void refreshLimits()
   --usage-grok: #736f44;
   --usage-opencode: #75658b;
   --usage-copilot: #4d6f5a;
+  --usage-antigravity: #3b6ea5;
+  --usage-muse: #8c5286;
+  --usage-fx: #6e6e6e;
   width: min(100%, 75rem);
   min-height: calc(100dvh - 3rem);
   background: #fff;
@@ -301,6 +304,9 @@ if (limitUrl) void refreshLimits()
   --usage-grok: #bec28e;
   --usage-opencode: #bba7cf;
   --usage-copilot: #9fc7ae;
+  --usage-antigravity: #8cb8e8;
+  --usage-muse: #d29ece;
+  --usage-fx: #b5b5b5;
   background: #181a1e;
 }
 [data-usage-header] {
@@ -351,6 +357,9 @@ if (limitUrl) void refreshLimits()
 [data-usage-provider="opencode"] { background: var(--usage-opencode); }
 [data-usage-provider="cursor"] { background: var(--usage-output); }
 [data-usage-provider="copilot"] { background: var(--usage-copilot); }
+[data-usage-provider="antigravity"] { background: var(--usage-antigravity); }
+[data-usage-provider="muse"] { background: var(--usage-muse); }
+[data-usage-provider="fx"] { background: var(--usage-fx); }
 [data-usage-provider="grok"] { background: var(--usage-grok); }
 [data-usage-mix] {
   display: flex;
