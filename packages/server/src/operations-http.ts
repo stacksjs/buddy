@@ -15,6 +15,7 @@ import { loadEffectivePolicy } from './managed-policy'
 import { readRepositoryBody } from './repository-commit'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
+import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
 import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
 import { filterComposerCommands } from './workspace-parity'
 
@@ -34,6 +35,9 @@ export const operationRoutes = new Set([
   '/api/composer/suggestions',
   '/api/host/health',
   '/api/usage/consent',
+  '/api/thread-groups',
+  '/api/threads/next',
+  '/api/threads/bulk',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -42,11 +46,13 @@ export class OperationStores {
   private readonly db: Database
   readonly guests: GuestAccessStore
   readonly consent: NativeHistoryConsentStore
+  readonly threadGroups: ThreadGroupStore
 
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
     this.guests = new GuestAccessStore(this.db)
     this.consent = new NativeHistoryConsentStore(this.db)
+    this.threadGroups = new ThreadGroupStore(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
         id TEXT PRIMARY KEY,
@@ -302,6 +308,76 @@ export async function respondOperations(
     try {
       const record = stores.consent.setConsent(body.provider, body.scope as NativeConsentScope, body.granted)
       return json({ consent: record })
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/thread-groups') {
+    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
+    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
+    if (request.method === 'GET') return json({ profileId, groups: stores.threadGroups.list(profileId) })
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    if (body.action === 'create') {
+      if (typeof body.name !== 'string') return json({ error: 'invalid' }, 400)
+      const sessionIds = Array.isArray(body.sessionIds) ? body.sessionIds.filter((n): n is number => typeof n === 'number') : []
+      try {
+        const group = stores.threadGroups.create(profileId, body.name, typeof body.color === 'string' ? body.color : null, sessionIds)
+        return json({ group }, 201)
+      }
+      catch (error) {
+        return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+      }
+    }
+    if (body.action === 'member') {
+      if (typeof body.groupId !== 'string' || typeof body.sessionId !== 'number' || typeof body.included !== 'boolean')
+        return json({ error: 'invalid' }, 400)
+      const group = stores.threadGroups.setMember(profileId, body.groupId, body.sessionId, body.included)
+      return group ? json({ group }) : json({ error: 'missing' }, 404)
+    }
+    if (body.action === 'remove') {
+      if (typeof body.groupId !== 'string') return json({ error: 'invalid' }, 400)
+      const removed = stores.threadGroups.remove(profileId, body.groupId)
+      return json({ groupId: body.groupId, removed }, removed ? 200 : 404)
+    }
+    return json({ error: 'invalid' }, 400)
+  }
+
+  if (url.pathname === '/api/threads/next') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
+    const currentId = Number(url.searchParams.get('current') ?? '0')
+    const standalone = url.searchParams.get('standalone') === '1'
+    const openAtLastMessage = url.searchParams.get('anchor') !== 'top'
+    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
+    const next = pickNextActionableThread(state, profileId, currentId)
+    if (!next) return json({ next: null })
+    const session = state.sessions.get(next.sessionId)
+    return json({
+      next: {
+        ...next,
+        href: session ? threadOpenHref(session, { openAtLastMessage, standalone }) : next.href,
+      },
+    })
+  }
+
+  if (url.pathname === '/api/threads/bulk') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
+    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
+    const body = await parseJson(request)
+    if (!body || !Array.isArray(body.sessionIds) || typeof body.action !== 'string') return json({ error: 'invalid' }, 400)
+    try {
+      const plan = planBulkThreadActions(
+        state,
+        profileId,
+        body.sessionIds.filter((id): id is number => typeof id === 'number'),
+        body.action as BulkThreadAction,
+      )
+      return json({ plan })
     }
     catch (error) {
       return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)

@@ -37,6 +37,8 @@ export { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore } from './usage-consen
 export type { NativeConsentRecord, NativeConsentScope } from './usage-consent'
 export { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, supportsVoiceAudioInput, validateVoiceRecording } from './composer-enhancements'
 export type { FolderAttachmentFile, FolderAttachmentResult, NextPromptContext, PreparedSecretMessage } from './composer-enhancements'
+export { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref } from './thread-workflows'
+export type { BulkThreadAction, BulkThreadActionPlan, ThreadGroup } from './thread-workflows'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'
