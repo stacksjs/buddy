@@ -4,6 +4,7 @@ import type { WaitOutcome, WorkflowAnswer, WorkflowJson, WorkflowQuestionOptions
 import type { HarnessState } from '@harness/engine'
 import type { LoadedWorkflow, WorkflowContext, WorkflowDefinition, WorkflowInvocationOutcome, WorkflowIssueInput, WorkflowOutcome, WorkflowRetryFailure, WorkflowRetrySchedule, WorkflowStepAttempt, WorkflowStepOptions, WorkflowStepWork } from './definitions'
 import type { WorkflowSchedule } from './schedules'
+import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskProblem } from './scheduled-tasks'
 import type { WorkflowWebhook, WorkflowWebhookRequest } from './webhooks'
 import type { TrackerStatus, WorkflowTrackerItem, WorkflowTrackerTrigger } from './tracker-triggers'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -16,6 +17,7 @@ import { agentWait } from './agent-store'
 import { cleanupStep, loadWorkflowDefinitions, workflowName, workflowSourceHash } from './definitions'
 import { sleepDuration } from './duration'
 import { scheduleKey, schedulePauseKey } from './schedules'
+import { readScheduledTaskFields, readScheduledTaskSchedule, scheduledTaskId, shouldFireScheduledTask } from './scheduled-tasks'
 import { signalValidator } from './signal-schema'
 import { questionRequest, signalAddress, validWaitTimeout, waitName } from './signals'
 import { presentRun, WorkflowStore } from './store'
@@ -30,6 +32,24 @@ const maxDefinitionSource = 400_000
 export type DefinitionSourceResult =
   | { error: 'invalid' | 'missing' | 'unreadable' }
   | { workflow: string, file: string, revision: string, changed: boolean, truncated: boolean, baseline: string, source: string }
+
+/** A task as the app reads it: the times as instants, like every other view here. */
+export type ScheduledTaskView = Omit<ScheduledTask, 'createdAt' | 'updatedAt' | 'nextAt' | 'lastFiredAt'> & {
+  createdAt: string
+  updatedAt: string
+  nextAt: string | null
+  lastFiredAt: string | null
+}
+
+export type ScheduledTaskResult =
+  | { error: ScheduledTaskProblem | 'missing' }
+  | { task: ScheduledTaskView }
+
+function presentScheduledTask(task: ScheduledTask): ScheduledTaskView {
+  const iso = (at: number | null) => at === null ? null : new Date(at).toISOString()
+  return { ...task, createdAt: new Date(task.createdAt).toISOString(), updatedAt: new Date(task.updatedAt).toISOString(),
+    nextAt: iso(task.nextAt), lastFiredAt: iso(task.lastFiredAt) }
+}
 
 export type DefinitionSaveResult =
   | { error: 'invalid' | 'missing' | 'stale' | 'unwritable' }
@@ -139,6 +159,7 @@ export class WorkflowRunner {
   private nextDeadline?: number
   private stopped = false
   private sweepingAgents = false
+  private firingTasks = false
 
   private constructor(databasePath: string, private readonly state: () => HarnessState,
     private readonly loaded: Awaited<ReturnType<typeof loadWorkflowDefinitions>>, private readonly agents?: WorkflowAgentRuntime,
@@ -368,6 +389,43 @@ export class WorkflowRunner {
     return { workflow, schedule, paused }
   }
 
+  /**
+   * Every task saved in this profile, newest firing state included. The host's
+   * zone comes with them, because a fixed time is stored without one: the clock
+   * it is read against is the host's, and only the host can say which that is.
+   */
+  listScheduledTasks(profile: number) {
+    return { tasks: this.store.tasks.list(profile).map(presentScheduledTask), timeZone: this.zone }
+  }
+
+  /**
+   * Save a prompt against a schedule, new or edited. Unlike a workflow, nothing
+   * about this lives in a file, so the save is the whole definition of the task.
+   */
+  saveScheduledTask(profile: number, input: ScheduledTaskInput): ScheduledTaskResult {
+    const fields = readScheduledTaskFields(input)
+    if ('error' in fields) return fields
+    const schedule = readScheduledTaskSchedule(input)
+    if ('error' in schedule) return schedule
+    const saved = this.store.tasks.save(profile, { ...fields, schedule }, Date.now())
+    if (!saved) return { error: 'missing' as const }
+    queueMicrotask(() => this.wake())
+    return { task: presentScheduledTask(saved) }
+  }
+
+  setScheduledTaskEnabled(profile: number, id: unknown, enabled: unknown): ScheduledTaskResult {
+    if (typeof id !== 'string' || !scheduledTaskId.test(id) || typeof enabled !== 'boolean') return { error: 'id' as const }
+    const task = this.store.tasks.setEnabled(profile, id, enabled, Date.now())
+    if (!task) return { error: 'missing' as const }
+    if (enabled) queueMicrotask(() => this.wake())
+    return { task: presentScheduledTask(task) }
+  }
+
+  removeScheduledTask(profile: number, id: unknown) {
+    if (typeof id !== 'string' || !scheduledTaskId.test(id)) return { error: 'id' as const }
+    return this.store.tasks.remove(profile, id) ? { id } : { error: 'missing' as const }
+  }
+
   resume(profile: number, id: string) {
     const row = this.store.run(profile, id)
     if (!row) return { error: 'missing' as const }
@@ -408,6 +466,7 @@ export class WorkflowRunner {
         }
       }
       this.scanTrackers(now)
+      void this.fireScheduledTasks(now)
       const remaining = concurrency - this.active.size
       if (remaining < 1) return
       this.store.resumeDue(now, this.recoveryVersions, remaining)
@@ -439,6 +498,54 @@ export class WorkflowRunner {
       }
     }
     catch { console.warn('[workflows] Could not scan for runnable workflows. Retrying.') }
+  }
+
+  /**
+   * Start a thread for every task whose time has come.
+   *
+   * The thread is the whole point of a scheduled task, so a firing is claimed
+   * before it is started: the claim moves the row to its next time, and only the
+   * host that moved it starts the prompt. A thread that then fails to start
+   * costs that one firing rather than a scan that keeps trying it.
+   */
+  private async fireScheduledTasks(now: number) {
+    const agents = this.agents
+    if (this.firingTasks || !agents) return
+    const due = this.store.tasks.due(now)
+    if (!due.length) return
+    this.firingTasks = true
+    try {
+      const { profiles } = this.state()
+      for (const task of due) {
+        if (this.stopped) return
+        // A task whose profile has gone is left where it is: the profile may come
+        // back, and advancing it would spend firings nobody can see.
+        if (!profiles.has(task.profile)) continue
+        if (!shouldFireScheduledTask(task.schedule, task.nextAt!, now)) {
+          this.store.tasks.skip(task, now)
+          continue
+        }
+        if (!this.store.tasks.claim(task, now)) continue
+        try {
+          const launched = await agents.prepare({
+            key: 'scheduled-task/' + task.id + '/' + task.nextAt,
+            profile: task.profile,
+            project: task.project ?? undefined,
+            title: task.title,
+            options: { brief: task.prompt, ...(task.project === null ? {} : { project: task.project }) },
+            brief: task.prompt,
+            ensureAlive: () => {},
+          })
+          this.store.tasks.recordThread(task.id, launched.sessionId)
+          launched.launch()
+        }
+        catch { console.warn('[workflows] Could not start a scheduled task. It will run at its next time.') }
+      }
+    }
+    catch { console.warn('[workflows] Could not check the scheduled tasks. Retrying.') }
+    finally {
+      this.firingTasks = false
+    }
   }
 
   private async sweepAgentTurns(now: number) {

@@ -2256,10 +2256,23 @@ check('only a managed plan offers an in-app disconnect',
 await managedDisconnect.click()
 const managedConfirm = page.locator('[data-chatgpt-disconnect-confirm]')
 await managedConfirm.waitFor()
+// The prompt moves focus to Keep connected once it has rendered, which is after
+// it first becomes visible. Reading the focus at that instant asked a question
+// of timing, so this waits for the focus to land. A prompt that never moves it
+// still fails the check, by running out the wait.
+const managedKeepFocused = await page.getByRole('button', { name: 'Keep connected' }).evaluate(button => new Promise<boolean>((resolve) => {
+  const started = Date.now()
+  const look = () => {
+    if (button === document.activeElement) resolve(true)
+    else if (Date.now() - started > 5000) resolve(false)
+    else requestAnimationFrame(look)
+  }
+  look()
+}))
 check('the disconnect states that running threads stop and their history stays',
   ((await managedConfirm.textContent()) ?? '').includes('Running threads on this account stop')
   && ((await managedConfirm.textContent()) ?? '').includes('reconnect the same account later')
-  && await page.getByRole('button', { name: 'Keep connected' }).evaluate(button => button === document.activeElement))
+  && managedKeepFocused)
 await page.getByRole('button', { name: 'Keep connected' }).click()
 await managedConfirm.waitFor({ state: 'hidden' })
 check('keeping the plan connected leaves the account alone', await managedDisconnect.isVisible())

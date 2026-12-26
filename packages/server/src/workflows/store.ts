@@ -7,6 +7,7 @@ import { hashToken, mintToken } from '../access'
 import { WorkflowAgentStore } from './agent-store'
 import { WorkflowCleanupStore } from './cleanup-store'
 import { nextScheduleAt, shouldFireSchedule } from './schedules'
+import { ScheduledTaskStore } from './scheduled-task-store'
 import { sleepName, WorkflowWaitStore } from './wait-store'
 
 export type WorkflowStatus = 'running' | 'waiting' | 'paused' | 'completed' | 'cancelled' | 'stopped' | 'skipped'
@@ -88,6 +89,7 @@ export class WorkflowStore {
   private readonly db: Database
   readonly waits: WorkflowWaitStore
   readonly agents: WorkflowAgentStore
+  readonly tasks: ScheduledTaskStore
   private readonly cleanup: WorkflowCleanupStore
 
   constructor(databasePath: string) {
@@ -149,6 +151,7 @@ export class WorkflowStore {
     this.waits = new WorkflowWaitStore(this.db, (id, owner, now) => this.owns(id, owner, now))
     this.agents = new WorkflowAgentStore(this.db, this.waits, (id, owner, now) => this.owns(id, owner, now))
     this.cleanup = new WorkflowCleanupStore(this.db)
+    this.tasks = new ScheduledTaskStore(this.db)
   }
 
   findStart(profile: number, name: string, key: string) {

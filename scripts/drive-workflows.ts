@@ -901,6 +901,78 @@ try {
   }
   await page.waitForFunction(() => document.querySelector('[aria-label="Refresh runs"]')?.getAttribute('aria-busy') !== 'true')
 
+  // A prompt saved to run later. Unlike a workflow, nothing about a task lives
+  // in a file on the host, so the page is the whole of it.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(base + '/workflows?' + query({ view: 'workspace' }))
+  await page.locator('[data-workflow-tasks-link]').click()
+  await page.locator('#workflow-tasks-heading').waitFor()
+  await page.locator('[data-workflow-tasks-empty]').waitFor()
+  assert.equal(await page.locator('[data-workflow-task-form-heading]').textContent(), 'New task')
+  await noOverflow()
+  await capture('tasks-empty')
+
+  await page.locator('[data-workflow-task-title-input]').fill('Sweep the queue')
+  await page.locator('[data-workflow-task-prompt-input]').fill('Check the queue and report what is stuck.')
+  await page.locator('[data-workflow-task-mode]').selectOption('interval')
+  await page.locator('[data-workflow-task-every]').fill('1')
+  await page.locator('[data-workflow-task-save]').click()
+  await page.locator('[data-workflow-task]').waitFor()
+  assert.equal(await page.locator('[data-workflow-notice]').textContent(), 'Task saved.')
+  assert.equal(await page.locator('[data-workflow-task-cadence]').textContent(), 'Every 1 minute')
+  // The first firing is timed from the save, so the page can say when it is due.
+  assert.equal(await page.locator('[data-workflow-task-next]').getAttribute('datetime'), new Date(fixtureTime + 60_000).toISOString())
+  for (const [width, height] of dimensions) {
+    await page.setViewportSize({ width, height })
+    await noOverflow()
+    await capture('tasks-saved')
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+
+  // A refused save hands the form back with the words still in it, rather than
+  // asking for a long prompt to be typed again.
+  await page.locator('[data-workflow-task-title-input]').fill('One off')
+  await page.locator('[data-workflow-task-prompt-input]').fill('Run this once, when I say.')
+  await page.locator('[data-workflow-task-mode]').selectOption('once')
+  await page.locator('[data-workflow-task-save]').click()
+  const taskError = page.locator('[data-workflow-task-error]')
+  await taskError.waitFor()
+  assert.equal(await taskError.textContent(), 'Enter a date and time for the single run.')
+  assert.equal(await page.locator('[data-workflow-task-prompt-input]').inputValue(), 'Run this once, when I say.')
+  assert.equal(await page.locator('[data-workflow-task]').count(), 1)
+  await noOverflow()
+  await capture('tasks-refused')
+
+  // Pausing stops the firings without throwing the prompt away, and resuming
+  // times the next one from the resume rather than from the time the pause
+  // dropped. The refused save left the list on screen, so this carries straight on.
+  await page.getByRole('button', { name: 'Pause task Sweep the queue' }).click()
+  await page.locator('[data-workflow-task-state]').getByText('Paused', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-workflow-notice]').textContent(), 'Task paused. It will not run until you resume it.')
+  assert.equal(await page.locator('[data-workflow-task-next]').count(), 0)
+  await noOverflow()
+  await capture('tasks-paused')
+  fixtureTime += 30_000
+  await page.getByRole('button', { name: 'Resume task Sweep the queue' }).click()
+  await page.locator('[data-workflow-task-next]').waitFor()
+  assert.equal(await page.locator('[data-workflow-notice]').textContent(), 'Task resumed. Its next run is timed from now.')
+  assert.equal(await page.locator('[data-workflow-task-next]').getAttribute('datetime'), new Date(fixtureTime + 60_000).toISOString())
+
+  // Editing opens the stored task in the same form, and saves back to it rather
+  // than adding a second task.
+  await page.getByRole('link', { name: 'Edit Sweep the queue' }).click()
+  await page.locator('[data-workflow-task-form-heading]').getByText('Edit task', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-workflow-task-every]').inputValue(), '1')
+  await page.locator('[data-workflow-task-prompt-input]').fill('Check the queue, then open what is stuck.')
+  await page.locator('[data-workflow-task-save]').click()
+  await page.locator('[data-workflow-task-prompt]').getByText('Check the queue, then open what is stuck.', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-workflow-task]').count(), 1)
+  await noOverflow()
+  await capture('tasks-edited')
+
+  await page.getByRole('button', { name: 'Remove Sweep the queue' }).click()
+  await page.locator('[data-workflow-tasks-empty]').waitFor()
+  assert.equal(await page.locator('[data-workflow-notice]').textContent(), 'Task removed.')
   const writes = JSON.parse(readFileSync(cli.state, 'utf8')).issueCreate.writes
   assert.equal(writes.length, 1)
   assert.deepEqual(errors, [])

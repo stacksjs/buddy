@@ -3666,8 +3666,8 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
             if (url.pathname === '/workflows/action') {
               const result = await workflowForm(workflows, selectedProfile, request, query)
               if (result.response) return result.response
-              query.set('page', 'start')
-              const view = workflowWorkspace(workflows, engine.current, selectedProfile, query, result.draft)
+              query.set('page', result.page ?? 'start')
+              const view = workflowWorkspace(workflows, engine.current, selectedProfile, query, result.draft, undefined, result.taskDraft)
               const html = await renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
               return new Response(html, { status: 422, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } })
             }

@@ -13,6 +13,16 @@ export const workspaceHref = $props.workspaceHref
 export const listHref = $props.listHref
 export const definitionsHref = $props.definitionsHref
 export const startHref = $props.startHref
+export const tasksHref = $props.tasksHref
+export const showRunsLink = $props.showRunsLink
+export const tasks = $props.tasks || []
+export const taskModes = $props.taskModes || []
+export const taskWeekdays = $props.taskWeekdays || []
+export const taskProjects = $props.taskProjects || []
+export const taskForm = $props.taskForm
+export const taskHeading = $props.taskHeading
+export const taskSubmit = $props.taskSubmit
+export const taskZone = $props.taskZone
 export const pollHref = $props.pollHref
 export const action = $props.action
 export const startDraft = $props.draft
@@ -219,10 +229,14 @@ if (workflowCanPoll) {
           <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
         </a>
       @endif
-      @if(mode === 'definitions')
+      @if(showRunsLink)
         <a href="{{ listHref }}" data-workflow-button>Runs</a>
-      @else
+      @endif
+      @if(mode !== 'definitions')
         <a href="{{ definitionsHref }}" data-workflow-button>Definitions</a>
+      @endif
+      @if(mode !== 'tasks')
+        <a href="{{ tasksHref }}" data-workflow-button data-workflow-tasks-link>Tasks</a>
       @endif
       @if(mode !== 'start' && definitions.length)
         <a href="{{ startHref }}" data-workflow-button data-workflow-primary>Start run</a>
@@ -332,6 +346,111 @@ if (workflowCanPoll) {
           @endforeach
         </ul>
       @endif
+    </section>
+  @elseif(mode === 'tasks')
+    <section data-workflow-single aria-labelledby="workflow-tasks-heading">
+      <div class="mb-5">
+        <h2 id="workflow-tasks-heading">Scheduled tasks</h2>
+        <p>Prompts this host runs on its own. A time of day is read against the host's clock, <span data-workflow-task-zone>{{ taskZone }}</span>.</p>
+      </div>
+      @if(tasks.length)
+        <ul data-workflow-tasks>
+          @foreach(tasks as task)
+            <li data-workflow-task data-workflow-task-id="{{ task.id }}">
+              <div class="flex flex-wrap gap-2 items-center justify-between">
+                <span class="font-semibold" data-workflow-task-title>{{ task.title }}</span>
+                <span class="text-sm" data-workflow-task-cadence>{{ task.cadence }}</span>
+              </div>
+              <p data-workflow-task-prompt class="text-sm">{{ task.prompt }}</p>
+              <div class="flex flex-wrap gap-3 items-center text-sm">
+                @if(task.state)
+                  <span data-workflow-task-state>{{ task.state }}</span>
+                @elseif(task.nextAt)
+                  <span>Next run <time datetime="{{ task.nextAt }}" data-workflow-task-next>{{ task.next }}</time></span>
+                @endif
+                @if(task.lastFiredAt)
+                  <span>Last run <time datetime="{{ task.lastFiredAt }}" data-workflow-task-last>{{ task.lastFired }}</time></span>
+                @endif
+                @if(task.threadHref)
+                  <a href="{{ task.threadHref }}" data-workflow-task-thread>Open the thread it started</a>
+                @endif
+              </div>
+              <div class="flex flex-wrap gap-2 items-center">
+                <a href="{{ task.editHref }}" data-workflow-button data-workflow-task-edit aria-label="{{ task.editAria }}">{{ task.editLabel }}</a>
+                <form action="{{ action }}" method="post" data-workflow-task-enable-form>
+                  <input type="hidden" name="action" value="task-enable">
+                  <input type="hidden" name="task" value="{{ task.id }}">
+                  <input type="hidden" name="enabled" value="{{ task.enableValue }}">
+                  <button type="submit" data-workflow-button data-workflow-task-enable
+                    aria-label="{{ task.enableLabel }} {{ task.title }}">{{ task.enableLabel }}</button>
+                </form>
+                <form action="{{ action }}" method="post" data-workflow-task-remove-form>
+                  <input type="hidden" name="action" value="task-remove">
+                  <input type="hidden" name="task" value="{{ task.id }}">
+                  <button type="submit" data-workflow-button data-workflow-task-remove
+                    aria-label="Remove {{ task.title }}">Remove</button>
+                </form>
+              </div>
+            </li>
+          @endforeach
+        </ul>
+      @else
+        <p data-workflow-tasks-empty>No scheduled tasks yet. The form below saves the first one.</p>
+      @endif
+
+      <form action="{{ action }}" method="post" data-workflow-task-form class="flex flex-col gap-3 mt-6">
+        <h3 data-workflow-task-form-heading>{{ taskHeading }}</h3>
+        @if(taskForm.message)
+          <p role="alert" data-workflow-error data-workflow-task-error>{{ taskForm.message }}</p>
+        @endif
+        <input type="hidden" name="action" value="task">
+        <input type="hidden" name="task" value="{{ taskForm.id }}">
+        <label class="text-sm" for="task-title">Title</label>
+        <input id="task-title" name="title" value="{{ taskForm.title }}" maxlength="256" required data-workflow-task-title-input>
+        <label class="text-sm" for="task-prompt">Prompt</label>
+        <textarea id="task-prompt" name="prompt" rows="6" required spellcheck="false"
+          data-workflow-task-prompt-input class="p-3 max-w-full text-sm">{{ taskForm.prompt }}</textarea>
+        @if(taskProjects.length > 1)
+          <label class="text-sm" for="task-project">Project</label>
+          <select id="task-project" name="project" required data-workflow-task-project>
+            <option value="">Choose a project</option>
+            @foreach(taskProjects as project)
+              <option value="{{ project.id }}" title="{{ project.path }}" @if(project.current)selected@endif>{{ project.name }}</option>
+            @endforeach
+          </select>
+        @endif
+        <label class="text-sm" for="task-mode">When it runs</label>
+        <select id="task-mode" name="mode" data-workflow-task-mode>
+          @foreach(taskModes as item)
+            <option value="{{ item.value }}" @if(item.current)selected@endif>{{ item.label }}</option>
+          @endforeach
+        </select>
+        <fieldset data-workflow-task-fields class="flex flex-col gap-3">
+          <legend class="text-sm">Only the fields the chosen time needs are read</legend>
+          <label class="text-sm" for="task-time">Time of day</label>
+          <input id="task-time" type="time" name="timeOfDay" value="{{ taskForm.timeOfDay }}" data-workflow-task-time>
+          <div class="flex flex-wrap gap-3 items-center" data-workflow-task-weekdays>
+            @foreach(taskWeekdays as day)
+              <label class="flex gap-1 items-center text-sm">
+                <input type="checkbox" name="weekdays" value="{{ day.value }}" @if(day.checked)checked@endif>{{ day.label }}
+              </label>
+            @endforeach
+          </div>
+          <label class="text-sm" for="task-run-at">Date and time, for a single run</label>
+          <input id="task-run-at" type="datetime-local" name="runAt" value="{{ taskForm.runAt }}" data-workflow-task-run-at>
+          <label class="text-sm" for="task-every">Minutes between runs</label>
+          <input id="task-every" type="number" name="everyMinutes" min="1" step="1" value="{{ taskForm.everyMinutes }}" data-workflow-task-every>
+        </fieldset>
+        <label class="flex gap-2 items-center text-sm">
+          <input type="checkbox" name="enabled" value="1" @if(taskForm.enabled)checked@endif data-workflow-task-enabled>Run it on its schedule
+        </label>
+        <div class="flex flex-wrap gap-2 items-center">
+          <button type="submit" data-workflow-button data-workflow-primary data-workflow-task-save>{{ taskSubmit }}</button>
+          @if(taskForm.id)
+            <a href="{{ tasksHref }}" data-workflow-button data-workflow-task-new>New task instead</a>
+          @endif
+        </div>
+      </form>
     </section>
   @elseif(mode === 'start')
     <section data-workflow-single aria-labelledby="workflow-start-heading">

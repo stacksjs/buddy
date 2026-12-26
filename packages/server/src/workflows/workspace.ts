@@ -1,8 +1,10 @@
 import type { HarnessState } from '@harness/engine'
-import type { DefinitionSourceResult, WorkflowRunner } from './runner'
+import type { DefinitionSourceResult, ScheduledTaskView, WorkflowRunner } from './runner'
 import { issueRepositoryKey, parseForgejoIssueUrl, parseIssueUrl } from '@harness/contract'
+import { basename } from 'node:path'
 import { readRepositoryBody } from '../repository-commit'
 import { workflowName } from './definitions'
+import { scheduledTaskId, writeLocalDateTime } from './scheduled-tasks'
 import { workflowRunId } from './signals'
 
 const statuses = [
@@ -29,6 +31,89 @@ function workflowInterval(milliseconds: number) {
 }
 
 type StartDraft = { workflow: string, key: string, payload: string, message?: string }
+
+/**
+ * The task form's fields as the page carries them: text, because that is what
+ * the inputs send, so a refused save can be handed straight back with the
+ * person's own words still in it.
+ */
+export type TaskDraft = {
+  id: string
+  title: string
+  prompt: string
+  project: string
+  enabled: boolean
+  mode: string
+  timeOfDay: string
+  runAt: string
+  everyMinutes: string
+  weekdays: string[]
+  message: string
+}
+
+const taskModes = [
+  { key: 'fixed', label: 'At a time of day' },
+  { key: 'once', label: 'Once, at a date and time' },
+  { key: 'interval', label: 'Every so often' },
+]
+const emptyTaskDraft: TaskDraft = {
+  id: '', title: '', prompt: '', project: '', enabled: true,
+  mode: 'fixed', timeOfDay: '09:00', runAt: '', everyMinutes: '15', weekdays: ['0', '1', '2', '3', '4', '5', '6'], message: '',
+}
+const taskProblems: Record<string, string> = {
+  id: 'That task is no longer here. Open it again from the list.',
+  missing: 'That task is no longer here. Open it again from the list.',
+  title: 'Give the task a title.',
+  prompt: 'Write the prompt the task should run.',
+  project: 'Choose a project the task can run in.',
+  mode: 'Choose when the task should run.',
+  'time-of-day': 'Enter a time of day, such as 09:00.',
+  weekdays: 'Choose days from Sunday to Saturday.',
+  'run-at': 'Enter a date and time for the single run.',
+  'run-at-missing': 'The host’s clock skips that hour, so nothing could run in it. Pick another time.',
+  interval: 'Enter whole minutes, at least one and at most a year.',
+}
+
+/** The form filled in from a task that is being edited. */
+function taskDraftFrom(task: ScheduledTaskView): TaskDraft {
+  const { schedule } = task
+  return {
+    ...emptyTaskDraft,
+    id: task.id,
+    title: task.title,
+    prompt: task.prompt,
+    project: task.project === null ? '' : String(task.project),
+    enabled: task.enabled,
+    mode: schedule.mode,
+    // A time input shows nothing for an unpadded hour, which the endpoint accepts.
+    timeOfDay: schedule.mode === 'fixed' ? schedule.timeOfDay.padStart(5, '0') : emptyTaskDraft.timeOfDay,
+    runAt: schedule.mode === 'once' ? writeLocalDateTime(schedule.runAt) : '',
+    everyMinutes: schedule.mode === 'interval' ? String(schedule.everyMs / 60_000) : emptyTaskDraft.everyMinutes,
+    weekdays: schedule.mode === 'fixed' && schedule.weekdays.length
+      ? schedule.weekdays.map(String) : emptyTaskDraft.weekdays,
+  }
+}
+
+/**
+ * When the task runs, in the host's own words. A fixed time carries the host's
+ * zone, because the person entering it did not: the field has no offset, so the
+ * page says which clock the time is read against.
+ */
+function taskCadence(task: ScheduledTaskView, zone: string) {
+  const { schedule } = task
+  if (schedule.mode === 'webhook') return 'When its address is called'
+  if (schedule.mode === 'once') return 'Once, ' + date.format(new Date(schedule.runAt))
+  if (schedule.mode === 'interval') return workflowInterval(schedule.everyMs)
+  return (schedule.weekdays.length ? schedule.weekdays.map(day => weekdays[day]).join(', ') : 'Daily')
+    + ' at ' + schedule.timeOfDay + ' (' + zone + ')'
+}
+
+/** The thread a firing started, linked only while it is still this profile's. */
+function taskThreadHref(state: HarnessState, profile: number, sessionId: number | null) {
+  if (sessionId === null) return ''
+  const session = state.sessions.get(sessionId)
+  return session && state.workspaces.get(session.workspaceId)?.profileId === profile ? '/s/' + sessionId : ''
+}
 
 function preview(result: unknown) {
   if (result === null || result === undefined) return ''
@@ -85,7 +170,7 @@ function queryFields(values: { filter: string, workflow: string, skipped?: boole
 
 function modeFromQuery(query: URLSearchParams) {
   const page = query.get('page')
-  return page === 'definitions' || page === 'start' ? page : 'runs'
+  return page === 'definitions' || page === 'start' || page === 'tasks' ? page : 'runs'
 }
 
 /**
@@ -117,7 +202,7 @@ function sourceNote(changed: boolean) {
     : 'Editing the file takes effect when the host restarts.'
 }
 
-export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, profile: number, query: URLSearchParams, draft?: StartDraft, read?: DefinitionSourceResult) {
+export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, profile: number, query: URLSearchParams, draft?: StartDraft, read?: DefinitionSourceResult, taskDraft?: TaskDraft) {
   const { filter, workflow, run, requested, skipped } = selection(query)
   const mode = modeFromQuery(query)
   const fields = queryFields({ filter, workflow, skipped })
@@ -182,6 +267,13 @@ export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, p
     hint: detail.run.definitionUnavailable ? 'Restore the original workflow version to resume.'
       : paused && !detail.run.resumesAt ? 'Waiting for manual resume.' : '',
   } : null
+  const { tasks, timeZone } = runner.listScheduledTasks(profile)
+  const editing = query.get('task') ?? ''
+  // The form is whatever the person last had in it: a refused save hands its own
+  // fields back, and otherwise the task named in the address fills it in.
+  const taskForm = taskDraft ?? (scheduledTaskId.test(editing)
+    ? tasks.filter(task => task.id === editing).map(taskDraftFrom)[0] ?? emptyTaskDraft
+    : emptyTaskDraft)
   const skippedCount = snapshot.runs.filter(item => item.status === 'skipped' && (!workflow || item.workflow === workflow)).length
   const listHref = workflowHref(profile, fields)
   const notice = query.get('notice')
@@ -194,6 +286,11 @@ export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, p
     'definition-stale': 'The file changed on the host since you opened it, so nothing was written. Reopen the source and apply your edit to the current file.',
     'definition-unwritable': 'The file could not be written. Check its permissions on the host.',
     'definition-missing': 'This host has no workflow by that name.',
+    'task-saved': 'Task saved.',
+    'task-removed': 'Task removed.',
+    'task-paused': 'Task paused. It will not run until you resume it.',
+    'task-resumed': 'Task resumed. Its next run is timed from now.',
+    'task-missing': 'That task is no longer here. Check the list for this profile.',
     conflict: 'The run changed or its original definition is unavailable. Refresh and check its status.',
     missing: 'This run is unavailable in the selected profile.',
   }
@@ -312,6 +409,33 @@ export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, p
     listHref,
     definitionsHref: workflowHref(profile, { ...fields, page: 'definitions' }),
     startHref: workflowHref(profile, { ...fields, page: 'start' }),
+    tasksHref: workflowHref(profile, { ...fields, page: 'tasks' }),
+    // The template asks one question per link, so this answers the one that
+    // takes two modes rather than putting the condition in the markup.
+    showRunsLink: mode === 'definitions' || mode === 'tasks',
+    tasks: tasks.map(task => ({
+      id: task.id, title: task.title, prompt: task.prompt,
+      cadence: taskCadence(task, timeZone),
+      state: !task.enabled ? 'Paused' : task.schedule.mode === 'webhook' ? 'No address issued yet' : '',
+      nextAt: task.nextAt ?? '', next: task.nextAt ? date.format(new Date(task.nextAt)) : '',
+      lastFiredAt: task.lastFiredAt ?? '', lastFired: task.lastFiredAt ? date.format(new Date(task.lastFiredAt)) : '',
+      threadHref: taskThreadHref(state, profile, task.lastSessionId),
+      editHref: workflowHref(profile, { ...fields, page: 'tasks', ...(task.id === taskForm.id ? {} : { task: task.id }) }),
+      editLabel: task.id === taskForm.id ? 'Stop editing' : 'Edit',
+      editAria: (task.id === taskForm.id ? 'Stop editing ' : 'Edit ') + task.title,
+      editing: task.id === taskForm.id,
+      enableLabel: task.enabled ? 'Pause task' : 'Resume task',
+      enableValue: task.enabled ? '' : '1',
+    })),
+    taskModes: taskModes.map(item => ({ ...item, value: item.key, current: item.key === taskForm.mode })),
+    taskWeekdays: weekdays.map((label, day) => ({ value: String(day), label, checked: taskForm.weekdays.includes(String(day)) })),
+    taskProjects: [...state.workspaces.values()].filter(workspace => workspace.profileId === profile && workspace.trusted && !workspace.scratch)
+      .map(workspace => ({ id: String(workspace.id), name: basename(workspace.path), path: workspace.path,
+        current: String(workspace.id) === taskForm.project })),
+    taskForm,
+    taskHeading: taskForm.id ? 'Edit task' : 'New task',
+    taskSubmit: taskForm.id ? 'Save task' : 'Add task',
+    taskZone: timeZone,
     pollHref: '/workflows/view?' + new URLSearchParams({ profile: String(profile), ...fields, ...(requested && { run: run || '_' }) }),
     action: '/workflows/action?' + new URLSearchParams({ profile: String(profile), ...fields }),
     pending: snapshot.runs.some(item => item.status === 'running' || item.cleanup?.status === 'running'
@@ -360,6 +484,32 @@ export async function workflowForm(runner: WorkflowRunner, profile: number, requ
     return redirect({ page: 'definitions',
       notice: 'error' in result ? 'schedule-missing' : paused ? 'schedule-paused' : 'schedule-resumed',
     })
+  }
+  if (action === 'task-remove' || action === 'task-enable') {
+    const task = form.get('task') ?? ''
+    const enabled = form.get('enabled') === '1'
+    const result = action === 'task-remove'
+      ? runner.removeScheduledTask(profile, task)
+      : runner.setScheduledTaskEnabled(profile, task, enabled)
+    if ('error' in result && result.error !== 'missing') return { response: new Response(null, { status: 400 }) }
+    return redirect({ page: 'tasks',
+      notice: 'error' in result ? 'task-missing' : action === 'task-remove' ? 'task-removed' : enabled ? 'task-resumed' : 'task-paused',
+    })
+  }
+  if (action === 'task') {
+    const draft: TaskDraft = {
+      id: form.get('task') ?? '', title: form.get('title') ?? '', prompt: form.get('prompt') ?? '',
+      project: form.get('project') ?? '',
+      // An unchecked box sends nothing at all, so the value is what says yes.
+      enabled: form.getAll('enabled').includes('1'),
+      mode: form.get('mode') ?? '', timeOfDay: form.get('timeOfDay') ?? '', runAt: form.get('runAt') ?? '',
+      everyMinutes: form.get('everyMinutes') ?? '', weekdays: form.getAll('weekdays'), message: '',
+    }
+    const result = runner.saveScheduledTask(profile, { ...draft, id: draft.id || undefined })
+    // A refused save keeps the form as it was typed. A prompt is too long to
+    // carry in an address, so it goes back through the page rather than a redirect.
+    if ('error' in result) return { taskDraft: { ...draft, message: taskProblems[result.error] ?? 'Check the task and try again.' }, page: 'tasks' as const }
+    return redirect({ page: 'tasks', notice: 'task-saved' })
   }
   if (action === 'definition') {
     const workflow = form.get('workflow') ?? ''
