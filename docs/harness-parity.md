@@ -1094,4 +1094,12 @@ The following source entries identify an owning work package. A source-file assi
 | [settings.ts](https://github.com/pingdotgg/t3code/blob/431da7f4e55b82b386e68a9f32c543fac2efedf5/packages/contracts/src/settings.ts) | Environment and client feature flags, settings, and defaults | [P08](https://github.com/stacksjs/harness/issues/20) |
 | [Pinned end-to-end scenarios](https://github.com/pingdotgg/t3code/tree/431da7f4e55b82b386e68a9f32c543fac2efedf5/scripts/scenarios) | Upstream behavior examples with fixtures and observable outcomes | [P03](https://github.com/stacksjs/harness/issues/15) |
 
-The preliminary audit established ownership and Harness baseline evidence. All parity work packages (P01 through P35), scheduled tasks with webhook verification and execution options, workflow definition hot-reload, MCP connector OAuth/apps/external agents/secret references, managed policy and storage maintenance, Antigravity/Muse/fx drivers and custom ACP registry, in-app Managed ChatGPT PKCE flow, scoped settings/i18n/export-import, multi-forge adapters and combined PR planning, preview isolation, hosted WebSocket relay and guest access links, SSR/sidebar performance optimizations, macOS DMG signing/packaging and Craft updater verification, and host-privileged operational HTTP routes are implemented and verified on `main`.
+The preliminary audit establishes ownership and Harness baseline evidence. The supplemental sweeps, reference reproductions, and live native verification remain open in the linked issues, and most workflows above are still `partial`.
+
+Several parity modules landed on December 26, 2026. This is how far each one reaches:
+
+- **Connected to the host:** scheduled tasks with webhooks, workflow definition reload, and the MCP integration routes. Policy, storage maintenance, guest links, and settings export and import have host-only HTTP routes. `app/Commands/Service.ts` generates the background service.
+- **Partly connected:** the Antigravity, Muse Code, and fx drivers are registered and the database accepts them, but the workspace agent picker does not list them.
+- **Tested helpers with no caller in the app yet:** the custom ACP agent registry, voice dictation, multi-forge adapters and combined pull request planning, preview access and sparse rewind, usage pricing and pace, the hosted relay server and environment failover, locale and scoped preference resolution, the desktop update resolver, and the helpers in `workspace-parity.ts`.
+
+A helper counts toward a workflow once a person can reach it in Harness and the row records the evidence.
