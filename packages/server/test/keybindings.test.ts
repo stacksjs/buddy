@@ -372,6 +372,13 @@ describe('matching a keypress', () => {
     expect(matchCommand(defaultKeybindings(), forward)).toBeNull()
   })
 
+  it('steps reasoning effort with Control+Shift and the comma or period key', () => {
+    const chord = { ctrl: true, shift: true }
+    expect(matchCommand(bindings, press({ code: 'Comma', key: '<', ...chord }))).toBe('composer.effortDown')
+    expect(matchCommand(bindings, press({ code: 'Period', key: '>', ...chord }))).toBe('composer.effortUp')
+    expect(matchCommand(bindings, press({ code: 'Comma', key: ',', ctrl: true }))).toBe('settings.open')
+  })
+
   it('keeps browser-reserved new and close chords out of defaults and formats Craft accelerators', () => {
     const browser = defaultKeybindings({ apple: true })
     expect(browser['terminal.new']).toBe('Alt+Shift+N')

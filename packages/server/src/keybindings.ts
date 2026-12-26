@@ -184,6 +184,20 @@ export const keybindingCommands: readonly KeybindingCommand[] = [
     chord: 'Mod+Shift+A',
   },
   {
+    id: 'composer.effortDown',
+    label: 'Lower reasoning effort',
+    description: 'Use the next lower reasoning effort for the selected model.',
+    chord: 'Ctrl+Shift+,',
+    defaultWhenAvailable: true,
+  },
+  {
+    id: 'composer.effortUp',
+    label: 'Raise reasoning effort',
+    description: 'Use the next higher reasoning effort for the selected model.',
+    chord: 'Ctrl+Shift+.',
+    defaultWhenAvailable: true,
+  },
+  {
     id: 'composer.stash',
     label: 'Stash or restore prompt',
     description: 'Save the draft or open the stash when the composer is empty.',

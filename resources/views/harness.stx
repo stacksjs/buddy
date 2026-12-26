@@ -798,6 +798,7 @@ defineClientPayload({
     @endif
     @include('../partials/harness-thread-notice')
     @includeWhen(!workflowThreadPane, '../partials/harness-recent-threads')
+    <p role="status" class="sr-only" :text="effortAnnouncement()"></p>
     @if(!activeSession && draftProjectChoices.length)
       <div data-draft-context>
         <label class="flex gap-2 items-center text-[12px] text-neutral-600 dark:text-neutral-300">
@@ -1311,11 +1312,11 @@ defineClientPayload({
           <input type="checkbox" :checked="inAppThreadNotices()" @change="inAppThreadNotices.set($event.currentTarget.checked)" class="accent-neutral-900 dark:accent-neutral-100" />
           Show in-app notifications for other threads
         </label>
-        <div :hidden="!threadNotificationMode().startsWith('notifications')" class="flex flex-wrap gap-2 items-center py-2 text-[13px]">
         <label :hidden="!threadNotificationMode().startsWith('notifications')" class="flex gap-2 items-center min-h-11 text-[13px]">
           <input type="checkbox" :checked="skipFinishedNotices()" @change="skipFinishedNotices.set($event.currentTarget.checked)" class="accent-neutral-900 dark:accent-neutral-100" />
           Skip system notifications for finished turns
         </label>
+        <div :hidden="!threadNotificationMode().startsWith('notifications')" class="flex flex-wrap gap-2 items-center py-2 text-[13px]">
           <p role="status" :text="threadNotificationPermissionLabel()" class="m-0 text-neutral-600 dark:text-neutral-300"></p>
           <button type="button" :hidden="['granted', 'denied', 'unavailable'].includes(threadNotificationPermission())" :disabled="!threadAttentionController()" @click="threadAttentionController()?.requestPermission()" class="px-3 min-h-11 border border-black/10 rounded-[6px] dark:border-white/15">Allow notifications</button>
         </div>
@@ -2064,9 +2065,9 @@ defineClientPayload({
       <section :hidden="settingsSelection() !== 'archived'" data-settings-pane>
       <h3 data-workspace-focus-target data-settings-section="archived" tabindex="-1">Archived threads</h3>
       @if(archivedThreads.length)
-        <ul data-archived-threads class="my-0 list-none">
         <input type="search" aria-label="Search archived threads" placeholder="Search archived threads" @input="searchArchivedThreads" autocomplete="off" spellcheck="false" class="mb-3 px-3 min-h-11 w-full text-[13px] bg-transparent border border-black/10 rounded-md dark:border-white/15" />
         <p role="status" hidden :hidden="!archivedSearchEmpty()" class="mb-3 text-[12px] text-neutral-600 dark:text-neutral-300">No archived threads match.</p>
+        <ul data-archived-threads class="my-0 list-none">
           @foreach(archivedThreads as archived)
             <li class="flex gap-3 items-center mb-2 text-[13px]" data-archived-thread="{{ archived.id }}">
               <a href="/s/{{ archived.id }}" class="flex-1 min-w-0 truncate">{{ archived.title }}</a>
@@ -3493,10 +3494,10 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     return ['notifications', 'sound', 'notifications-and-sound'].includes(mode) ? mode : 'off'
   })
   const inAppThreadNotices = useLocalStorage('harness.thread-in-app-notices', false)
+  const skipFinishedNotices = useLocalStorage('harness.thread-notifications-skip-finished', false)
   const threadNotice = state(null)
   const threadNoticeVisible = derived(() => Boolean(threadNotice() && inAppThreadNotices()
     && !startedBackgroundThread() && !modelBatchNotice()?.length && !pendingModelBatches()?.length))
-  const skipFinishedNotices = useLocalStorage('harness.thread-notifications-skip-finished', false)
   const threadNotificationPermission = state('unknown')
   const threadAttentionController = state(null)
   let watchThreadAttention = () => {}
@@ -4029,7 +4030,6 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const settingsSelection = state(initialSettingsSection || 'general')
   const visibleKeybindings = derived(() => settingsSelection() === 'keybindings' ? keybindings : [])
   const settingsQuery = state('')
-  const settingsResults = derived(() => {
   const archivedSearchEmpty = state(false)
   function searchArchivedThreads(event) {
     const words = event.currentTarget.value.toLowerCase().split(/\s+/).filter(Boolean)
@@ -4040,6 +4040,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }
     archivedSearchEmpty.set(rows.every(row => row.hidden))
   }
+  const settingsResults = derived(() => {
     const query = settingsQuery().trim().toLowerCase()
     return settingsSections.filter(section => section.label.toLowerCase().includes(query) || section.id.includes(query)
       || (section.id === 'threads' && ['snooze options', 'auto-settle inactive threads'].some(label => label.includes(query)))
@@ -7164,6 +7165,36 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     draftEffort.set(sessionId && !draftIsPi() ? pickerOptionModel()?.defaultReasoningEffort || '' : '')
   }
 
+  const effortAnnouncement = state('')
+  let effortSteps = 0
+  let effortsLoading = false
+  function applyEffortSteps() {
+    const model = selectedDraftModel()
+    const standard = model?.defaultReasoningEffort || ''
+    let effort = draftEffort() || standard
+    for (; effortSteps; effortSteps -= Math.sign(effortSteps))
+      effort = keyboard.nextReasoningEffort(model?.reasoningEfforts || [], effort, Math.sign(effortSteps))
+    if (!effort || !model?.reasoningEfforts.length) {
+      effortAnnouncement.set('This model has no reasoning effort to change.')
+      return
+    }
+    draftEffort.set(effort === standard && (!sessionId || draftIsPi()) ? '' : effort)
+    effortAnnouncement.set('Reasoning effort: ' + pickerEffortLabel(effort))
+  }
+
+  // An open thread loads its models only when they are needed. Presses made
+  // while they load are counted and applied together.
+  async function stepDraftEffort(direction) {
+    effortSteps += direction
+    if (effortsLoading) return
+    effortsLoading = true
+    try { if (!selectedDraftAccount()?.models) await annotateDriverPickers() }
+    finally {
+      effortsLoading = false
+      applyEffortSteps()
+    }
+  }
+
   function pickerEffortLabel(effort) {
     return effort === 'xhigh' ? 'Extra high' : effort.charAt(0).toUpperCase() + effort.slice(1)
   }
@@ -7442,7 +7473,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   async function annotateDriverPickers(refresh = false) {
     if (workspaceStatusPaused) return
     const workspace = Number(activeWorkspaceId) || draftProject?.id || 0
-    const modelsQuery = canCompose && (!activeSessionId || draftPickerOpen()) ? '&models=1' : ''
+    const modelsQuery = canCompose && (!activeSessionId || draftPickerOpen() || effortsLoading) ? '&models=1' : ''
     const scratchQuery = !workspace && (draftWithoutProject || settingsSelection() === 'providers') ? '&scope=scratch' : ''
     const url = `/drivers?workspace=${workspace}&profile=${Number(providerProfileId) || Number(activeProfile) || 0}${modelsQuery}${scratchQuery}${refresh === true ? '&refresh=kiro' : ''}`
     if (providerCatalogRequest?.url === url && !providerCatalogRequest.controller.signal.aborted) return
@@ -11836,6 +11867,13 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       if (!event.repeat) openPermissionDialog()
       return
     }
+    if ((command === 'composer.effortDown' || command === 'composer.effortUp') && canCompose && promptRef.current?.form && !promptRef.current.form.hidden
+      && !threadUndoBlocked() && !editingFollowUp() && (!editable || editable === promptRef.current)) {
+      if (!draftIsCodex() && !draftIsKiro() && !draftIsPi()) return
+      event.preventDefault()
+      void stepDraftEffort(command === 'composer.effortUp' ? 1 : -1)
+      return
+    }
     if (command === 'composer.stash' && stashReady() && promptRef.current?.form && !promptRef.current.form.hidden
       && !threadUndoBlocked() && !editingFollowUp() && (!editable || editable === promptRef.current)) {
       event.preventDefault()
@@ -12089,6 +12127,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       sessionId,
       mode: threadNotificationMode,
       inApp: inAppThreadNotices,
+      skipFinished: skipFinishedNotices,
       show: notice => threadNotice.set(notice),
       clear: id => { if (threadNotice()?.sessionId === id) threadNotice.set(null) },
       open: id => { if (id !== sessionId) navigate('/s/' + id) },
@@ -12139,7 +12178,6 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
         return true
       }
       if (event.profileId !== undefined) {
-      skipFinished: skipFinishedNotices,
         if (event.profileId === profileSettingsId) applyScope(profilePins)
         return true
       }

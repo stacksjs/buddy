@@ -66,6 +66,7 @@ export { currentSettingsSection, showSettingsSection, leaveSettings } from './pa
 export { ariaKeyshortcuts, chordFromEvent, chordText, craftShortcut, formatChord, formatChordText, matchCommand, parseChord } from './packages/server/src/keybindings'
 export { createWorkspaceFocus } from './packages/server/src/browser-workspace-focus'
 export { createKeybindingStore, KEYBINDINGS_KEY } from './packages/server/src/keybindings-store'
+export { nextReasoningEffort } from './packages/server/src/reasoning-effort'
 export { createRecentThreads } from './packages/server/src/browser-recent-threads'
 export { createTerminalFinder, createTranscriptFinder } from './packages/server/src/browser-transcript-find'
 export { createTranscriptHighlighter } from './packages/server/src/browser-transcript-highlight'
