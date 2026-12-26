@@ -121,19 +121,19 @@ async function readWorkflowSource(path: string) {
   return workflowSourceHash(source)
 }
 
-async function readWorkflowModule(path: string) {
+async function readWorkflowModule(path: string, cacheBust?: string) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new DefinitionProblem('Loading took more than 20 seconds. Check the file’s top-level code.')), 20_000)
   })
   try {
-    // Bun caches imports by filename. A host process restart loads edited source.
-    return await Promise.race([import(pathToFileURL(path).href), timeout])
+    const url = pathToFileURL(path).href + (cacheBust ? '?v=' + encodeURIComponent(cacheBust) : '')
+    return await Promise.race([import(url), timeout])
   }
   finally { clearTimeout(timer) }
 }
 
-export async function loadWorkflowDefinitions(location: string) {
+export async function loadWorkflowDefinitions(location: string, cacheBust?: string) {
   const definitions = new Map<string, Map<number, LoadedWorkflow>>()
   const problems: { file: string, message: string }[] = []
   const source = resolve(location)
@@ -152,7 +152,7 @@ export async function loadWorkflowDefinitions(location: string) {
       // Read before importing: the hash is of the file this load is about to
       // evaluate, and a file that cannot be read has nothing to evaluate.
       const contentHash = await readWorkflowSource(path)
-      const loaded = (await readWorkflowModule(path)).default as unknown
+      const loaded = (await readWorkflowModule(path, cacheBust)).default as unknown
       const exported = Array.isArray(loaded) ? loaded : [loaded]
       const byName = new Map<string, Set<number>>()
       const validated: LoadedWorkflow[] = []

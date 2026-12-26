@@ -312,6 +312,7 @@ export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, p
     'schedule-paused': 'Schedule paused. It will not run until you resume it.', 'schedule-resumed': 'Schedule resumed. Its next run is timed from now.',
     'schedule-missing': 'That schedule is no longer loaded for this project. Check the workflow file on the host.',
     'definition-saved': 'Saved to the file on the host.',
+    'definition-reloaded': 'Definitions reloaded from disk.',
     'definition-stale': 'The file changed on the host since you opened it, so nothing was written. Reopen the source and apply your edit to the current file.',
     'definition-unwritable': 'The file could not be written. Check its permissions on the host.',
     'definition-missing': 'This host has no workflow by that name.',
@@ -548,6 +549,11 @@ export async function workflowForm(runner: WorkflowRunner, profile: number, requ
     // carry in an address, so it goes back through the page rather than a redirect.
     if ('error' in result) return { taskDraft: { ...draft, message: taskProblems[result.error] ?? 'Check the task and try again.' }, page: 'tasks' as const }
     return redirect({ page: 'tasks', notice: 'task-saved' })
+  }
+  if (action === 'reload') {
+    await runner.reloadDefinitions()
+    const workflow = form.get('workflow') ?? ''
+    return redirect({ page: 'definitions', ...(workflowName.test(workflow) && { source: workflow }), notice: 'definition-reloaded' })
   }
   if (action === 'definition') {
     const workflow = form.get('workflow') ?? ''

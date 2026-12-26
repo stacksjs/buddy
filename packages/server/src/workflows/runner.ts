@@ -157,13 +157,13 @@ export class WorkflowRunner {
   private readonly active = new Map<string, { controller: AbortController, cleanup: WorkflowOutcome | null }>()
   private readonly waitChecks = new Map<string, () => void>()
   private readonly store: WorkflowStore
-  private readonly recoveryVersions: string
+  private recoveryVersions = '[]'
   private readonly receipts: PullRequestReplyReceipts
-  private readonly trackers: TrackerPoll[]
+  private trackers: TrackerPoll[] = []
   private readonly trackerAbort = new AbortController()
   private activeTrackerPolls = 0
   private readonly webhooks = new Map<string, RegisteredHook>()
-  private readonly schedules: { key: string, pauseKey: string, definition: LoadedWorkflow, schedule: WorkflowSchedule }[]
+  private schedules: { key: string, pauseKey: string, definition: LoadedWorkflow, schedule: WorkflowSchedule }[] = []
   private readonly zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   private readonly timer: ReturnType<typeof setInterval>
   private deadlineTimer?: ReturnType<typeof setTimeout>
@@ -172,10 +172,22 @@ export class WorkflowRunner {
   private sweepingAgents = false
   private firingTasks = false
 
-  private constructor(databasePath: string, private readonly state: () => HarnessState,
-    private readonly loaded: Awaited<ReturnType<typeof loadWorkflowDefinitions>>, private readonly agents?: WorkflowAgentRuntime,
+  private constructor(
+    private readonly location: string,
+    databasePath: string,
+    private readonly state: () => HarnessState,
+    private loaded: Awaited<ReturnType<typeof loadWorkflowDefinitions>>,
+    private readonly agents?: WorkflowAgentRuntime,
   ) {
     this.store = new WorkflowStore(databasePath)
+    this.applyLoaded(loaded)
+    this.receipts = new PullRequestReplyReceipts(databasePath)
+    this.timer = setInterval(() => this.wake(), scanInterval)
+    this.timer.unref()
+  }
+
+  private applyLoaded(loaded: Awaited<ReturnType<typeof loadWorkflowDefinitions>>) {
+    this.loaded = loaded
     this.recoveryVersions = JSON.stringify([...loaded.definitions.values()].flatMap(versions =>
       [...versions.values()].map(definition => [definition.name, definition.version, definition.revision])))
     const current = [...loaded.definitions.values()].map(versions => this.latest(versions))
@@ -192,6 +204,7 @@ export class WorkflowRunner {
       key: trackerKey(definition.name, trigger), definition, trigger, nextAt: 0, status: 'waiting' as const,
     })))
     this.store.registerTrackers(this.trackers.map(({ key, definition }) => ({ key, name: definition.name })), loadedNames, Date.now())
+    this.webhooks.clear()
     for (const definition of current) {
       for (const hook of definition.webhooks) {
         const id = workflowHookId(definition.name, hook)
@@ -199,13 +212,21 @@ export class WorkflowRunner {
         this.webhooks.set(id, { definition, hook, token, tokenHash: hashToken(token) })
       }
     }
-    this.receipts = new PullRequestReplyReceipts(databasePath)
-    this.timer = setInterval(() => this.wake(), scanInterval)
-    this.timer.unref()
   }
 
   static async open(location: string, databasePath: string, state: () => HarnessState, agents?: WorkflowAgentRuntime) {
-    return new WorkflowRunner(databasePath, state, await loadWorkflowDefinitions(location), agents)
+    return new WorkflowRunner(location, databasePath, state, await loadWorkflowDefinitions(location), agents)
+  }
+
+  /** Reload workflow definitions from disk without restarting the host process. */
+  async reloadDefinitions() {
+    const next = await loadWorkflowDefinitions(this.location, crypto.randomUUID())
+    this.applyLoaded(next)
+    queueMicrotask(() => this.wake())
+    return {
+      workflows: [...next.definitions.keys()].sort(),
+      problems: next.problems,
+    }
   }
 
   private latest(versions: Map<number, LoadedWorkflow>) {

@@ -2,7 +2,7 @@ import type { WorkflowRunner } from './runner'
 import { readRepositoryBody } from '../repository-commit'
 import { workflowRunId } from './signals'
 
-export const workflowRoutes = new Set(['/workflows', '/workflows/hooks', '/workflows/run', '/workflows/questions', '/workflows/source', '/workflows/definition', '/workflows/signal', '/workflows/start', '/workflows/resume', '/workflows/cancel', '/workflows/schedule', '/workflows/tasks', '/workflows/task', '/workflows/view', '/workflows/action', '/workflows/thread'])
+export const workflowRoutes = new Set(['/workflows', '/workflows/hooks', '/workflows/run', '/workflows/questions', '/workflows/source', '/workflows/definition', '/workflows/reload', '/workflows/signal', '/workflows/start', '/workflows/resume', '/workflows/cancel', '/workflows/schedule', '/workflows/tasks', '/workflows/task', '/workflows/view', '/workflows/action', '/workflows/thread'])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY', 'vary': 'Accept' }
 
@@ -29,6 +29,8 @@ export async function respondWorkflows(runner: WorkflowRunner | null, profile: n
     const detail = id && workflowRunId.test(id) ? runner.show(profile, id) : null
     return detail ? json(detail) : json({ error: 'missing' }, 404)
   }
+  if (url.pathname === '/workflows/reload')
+    return json(await runner.reloadDefinitions(), 200)
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return json({ error: 'invalid-content-type' }, 415)
   const raw = await readRepositoryBody(request, 451_000)
   let input: Record<string, unknown> | null

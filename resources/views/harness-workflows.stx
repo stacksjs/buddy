@@ -254,9 +254,15 @@ if (workflowCanPoll) {
 
   @if(mode === 'definitions')
     <section data-workflow-single aria-labelledby="workflow-definitions-heading">
-      <div class="mb-5">
-        <h2 id="workflow-definitions-heading">Definitions</h2>
-        <p>Workflows loaded from the host.</p>
+      <div class="flex flex-wrap gap-2 items-center justify-between mb-5">
+        <div>
+          <h2 id="workflow-definitions-heading">Definitions</h2>
+          <p>Workflows loaded from the host.</p>
+        </div>
+        <form action="{{ action }}" method="post" data-workflow-reload-form>
+          <input type="hidden" name="action" value="reload">
+          <button type="submit" data-workflow-button data-workflow-reload>Reload definitions</button>
+        </form>
       </div>
       @if(definitions.length)
         <ul data-workflow-definitions>

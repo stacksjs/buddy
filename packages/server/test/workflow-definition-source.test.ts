@@ -209,6 +209,16 @@ it('saves a definition from the Definitions page and keeps its source open', asy
     expect(page.message).toBe('Saved to the file on the host.')
     // Saving does not change what runs, so the page says a restart is owed.
     expect(page.definitionSource).toMatchObject({ state: 'changed' })
+
+    // Reloading picks up the edited source without restarting the host process.
+    const reloaded = await workflowForm(runner, 1, new Request('http://127.0.0.1/workflows/action', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ action: 'reload', workflow: 'report' }).toString(),
+    }), query)
+    expect(reloaded.response?.status).toBe(303)
+    expect(reloaded.response?.headers.get('location')).toContain('notice=definition-reloaded')
+    const afterReload = await runner.definitionSource('report')
+    expect(afterReload).toMatchObject({ changed: false })
   }
   finally {
     runner?.stop()
