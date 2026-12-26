@@ -55,6 +55,8 @@ export type ThreadUndoOffer = Pick<ThreadUndoRecord, 'sourceCommandId' | 'sessio
 
 export const threadUndoDuration = 5000
 export const maximumThreadSnooze = 366 * 24 * 60 * 60 * 1000
+/** The latest time a Date can hold: a snooze that lasts until someone wakes the thread. */
+export const snoozeUntilWoken = 8_640_000_000_000_000
 
 export function pinOrder(first: { id: number, navigation?: ThreadNavigation }, second: { id: number, navigation?: ThreadNavigation }): number {
   return (first.navigation?.pinnedOrder ?? Infinity) - (second.navigation?.pinnedOrder ?? Infinity)

@@ -2976,6 +2976,12 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   }
 
   function snoozeThread() {
+  async function snoozeUntilWoken() {
+    if (!codecUrl) return
+    const codec = await import(codecUrl)
+    void organizeThread('snooze', { until: codec.snoozeUntilWoken })
+  }
+
     const mode = threadSnoozeMode()
     const duration = Number(threadWakeDuration.current?.value)
     const units = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 }

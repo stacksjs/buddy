@@ -60,7 +60,7 @@ export { discardComposerDraft, expireComposerDraft, persistDraftUndo, restoreCom
 export { loadRepositoryStatus, loadWorkspaceDiffContext, loadWorkspaceReviewOptions, observeTurnFiles, watchWorkspaceChanges } from './packages/server/src/browser-workspace-changes'
 export { copyWorkspaceDiffLink, currentWorkspaceDiffLink, expandWorkspaceDiffGap, focusWorkspaceDiffFile, hasWorkspaceDiffLine, isTestChangedFile, moveWorkspaceDiffLine, moveWorkspaceDiffTreeFocus, observeWorkspaceDiffLineLayout, parseWorkspacePatch, revealWorkspaceDiffContext, revealWorkspaceDiffLine, revealWorkspaceDiffTreeSelection, workspaceDiffContextKey, workspaceDiffLinkedRows, workspaceDiffRows, workspaceDiffTreeRows } from './packages/server/src/browser-diff'
 export { closeTranscriptMenu, useTranscriptControl } from './packages/server/src/browser-transcript-controls'
-export { MAX_COMPOSER_ATTACHMENTS, maxSnoozePresets } from '@harness/contract'
+export { MAX_COMPOSER_ATTACHMENTS, maxSnoozePresets, snoozeUntilWoken } from '@harness/contract'
 export { chosenSnoozeTime, createSnoozeEditor, threadSnoozeChoices } from './packages/server/src/browser-thread-snooze'
 export { currentSettingsSection, showSettingsSection, leaveSettings } from './packages/server/src/browser-settings-location'
 export { ariaKeyshortcuts, chordFromEvent, chordText, craftShortcut, formatChord, formatChordText, matchCommand, parseChord } from './packages/server/src/keybindings'

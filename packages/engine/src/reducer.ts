@@ -7,7 +7,7 @@
  */
 
 import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord } from '@harness/contract'
-import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, validInputAnswers, validTerminalExcerpts } from '@harness/contract'
+import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, validInputAnswers, validTerminalExcerpts } from '@harness/contract'
 import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, workspaceSettings } from './projections'
 import { claudeIdleCompaction, effectiveClaudeCompaction } from './idle-compaction'
 import type { AppendableEvent } from './store'
@@ -376,7 +376,8 @@ function organizeThreadEvents(state: HarnessState, session: SessionState, comman
     case 'restore':
       return archivedAt ? [change({ archivedAt: null })] : []
     case 'snooze':
-      if (!Number.isSafeInteger(command.until) || command.until <= at || command.until - at > maximumThreadSnooze)
+      if (command.until !== snoozeUntilWoken
+        && (!Number.isSafeInteger(command.until) || command.until <= at || command.until - at > maximumThreadSnooze))
         throw new InvalidCommand('Choose a wake time within the next year.')
       return [change({ snoozedUntil: command.until })]
     case 'wake':

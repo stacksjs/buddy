@@ -45,7 +45,7 @@ export { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, acceptedPr
 export { claudeCompactionReturnAt } from './idle-compaction'
 export type { ClaudeAccountCompaction, ClaudeIdleCompaction, FollowUpBehavior, HostSettings, ProfileSettings, ProjectSettings, SnoozeDay, SnoozePreset, TerminalShell } from './settings'
 
-export { maximumThreadSnooze, pinOrder, threadDisplayTitle, threadPlacementKeys, threadUndoDuration } from './thread-navigation'
+export { maximumThreadSnooze, pinOrder, snoozeUntilWoken, threadDisplayTitle, threadPlacementKeys, threadUndoDuration } from './thread-navigation'
 export type { ThreadDrop, ThreadNavigation, ThreadOrganizationAction, ThreadPlacement, ThreadUndoOffer, ThreadUndoRecord, ThreadUndoResult, ThreadUndoScopeUpdate } from './thread-navigation'
 
 export type { AzureDevOpsIssueReference, ForgejoIssueReference, GitHubIssueReference, GitLabIssueReference, IssueReference, LinearIssueReference } from './issue-reference'

@@ -1,5 +1,5 @@
 import type { CommandEnvelope, Command } from '@harness/contract'
-import { defaultHostSettings, defaultSnoozePresets } from '@harness/contract'
+import { defaultHostSettings, defaultSnoozePresets, snoozeUntilWoken } from '@harness/contract'
 import { beforeEach, describe, expect, it } from 'bun:test'
 import { CommandRejected, Engine } from '../src/engine'
 import { activeThreadOrder, emptyState, replay, threadShelf } from '../src/projections'
@@ -626,6 +626,19 @@ describe('Thread navigation', () => {
     expect(restarted.current.sessions.get(firstId)?.navigation?.pinnedOrder).toBe(2)
     await restarted.dispatch(organize(firstId, 'settle'))
     expect(restarted.current.sessions.get(firstId)?.navigation?.pinnedOrder).toBeNull()
+  })
+
+  it('snoozes until someone wakes the thread, and no longer than a year otherwise', async () => {
+    const { engine } = await bootedEngine()
+    const { workspaceId } = await withWorkspace(engine)
+    const create = envelope({ type: 'session.create', workspaceId, driverKind: 'claude' })
+    await engine.dispatch(create)
+    const sessionId = derivedId(create.id)
+    await expect(engine.dispatch(envelope({ type: 'session.organize', sessionId, action: 'snooze', until: snoozeUntilWoken - 1 }))).rejects.toThrow('Choose a wake time within the next year.')
+    await engine.dispatch(envelope({ type: 'session.organize', sessionId, action: 'snooze', until: snoozeUntilWoken }))
+    expect(engine.current.sessions.get(sessionId)?.navigation?.snoozedUntil).toBe(snoozeUntilWoken)
+    await engine.dispatch(envelope({ type: 'session.organize', sessionId, action: 'wake' }))
+    expect(engine.current.sessions.get(sessionId)?.navigation?.snoozedUntil).toBeNull()
   })
 
   it('rejects stale wake events and wakes early when the agent requests a decision', async () => {

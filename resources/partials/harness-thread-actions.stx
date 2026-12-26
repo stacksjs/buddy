@@ -70,6 +70,7 @@
               <span data-snooze-detail :text="choice.detail"></span>
             </button>
           </template>
+          <button type="button" data-thread-action @click="snoozeUntilWoken" :disabled="threadActionBusy()">Until I wake it</button>
           <button type="button" data-thread-action @click="openThreadActionForm('custom-snooze')">Custom wake time</button>
         </div>
         <form :hidden="threadActionForm() !== 'custom-snooze'" @submit.prevent="snoozeThread()" class="grid gap-2 p-2">
