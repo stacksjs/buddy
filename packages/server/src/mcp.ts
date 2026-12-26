@@ -28,6 +28,9 @@
  * writes, not about what an agent can be talked into saying.
  */
 
+import type { SecretReference, SecretResolveOptions } from './secret-references'
+import { parseSecretReferences, resolveSecretString } from './secret-references'
+
 /** One MCP server as harness stores it. */
 export interface McpServer {
   name: string
@@ -131,4 +134,82 @@ export function resolveForDriver(
   }
 
   return out
+}
+
+/**
+ * List all secret references (`${VAR}`, `op://...`, `secret://...`) declared
+ * in an MCP server configuration without resolving any values.
+ */
+export function secretReferencesOf(server: McpServer): SecretReference[] {
+  const out: SecretReference[] = []
+  const seen = new Set<string>()
+  const scan = (value: string | undefined) => {
+    if (!value) return
+    for (const ref of parseSecretReferences(value)) {
+      if (seen.has(ref.raw)) continue
+      seen.add(ref.raw)
+      out.push(ref)
+    }
+  }
+  scan(server.command)
+  scan(server.url)
+  for (const arg of server.args ?? []) scan(arg)
+  for (const value of Object.values(server.env ?? {})) scan(value)
+  for (const value of Object.values(server.headers ?? {})) scan(value)
+  return out
+}
+
+/**
+ * Resolve MCP servers asynchronously, supporting `${VAR}`, 1Password `op://`,
+ * and custom `secret://` providers. Returns both resolved servers and the
+ * resolved secret strings so callers can redact them from any diagnostic text.
+ */
+export async function resolveForDriverAsync(
+  servers: McpServer[],
+  options: SecretResolveOptions = {},
+): Promise<{ servers: ResolvedMcpServer[], missing: SecretReference[], resolvedSecrets: string[] }> {
+  const out: ResolvedMcpServer[] = []
+  const missing: SecretReference[] = []
+  const resolvedSecrets: string[] = []
+
+  const resolveText = async (input: string): Promise<string> => {
+    const res = await resolveSecretString(input, options)
+    missing.push(...res.missing)
+    resolvedSecrets.push(...res.resolvedSecrets)
+    return res.value
+  }
+
+  const resolveMap = async (record: Record<string, string> | undefined): Promise<Record<string, string>> => {
+    const res: Record<string, string> = {}
+    for (const [key, value] of Object.entries(record ?? {})) {
+      res[key] = await resolveText(value)
+    }
+    return res
+  }
+
+  for (const server of servers) {
+    if (!server.enabled) continue
+    if (server.transport === 'stdio') {
+      if (!server.command) continue
+      const args: string[] = []
+      for (const arg of server.args ?? []) args.push(await resolveText(arg))
+      out.push({
+        name: server.name,
+        type: 'stdio',
+        command: await resolveText(server.command),
+        args,
+        env: await resolveMap(server.env),
+      })
+      continue
+    }
+    if (!server.url) continue
+    out.push({
+      name: server.name,
+      type: server.transport,
+      url: await resolveText(server.url),
+      headers: await resolveMap(server.headers),
+    })
+  }
+
+  return { servers: out, missing, resolvedSecrets }
 }
