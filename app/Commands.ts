@@ -39,4 +39,5 @@ export default {
   'worktrees': 'Worktrees',
   'workflows': 'Workflows',
   'service': 'Service',
+  'usage': 'Usage',
 } satisfies CommandRegistry

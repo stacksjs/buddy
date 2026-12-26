@@ -14,6 +14,7 @@ import { loadEffectivePolicy } from './managed-policy'
 import { readRepositoryBody } from './repository-commit'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
+import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
 import { filterComposerCommands } from './workspace-parity'
 
 export const operationRoutes = new Set([
@@ -28,6 +29,7 @@ export const operationRoutes = new Set([
   '/api/locale/menus',
   '/api/composer/commands',
   '/api/host/health',
+  '/api/usage/consent',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -35,10 +37,12 @@ const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY
 export class OperationStores {
   private readonly db: Database
   readonly guests: GuestAccessStore
+  readonly consent: NativeHistoryConsentStore
 
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
     this.guests = new GuestAccessStore(this.db)
+    this.consent = new NativeHistoryConsentStore(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
         id TEXT PRIMARY KEY,
@@ -235,6 +239,25 @@ export async function respondOperations(
       summary: formatHostTelemetrySummary(sample),
       warnings,
     })
+  }
+
+  if (url.pathname === '/api/usage/consent') {
+    if (request.method === 'GET') {
+      return json({ consents: stores.consent.list() })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.provider !== 'string' || typeof body.scope !== 'string'
+      || !(NATIVE_CONSENT_SCOPES as readonly string[]).includes(body.scope) || typeof body.granted !== 'boolean') {
+      return json({ error: 'invalid' }, 400)
+    }
+    try {
+      const record = stores.consent.setConsent(body.provider, body.scope as NativeConsentScope, body.granted)
+      return json({ consent: record })
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
   }
 
   return json({ error: 'not-found' }, 404)
