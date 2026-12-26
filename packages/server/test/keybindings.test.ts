@@ -99,6 +99,8 @@ describe('the keyboard registry', () => {
     expect(parseChord('Shift+K')).toBeNull()
     expect(parseChord('Mod+Escape')).toBeNull()
     expect(parseChord('Mod+Tab')).toBeNull()
+    expect(parseChord('Alt+Tab')).toBeNull()
+    expect(parseChord('Ctrl+Escape')).toBeNull()
     expect(parseChord('Hyper+K')).toBeNull()
     expect(parseChord('Mod+F13')).toBeNull()
     expect(parseChord('')).toBeNull()
@@ -356,6 +358,18 @@ describe('matching a keypress', () => {
     // Control+F moves the cursor in a shell, so other platforms use a chord shells leave alone.
     expect(matchCommand(defaultKeybindings(), press({ code: 'KeyF', key: 'f', ctrl: true }), { terminalFocus: true })).toBeNull()
     expect(matchCommand(defaultKeybindings(), press({ code: 'KeyF', key: 'F', alt: true, shift: true }), { terminalFocus: true })).toBe('terminal.find')
+  })
+
+  it('switches recent threads with Control+Tab in the desktop app, from any area', () => {
+    const desktop = { apple: true, craft: true }
+    const native = defaultKeybindings(desktop)
+    const forward = press({ code: 'Tab', key: 'Tab', ctrl: true })
+    expect(matchCommand(native, forward, desktop)).toBe('thread.recentNext')
+    expect(matchCommand(native, forward, { ...desktop, terminalFocus: true })).toBe('thread.recentNext')
+    expect(matchCommand(native, press({ code: 'Tab', key: 'Tab', ctrl: true, shift: true }), desktop)).toBe('thread.recentPrevious')
+    expect(matchCommand(native, press({ code: 'Tab', key: 'Tab' }), desktop)).toBeNull()
+    // Browsers keep Control+Tab for their own tabs.
+    expect(matchCommand(defaultKeybindings(), forward)).toBeNull()
   })
 
   it('keeps browser-reserved new and close chords out of defaults and formats Craft accelerators', () => {

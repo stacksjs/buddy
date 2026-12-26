@@ -143,6 +143,7 @@ const RESPONSIVE_SHELL = `
   flex: 0 0 30px; border-radius: 7px;
 }
 .harness-icon-button:hover, .harness-icon-button[aria-expanded="true"],
+[data-recent-thread][aria-selected="true"],
 [data-thread-search-option]:hover, [data-thread-search-option][aria-selected="true"] {
   background: var(--workspace-hover);
 }
@@ -1820,6 +1821,9 @@ html:has(> body > :is([data-pr-workspace], [data-issue-workspace])), body:has(> 
 
 [data-thread-search] { width: min(520px, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); }
 [data-thread-search-list] { max-height: min(410px, 54dvh); }
+[data-recent-threads]:not([hidden]) { position: fixed; inset: 0; z-index: 60; display: grid; place-items: start center; padding: 10dvh 1rem 1rem; }
+[data-recent-threads] > div { width: min(520px, 100%); padding: 6px; }
+[data-recent-threads-list] { max-height: min(410px, 54dvh); overflow-y: auto; }
 [data-question-card] {
   width: min(var(--workspace-content), calc(100% - 2 * var(--workspace-gutter)));
   margin-inline: auto;

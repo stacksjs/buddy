@@ -797,6 +797,7 @@ defineClientPayload({
     @include('../partials/harness-prompt-stash')
     @endif
     @include('../partials/harness-thread-notice')
+    @includeWhen(!workflowThreadPane, '../partials/harness-recent-threads')
     @if(!activeSession && draftProjectChoices.length)
       <div data-draft-context>
         <label class="flex gap-2 items-center text-[12px] text-neutral-600 dark:text-neutral-300">
@@ -2975,13 +2976,13 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     void organizeThread('snooze', { until })
   }
 
-  function snoozeThread() {
   async function snoozeUntilWoken() {
     if (!codecUrl) return
     const codec = await import(codecUrl)
     void organizeThread('snooze', { until: codec.snoozeUntilWoken })
   }
 
+  function snoozeThread() {
     const mode = threadSnoozeMode()
     const duration = Number(threadWakeDuration.current?.value)
     const units = { minutes: 60_000, hours: 3_600_000, days: 86_400_000 }
@@ -4010,6 +4011,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   let editorTrigger = null
   const workspaceActionsToggle = useRef('workspaceActionsToggleBox')
   const sidebarRef = useRef('sidebarBox')
+  const recentThreadsBox = useRef('recentThreadsListBox')
   const sidebarCloseRef = useRef('sidebarCloseBox')
   const sidebarToggleRef = useRef('sidebarToggleBox')
   const promptRef = useRef('promptBox')
@@ -4134,6 +4136,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   let keyboard = null
   let keybindingStore = null
   let sidebarJumpHints
+  let recentThreads
 
   function keybindingRow(id) {
     return keybindings.find(binding => binding.id === id) || null
@@ -4220,6 +4223,45 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
 
   useEventListener('keyup', updateSidebarJumpHints, { target: window })
   useEventListener('blur', () => sidebarJumpHints?.clear(), { target: window })
+
+  const recentThreadsView = state(null)
+  const recentThreadSpoken = derived(() => {
+    const view = recentThreadsView()
+    const thread = view?.shown && view.threads[view.highlight]
+    return thread ? `${thread.title}, ${view.highlight + 1} of ${view.threads.length}` : ''
+  })
+
+  function startRecentThreads() {
+    const sidebar = sidebarRef.current
+    if (!sidebar || workflowThreadPane) return
+    recentThreads = keyboard.createRecentThreads({
+      root: sidebar,
+      storage: sessionStorage,
+      sessionId: Number(sessionId) || 0,
+      profile: () => String(visibleProfile()),
+      render(view) {
+        recentThreadsView.set(view)
+        if (view?.shown) void nextTick(() => recentThreadsBox.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }))
+      },
+      open: id => openDraftAddress('/s/' + id),
+    })
+  }
+
+  // Captured ahead of the composer and terminal, which would otherwise take
+  // Tab. Focus stays where it is until a thread is chosen.
+  useEventListener('keydown', (event) => {
+    if (!recentThreads || recordingKeybinding()) return
+    const command = matchedCommand(event, Boolean(event.target?.closest?.('[data-terminal-host]')))
+    if (recentThreads.isOpen()) recentThreads.keydown(event, command)
+    else if ((command === 'thread.recentNext' || command === 'thread.recentPrevious') && !event.target?.ownerDocument?.querySelector('dialog[open]')
+      && !sidebarShortcutBlocked() && !arrangementOpen()) recentThreads.start(event, command === 'thread.recentPrevious')
+    else return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }, { target: window, capture: true })
+  useEventListener('keyup', event => recentThreads?.keyup(event), { target: window, capture: true })
+  useEventListener('blur', () => recentThreads?.cancel(), { target: window })
+  onUnmounted(() => recentThreads?.cancel())
   onUnmounted(() => sidebarJumpHints?.clear())
 
   function readKeyboardStore(craft) {
@@ -4246,6 +4288,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       const module = await import(codecUrl)
       keyboard = module
       workspaceFocus = module.createWorkspaceFocus()
+      startRecentThreads()
       readKeyboardStore(craftMenuReady())
       // Announced on the document, because "the chords work now" is not
       // visible on screen: a test, or a person watching, otherwise cannot

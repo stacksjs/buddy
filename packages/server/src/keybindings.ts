@@ -144,6 +144,24 @@ export const keybindingCommands: readonly KeybindingCommand[] = [
     description: 'Open the visible draft or thread below the current one.',
     chord: 'Mod+Shift+]',
   },
+  {
+    id: 'thread.recentNext',
+    label: 'Recent threads',
+    description: 'Return to the last thread you opened. Hold Ctrl to choose from a list. Default shortcut is available in the desktop app.',
+    chord: 'Ctrl+Tab',
+    scope: 'global',
+    desktopDefault: true,
+    defaultWhenAvailable: true,
+  },
+  {
+    id: 'thread.recentPrevious',
+    label: 'Recent threads, oldest first',
+    description: 'Move backward through the threads you opened. Default shortcut is available in the desktop app.',
+    chord: 'Ctrl+Shift+Tab',
+    scope: 'global',
+    desktopDefault: true,
+    defaultWhenAvailable: true,
+  },
   ...numberedCommands.map(number => ({
     id: `thread.jump.${number}`,
     label: `Open sidebar item ${number}`,
@@ -304,7 +322,7 @@ const NAMED_KEYS: Record<string, string> = {
   f6: 'F6',
 }
 
-/** Chords the workspace keeps for itself, whatever a stored override says. */
+/** Keys the workspace keeps for itself, whatever a stored override says. Control+Tab is free. */
 const RESERVED = new Set(['Escape', 'Tab'])
 
 function canonicalKey(raw: string): string | null {
@@ -344,7 +362,7 @@ export function parseChord(text: unknown): Chord | null {
     }
   }
   const key = canonicalKey(keyText)
-  if (!key || RESERVED.has(key)) return null
+  if (!key || (RESERVED.has(key) && !(key === 'Tab' && chord.ctrl))) return null
   // Bare F6 and Shift+F6 move focus in desktop windows. Ordinary typing
   // and unmodified editing keys stay outside the shortcut registry.
   if (key !== 'F6' && !chord.mod && !chord.ctrl && !chord.alt) return null
