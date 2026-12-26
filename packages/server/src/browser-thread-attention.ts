@@ -34,6 +34,8 @@ interface ThreadAttentionOptions {
   sessionId: number
   mode: () => string
   inApp: () => boolean
+  /** Keep system notifications for threads that failed or need a response. */
+  skipFinished?: () => boolean
   show: (notice: { sessionId: number, title: string, label: string }) => void
   clear: (sessionId: number) => void
   open: (sessionId: number) => void
@@ -94,6 +96,7 @@ export function createThreadAttention(options: ThreadAttentionOptions) {
 
   const focused = () => document.visibilityState === 'visible' && document.hasFocus()
   const hasDesktop = () => options.mode() === 'notifications' || options.mode() === 'notifications-and-sound'
+  const showsDesktop = (kind: ThreadAttentionKind) => hasDesktop() && !(kind === 'complete' && options.skipFinished?.())
   const hasSound = () => options.mode() === 'sound' || options.mode() === 'notifications-and-sound'
   const notification = () => craftThreadNotifications(options.desktop(), window.location.origin)
   const browserNotification = () => typeof Notification === 'function' && globalThis.isSecureContext ? Notification : undefined
@@ -180,7 +183,7 @@ export function createThreadAttention(options: ThreadAttentionOptions) {
     // Lock the local deduplication read and write across tabs when the browser supports it.
     const run = async () => {
       if (events.signal.aborted || live.get(notice.sessionId) !== notice.seq) return
-      if (!hasSound() && (!hasDesktop() || focused())) return
+      if (!hasSound() && (!showsDesktop(notice.kind) || focused())) return
       const key = notice.sessionId + ':' + notice.seq
       const observed = stored<unknown>(localStorage, presentedKey, [])
       const recent = Array.isArray(observed) ? observed : []
@@ -189,10 +192,10 @@ export function createThreadAttention(options: ThreadAttentionOptions) {
       catch {}
 
       if (hasSound()) play(notice.kind)
-      if (!hasDesktop() || focused()) return
+      if (!showsDesktop(notice.kind) || focused()) return
       const bridge = notification()
       const allowed = await permission()
-      if (events.signal.aborted || live.get(notice.sessionId) !== notice.seq || !hasDesktop() || focused()
+      if (events.signal.aborted || live.get(notice.sessionId) !== notice.seq || !showsDesktop(notice.kind) || focused()
         || !['granted', 'authorized', 'provisional'].includes(allowed)) return
       if (bridge) {
         await bridge.show({ id: noticeId(notice.sessionId), title, body: notice.title, silent: true })

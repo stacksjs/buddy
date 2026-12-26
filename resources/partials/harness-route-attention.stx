@@ -3,6 +3,7 @@ const attentionAsset = @json(attentionCodecUrl)
 const routeNativeDesktop = useNativeDesktop()
 const routeNotificationPreference = useLocalStorage('harness.thread-notification-mode', 'off')
 const routeInAppNotices = useLocalStorage('harness.thread-in-app-notices', false)
+const routeSkipFinished = useLocalStorage('harness.thread-notifications-skip-finished', false)
 const routeNotificationMode = derived(() => {
   const mode = routeNotificationPreference()
   return ['notifications', 'sound', 'notifications-and-sound'].includes(mode) ? mode : 'off'
@@ -45,6 +46,7 @@ effect(() => {
     routeAttention = createRouteThreadAttention({
       mode: routeNotificationMode,
       inApp: routeInAppNotices,
+      skipFinished: routeSkipFinished,
       show: notice => threadNotice.set(notice),
       clear: id => { if (threadNotice()?.sessionId === id) threadNotice.set(null) },
       open: id => navigate('/s/' + id),

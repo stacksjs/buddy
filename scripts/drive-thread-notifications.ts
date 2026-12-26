@@ -73,7 +73,7 @@ if (destination) mkdirSync(destination, { recursive: true })
 const viewports = [[1440, 900], [1280, 800], [1024, 768], [820, 1180], [390, 844], [360, 800]] as const
 const actor = new WebSocket(address)
 actor.binaryType = 'arraybuffer'
-const browser = await browserKind.launch()
+const browser = await browserKind.launch({ executablePath: process.env.HARNESS_BROWSER_PATH })
 try {
   if (actor.readyState !== WebSocket.OPEN) {
     await new Promise<void>((resolve, reject) => {
@@ -248,11 +248,15 @@ try {
   await preference.selectOption('notifications')
   await dialog.getByRole('button', { name: 'Allow notifications' }).click()
   await dialog.getByText('Notifications are allowed.', { exact: true }).waitFor()
+  await dialog.getByLabel('Skip system notifications for finished turns').check()
   await dialog.getByRole('button', { name: 'Close settings' }).click()
   await page.evaluate(() => sessionStorage.setItem('simulate-background', 'true'))
+  // A finished turn stays quiet, and the failure after it still alerts.
+  await dispatch({ type: 'session.turn.start', sessionId: foreground, text: 'Finish quietly' })
+  while (host.engine.current.sessions.get(foreground)?.turns.at(-1)?.status !== 'complete') await Bun.sleep(25)
   await dispatch({ type: 'session.turn.start', sessionId: foreground, text: 'Fail fixture' })
   await page.waitForFunction(() => Boolean((globalThis as any).fixtureNotification))
-  assert.deepEqual(messages, [{ title: 'Thread failed', body: 'Fail fixture', tag: 'harness-thread-' + foreground }])
+  assert.deepEqual(messages, [{ title: 'Thread failed', body: 'Finish quietly', tag: 'harness-thread-' + foreground }])
   await page.evaluate(() => (globalThis as any).fixtureNotification.dispatchEvent(new Event('click')))
   await page.waitForURL(base + '/s/' + foreground)
   watching = Promise.withResolvers<void>()

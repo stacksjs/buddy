@@ -1312,6 +1312,10 @@ defineClientPayload({
           Show in-app notifications for other threads
         </label>
         <div :hidden="!threadNotificationMode().startsWith('notifications')" class="flex flex-wrap gap-2 items-center py-2 text-[13px]">
+        <label :hidden="!threadNotificationMode().startsWith('notifications')" class="flex gap-2 items-center min-h-11 text-[13px]">
+          <input type="checkbox" :checked="skipFinishedNotices()" @change="skipFinishedNotices.set($event.currentTarget.checked)" class="accent-neutral-900 dark:accent-neutral-100" />
+          Skip system notifications for finished turns
+        </label>
           <p role="status" :text="threadNotificationPermissionLabel()" class="m-0 text-neutral-600 dark:text-neutral-300"></p>
           <button type="button" :hidden="['granted', 'denied', 'unavailable'].includes(threadNotificationPermission())" :disabled="!threadAttentionController()" @click="threadAttentionController()?.requestPermission()" class="px-3 min-h-11 border border-black/10 rounded-[6px] dark:border-white/15">Allow notifications</button>
         </div>
@@ -3490,6 +3494,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const threadNotice = state(null)
   const threadNoticeVisible = derived(() => Boolean(threadNotice() && inAppThreadNotices()
     && !startedBackgroundThread() && !modelBatchNotice()?.length && !pendingModelBatches()?.length))
+  const skipFinishedNotices = useLocalStorage('harness.thread-notifications-skip-finished', false)
   const threadNotificationPermission = state('unknown')
   const threadAttentionController = state(null)
   let watchThreadAttention = () => {}
@@ -12122,6 +12127,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
         return true
       }
       if (event.profileId !== undefined) {
+      skipFinished: skipFinishedNotices,
         if (event.profileId === profileSettingsId) applyScope(profilePins)
         return true
       }
