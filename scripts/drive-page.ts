@@ -3678,9 +3678,10 @@ await followUpClient.routeWebSocket('**/ws', async (route) => {
   disconnectFollowUpClient = () => route.close({ code: 1001 })
 })
 const uploadReceipts: string[] = []
+let offlineUploads = 0
 await followUpClient.route('**/composer-attachments?**', async (route) => {
   if (route.request().method() !== 'POST') { await route.continue(); return }
-  if (routeOffline) { await route.abort(); return }
+  if (routeOffline) { offlineUploads++; await route.abort(); return }
   // Playwright WebKit's route.fetch() cannot read the File body. Let the
   // browser deliver it directly there and inject a lost receipt in Chromium.
   if (browserName === 'webkit' || uploadReceipts.length) { await route.continue(); return }
@@ -3708,11 +3709,13 @@ await phone.locator('[data-prompt]').fill('Follow-up fixture: offline task')
 const offlineFile = { name: 'offline-notes.txt', mimeType: 'text/plain', buffer: Buffer.from('P17 offline attachment bytes') }
 await phone.locator('[data-composer-file-input]').setInputFiles(offlineFile)
 await phone.locator('[data-composer-file][data-status="queued"]').waitFor()
+offlineUploads = 0
 await phone.reload()
 await phone.locator('[data-composer-file][data-status="queued"]').filter({ hasText: offlineFile.name }).waitFor()
 check('the disconnected composer restores its attachment after reload', await phone.locator('[data-prompt]').inputValue() === 'Follow-up fixture: offline task')
 await phone.getByRole('button', { name: 'Queue', exact: true }).click()
 await phoneQueue.getByText('Waiting to sync').waitFor()
+check('a restored attachment waits for the host before it is sent again', offlineUploads === 0)
 await phone.reload()
 await phoneQueue.getByText('Follow-up fixture: offline task').waitFor()
 check('offline text, its attachment, and host queue survive the browser closing and reopening',

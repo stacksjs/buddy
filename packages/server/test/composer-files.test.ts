@@ -23,14 +23,14 @@ interface Harness {
 }
 
 /** The island's state, as plain values. */
-function harness(overrides: { inputBlocked?: () => boolean, cache?: ComposerFileCache, initial?: ComposerDraftFile[] } = {}): Harness {
+function harness(overrides: { inputBlocked?: () => boolean, cache?: ComposerFileCache, initial?: ComposerDraftFile[], online?: () => boolean, queued?: (key: string) => boolean, drafting?: () => boolean } = {}): Harness {
   let held: ComposerDraftFile[] = overrides.initial ?? []
   const sources = new Map<string, File>()
   const errors: string[] = []
   let keys = 0
   const actions = createComposerFileActions({
     files: () => held,
-    upload: () => ({ scope: 'session:1', draft: 'draft-1' }),
+    upload: () => overrides.drafting?.() === false ? undefined : { scope: 'session:1', draft: 'draft-1' },
     setFiles: (files) => { held = files },
     setError: (message) => { errors.push(message) },
     inputBlocked: overrides.inputBlocked ?? (() => false),
@@ -39,6 +39,8 @@ function harness(overrides: { inputBlocked?: () => boolean, cache?: ComposerFile
     sources,
     scope: 'session:1',
     cache: overrides.cache,
+    online: overrides.online,
+    queued: overrides.queued,
   })
   return { actions, files: () => held, sources, errors }
 }
@@ -189,6 +191,51 @@ describe('composer attachments while the host is away', () => {
 
 describe('a file kept for a queued message', () => {
   const target = { scope: 'session:1', draft: 'draft-1' }
+  const waiting = (): ComposerDraftFile[] => [{ key: 'k1', name: 'notes.txt', size: 5, status: 'queued', durable: true }]
+
+  it('waits for the host instead of trying while it is away', async () => {
+    let sent = 0
+    globalThis.fetch = (() => { sent++; return Promise.resolve(Response.json({ id: 'att_1', name: 'notes.txt', size: 5 })) }) as unknown as typeof fetch
+    let online = false
+    const cache: ComposerFileCache = { get: async () => attachment(), put: async () => {}, remove: async () => {} }
+    const { actions, files } = harness({ cache, initial: waiting(), online: () => online })
+    await actions.retryPending()
+    expect(sent).toBe(0)
+    expect(files()[0]!.status).toBe('queued')
+    online = true
+    await actions.retryPending()
+    expect(sent).toBe(1)
+    expect(files()[0]!.status).toBe('ready')
+  })
+
+  it('can be queued offline after a reload cut its upload off', async () => {
+    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch
+    const cache: ComposerFileCache = { get: async () => attachment(), put: async () => {}, remove: async () => {} }
+    const { actions, files } = harness({ cache, initial: [{ ...waiting()[0]!, status: 'uploading' }], online: () => false })
+    await actions.retryPending()
+    expect(files()[0]).toMatchObject({ status: 'queued', durable: true })
+  })
+
+  it.each(['before its upload starts', 'while its upload runs'])('keeps its bytes when the message is queued %s', async (moment) => {
+    const requests: string[] = []
+    let drafting = true
+    const queue = () => { drafting = false }
+    globalThis.fetch = ((_: string, init: RequestInit) => {
+      requests.push(init.method!)
+      if (moment === 'while its upload runs') queue()
+      return Promise.resolve(Response.json({ id: 'att_1', name: 'notes.txt', size: 5 }))
+    }) as unknown as typeof fetch
+    const removed: string[] = []
+    const cache: ComposerFileCache = {
+      get: async () => { if (moment === 'before its upload starts') queue(); return attachment() },
+      put: async () => {}, remove: async (_, key) => { removed.push(key) },
+    }
+    const { actions } = harness({ cache, initial: waiting(), drafting: () => drafting, queued: key => !drafting && key === 'k1' })
+    await actions.retryPending()
+    await settle()
+    expect(removed).toEqual([])
+    expect(requests).not.toContain('DELETE')
+  })
 
   it('is not sent when its contents cannot be read', async () => {
     let sent = 0

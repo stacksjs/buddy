@@ -11376,6 +11376,9 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       setError: message => composerFilesError.set(message), inputBlocked: () => startPending() || Boolean(editingFollowUp()),
       newKey: composerDraftTools.newComposerDraftId, focusEditor: () => promptRef.current?.focus(),
       sources: composerUploadSources, scope: uploadScope,
+      // Trying while the thread is offline would hold the Queue button for nothing.
+      online: () => !sessionId || sessionOnline(),
+      queued: key => (localFollowUps() || []).some(entry => entry.deferredUploads?.files.some(file => file.key === key)),
     }))
     const sidebar = sidebarRef.current
     const discardTemplate = draftDiscardTemplate.current

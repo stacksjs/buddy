@@ -27,6 +27,10 @@ interface ComposerFileOptions {
   sources: Map<string, File>
   scope: string
   cache?: ComposerFileCache
+  /** Whether the host can take an upload now. */
+  online?: () => boolean
+  /** Whether a queued message holds this file, which then sends and removes it. */
+  queued?: (key: string) => boolean
 }
 
 function attachmentUrl(upload: ComposerUploadSource, id = '', name = ''): string {
@@ -76,7 +80,7 @@ export async function uploadComposerFile(target: ComposerUploadSource, key: stri
 }
 
 export function createComposerFileActions(options: ComposerFileOptions) {
-  const { files, upload, setFiles, setError, inputBlocked, newKey, focusEditor, sources, scope, cache = composerFileCache } = options
+  const { files, upload, setFiles, setError, inputBlocked, newKey, focusEditor, sources, scope, cache = composerFileCache, online = () => true, queued = () => false } = options
   const inFlight = new Set<string>()
 
   async function sendFile(key: string): Promise<void> {
@@ -100,7 +104,7 @@ export function createComposerFileActions(options: ComposerFileOptions) {
       if (source.size > MAX_QUESTION_FILE_BYTES) throw new Error('This file exceeds the attachment size limit.')
       const durable = draftFile.durable || !memory || await cache.put(target, key, source).then(() => true, () => false)
       if (!update({ status: 'uploading', error: '', durable })) {
-        if (!sources.has(key)) await cache.remove(target, key).catch(() => {})
+        if (!sources.has(key) && !queued(key)) await cache.remove(target, key).catch(() => {})
         return
       }
       const file = await uploadComposerFile(target, key, source)
@@ -108,7 +112,7 @@ export function createComposerFileActions(options: ComposerFileOptions) {
         sources.delete(key)
         if (durable) await cache.remove(target, key).catch(() => {})
       }
-      else if (!sources.has(key)) releaseComposerUploads(target, [{ ...draftFile, ...file }])
+      else if (!sources.has(key) && !queued(key)) releaseComposerUploads(target, [{ ...draftFile, ...file }])
     }
     catch (cause) {
       if (cause instanceof ComposerUploadConnectionError) update({ status: 'queued', error: '' })
@@ -180,7 +184,8 @@ export function createComposerFileActions(options: ComposerFileOptions) {
     retry: sendFile,
     /** Every file that was waiting for the host, now that it is back. */
     async retryPending(): Promise<void> {
-      const waiting = files().filter(file => file.status === 'queued' || file.status === 'uploading')
+      // An upload cut off by a reload is tried even offline, which marks it as waiting.
+      const waiting = files().filter(file => file.status === 'uploading' || (file.status === 'queued' && online()))
       await Promise.all(waiting.map(file => sendFile(file.key)))
     },
     remove(key: string) {
