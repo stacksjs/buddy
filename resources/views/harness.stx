@@ -2578,6 +2578,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const diffReviewError = state('')
   const diffLineSelection = state(null)
   const diffLineNotice = state('')
+  const diffComment = state('')
   const diffLineReveal = state(null)
   const diffContexts = state(new Map())
   const diffContextRequests = new Map()
@@ -9473,17 +9474,48 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
 
   function isDiffLineSelected(path, side, line) {
     const selected = diffLineSelection()
-    return selected?.path === path && selected.side === side && selected.line === line
+    if (selected?.path !== path || selected.side !== side || line == null) return false
+    const { start, end } = diffTools.diffSelectionRange(selected)
+    return line >= start && line <= end
   }
 
-  function selectDiffLine(path, side, line) {
-    diffLineSelection.set({ path, side, line })
+  function selectDiffLine(path, side, line, extend = false) {
+    const next = { path, side, line }
+    diffLineSelection.set(extend ? diffTools.extendDiffSelection(diffLineSelection(), next) : next)
     diffLineNotice.set('')
+  }
+
+  const diffSelectionLabel = derived(() => {
+    const selection = diffLineSelection()
+    return selection && diffTools ? diffTools.diffSelectionLabel(selection) + ' · ' + selection.path : ''
+  })
+
+  function commentOnDiffLines(event) {
+    event.preventDefault()
+    const selection = diffLineSelection()
+    const comment = diffComment().trim()
+    const box = promptRef.current
+    if (!selection || !comment) return
+    if (!box || box.form?.hidden || box.readOnly || startPending()) {
+      diffLineNotice.set('Open the message box to comment on these lines.')
+      return
+    }
+    diffTools.commentOnDiffLines(box, { ...selection, path: diffWorkingFile(selection.path) }, diffHunks().get(selection.path), comment)
+    promptEdited()
+    diffComment.set('')
+    diffLineNotice.set('Added to your message.')
+    diffTools.revealWorkspaceDiffLine(changesPane.current, selection, true)
+  }
+
+  function submitDiffComment(event) {
+    if (event.key !== 'Enter' || event.isComposing || !(event.metaKey || event.ctrlKey)) return
+    event.stopPropagation()
+    commentOnDiffLines(event)
   }
 
   function navigateDiffLines(event) {
     const selected = diffTools?.moveWorkspaceDiffLine(event)
-    if (selected) selectDiffLine(selected.path, selected.side, selected.line)
+    if (selected) selectDiffLine(selected.path, selected.side, selected.line, event.shiftKey)
   }
 
   function revealSelectedDiffLine() {

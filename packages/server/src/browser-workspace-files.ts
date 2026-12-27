@@ -245,17 +245,26 @@ export function linesBetween(text: string, from: number, to: number): WorkspaceL
   return { start: line(from), end: line(text[to - 1] === '\n' ? to - 1 : to) }
 }
 
-/** Put the lines in the message at the caret, as a link and a code block. */
-export function quoteWorkspaceLines(editor: HTMLTextAreaElement, path: string, source: string, { start, end }: WorkspaceLines): void {
-  const code = source.split('\n').slice(start - 1, end).join('\n')
-  const fence = '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/gu), match => match[0].length + 1)))
-  const extension = /\.([a-z0-9]+)$/iu.exec(path)?.[1]?.toLowerCase() ?? ''
+/** A code fence longer than any inside the code. */
+export function fenceFor(code: string): string {
+  return '`'.repeat(Math.max(3, ...Array.from(code.matchAll(/`+/gu), match => match[0].length + 1)))
+}
+
+/** Put a block in the message at the caret, apart from what precedes it. */
+export function insertBlock(editor: HTMLTextAreaElement, block: string): void {
   const { selectionStart, selectionEnd, value } = editor
   const before = value.slice(0, selectionStart)
   const gap = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+  editor.setRangeText(gap + block, selectionStart, selectionEnd, 'end')
+}
+
+/** Put the lines in the message at the caret, as a link and a code block. */
+export function quoteWorkspaceLines(editor: HTMLTextAreaElement, path: string, source: string, { start, end }: WorkspaceLines): void {
+  const code = source.split('\n').slice(start - 1, end).join('\n')
+  const fence = fenceFor(code)
+  const extension = /\.([a-z0-9]+)$/iu.exec(path)?.[1]?.toLowerCase() ?? ''
   const lines = start === end ? `line ${start}` : `lines ${start}-${end}`
-  const quote = `${gap}${fileLink(path)}, ${lines}:\n${fence}${extension}\n${code}\n${fence}\n`
-  editor.setRangeText(quote, selectionStart, selectionEnd, 'end')
+  insertBlock(editor, `${fileLink(path)}, ${lines}:\n${fence}${extension}\n${code}\n${fence}\n`)
 }
 
 export function scrollWorkspaceFileLine(element: HTMLElement | undefined, line: number, column = 0): void {

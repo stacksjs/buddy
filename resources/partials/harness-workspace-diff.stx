@@ -225,12 +225,12 @@
                                 :hidden="diffLayout() === 'split'" :disabled="cell?.before == null" :aria-hidden="cell?.before == null"
                                 :data-diff-number="cell?.before" :aria-label="'Before line ' + cell?.before"
                                 :aria-pressed="isDiffLineSelected(file.path, 'before', cell?.before) ? 'true' : 'false'"
-                                :text="cell?.before ?? ''" @click="selectDiffLine(file.path, 'before', cell.before)"></button>
+                                :text="cell?.before ?? ''" @click="selectDiffLine(file.path, 'before', cell.before, $event.shiftKey)"></button>
                               <button type="button" data-diff-line-number :data-diff-side="diffGutterSide(side)" tabindex="-1"
                                 :disabled="cell?.[diffGutterSide(side)] == null" :aria-hidden="cell?.[diffGutterSide(side)] == null"
                                 :data-diff-number="cell?.[diffGutterSide(side)]" :aria-label="(diffGutterSide(side) === 'before' ? 'Before line ' : 'After line ') + cell?.[diffGutterSide(side)]"
                                 :aria-pressed="isDiffLineSelected(file.path, diffGutterSide(side), cell?.[diffGutterSide(side)]) ? 'true' : 'false'"
-                                :text="cell?.[diffGutterSide(side)] ?? ''" @click="selectDiffLine(file.path, diffGutterSide(side), cell[diffGutterSide(side)])"></button>
+                                :text="cell?.[diffGutterSide(side)] ?? ''" @click="selectDiffLine(file.path, diffGutterSide(side), cell[diffGutterSide(side)], $event.shiftKey)"></button>
                               <span data-diff-mark aria-hidden="true" :text="cell?.kind === 'addition' ? '+' : cell?.kind === 'deletion' ? '−' : ''"></span>
                               <div data-diff-line-content>
                                 <span class="sr-only" :text="diffLineLabel(cell, side)"></span>
@@ -258,12 +258,18 @@
   </div>
   <footer data-diff-line-actions hidden :hidden="!diffLineSelection() && !diffLineNotice()">
     <div class="flex-1 min-w-0">
-      <p hidden :hidden="!diffLineSelection()" class="truncate" :title="diffLineSelection()?.path" :text="(diffLineSelection()?.side === 'before' ? 'Before' : 'After') + ' line ' + diffLineSelection()?.line + ' · ' + diffLineSelection()?.path"></p>
+      <p hidden :hidden="!diffLineSelection()" class="truncate" :title="diffLineSelection()?.path" :text="diffSelectionLabel()"></p>
       <p role="status" hidden :hidden="!diffLineNotice()" :text="diffLineNotice()"></p>
     </div>
     <button type="button" :hidden="!diffLineSelection()" @click="copyDiffLineLink">Copy line link</button>
     @if(workspaceEditorAllowed)
       <button type="button" :hidden="!canOpenDiffLineInEditor()" @click="chooseDiffEditor($event)" aria-haspopup="dialog">Open line in editor</button>
     @endif
+    <form data-diff-comment hidden :hidden="!diffLineSelection() || Boolean(threadNavigation().archivedAt)" @submit="commentOnDiffLines" class="flex gap-2 items-end basis-full">
+      <textarea rows="2" aria-label="Comment on the selected lines" placeholder="Comment on these lines" title="Shift-click another line number to select a range"
+        :value="diffComment()" @input="diffComment.set($event.target.value)" @keydown="submitDiffComment"
+        class="flex-1 min-w-0 px-2 py-1 bg-transparent border rounded-md resize-none"></textarea>
+      <button type="submit" :disabled="!diffComment().trim()">Add to message</button>
+    </form>
   </footer>
 </section>

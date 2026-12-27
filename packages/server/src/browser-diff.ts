@@ -430,8 +430,9 @@ export function focusWorkspaceDiffFile(pane: Element | undefined, path: string):
 }
 
 export function moveWorkspaceDiffLine(event: KeyboardEvent): DiffLineLocation | null {
-  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null
-  if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return null
+  if (event.altKey || event.metaKey || event.ctrlKey) return null
+  // Shift extends the selection, which stays on one side.
+  if (!(event.shiftKey ? ['ArrowDown', 'ArrowUp'] : ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End']).includes(event.key)) return null
   const patch = event.currentTarget as HTMLElement
   const active = (event.target as Element).closest<HTMLButtonElement>('[data-diff-side]')
   const rows = [...patch.querySelectorAll('[data-diff-row]:not([hidden])')]
