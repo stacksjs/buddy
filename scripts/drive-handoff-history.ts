@@ -1,7 +1,7 @@
 /** Reproduce an omitted history read with an installed provider and a local model fixture. */
 import type { DriverConfig, ProviderEvent } from '../packages/drivers/src/types'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
@@ -13,10 +13,17 @@ import { registry } from '../packages/drivers/src/registry'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 
+/** The Claude Code that comes with the Agent SDK, for a machine without its own. */
+function sdkClaude(): string | undefined {
+  const path = join(import.meta.dir, `../node_modules/@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`)
+  return existsSync(path) ? path : undefined
+}
+
 const target = process.env.HARNESS_HANDOFF_PROVIDER === 'codex' ? CodexDriver
   : process.env.HARNESS_HANDOFF_PROVIDER === 'pi' ? registry.pi : ClaudeDriver
 const source = target.kind === 'claude' ? 'codex' : 'claude'
 const binaryPath = (target.kind === 'pi' ? process.env.HARNESS_PI_BINARY : undefined) ?? Bun.which(target.kind)
+  ?? (target.kind === 'claude' ? sdkClaude() : undefined)
 assert.ok(binaryPath, `Install ${target.kind} for this drive.`)
 const root = mkdtempSync(join(tmpdir(), 'harness-handoff-history-'))
 const databasePath = join(root, 'fixture.sqlite')
