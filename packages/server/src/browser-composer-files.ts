@@ -54,11 +54,15 @@ export function releaseComposerUploads(source: ComposerUploadSource, files: Pick
 export class ComposerUploadConnectionError extends Error {}
 
 export async function uploadComposerFile(target: ComposerUploadSource, key: string, source: File): Promise<Pick<ComposerAttachment, 'id' | 'name' | 'size' | 'image'>> {
+  // The bytes, not the File: on iOS, one put together after the app restarted
+  // reached the host with nothing in it.
+  const body = await source.arrayBuffer()
+  if (body.byteLength !== source.size) throw new Error(`Could not read ${source.name}. Attach it again.`)
   let response: Response
   try {
     response = await fetch(attachmentUrl(target, '', source.name), {
       method: 'POST',
-      body: source,
+      body,
       headers: { 'Content-Type': source.type || 'application/octet-stream', 'Idempotency-Key': key },
     })
   }

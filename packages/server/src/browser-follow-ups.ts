@@ -156,7 +156,7 @@ export function createFollowUpActions(options: FollowUpOptions) {
       if (file.id) continue
       if (disposed || !online()) throw new ComposerUploadConnectionError('The host is disconnected.')
       const cached = await composerFileCache.get(source, file.key)
-      if (!cached) throw new Error(`Could not recover ${file.name}. Remove this queued message and attach the file again.`)
+      if (cached?.size !== file.size) throw new Error(`Could not recover ${file.name}. Remove this queued message and attach the file again.`)
       const uploaded = await uploadComposerFile(source, file.key, cached)
       prepared[index] = { ...file, ...uploaded, status: 'ready' }
       if (!disposed) updateLocal(entry.id, { deferredUploads: { source, files: [...prepared] } }, true)

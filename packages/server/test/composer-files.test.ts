@@ -10,7 +10,8 @@
 import type { ComposerFileCache } from '../src/browser-composer-file-cache'
 import type { ComposerDraftFile } from '../src/browser-composer-files'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { composerFileStatus, createComposerFileActions } from '../src/browser-composer-files'
+import { composerFileCache } from '../src/browser-composer-file-cache'
+import { composerFileStatus, createComposerFileActions, uploadComposerFile } from '../src/browser-composer-files'
 
 const realFetch = globalThis.fetch
 
@@ -124,7 +125,7 @@ describe('composer attachments while the host is away', () => {
     expect(saved.size).toBe(1)
 
     globalThis.fetch = (async (_url, init) => {
-      expect(await (init?.body as File).text()).toBe('hello')
+      expect(new TextDecoder().decode(init?.body as ArrayBuffer)).toBe('hello')
       expect(new Headers(init?.headers).get('Idempotency-Key')).toBe(draft.files()[0]!.key)
       return Response.json({ id: 'att_1', name: 'notes.txt', size: 5, image: false })
     }) as typeof fetch
@@ -183,5 +184,41 @@ describe('composer attachments while the host is away', () => {
     actions.add([attachment()])
     await settle()
     expect(files()).toEqual([])
+  })
+})
+
+describe('a file kept for a queued message', () => {
+  const target = { scope: 'session:1', draft: 'draft-1' }
+
+  it('is not sent when its contents cannot be read', async () => {
+    let sent = 0
+    globalThis.fetch = (() => { sent++; return Promise.resolve(Response.json({ id: 'att_1' })) }) as unknown as typeof fetch
+    const hollow = attachment()
+    hollow.arrayBuffer = () => Promise.resolve(new ArrayBuffer(0))
+    await expect(uploadComposerFile(target, 'k1', hollow)).rejects.toThrow('Could not read notes.txt. Attach it again.')
+    expect(sent).toBe(0)
+    await expect(composerFileCache.put(target, 'k1', hollow)).rejects.toThrow('Could not read notes.txt.')
+  })
+
+  it('reports a store that will not start instead of waiting for it', async () => {
+    const original = globalThis.indexedDB
+    let closed = 0
+    globalThis.indexedDB = {
+      open() {
+        const request = { result: { transaction() { throw new Error('The database is closing.') }, close() { closed++ } } } as unknown as IDBOpenDBRequest
+        queueMicrotask(() => {
+          // A browser reports what a handler throws and carries on.
+          try { request.onsuccess?.({} as Event) }
+          catch {}
+        })
+        return request
+      },
+    } as unknown as IDBFactory
+    try {
+      const outcome = await Promise.race([composerFileCache.get(target, 'k1').catch(error => error.message), Bun.sleep(200).then(() => 'still waiting')])
+      expect(outcome).toBe('The database is closing.')
+      expect(closed).toBe(1)
+    }
+    finally { globalThis.indexedDB = original }
   })
 })

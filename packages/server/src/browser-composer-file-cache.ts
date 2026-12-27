@@ -23,15 +23,23 @@ function access<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => ID
     request.onerror = () => reject(request.error)
     request.onsuccess = () => {
       const db = request.result
-      const transaction = db.transaction(storeName, mode)
-      const operation = work(transaction.objectStore(storeName))
-      transaction.oncomplete = () => {
-        db.close()
-        resolve(operation.result)
+      try {
+        const transaction = db.transaction(storeName, mode)
+        const operation = work(transaction.objectStore(storeName))
+        transaction.oncomplete = () => {
+          db.close()
+          resolve(operation.result)
+        }
+        transaction.onabort = () => {
+          db.close()
+          reject(transaction.error)
+        }
       }
-      transaction.onabort = () => {
+      catch (error) {
+        // An error thrown in this handler would reach nobody, and a queued
+        // message would wait for this file for good.
         db.close()
-        reject(transaction.error)
+        reject(error)
       }
     }
   })
@@ -41,6 +49,7 @@ export const composerFileCache: ComposerFileCache = {
   async put({ scope, draft }, key, file) {
     // WebKit does not reliably clone files obtained through drag and drop.
     const record = { name: file.name, type: file.type, bytes: await file.arrayBuffer() }
+    if (record.bytes.byteLength !== file.size) throw new Error(`Could not read ${file.name}.`)
     await access('readwrite', store => store.put(record, [scope, draft, key]))
   },
   async get({ scope, draft }, key) {
