@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
+import { installCraft } from './support/craft'
 
 /** Bun and Craft take 34 MB of it compressed. A jump means something new got in. */
 const MAX_DMG_MEGABYTES = 80
@@ -21,14 +22,22 @@ if (process.platform !== 'darwin') throw new Error('The Mac app is built on a Ma
 
 const root = resolve(import.meta.dir, '..')
 const output = join(root, 'storage/framework/desktop-dmg')
-const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }
+const { version, devDependencies } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+  version: string
+  devDependencies: Record<string, string>
+}
+const craftVersion = devDependencies['craft-native']!
 const dmg = join(output, `Harness-${version}.dmg`)
+
+// CRAFT_BIN packages a Craft build of your own.
+const craft = process.env.CRAFT_BIN
+  || await installCraft({ version: craftVersion, arch: process.arch, directory: join(root, 'storage/framework/runtime') })
 
 function run(...command: string[]): void {
   const { exitCode } = Bun.spawnSync(command, {
     cwd: root, stdio: ['ignore', 'inherit', 'inherit'],
     // The app runs on Bun, so Bun builds it, whichever runtime `buddy` prefers.
-    env: { ...process.env, HARNESS_RUNTIME: 'bun' },
+    env: { ...process.env, HARNESS_RUNTIME: 'bun', CRAFT_BIN: craft },
   })
   if (exitCode !== 0) throw new Error(`${command.join(' ')} exited with ${exitCode}.`)
 }
@@ -40,7 +49,11 @@ for (const file of [dmg, join(output, 'update.json')]) rmSync(file, { force: tru
 run('./buddy', 'build:dmg')
 
 if (!existsSync(dmg) || !existsSync(join(output, 'update.json'))) throw new Error(`buddy build:dmg left no installer at ${dmg}.`)
-run('codesign', '--verify', '--deep', '--strict', join(root, 'storage/framework/desktop-dist/Harness.app'))
+const app = join(root, 'storage/framework/desktop-dist/Harness.app')
+run('codesign', '--verify', '--deep', '--strict', app)
+const packaged = Bun.spawnSync([join(app, 'Contents/MacOS/craft-runtime'), '--version']).stdout.toString()
+if (!process.env.CRAFT_BIN && !packaged.includes(`craft version ${craftVersion}\n`))
+  throw new Error(`The app carries ${packaged.split('\n')[0] || 'an unknown Craft'}, not ${craftVersion}.`)
 const megabytes = statSync(dmg).size / 1024 / 1024
 if (megabytes > MAX_DMG_MEGABYTES) throw new Error(`The installer is ${megabytes.toFixed(0)} MB, over its ${MAX_DMG_MEGABYTES} MB limit.`)
 console.log(`Built ${dmg}, ${megabytes.toFixed(0)} MB`)
