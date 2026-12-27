@@ -48,19 +48,25 @@ jobs:
       - run: test "$(bun --version)" = 1.3.14
       - run: bun install --frozen-lockfile
       - run: ./node_modules/.bin/playwright-core install --with-deps "$HARNESS_BROWSER"
-      - run: bun --config=/dev/null scripts/drive-direct-pairing.ts
+      # Each check runs whatever the others did, so one run shows every failure.
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-direct-pairing.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/direct-pairing
-      - run: bun --config=/dev/null scripts/drive-app-update.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-app-update.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/app-update
-      - run: bun --config=/dev/null scripts/drive-environments.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-environments.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/environments
-      - run: bun --config=/dev/null scripts/drive-approval-feedback.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-approval-feedback.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/approval-feedback
-      - run: bun --config=/dev/null scripts/drive-permission-modes.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-permission-modes.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/permission-modes
       - uses: actions/setup-node@v4
@@ -69,95 +75,125 @@ jobs:
       - name: Install the Pi fixture CLI
         run: npm install --prefix "$RUNNER_TEMP/harness-pi" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.84.3
       - name: Verify Pi account, approval, and resume
+        if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-pi.ts
         env:
           HARNESS_PI_BINARY: ${{ runner.temp }}/harness-pi/node_modules/.bin/pi
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/pi
-      - run: bun --config=/dev/null scripts/drive-agent-picker.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-agent-picker.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/agent-picker
-      - run: bun --config=/dev/null scripts/drive-workspace-tools.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-workspace-tools.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/workspace-tools
-      - run: bun --config=/dev/null scripts/drive-diff-comments.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-diff-comments.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/diff-comments
-      - run: bun --config=/dev/null scripts/drive-file-editor.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-file-editor.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/file-editor
-      - run: bun --config=/dev/null scripts/drive-handoff-history.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-handoff-history.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/handoff-history
-      - run: bun --config=/dev/null scripts/drive-pull-request-watch.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-pull-request-watch.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/pull-request-watch
-      - run: bun --config=/dev/null scripts/drive-settings-transfer.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-settings-transfer.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/settings-transfer
-      - run: bun --config=/dev/null scripts/drive-custom-agent.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-custom-agent.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/custom-agent
-      - run: bun --config=/dev/null scripts/drive-shared-thread.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-shared-thread.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/shared-thread
-      - run: bun --config=/dev/null scripts/drive-composer-images.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-composer-images.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/composer-images
-      - run: bun --config=/dev/null scripts/drive-threads.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-threads.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/threads
-      - run: bun --config=/dev/null scripts/drive-kiro.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-kiro.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/kiro
-      - run: bun --config=/dev/null scripts/drive-chat-settings.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-chat-settings.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
-      - run: bun --config=/dev/null scripts/drive-provider-updates.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-provider-updates.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/provider-updates
-      - run: bun --config=/dev/null scripts/drive-subagents.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-subagents.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/subagents
-      - run: bun --config=/dev/null scripts/drive-restart-continuation.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-restart-continuation.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/restart-continuation
-      - run: bun --config=/dev/null scripts/drive-assistant-citations.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-assistant-citations.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/assistant-citations
-      - run: bun --config=/dev/null scripts/drive-thread-mentions.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-thread-mentions.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/thread-mentions
-      - run: bun --config=/dev/null scripts/drive-mcp-servers.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-mcp-servers.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/mcp-servers
-      - run: bun --config=/dev/null scripts/drive-terminal-typography.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-terminal-typography.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/terminal-typography
-      - run: bun --config=/dev/null scripts/drive-thread-notifications.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-thread-notifications.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
-      - run: bun --config=/dev/null scripts/drive-usage.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-usage.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
-      - run: bun --config=/dev/null scripts/drive-licenses.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-licenses.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/licenses
-      - run: bun --config=/dev/null scripts/drive-workflows.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-workflows.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
-      - run: bun --config=/dev/null scripts/drive-stacked-pr.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-stacked-pr.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
-      - run: bun --config=/dev/null scripts/drive-issues.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-issues.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
-      - run: bun --config=/dev/null scripts/drive-azure-issues.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-azure-issues.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/azure-issues
-      - run: bun --config=/dev/null scripts/drive-linear-issues.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-linear-issues.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/linear-issues
-      - run: bun --config=/dev/null scripts/drive-page.ts
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-page.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
       - uses: actions/upload-artifact@v4
