@@ -39,6 +39,7 @@ import { resolveProjectRepository, scanProjectRepositories } from './project-rep
 import type { ProjectSetupScope } from './project-setup'
 import { openScratchWorkspace } from './scratch-workspace'
 import * as worktree from './worktree'
+import { batchText } from './text-batches'
 
 export interface RuntimeOptions {
   engine: Engine
@@ -684,7 +685,7 @@ export class ProviderRuntime {
         ...claudeResume,
       })
       if (!events) throw new Error('This provider does not support manual compaction in Harness.')
-      for await (const event of events) {
+      for await (const event of batchText(events)) {
         // A stopped session's remaining events are dropped rather than logged:
         // appending to a session the user has torn down writes history nobody
         // asked for, against a projection that has moved on.

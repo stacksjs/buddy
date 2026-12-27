@@ -1,46 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { evaluateIdleCompaction, LiveEventCoalescer, type StreamFrame } from '../src/stream-and-compaction'
+import { evaluateIdleCompaction } from '../src/stream-and-compaction'
 
-describe('Live event stream coalescer and idle context compaction planner', () => {
-  test('merges adjacent streaming deltas, preserves order around control frames, and respects byte budget', () => {
-    const flushed: StreamFrame[][] = []
-    const coalescer = new LiveEventCoalescer({
-      maxBufferedBytes: 1024,
-      onFlush: batch => flushed.push(batch),
-    })
-
-    coalescer.pushDelta({ sessionId: 1, turnId: 2, channel: 'assistant', text: 'Hel', seq: 1 })
-    coalescer.pushDelta({ sessionId: 1, turnId: 2, channel: 'assistant', text: 'lo ', seq: 2 })
-    coalescer.pushDelta({ sessionId: 1, turnId: 2, channel: 'assistant', text: 'world', seq: 3 })
-    coalescer.pushControl({ sessionId: 1, type: 'turn.completed', seq: 4 })
-
-    expect(flushed.length).toBe(1)
-    expect(flushed[0]).toEqual([
-      {
-        kind: 'delta',
-        sessionId: 1,
-        turnId: 2,
-        channel: 'assistant',
-        key: '',
-        text: 'Hello world',
-        firstSeq: 1,
-        lastSeq: 3,
-        mergedCount: 3,
-      },
-      {
-        kind: 'control',
-        sessionId: 1,
-        type: 'turn.completed',
-        seq: 4,
-      },
-    ])
-
-    // Exceeding byte budget auto-flushes immediately
-    coalescer.pushDelta({ sessionId: 1, turnId: 3, channel: 'tool-output', key: 'call-1', text: 'x'.repeat(1100), seq: 5 })
-    expect(flushed.length).toBe(2)
-    expect(coalescer.pendingCount()).toBe(0)
-  })
-
+describe('Idle context compaction planner', () => {
   test('triggers idle compaction only when above min context tokens and safe to run', () => {
     const idleSession = {
       state: 'idle' as const,

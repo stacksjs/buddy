@@ -71,7 +71,7 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Projects with several repositories | `subagents-and-multirepo.ts` | [#49751](https://github.com/pingdotgg/t3code/pull/49751) |
 | Hosted relay | `hosted-relay.ts` | v0.1.18 |
 | Context budget advice | `context-budget.ts` | Harness only. It estimates from text length, and Harness already shows the figures agents report. T3's context budget is a check on its own repository. |
-| Live delta coalescing | `stream-and-compaction.ts` | v0.1.19. Its idle compaction duplicates what Harness already does for Claude. |
+| Idle compaction planner | `stream-and-compaction.ts` | v0.1.19. It duplicates what Harness already does for Claude. Its text batching was replaced by `text-batches.ts`, which the runtime uses. |
 | Cross-environment search and environment rename | `workspace-parity.ts`, `thread-capabilities.ts` | [#49799](https://github.com/pingdotgg/t3code/pull/49799) |
 
 ## Missing
