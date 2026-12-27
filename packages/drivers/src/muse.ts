@@ -19,7 +19,6 @@ import type { ApprovalSelection, InputAnswer, InputQuestion, SteeringOutcome, Su
 import type { BackgroundSubagentEvent, Driver, DriverConfig, DriverProbeOptions, ProbeResult, ProviderEvent, ProviderInstance, StartTurnInput } from './types'
 import type { MuseReply } from './muse-host'
 import { readFile, realpath } from 'node:fs/promises'
-import process from 'node:process'
 import { offeredToolApproval } from '@harness/contract'
 import { probeBinary } from './cli-driver'
 import { EventQueue } from './event-queue'
