@@ -89,3 +89,12 @@ it('requires a matching GitLab host, project path, and issue number for a linked
   params.delete('issue')
   expect(parseLinkedPrompt(params, true)).toHaveProperty('error')
 })
+
+it('opens a GitLab or Forgejo request only in the repository it belongs to', () => {
+  const link = (prompt: string, repo: string) => parseLinkedPrompt(new URLSearchParams({ prompt, repo }), true)
+  const address = 'https://forge.example/group/app/pulls/3'
+  expect(link(address, 'forgejo:forge.example/group/app')).toMatchObject({ prompt: { repository: 'forgejo:forge.example/group/app', text: address } })
+  for (const [prompt, repo] of [[address, 'forgejo:other.example/group/app'], [address, 'gitlab:forge.example/group/app'],
+    ['Look at ' + address, 'forgejo:forge.example/group/app'], [address.replace('/pulls/', '/issues/'), 'forgejo:forge.example/group/app']] as const)
+    expect(link(prompt, repo)).toHaveProperty('error')
+})

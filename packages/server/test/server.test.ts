@@ -3986,7 +3986,7 @@ describe('harness serve — HTTP', () => {
       const otherProfile = [...harness.engine.current.profiles.values()].find(item => item.name === 'Other reviews')!
       const switched = await (await list({ ...formScope, profile: String(otherProfile.id) })).text()
       expect(switched).toContain('data-detail="false"')
-      expect(switched).not.toContain('Choose a pull request in a trusted GitHub project in this profile.')
+      expect(switched).not.toContain('Choose a pull request in a trusted project in this profile.')
       const liveResults = (params: Record<string, string>, init?: RequestInit) =>
         fetch(host + '/pull-requests/results?' + new URLSearchParams(params), init)
       const liveQuery = 'draft:false "Small report"'
@@ -5899,11 +5899,11 @@ describe('harness serve — HTTP', () => {
       expect(await fetch(review + '?q=missing-title').then(response => response.text())).toContain('No pull requests match these filters.')
       expect(await fetch(review + '?q=the+report').then(response => response.text())).toContain('Review the report')
       expect(await fetch(review + '?selectedUrl=example%2Fprivate%238').then(response => response.text()))
-        .toContain('Choose a pull request in a trusted GitHub project in this profile.')
+        .toContain('Choose a pull request in a trusted project in this profile.')
       await dispatch('pr-review-other-profile', { type: 'profile.create', name: 'Other profile' })
       const other = derivedId('pr-review-other-profile')
       const otherView = await fetch(detail + '&profile=' + other).then(response => response.text())
-      expect(otherView).toContain('Choose a pull request in a trusted GitHub project in this profile.')
+      expect(otherView).toContain('Choose a pull request in a trusted project in this profile.')
       expect(otherView).not.toContain('Review the report')
       const crossProfile = host + '/prompt-link/pull-request?' + new URLSearchParams({ pr: url, profile: String(other) })
       expect(await fetch(crossProfile).then(response => response.json())).toEqual({ project: null, canCheckOut: true })

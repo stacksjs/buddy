@@ -100,15 +100,15 @@ export async function gitLabIssueCredential(repository: GitLabIssueRepository, s
   throw new RepositoryPullRequestError('Sign in with the current GitLab CLI on this host to update issues.', 401)
 }
 
-async function api(repository: GitLabIssueRepository, endpoint: string, signal: AbortSignal,
-  request?: { body?: object, credential?: string, success?: number },
+export async function gitLabRequest(repository: GitLabIssueRepository, endpoint: string, signal: AbortSignal,
+  request?: { method?: 'POST' | 'PUT', body?: object, credential?: string, success?: number | number[] },
 ) {
   const glab = gitLabCli()
   if (!glab) throw new RepositoryPullRequestError('Install the GitLab CLI on this host to read issues.')
   // The CLI flag rejects ports. Its configured host can include one.
   const explicitHost = repository.host.includes(':') ? [] : ['--hostname', repository.host]
   const child = Bun.spawn([glab, 'api', endpoint, ...explicitHost, '--include',
-    ...(request?.body ? ['--method', 'POST', '--input', '-', '--header', 'Content-Type: application/json'] : []),
+    ...(request?.body ? ['--method', request.method ?? 'POST', '--input', '-', '--header', 'Content-Type: application/json'] : []),
   ], {
     cwd: repository.path, env: { ...gitLabEnvironment(repository, request?.credential), GITLAB_HOST: repository.host },
     stdin: request?.body ? new Blob([JSON.stringify(request.body)]) : 'ignore',
@@ -121,7 +121,7 @@ async function api(repository: GitLabIssueRepository, endpoint: string, signal: 
   if (status === 429) throw new RepositoryPullRequestError('GitLab is rate limiting requests. Try again shortly.', status)
   if (status === 401 || status === 403 || (!status && exit !== 0))
     throw new RepositoryPullRequestError('GitLab access is unavailable. Check glab auth status for this host.', status)
-  if (status !== (request?.success ?? 200) || !split) throw new RepositoryPullRequestError('GitLab could not load this resource.', status)
+  if (![request?.success ?? 200].flat().includes(status) || !split) throw new RepositoryPullRequestError('GitLab could not load this resource.', status)
   let body: unknown
   try { body = JSON.parse(output.slice(split.index + split[0].length)) }
   catch { throw new RepositoryPullRequestError('GitLab returned an unreadable response.') }
@@ -171,7 +171,7 @@ function missingGitLabField(errors: GitLabGraphQLError[] | undefined, fieldName:
 
 export async function gitLabGraphQL(repository: GitLabIssueRepository, query: string, variables: object, signal: AbortSignal, credential?: IssueCredential) {
   if (credential?.type !== 'oauth2')
-    return (await api(repository, 'graphql', signal, { body: { query, variables }, credential: credential?.token })).body
+    return (await gitLabRequest(repository, 'graphql', signal, { body: { query, variables }, credential: credential?.token })).body
 
   // Overriding the token in glab's environment changes it to PAT authentication.
   // Preserve the resolved OAuth account by sending its access token as a Bearer credential.
@@ -195,7 +195,7 @@ export async function gitLabIssueRest(repository: GitLabIssueRepository, endpoin
   credential: IssueCredential, body?: object,
 ) {
   const success = body ? 201 : 200
-  if (credential.type === 'pat') return api(repository, endpoint, signal, { credential: credential.token, body, success })
+  if (credential.type === 'pat') return gitLabRequest(repository, endpoint, signal, { credential: credential.token, body, success })
   const [path, search] = endpoint.split('?')
   const url = new URL(credential.endpoint)
   url.pathname = url.pathname.replace(/\/graphql$/u, '/v4/') + path
@@ -430,7 +430,7 @@ export async function searchGitLabIssueChoices(repository: GitLabIssueRepository
   const limit = 50
   const query = new URLSearchParams({ [labels ? 'search' : 'query']: search, per_page: String(limit) })
   if (labels) query.set('include_ancestor_groups', 'true')
-  const reply = await api(repository, projectPath(repository) + (labels ? '/labels?' : '/members/all?') + query, signal)
+  const reply = await gitLabRequest(repository, projectPath(repository) + (labels ? '/labels?' : '/members/all?') + query, signal)
   if (!Array.isArray(reply.body)) throw new RepositoryPullRequestError('GitLab returned unreadable filter choices.')
   const options = reply.body.slice(0, limit).flatMap((entry) => {
     if (!entry || typeof entry !== 'object') return []
@@ -448,7 +448,7 @@ export async function searchGitLabIssueChoices(repository: GitLabIssueRepository
 
 export async function listGitLabIssues(repository: GitLabIssueRepository, scope: ListScope, signal: AbortSignal) {
   if (scope.involvement === 'mentioned') throw new RepositoryPullRequestError('GitLab does not offer a mentions filter.')
-  const viewer = scope.involvement || scope.assignee === '@me' ? account((await api(repository, 'user', signal)).body as User) : ''
+  const viewer = scope.involvement || scope.assignee === '@me' ? account((await gitLabRequest(repository, 'user', signal)).body as User) : ''
   if ((scope.involvement || scope.assignee === '@me') && !viewer)
     throw new RepositoryPullRequestError('GitLab could not identify the signed-in account.')
   const assignee = scope.assignee === '@me' ? viewer : scope.assignee
@@ -465,7 +465,7 @@ export async function listGitLabIssues(repository: GitLabIssueRepository, scope:
   let partial = false
   for (let page = 1; (page - 1) * size < searchLimit && rows.size < end; page++) {
     filters.set('page', String(page))
-    const reply = await api(repository, projectPath(repository) + '/issues?' + filters, signal)
+    const reply = await gitLabRequest(repository, projectPath(repository) + '/issues?' + filters, signal)
     if (!Array.isArray(reply.body)) throw new RepositoryPullRequestError('GitLab returned an unreadable issue list.')
     for (const item of reply.body.slice(0, size)) {
       const row = issueRow(repository, item as GitLabIssue)
@@ -482,13 +482,13 @@ export async function listGitLabIssues(repository: GitLabIssueRepository, scope:
 
 export async function readGitLabIssue(repository: GitLabIssueRepository, number: number, requestedPage: number | 'latest' | null, signal: AbortSignal) {
   const endpoint = projectPath(repository) + '/issues/' + number
-  const raw = (await api(repository, endpoint, signal)).body as GitLabIssue
+  const raw = (await gitLabRequest(repository, endpoint, signal)).body as GitLabIssue
   const row = issueRow(repository, raw)
   if (!row || row.number !== number) throw new RepositoryPullRequestError('GitLab could not verify this issue.')
   const page = typeof requestedPage === 'number' ? requestedPage : 1
   const [notes, related] = await Promise.all([
-    api(repository, endpoint + '/notes?' + new URLSearchParams({ sort: 'desc', per_page: String(pageSize), page: String(page) }), signal).catch(() => null),
-    api(repository, endpoint + '/related_merge_requests', signal).catch(() => null),
+    gitLabRequest(repository, endpoint + '/notes?' + new URLSearchParams({ sort: 'desc', per_page: String(pageSize), page: String(page) }), signal).catch(() => null),
+    gitLabRequest(repository, endpoint + '/related_merge_requests', signal).catch(() => null),
   ])
   const items: IssueActivityItem[] = Array.isArray(notes?.body) ? notes.body.flatMap<IssueActivityItem>(note => {
     if (!Number.isSafeInteger(note?.id) || note.id < 1 || typeof note.body !== 'string') return []

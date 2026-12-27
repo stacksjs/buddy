@@ -1,5 +1,5 @@
 import type { IssueReference } from '@harness/contract'
-import { issueRepositoryKey, parseForgejoIssueUrl, parseIssueUrl } from '@harness/contract'
+import { gitLabProject, issueRepositoryKey, parseForgejoIssueUrl, parseIssueUrl } from '@harness/contract'
 
 // Prompt sanitization follows T3 Code's MIT-licensed promptLinks.ts at
 // 431da7f4e55b82b386e68a9f32c543fac2efedf5. See ../../drivers/T3CODE-LICENSE.md.
@@ -64,6 +64,18 @@ export function parsePullRequest(value: string): { repository: string, number: n
     : null
 }
 
+export type HostedRequestSelection = { key: string, number: number, url: string }
+
+/** The address of a GitLab merge request, or a Forgejo or Gitea pull request. */
+export function parseHostedRequest(value: string | null): HostedRequestSelection | null {
+  const match = /^https:\/\/([^/?#]+)\/([^?#]+?)\/(-\/merge_requests|pulls)\/([1-9]\d{0,14})(?:[/?#].*)?$/u.exec(value ?? '')
+  const project = match && gitLabProject(match[1], match[2])
+  if (!match || !project || project.host === 'github.com') return null
+  const number = Number(match[4])
+  return { key: (match[3] === 'pulls' ? 'forgejo:' : 'gitlab:') + project.host + '/' + project.repository, number,
+    url: 'https://' + project.host + '/' + match[2] + '/' + match[3] + '/' + number }
+}
+
 export function parseLinkedPrompt(params: URLSearchParams, newThread: boolean): PromptLinkResult {
   const raw = params.get('prompt') ?? ''
   if (raw.length > maxLinkedPromptLength) return { error: 'This prompt exceeds the 8,000 character limit.' }
@@ -79,9 +91,11 @@ export function parseLinkedPrompt(params: URLSearchParams, newThread: boolean): 
   const rawIssue = params.get('issue')
   const issue = rawIssue ? params.get('repo')?.toLowerCase().startsWith('forgejo:')
     ? parseForgejoIssueUrl(rawIssue) : parseIssueUrl(rawIssue) : null
+  const request = parseHostedRequest(prompt.text)
   if (params.has('repo')) {
     const value = params.get('repo')!
-    const repository = issue && issue.tracker !== 'github' && issueRepositoryKey(issue) === value.toLowerCase() ? value.toLowerCase() : linkedRepository(value)
+    const repository = issue && issue.tracker !== 'github' && issueRepositoryKey(issue) === value.toLowerCase() ? value.toLowerCase() 
+      : request?.key === value.toLowerCase() ? request.key : linkedRepository(value)
     if (!repository) return { error: 'This link names an unreadable repository.' }
     prompt.repository = repository
   }

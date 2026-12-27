@@ -76,7 +76,7 @@
       </ul>
     @endforeach
   @elseif(!repositories.length)
-    <p data-pr-empty>Add a trusted project with a GitHub remote to see its pull requests here.</p>
+    <p data-pr-empty>Add a trusted project with a GitHub, GitLab, or Forgejo remote to see its pull requests here.</p>
   @elseif(!failures.length)
     <p data-pr-empty>No pull requests match these filters.</p>
   @endif

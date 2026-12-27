@@ -149,6 +149,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/jira-issues
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-hosted-pull-requests.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/hosted-pull-requests
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-kiro.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/kiro

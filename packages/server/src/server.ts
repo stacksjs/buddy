@@ -4404,7 +4404,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           try {
             const observedAt = Date.now()
             const view = await pullRequestWorkspace(engine.current, query, signal)
-            if (!signal.aborted && view.selected && 'title' in view.selected)
+            if (!signal.aborted && view.selected && 'title' in view.selected && view.selected.forge === 'GitHub')
               await rememberPullRequestTitle(view.profile, view.selected, observedAt)
             const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-pull-requests.stx'), { ...view, ...formState,
               diffColorScheme: diffColorSchemeFromCookie(request.headers.get('cookie')), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })

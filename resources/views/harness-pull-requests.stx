@@ -5,6 +5,7 @@ export const profiles = $props.profiles || []
 export const repositories = $props.repositories || []
 export const selected = $props.selected || null
 export const failures = $props.failures || []
+export const forge = selected?.forge || 'GitHub'
 export const tab = $props.tab || 'summary'
 export const selectionError = $props.selectionError || ''
 export const hasDetail = Boolean(selected || selectionError)
@@ -1032,7 +1033,7 @@ function prFiltersKeydown(event) {
                 <select name="repository">
                   <option value="">All repositories</option>
                   @foreach(repositories as repository)
-                    <option value="{{ repository.name }}" @if(repository.name === repositoryFilter) selected@endif>{{ repository.name }}</option>
+                    <option value="{{ repository.name }}" @if(repository.name === repositoryFilter) selected@endif>{{ repository.label }}</option>
                   @endforeach
                 </select>
               </label>
@@ -1185,7 +1186,7 @@ function prFiltersKeydown(event) {
               @else
                 <a href="{{ selected.startHref }}" data-pr-button>Open as thread</a>
               @endif
-              <a href="{{ selected.url }}" target="_blank" rel="noopener noreferrer">Open on GitHub</a>
+              <a href="{{ selected.url }}" target="_blank" rel="noopener noreferrer">Open on {{ forge }}</a>
               @include('../partials/harness-pr-lifecycle')
             </div>
             @if(lifecycleNotice || lifecycleError)
@@ -1276,7 +1277,7 @@ function prFiltersKeydown(event) {
                   </ul>
                 </details>
               @endif
-              @if(selected.truncated)<p>More checks are available on GitHub.</p>@endif
+              @if(selected.truncated)<p>More checks are available on {{ forge }}.</p>@endif
             @endif
           @elseif(selected.error)
             <p role="status">{{ selected.error }}</p>
@@ -1322,7 +1323,7 @@ function prFiltersKeydown(event) {
             <p data-pr-viewed-notice role="status" @if(!viewedNotice) hidden@endif :hidden="!viewedMessage()" :text="viewedMessage()">{{ viewedNotice }}</p>
             @if(trackedFiles.length)
               <p data-pr-viewed-summary><span :text="viewedSummary()">{{ viewedCount }} of {{ trackedFiles.length }} viewed on this page</span> <span>· {{ selected.viewer.login }}</span></p>
-            @elseif(selected.files?.length)
+            @elseif(selected.files?.length && forge === 'GitHub')
               <p data-pr-viewed-notice role="status">Viewed state is unavailable for this GitHub account.</p>
             @endif
             @if(selected.conversationsUnavailable)
@@ -1363,7 +1364,7 @@ function prFiltersKeydown(event) {
                     </summary>
                     <p data-pr-whitespace-notice>Whitespace-only lines are hidden.</p>
                     @if(file.previousPath)<p>Renamed from <code>{{ file.previousPath }}</code></p>@endif
-                    @if(!file.patch)<p>No text patch available. Open the request on GitHub to inspect this file.</p>@endif
+                    @if(!file.patch)<p>No text patch available. Open the request on {{ forge }} to inspect this file.</p>@endif
                     <div data-pr-file-diff-scroll>
                       <div data-pr-file-diff-grid>
                         @if(file.sections.some(section => section.rows.length))

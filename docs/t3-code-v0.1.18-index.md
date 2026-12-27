@@ -37,6 +37,7 @@ Status uses the same words as the parity inventory. `scripts/drive-workspace-too
 | Secrets in a message | implemented | The key button, `/secret`, or pasting a known API key saves the value in a private file for a day. The message carries its path. 1Password references work on the host itself. `scripts/drive-composer-secrets.ts` covers it. | [#60929](https://github.com/pingdotgg/t3code/pull/60929) | `composer-secrets.ts` |
 | Several Linear workspaces | implemented | Settings, Issue trackers. Keys stay in private files on the host, and each project picks its teams. `scripts/drive-issue-trackers.ts` covers it with stand-in workspaces. | [#39179](https://github.com/pingdotgg/t3code/pull/39179) | `issue-tracker-accounts.ts` |
 | Jira Cloud issues | implemented | Connect a site in Settings, Issue trackers. List, search, read, comment, edit, move, label, assign, and create. Reactions, linked pull requests, and workflow triggers are not covered. `scripts/drive-jira-issues.ts` covers it with a stand-in site, not a real one. | [#38003](https://github.com/pingdotgg/t3code/pull/38003) | `jira-issues.ts`, `jira-document.ts` |
+| GitLab and Forgejo pull requests | partial | List, filter, read, merge, auto-merge, close, reopen, and change drafts beside GitHub, using `glab` and `tea`. Retry failed GitLab jobs. Not covered: inline review, replies, editing labels or reviewers, creating a request, reading job logs, and rebasing a GitLab branch. `scripts/drive-hosted-pull-requests.ts` covers it with stand-in hosts. | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) | `hosted-pull-requests.ts` |
 | Sign in to an agent's MCP server from its thread | partial | Codex and Claude Code, on the host's own computer. `scripts/drive-mcp-sign-in.ts` covers it. The Codex sign-in also ran with the real CLI, 0.141.0, against a local server. Claude Code's has only run against a stand-in. | [#39921](https://github.com/pingdotgg/t3code/pull/39921) | `mcp-sign-in.ts` |
 | Voice dictation | partial | The microphone button or `Alt+Shift+M` uses the browser's own speech recognition, and the `allowVoiceDictation` policy turns it off. The desktop app does not offer it yet. T3 Code's own transcription, cleanup, and dictionary remain open. `scripts/drive-dictation.ts` covers it with a stand-in for the speech service. | v0.1.18 | `browser-voice-dictation.ts` |
 | Command menu | implemented | `/` lists the commands and skills the agent reports. | v0.1.18 | [`13ab685f`](https://github.com/stacksjs/harness/commit/13ab685f) |
@@ -57,8 +58,8 @@ These modules have tests, but no page, route, or command uses them. They do not 
 
 | Feature | Module | Reference |
 | --- | --- | --- |
-| GitLab CI jobs and Forgejo auto-merge | `forge-ci-automerge.ts` | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) |
-| GitLab, Forgejo, and Bitbucket pull requests, and combined pull requests | `forge-adapters.ts` | v0.1.18 |
+| Bitbucket and Azure DevOps pull requests, and combined pull requests | `forge-adapters.ts` | v0.1.18 |
+| Nothing: replaced by `hosted-pull-requests.ts` | `forge-ci-automerge.ts` | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) |
 | Pull request review guides | `pr-review-guide.ts` | v0.1.19 |
 | Interface translations | `i18n-catalog.ts`, `settings-i18n.ts` | [#41463](https://github.com/pingdotgg/t3code/pull/41463) |
 | Custom frontend folder | `custom-frontend.ts` | [#51214](https://github.com/pingdotgg/t3code/pull/51214) |

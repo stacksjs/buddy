@@ -7,7 +7,11 @@ import type { PullRequestReplyReceipts } from './pull-request-reply-receipts'
 import { createHash } from 'node:crypto'
 import type { GitHubWorkspaceRepository as Repository } from './github-workspace-repositories'
 import { trustedGitHubRepositories } from './github-workspace-repositories'
-import { parsePullRequest } from './prompt-links'
+import type { HostedFile, HostedRequestRepository } from './hosted-pull-requests'
+import type { HostedRequestSelection } from './prompt-links'
+import { hostedActionReached, hostedForge, hostedRefusal, hostedRequests } from './hosted-pull-requests'
+import { trustedIssueRepositories } from './issue-repositories'
+import { newThreadLink, parseHostedRequest, parsePullRequest } from './prompt-links'
 import { assignReviewSplitRows, placeReviewConversations, readReviewCommentPage, readReviewConversations, readReviewConversationState, reviewComment, reviewCommentCursor, ReviewConversationConflict, reviewConversationAnchor, reviewLineSelection, reviewThreadId, writeReviewConversation, writeReviewReply } from './pull-request-conversations'
 import { deleteWorkspacePullRequestBranch } from './pull-request-delete-branch'
 import { findPullRequestThread } from './pull-request-links'
@@ -373,8 +377,61 @@ async function readFiles(repository: Repository, pull: Pull, page: number, signa
   }
 }
 
-function message(error: unknown) {
-  return error instanceof RepositoryPullRequestError ? error.message : 'GitHub could not respond. Try again.'
+function message(error: unknown, forge = 'GitHub') {
+  return error instanceof RepositoryPullRequestError ? error.message : forge + ' could not respond. Try again.'
+}
+
+/** One scan of the trusted projects, split by the host that answers for each repository. */
+async function requestRepositories(state: HarnessState, profile: number, signal: AbortSignal) {
+  const github = new Map<string, Repository>()
+  const hosted = new Map<string, HostedRequestRepository>()
+  for (const [key, repository] of await trustedIssueRepositories(state.workspaces.values(), profile, signal)) {
+    if (repository.tracker === 'github') github.set(key, repository)
+    else if (repository.tracker === 'gitlab' || repository.tracker === 'forgejo') hosted.set(key, repository)
+  }
+  return { github, hosted }
+}
+
+async function readHostedDetail(repository: HostedRequestRepository, selection: HostedRequestSelection, tab: typeof tabs[number], page: number, profile: number,
+  query: URLSearchParams, signal: AbortSignal) {
+  const host = hostedRequests(repository)
+  const forge = hostedForge(repository)
+  const unavailable = (error: unknown) => ({ error: message(error, forge) })
+  const [current, timeline, changes] = await Promise.all([
+    host.read(selection.number, signal),
+    tab === 'timeline' ? host.timeline(selection.number, page, signal).catch(unavailable) : null,
+    tab === 'code' ? host.files(selection.number, page, signal).catch(unavailable) : null,
+  ])
+  const { request, viewer, mergeAction } = current
+  const draft = new URL(newThreadLink('http://localhost', request.url, { repository: repository.key }))
+  draft.searchParams.set('profile', String(profile))
+  const code = (page: { files: HostedFile[], more: boolean }) => {
+    const files = page.files.map((file) => {
+      const anchor = fileAnchor(file.path)
+      const sections = placeReviewConversations(file.patch, [])
+      assignReviewSplitRows(sections)
+      const firstLine = sections.find(section => section.rows.some(row => row.before || row.after))?.rows.find(row => row.before || row.after)?.position
+      return { ...file, anchor, firstLine, formPath: encodeURIComponent(file.path), viewed: undefined, sections,
+        lineSelection: query.get('reviewHead') === request.head && query.get('reviewBase') === request.baseSha
+          ? reviewLineSelection(sections, anchor, query.get('reviewLine'), query.get('reviewStart')) : null }
+    })
+    return { files, more: page.more, viewer: undefined, reviewViewer: null, conversationViewer: undefined, conversationsUnavailable: false,
+      conversationsTruncated: false, detachedConversations: [], commentsNotice: '', commentScopes: {},
+      lineNotice: query.get('reviewLine') !== null && !files.some(file => file.lineSelection) ? 'The pull request comparison changed. Select a line in the current diff.' : '' }
+  }
+  const result = timeline ?? (!changes ? { checks: current.checks, truncated: current.checksTruncated } : 'files' in changes ? code(changes) : changes)
+  return {
+    ...request, forge,
+    lifecycle: { viewer, revision: current.revision, token: crypto.randomUUID(), mergeStatus: current.mergeStatus, methods: current.methods,
+      actions: current.actions.map(action => ({ action, label: lifecycleActions[action].label })), branchToDelete: null, branchUpdate: null,
+      mergeAction: mergeAction && (!takesMergeMethod(mergeAction) || current.methods.length)
+        ? { action: mergeAction, label: lifecycleActions[mergeAction].label, chooseMethod: takesMergeMethod(mergeAction) } : null },
+    approvalRuns: undefined, workflowApproval: null, canEditLabels: false, labelEditor: null, labelEditorUnavailable: false,
+    reviewers: mergePullRequestReviewers(request.requestedReviewers, [], current.outcomes), reviewDecision: tab === 'summary' ? current.reviewDecision : '',
+    reviewOutcomesNotice: '', canEditReviewers: false, reviewerEditor: null, reviewerEditorUnavailable: false,
+    thread: null, startHref: draft.pathname + draft.search,
+    ...result,
+  }
 }
 
 const pullRequestDates = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
@@ -383,25 +440,32 @@ async function readPullRequestWorkspace(state: HarnessState, query: URLSearchPar
   const profiles = [...state.profiles.values()].map(profile => ({ id: profile.id, name: profile.name }))
   const requestedProfile = integer(query.get('profile'))
   const profile = profiles.some(item => item.id === requestedProfile) ? requestedProfile : profiles[0]?.id || 0
-  const repositories = await trustedGitHubRepositories(state.workspaces.values(), profile, signal)
-  const repository = repositories.get((query.get('repository') ?? '').toLowerCase())
+  const { github: repositories, hosted } = await requestRepositories(state, profile, signal)
+  const repositoryKey = (query.get('repository') ?? '').toLowerCase()
+  const repository = repositories.get(repositoryKey)
+  const hostedRepository = hosted.get(repositoryKey)
+  const repositoryFilter = repository?.name ?? hostedRepository?.key ?? ''
   const selectionInProfile = !query.has('selectionProfile') || query.get('selectionProfile') === String(profile)
   const selection = selectionInProfile ? parsePullRequest((query.get('selectedUrl') ?? '').slice(0, 512)) : null
   const selectionRepo = selection && repositories.get(selection.repository.toLowerCase())
+  const hostedSelection = selectionInProfile ? parseHostedRequest((query.get('selectedUrl') ?? '').slice(0, 512)) : null
+  const hostedSelectionRepo = hostedSelection && hosted.get(hostedSelection.key)
+  const hasSelection = Boolean(selectionRepo || hostedSelectionRepo)
   const filter = listStates.find(value => value === query.get('state')) ?? 'open'
   const sort = pullRequestListSorts.find(value => value === query.get('sort')) ?? 'updated'
   const { search, text, filters, menu } = readPullRequestListSearch(query)
-  const activeFilterCount = [menu.involvement, filters.draft, menu.review, menu.checks, menu.author, repository,
+  const activeFilterCount = [menu.involvement, filters.draft, menu.review, menu.checks, menu.author, repositoryFilter,
     filter !== 'open', profiles[0] && profile !== profiles[0].id].filter(Boolean).length + menu.label.length
   const lookup = readFilterLookup(query)
   const tab = tabs.find(value => value === query.get('tab')) ?? 'summary'
   const page = Math.min(integer(query.get('page')) || 1, MAX_LIST_PAGE)
   const through = Math.max(page, Math.min(integer(query.get('through')), MAX_LIST_PAGE, page + MAX_RESTORED_ROWS / LIST_PAGE_SIZE - 1))
   const detailPage = Math.min(integer(query.get('detailPage')) || 1, MAX_LIST_PAGE)
-  const list = repository ? [repository] : [...repositories.values()]
+  const list = repository ? [repository] : hostedRepository ? [] : [...repositories.values()]
+  const hostedList = hostedRepository ? [hostedRepository] : repository ? [] : [...hosted.values()]
   const params = new URLSearchParams({ profile: String(profile), state: filter, sort })
   if (search) params.set('q', search)
-  if (repository) params.set('repository', repository.name)
+  if (repositoryFilter) params.set('repository', repositoryFilter)
   const clearFilters = new URLSearchParams(params)
   writePullRequestFilters(params, menu)
   const savedViewScope = params.toString()
@@ -482,11 +546,15 @@ async function readPullRequestWorkspace(state: HarnessState, query: URLSearchPar
       : reviewHeadChanged ? 'The pull request changed while loading reviews. Refresh to see its current review outcomes.'
         : !reviewHistory ? 'Could not load review outcomes from GitHub.'
           : reviewHistory.truncated ? 'Open the pull request on GitHub to see its full review history.' : ''
-    return { ...data, lifecycle, approvalRuns, workflowApproval, canEditLabels, labelEditor, labelEditorUnavailable: editingLabels && canEditLabels && !labelEditor,
+    return { ...data, forge: 'GitHub', lifecycle, approvalRuns, workflowApproval, canEditLabels, labelEditor, labelEditorUnavailable: editingLabels && canEditLabels && !labelEditor,
       reviewers, reviewDecision, reviewOutcomesNotice, canEditReviewers, reviewerEditor, reviewerEditorUnavailable: editingReviewers && canEditReviewers && !reviewerEditor,
       thread: session ? { href: '/s/' + session.id, title: threadTitle(session) } : null,
       startHref: '/new?' + new URLSearchParams({ pr: data.url, profile: String(profile) }), ...result }
-  })().catch(error => ({ error: message(error) })) : Promise.resolve(null)
+  })().catch(error => ({ error: message(error) }))
+    : !listOnly && hostedSelection && hostedSelectionRepo
+      ? readHostedDetail(hostedSelectionRepo, hostedSelection, tab, detailPage, profile, query, signal)
+        .catch(error => ({ error: message(error, hostedForge(hostedSelectionRepo)) }))
+      : Promise.resolve(null)
 
   const needsViewer = Boolean(filters.involvement || filters.author === '@me')
   const viewer = needsViewer && list[0] ? await readFilterViewer(list[0].path, signal).catch((error) => {
@@ -515,19 +583,32 @@ async function readPullRequestWorkspace(state: HarnessState, query: URLSearchPar
       else failures.push({ repository: batch[offset]!.name, reason: message(result.reason) })
     }
   }
+  for (let index = 0; index < hostedList.length; index += 4) {
+    signal.throwIfAborted()
+    const batch = hostedList.slice(index, index + 4)
+    const results = await Promise.allSettled(batch.map(item => hostedRequests(item).list({ state: filter, text, page, through, sort, filters }, signal)))
+    for (const [offset, result] of results.entries()) {
+      const item = batch[offset]!
+      if (result.status === 'fulfilled') {
+        rows.push(...result.value.rows.map(row => ({ ...row, checks: '', reviewDecision: '', isPrivate: false })))
+        nextPage ||= result.value.more
+      }
+      else failures.push({ repository: item.name + ' (' + hostedForge(item) + ')', reason: message(result.reason, hostedForge(item)) })
+    }
+  }
   const [selected, choices] = await Promise.all([detail, filterChoices])
   signal.throwIfAborted()
-  if ([...repositories.values()].some(item => !stillTrusted(state, item.workspace))) throw new RepositoryPullRequestError('The trusted projects changed while loading pull requests.')
-  const selectedUrl = selection?.url ?? ''
+  if ([...repositories.values(), ...hosted.values()].some(item => !stillTrusted(state, item.workspace))) throw new RepositoryPullRequestError('The trusted projects changed while loading pull requests.')
+  const selectedUrl = selection?.url ?? hostedSelection?.url ?? ''
   const savedViewDetail = new URLSearchParams()
-  if (selectionRepo) {
+  if (hasSelection) {
     savedViewDetail.set('selectedUrl', selectedUrl)
     savedViewDetail.set('tab', tab)
     if (detailPage > 1) savedViewDetail.set('detailPage', String(detailPage))
     if (tab === 'code') carryReviewView(query, savedViewDetail)
   }
   for (const [name, value] of savedViewDetail) clearFilters.set(name, value)
-  const listSelectionFields = selectionRepo ? [...savedViewDetail, ['selectionProfile', String(profile)]] : []
+  const listSelectionFields = hasSelection ? [...savedViewDetail, ['selectionProfile', String(profile)]] : []
   const detailsHref = (detailTab: string, nextPage = 1) => href({ selectedUrl, tab: detailTab, detailPage: nextPage })
   const commentsBase = detailsHref('code', detailPage)
   const lifecycleParams = new URLSearchParams(detailsHref(tab, detailPage).split('?')[1])
@@ -574,16 +655,17 @@ async function readPullRequestWorkspace(state: HarnessState, query: URLSearchPar
     .filter(group => group.entries.length)
     .map(group => ranked ? { ...group, entries: rankPullRequestList(group.entries, sort, role(group.key)) } : group)
   return {
-    profiles, profile, backHref: profile ? '/?profile=' + profile : '/', repository: repository?.name ?? '',
-    repositories: [...repositories.values()].map(item => ({ name: item.name })),
+    profiles, profile, backHref: profile ? '/?profile=' + profile : '/', repository: repositoryFilter,
+    repositories: [...[...repositories.values()].map(item => ({ name: item.name, label: item.name })),
+      ...[...hosted.values()].map(item => ({ name: item.key, label: item.name + ' (' + hostedForge(item) + ')' }))],
     filter, filters: menu, draftChoice: filters.draft, choices, clearFiltersHref: '/pull-requests?' + clearFilters, activeFilterCount,
     incompleteSearch, cappedSearch, sort, search, page, through, tab, detailPage, groups, detailsUnavailable, partitionsUnavailable, failures,
     restoreRetry, clippedRestoration: false,
-    listUnavailable: viewer === null || (list.length > 0 && failures.length === list.length),
+    listUnavailable: (viewer === null && !hostedList.length) || (list.length + hostedList.length > 0 && failures.length >= list.length + hostedList.length),
     pageBack: page > 1 ? pageHref(page - 1) : '',
     pageNext: !restoreRetry && nextPage && through < MAX_LIST_PAGE ? pageHref(through + 1) : '',
     selected, savedViewScope, savedViewDetail: savedViewDetail.toString(), listSelectionFields,
-    selectionError: selectionInProfile && query.has('selectedUrl') && !selectionRepo ? 'Choose a pull request in a trusted GitHub project in this profile.' : '',
+    selectionError: selectionInProfile && query.has('selectedUrl') && !hasSelection ? 'Choose a pull request in a trusted project in this profile.' : '',
     listHref: href(), summaryHref: detailsHref('summary'), timelineHref: detailsHref('timeline'), codeHref: detailsHref('code'),
     detailBack: detailsHref(tab, detailPage - 1), detailNext: detailsHref(tab, detailPage + 1),
     viewedAction: reviewAction('viewed'),
@@ -818,8 +900,75 @@ export type PullRequestLifecycleDraft = { action: LifecycleAction, revision: str
 
 const lifecycleWrites = new Set<string>()
 
+async function updateHostedLifecycle(state: HarnessState, query: URLSearchParams, selection: HostedRequestSelection, request: Request, signal: AbortSignal,
+  receipts: PullRequestReplyReceipts) {
+  const profile = integer(query.get('profile'))
+  const values = new URLSearchParams(await readRepositoryBody(request, 16_384) ?? '')
+  const field = (name: string) => values.get(name) ?? ''
+  const [head, base, baseBranch, viewer, token, revision] = [field('head'), field('base'), field('baseBranch'), field('viewer'), field('intent'), field('revision')]
+  const action = lifecycleAction(values.get('action'))
+  const method = mergeMethod(values.get('method'))
+  if (!action || !profile || !state.profiles.has(profile) || !/^[0-9a-f]{40}$/u.test(head) || !/^\d{1,20}$/u.test(viewer) || !/^[0-9a-f]{64}$/u.test(revision)
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(token)
+    || (takesMergeMethod(action) ? !method : values.has('method'))) return null
+  const forge = selection.key.startsWith('gitlab:') ? 'GitLab' : 'Forgejo'
+  const params = reviewReturnParams(query, profile, selection.url, tabs.find(value => query.get('tab') === value) ?? 'summary')
+  const finish = (result: 'updated' | keyof typeof lifecycleMessages, earlier = false) => {
+    const message = (result === 'updated' ? lifecycleSuccess(earlier ? 'confirmed' : action) : lifecycleMessages[result]).replaceAll('GitHub', forge)
+    const fallback: PullRequestLifecycleDraft | undefined = result === 'pending'
+      ? { action, revision, token, head, base, baseBranch, sourceBranch: '', sourceRepositoryId: '', approvalRuns: '', approvalRevision: '', method, viewer, message } : undefined
+    const target = new URLSearchParams(params)
+    if (result === 'updated') target.set('lifecycleResult', earlier ? 'confirmed' : action)
+    return { result, message, fallback, params, location: '/pull-requests?' + target + '#pr-lifecycle' }
+  }
+  const key = selection.key + '#' + selection.number
+  if (lifecycleWrites.has(key)) return finish('busy')
+  lifecycleWrites.add(key)
+  let attempted = false
+  try {
+    const repository = (await requestRepositories(state, profile, signal)).hosted.get(selection.key)
+    if (!repository || !stillTrusted(state, repository.workspace)) return finish('changed')
+    const host = hostedRequests(repository)
+    const before = await host.read(selection.number, signal)
+    if (before.viewer.id !== viewer || !stillTrusted(state, repository.workspace)) return finish('changed')
+    const fingerprint = createHash('sha256').update(JSON.stringify(['hosted-lifecycle', profile, repository.workspace.id, key, viewer, action, revision, head, baseBranch, method])).digest('hex')
+    const saved = receipts.inspect(token, fingerprint)
+    if (saved === 'confirmed') return finish('updated', true)
+    if (saved === 'conflict' || before.request.head !== head || before.request.baseRef !== baseBranch) return finish('changed')
+    if (saved === 'pending') {
+      // The jobs a lost retry was for are no longer known, so only a list without failures settles it.
+      if (!hostedActionReached(before, action, before.failedJobs)) return finish('pending')
+      receipts.confirm(token, fingerprint)
+      return finish('updated', true)
+    }
+    if (before.revision !== revision || !(before.actions.includes(action) || before.mergeAction === action)
+      || (method && !before.methods.some(option => option.value === method))) return finish('changed')
+    const claimed = receipts.claim(token, fingerprint, true)
+    if (claimed === 'conflict') return finish('changed')
+    if (claimed !== 'claimed') return finish('pending')
+    attempted = true
+    const refusal = await host.write(before, action, method, signal).then(() => null, hostedRefusal)
+    // A host can finish the change and still refuse a later part of it, and a merge can take a moment to show.
+    for (let attempt = 0; attempt < (refusal ? 1 : 4); attempt++) {
+      if (attempt) await Bun.sleep(500)
+      const after = await host.read(selection.number, signal).catch(() => null)
+      if (after && after.viewer.id === viewer && hostedActionReached(after, action, before.failedJobs)) {
+        receipts.confirm(token, fingerprint)
+        return finish('updated')
+      }
+    }
+    if (!refusal) return finish('pending')
+    receipts.reject(token, fingerprint)
+    return finish(refusal)
+  }
+  catch { return finish(attempted ? 'pending' : 'unavailable') }
+  finally { lifecycleWrites.delete(key) }
+}
+
 export async function updateWorkspacePullRequestLifecycle(state: HarnessState, query: URLSearchParams, request: Request, signal: AbortSignal,
   receipts: PullRequestReplyReceipts) {
+  const hosted = parseHostedRequest((query.get('selectedUrl') ?? '').slice(0, 512))
+  if (hosted) return updateHostedLifecycle(state, query, hosted, request, signal, receipts)
   const submission = await readReviewSubmission(state, query, request, 48_000)
   if (!submission) return null
   const { profile, selection, values, head, viewer } = submission
@@ -827,7 +976,7 @@ export async function updateWorkspacePullRequestLifecycle(state: HarnessState, q
   const base = values.get('base') ?? ''
   const token = values.get('intent') ?? ''
   const revision = values.get('revision') ?? ''
-  if (!action || !/^[0-9a-f]{40}$/u.test(base) || !/^[0-9a-f]{64}$/u.test(revision)
+  if (!action || action === 'retry-jobs' || !/^[0-9a-f]{40}$/u.test(base) || !/^[0-9a-f]{64}$/u.test(revision)
     || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(token)) return null
   const merging = isMergeAction(action)
   const updatingBranch = action === 'update-branch'

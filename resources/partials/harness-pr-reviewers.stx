@@ -6,7 +6,7 @@
     @endif
   </div>
   @if(selected.reviewDecision)
-    <p data-pr-review-decision>GitHub review status <strong>{{ selected.reviewDecision }}</strong></p>
+    <p data-pr-review-decision>{{ forge }} review status <strong>{{ selected.reviewDecision }}</strong></p>
   @endif
   @if(selected.reviewers.length)
     <ul data-pr-reviewer-list>

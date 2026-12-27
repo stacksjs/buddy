@@ -20,7 +20,7 @@
         @if(lifecyclePending.method)
           <input type="hidden" name="method" value="{{ lifecyclePending.method }}">
         @endif
-        <button type="submit" data-pr-button>{{ lifecyclePending.approvalRuns ? 'Check GitHub and finish approval' : 'Check GitHub again' }}</button>
+        <button type="submit" data-pr-button>{{ lifecyclePending.approvalRuns ? 'Check GitHub and finish approval' : 'Check ' + forge + ' again' }}</button>
       </form>
     @else
       @if(selected.lifecycle.mergeAction)
@@ -67,7 +67,7 @@
       @if(selected.lifecycle.actions.some(item => item.action === 'close'))
         <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-close-title" id="pr-close-confirmation" data-pr-close-confirmation data-pr-lifecycle-panel popover>
           @include('./harness-pr-lifecycle-fields')
-          <p id="pr-close-title">Close this pull request on GitHub?</p>
+          <p id="pr-close-title">Close this pull request on {{ forge }}?</p>
           <div data-pr-review-actions>
             <button type="button" popovertarget="pr-close-confirmation" popovertargetaction="hide" data-pr-button>Cancel</button>
             <button type="submit" name="action" value="close" data-pr-button data-pr-close-confirm>Confirm close</button>

@@ -88,6 +88,8 @@ export const lifecycleActions = {
   'update-branch': { label: 'Update branch', success: 'Branch is up to date with the reviewed base.', mutation: 'updatePullRequestBranch' },
   revert: { label: 'Revert changes', success: 'Revert pull request opened on GitHub.', mutation: 'revertPullRequest' },
   'delete-branch': { label: 'Delete branch', success: 'Branch deleted on GitHub.', mutation: 'updateRefs' },
+  // GitLab only.
+  'retry-jobs': { label: 'Retry failed jobs', success: 'The failed jobs are running again.', mutation: null },
   'approve-workflows': { label: 'Approve workflows to run', success: 'Reviewed workflows are no longer awaiting approval.', mutation: null },
 }
 
@@ -249,7 +251,7 @@ const lifecycleInputType = {
   'update-branch': 'UpdatePullRequestBranchInput',
 } as const
 
-export async function writePullRequestLifecycle(path: string, pull: LifecycleSnapshot, action: Exclude<LifecycleAction, 'revert' | 'delete-branch' | 'approve-workflows'>, method: MergeMethod | null,
+export async function writePullRequestLifecycle(path: string, pull: LifecycleSnapshot, action: Exclude<LifecycleAction, 'revert' | 'delete-branch' | 'approve-workflows' | 'retry-jobs'>, method: MergeMethod | null,
   signal: AbortSignal, credential: string) {
   const { mutation } = lifecycleActions[action]
   const inputType = Object.hasOwn(lifecycleInputType, action) ? lifecycleInputType[action as keyof typeof lifecycleInputType] : null
