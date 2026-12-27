@@ -542,6 +542,14 @@ defineClientPayload({
             <span data-workspace-menu-icon :hidden="wideWorkspace()" class="size-4 i-hugeicons-more-horizontal" aria-hidden="true"></span>
           </button>
         @endif
+        @if(activeSession)
+          <button type="button" data-read-aloud-trigger @click="toggleReadAloud" :aria-pressed="readAloudActive() ? 'true' : 'false'" :title="readAloudActive() ? 'Stop reading aloud' : 'Read latest reply aloud'" aria-label="Read latest reply aloud" class="harness-icon-button">
+            <span class="inline-block size-4 i-hugeicons-volume-high" aria-hidden="true"></span>
+          </button>
+          <button type="button" data-thread-capabilities-trigger @click="toggleThreadCapabilitiesPanel" :aria-expanded="threadCapabilitiesOpen() ? 'true' : 'false'" aria-label="Thread MCP servers" title="Thread MCP servers" class="harness-icon-button">
+            <span class="inline-block size-4 i-hugeicons-plug-socket" aria-hidden="true"></span>
+          </button>
+        @endif
         <button type="button" data-feedback-trigger @click="toggleFeedbackPanel" :aria-expanded="feedbackOpen() ? 'true' : 'false'" aria-label="Send feedback" title="Send feedback" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-message-question" aria-hidden="true"></span>
         </button>
@@ -554,6 +562,30 @@ defineClientPayload({
     <div data-compact-thread-undo :hidden="sidebarOpen() || arrangementOpen()">
       @include('../partials/harness-thread-undo')
     </div>
+    <section
+      data-thread-capabilities-panel
+      hidden
+      :hidden="!threadCapabilitiesOpen()"
+      aria-label="Thread MCP servers"
+      class="mx-3 my-2 p-3 grid gap-2 border border-black/10 rounded-xl bg-white dark:bg-neutral-900 dark:border-white/15 text-xs"
+    >
+      <div class="flex gap-2 items-center justify-between">
+        <strong class="font-semibold text-[13px]">Thread MCP servers</strong>
+        <button type="button" @click="toggleThreadCapabilitiesPanel" aria-label="Close thread MCP servers" class="px-2 py-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10">Close</button>
+      </div>
+      <p :if="threadCapabilitiesLoading()" class="text-neutral-600 dark:text-neutral-300">Loading MCP servers...</p>
+      <p :if="!threadCapabilitiesLoading() && !threadMcpServers().length" class="text-neutral-600 dark:text-neutral-300">No MCP servers configured on this profile.</p>
+      <ul :if="!threadCapabilitiesLoading() && threadMcpServers().length" class="grid gap-1.5">
+        <li :for="server in threadMcpServers()" class="flex gap-2 items-center justify-between">
+          <label class="flex gap-2 items-center min-w-0 cursor-pointer">
+            <input type="checkbox" :checked="server.enabled" @change="toggleThreadMcpServer(server.name, $event.target.checked)">
+            <span class="font-medium truncate" :text="server.name"></span>
+            <span class="text-neutral-500 text-[11px]" :text="server.transport"></span>
+          </label>
+        </li>
+      </ul>
+      <span role="status" class="text-neutral-600 dark:text-neutral-300" :if="threadCapabilitiesStatus()" :text="threadCapabilitiesStatus()"></span>
+    </section>
     <section
       data-feedback-panel
       hidden
@@ -2246,6 +2278,73 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const feedbackIncludeDiagnostics = state(true)
   const feedbackSubmitting = state(false)
   const feedbackStatus = state('')
+  const threadCapabilitiesOpen = state(false)
+  const threadCapabilitiesLoading = state(false)
+  const threadCapabilitiesStatus = state('')
+  const threadMcpServers = state([])
+  const readAloudActive = state(false)
+
+  async function toggleThreadCapabilitiesPanel() {
+    const next = !threadCapabilitiesOpen()
+    threadCapabilitiesOpen.set(next)
+    if (!next || typeof activeSessionId !== 'number' || activeSessionId <= 0) return
+    threadCapabilitiesLoading.set(true)
+    threadCapabilitiesStatus.set('')
+    const data = await fetch('/api/threads/capabilities?session=' + activeSessionId, { mode: 'same-origin' })
+      .then(response => response.ok ? response.json() : null)
+      .catch(() => null)
+    threadCapabilitiesLoading.set(false)
+    if (Array.isArray(data?.mcpServers)) {
+      threadMcpServers.set(data.mcpServers)
+    }
+  }
+
+  async function toggleThreadMcpServer(name, enabled) {
+    if (typeof activeSessionId !== 'number' || activeSessionId <= 0) return
+    const updated = threadMcpServers().map(server => server.name === name ? { ...server, enabled } : server)
+    threadMcpServers.set(updated)
+    const enabledMcpServers = updated.filter(s => s.enabled).map(s => s.name)
+    const disabledMcpServers = updated.filter(s => !s.enabled).map(s => s.name)
+    const response = await fetch('/api/threads/capabilities?session=' + activeSessionId, {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabledMcpServers, disabledMcpServers }),
+    }).catch(() => null)
+    threadCapabilitiesStatus.set(response?.ok ? 'Updated for this thread.' : 'Could not update MCP servers.')
+  }
+
+  async function toggleReadAloud() {
+    const synth = globalThis.speechSynthesis
+    if (readAloudActive()) {
+      synth?.cancel()
+      readAloudActive.set(false)
+      return
+    }
+    const root = workspaceFocusRoot.current
+    const blocks = root ? Array.from(root.querySelectorAll('[data-turn-response], [data-assistant-body]')) : []
+    const latestText = blocks.at(-1)?.textContent?.trim() || ''
+    if (!latestText || !synth || typeof SpeechSynthesisUtterance === 'undefined') return
+    readAloudActive.set(true)
+    const data = await fetch('/api/transcript/read-aloud', {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ markdown: latestText }),
+    }).then(r => r.ok ? r.json() : null).catch(() => null)
+    const segments = Array.isArray(data?.segments) && data.segments.length
+      ? data.segments
+      : [{ text: latestText.slice(0, 1000) }]
+    synth.cancel()
+    segments.forEach((seg, index) => {
+      const utterance = new SpeechSynthesisUtterance(seg.text)
+      if (index === segments.length - 1) {
+        utterance.onend = () => readAloudActive.set(false)
+        utterance.onerror = () => readAloudActive.set(false)
+      }
+      synth.speak(utterance)
+    })
+  }
 
   function applyPromptSuggestion(text) {
     if (!text) return

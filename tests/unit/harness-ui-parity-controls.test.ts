@@ -14,16 +14,21 @@ describe('Harness STX workspace and usage parity controls', () => {
     expect(source).not.toContain('—')
   })
 
-  test('harness.stx wires host health warning pill, triage quick-jump, prompt suggestions, and feedback panel using native STX', () => {
+  test('harness.stx wires host health warning pill, triage quick-jump, prompt suggestions, MCP popover, Read Aloud, and feedback panel using native STX', () => {
     const source = readFileSync(join(root, 'resources/views/harness.stx'), 'utf8')
     expect(source).toContain('data-host-health-pill')
     expect(source).toContain('data-header-triage')
     expect(source).toContain('data-composer-suggestions')
     expect(source).toContain('data-feedback-trigger')
     expect(source).toContain('data-feedback-panel')
+    expect(source).toContain('data-thread-capabilities-trigger')
+    expect(source).toContain('data-thread-capabilities-panel')
+    expect(source).toContain('data-read-aloud-trigger')
     expect(source).toContain('/api/host/health')
     expect(source).toContain('/api/triage?')
     expect(source).toContain('/api/composer/suggestions')
     expect(source).toContain('/api/feedback')
+    expect(source).toContain('/api/threads/capabilities?session=')
+    expect(source).toContain('/api/transcript/read-aloud')
   })
 })
