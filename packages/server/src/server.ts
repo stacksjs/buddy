@@ -335,6 +335,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const composerAttachments = new ComposerAttachments(resolve(databasePath + '.harness-composer-files'), () => engine.current)
   const attachmentOwners = new WeakMap<CommandEnvelope, string>()
   const hostSettlements = new WeakSet<CommandEnvelope>()
+  const hostMessages = new WeakSet<CommandEnvelope>()
   const deletionWorktrees = new WeakMap<CommandEnvelope, DoomedWorktree[]>()
   const scratchDirectory = resolve(options.scratchDirectory ?? join(homedir(), '.harness', 'scratch'))
   const store = new SqliteStore(databasePath)
@@ -362,6 +363,14 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     },
     commitCommand(envelope, events) {
       const identity = { commandId: envelope.id, at: envelope.at }
+      if (hostMessages.has(envelope)) {
+        return store.commitCommand(identity, events, (writer, committed) => {
+          for (const event of committed) {
+            const session = event.payload.type === 'queue.added' && engine.current.sessions.get(event.sessionId)
+            if (session) projectSetup.rememberHostMessage(writer, session.workspaceId, session.id, envelope.id)
+          }
+        })
+      }
       if (!hostSettlements.has(envelope) && envelope.command.type !== 'thread.settle.inactive')
         return store.commitCommand(identity, events)
       return store.commitCommand(identity, events, (writer, committed) => {
@@ -2021,6 +2030,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     const changedProfiles = new Set<number>()
     let reschedule = false
     for (const event of events) {
+      if (event.payload.type === 'queue.removed' || (event.payload.type === 'turn.steer.resolved' && event.payload.outcome === 'delivered'))
+        projectSetup.takeHostMessage(event.payload.id)
       if (event.payload.type === 'profile.deleted') {
         terminals.prune(terminalScopeExists)
         projectSetup.prune(terminalScopeExists)
@@ -2392,7 +2403,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   function startAcceptedTurn(events: HarnessEvent[], allowProjectCommands = false): void {
     const event = events.find(item => item.payload.type === 'turn.started')
     const payload = event?.payload
-    if (event && payload?.type === 'turn.started') startTurn(event.sessionId, payload, allowProjectCommands)
+    if (!event || payload?.type !== 'turn.started') return
+    // A queued message keeps the permission it was sent with.
+    const sentByHost = payload.queuedId !== undefined && projectSetup.takeHostMessage(payload.queuedId)
+    startTurn(event.sessionId, payload, allowProjectCommands || sentByHost)
   }
 
   function startTurn(sessionId: number, payload: { turnId: number, text?: string, replacesTurnId?: number }, allowProjectCommands = false): void {
@@ -2896,6 +2910,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           if (socket.data.canUseHostPrivileges && command.type === 'session.organize'
             && (command.action === 'settle' || (command.action === 'drop' && command.destination === 'settled')))
             hostSettlements.add(envelope)
+          if (socket.data.canUseHostPrivileges
+            && (command.type === 'session.queue.add' || command.type === 'session.turn.steer' || command.type === 'session.turn.start'))
+            hostMessages.add(envelope)
           const result = command.type === 'session.input.respond' && Number.isSafeInteger(command.sessionId) && typeof command.requestId === 'string'
             ? await attachments.serialize(command.sessionId, command.requestId, () => engine.dispatch(envelope))
             : (command.type === 'session.turn.start' || command.type === 'session.queue.add' || command.type === 'session.handoff') && command.uploads !== undefined

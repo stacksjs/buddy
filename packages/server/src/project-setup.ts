@@ -68,6 +68,9 @@ export class ProjectSetup {
       exitCode INTEGER,
       PRIMARY KEY (session_id, seq)
     ) WITHOUT ROWID`)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS harness_host_messages (
+      id TEXT PRIMARY KEY, workspace_id INTEGER NOT NULL, session_id INTEGER NOT NULL
+    ) WITHOUT ROWID`)
     this.db.exec("CREATE INDEX IF NOT EXISTS harness_pending_settlements ON harness_project_settlements (settledAt, seq) WHERE status = 'pending'")
   }
 
@@ -105,6 +108,16 @@ export class ProjectSetup {
   reserveSettlement(writer: Database, scope: ProjectSetupScope, seq: number, settledAt: number, script: ProjectScript, fingerprint: string): void {
     writer.query(`INSERT INTO harness_project_settlements VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL)`)
       .run(scope.workspaceId, scope.sessionId, scope.checkout, seq, settledAt, script.id, script.name, crypto.randomUUID(), fingerprint)
+  }
+
+  /** Remember that the host sent a queued message, whose turn may then run project commands. */
+  rememberHostMessage(writer: Database, workspaceId: number, sessionId: number, id: string): void {
+    writer.query('INSERT OR IGNORE INTO harness_host_messages VALUES (?, ?, ?)').run(id, workspaceId, sessionId)
+  }
+
+  /** Whether the host sent this message. The answer is given once, as it leaves the queue. */
+  takeHostMessage(id: string): boolean {
+    return this.db.query('DELETE FROM harness_host_messages WHERE id = ?').run(id).changes > 0
   }
 
   pendingSettlements(sessionId?: number): SettlementReceipt[] {
@@ -194,13 +207,15 @@ export class ProjectSetup {
   prune(exists: (scope: { workspaceId: number, sessionId: number }) => boolean): void {
     const scopes = this.db.query<{ workspaceId: number, sessionId: number }, []>(`SELECT workspace_id AS workspaceId, session_id AS sessionId FROM harness_project_setup
       UNION SELECT workspace_id AS workspaceId, session_id AS sessionId FROM harness_project_setup_history
-      UNION SELECT workspace_id AS workspaceId, session_id AS sessionId FROM harness_project_settlements`).all()
+      UNION SELECT workspace_id AS workspaceId, session_id AS sessionId FROM harness_project_settlements
+      UNION SELECT workspace_id AS workspaceId, session_id AS sessionId FROM harness_host_messages`).all()
     this.db.transaction(() => {
       for (const scope of scopes) {
         if (exists(scope)) continue
         this.db.query('DELETE FROM harness_project_setup WHERE workspace_id = ? AND session_id = ?').run(scope.workspaceId, scope.sessionId)
         this.db.query('DELETE FROM harness_project_setup_history WHERE workspace_id = ? AND session_id = ?').run(scope.workspaceId, scope.sessionId)
         this.db.query('DELETE FROM harness_project_settlements WHERE workspace_id = ? AND session_id = ?').run(scope.workspaceId, scope.sessionId)
+        this.db.query('DELETE FROM harness_host_messages WHERE workspace_id = ? AND session_id = ?').run(scope.workspaceId, scope.sessionId)
       }
     }).immediate()
   }

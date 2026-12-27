@@ -3317,6 +3317,52 @@ describe('a session can have a checkout of its own', () => {
     finally { client.close() }
   }, 35_000)
 
+  it.skipIf(process.platform === 'win32')('reruns setup for a queued message only when the host sent it', async () => {
+    const workspace = repoWorkspace2()
+    const databasePath = join(dir, 'test.sqlite')
+    const marker = join(dir, 'setup-runs')
+    const { driver } = fakeDriver([{ type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 }])
+    harness = await serve({ port, databasePath, remote: true, localTokenPath: join(dir, 'host-token'), resolveDriver: () => driver })
+    const access = harness.access!
+    const paired = await access.redeem(access.openPairing().code, 'Fixture remote')
+    if (!paired.ok) throw new Error('Fixture pairing failed.')
+    const url = `ws://127.0.0.1:${port}/ws`
+    const host = await Client.connect(url, access.localToken)
+    const device = await Client.connect(url, paired.token)
+    try {
+      const { sessionId } = await bootstrap(host, workspace, true)
+      device.send({ t: 'subscribe', sessionId })
+      const saved = await fetch(`http://127.0.0.1:${port}/s/${sessionId}/project-scripts`, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${access.localToken}` },
+        body: JSON.stringify({ action: 'save', script: { name: 'Prepare project', command: `printf 'ready\\n' >> "${marker}"`, runOnWorktreeCreate: true, waitForSetup: true } }),
+      })
+      expect(saved.status).toBe(201)
+      const message = (client: Client, id: string, type: 'session.turn.start' | 'session.queue.add') =>
+        client.send({ t: 'dispatch', envelope: { id, at: 5, command: { type, sessionId, text: 'Work in isolation.' } } })
+      message(host, 'queue-setup-first', 'session.turn.start')
+      expect(await host.waitFor('turn.completed', 8000)).toBeTruthy()
+      expect(readFileSync(marker, 'utf8')).toBe('ready\n')
+      const checkout = harness.engine.current.sessions.get(sessionId)!.worktreePath
+
+      rmSync(checkout, { recursive: true })
+      message(device, 'queue-setup-device', 'session.queue.add')
+      expect(await host.waitFor('turn.completed', 8000, payload => payload.turnId === 2)).toBeTruthy()
+      expect(existsSync(checkout)).toBe(true)
+      expect(readFileSync(marker, 'utf8')).toBe('ready\n')
+
+      rmSync(checkout, { recursive: true })
+      message(host, 'queue-setup-host', 'session.queue.add')
+      expect(await host.waitFor('turn.completed', 8000, payload => payload.turnId === 3)).toBeTruthy()
+      expect(readFileSync(marker, 'utf8')).toBe('ready\nready\n')
+      using db = new Database(databasePath, { readonly: true })
+      expect(db.query('SELECT id FROM harness_host_messages').all()).toEqual([])
+    }
+    finally {
+      host.close()
+      device.close()
+    }
+  }, 35_000)
+
   it.skipIf(process.platform === 'win32')('defers setup after restoring two checkouts for a file rewind across restart', async () => {
     const workspace = repoWorkspace2()
     const child = join(workspace, 'child')
