@@ -261,6 +261,8 @@ try {
   const picker = page.getByRole('dialog', { name: 'Agent and model' })
   await picker.getByRole('button', { name: target.kind === 'codex' ? /^Codex/u : target.kind === 'pi' ? /^Pi/u : /^Claude Code/u }).click()
   const models = picker.locator('[data-draft-model-option]')
+  // Until the agent's own models arrive, its default is the only row.
+  if (target.kind !== 'pi') await models.nth(1).waitFor()
   await (target.kind === 'pi' ? models.filter({ hasText: 'Fixture' }) : models.first()).click()
   // The picker stays open for a model with more to choose, such as its effort.
   if (target.kind !== 'codex') await picker.getByRole('button', { name: 'Done', exact: true }).click()
