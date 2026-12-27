@@ -9,6 +9,7 @@ import { chromium, webkit } from 'playwright-core'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 import { launchBrowser } from './support/browser'
+import { until } from './support/until'
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'harness-composer-images-')))
 const databasePath = join(dir, 'fixture.sqlite')
@@ -115,7 +116,7 @@ try {
   if (output) await page.screenshot({ path: join(output, 'table-menu.png') })
   if (engine === chromium) {
     await page.getByRole('button', { name: 'Copy as image' }).click()
-    await page.waitForFunction(async () => (await navigator.clipboard.read())[0]?.types.includes('image/png'))
+    await until(() => page.evaluate(async () => (await navigator.clipboard.read())[0]?.types.includes('image/png')))
     const image = await page.evaluate(async () => {
       const blob = await (await navigator.clipboard.read())[0]!.getType('image/png')
       const bytes = new Uint8Array(await blob.arrayBuffer())

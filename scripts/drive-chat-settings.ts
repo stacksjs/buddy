@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
 import { launchBrowser } from './support/browser'
+import { until } from './support/until'
 import { decode } from '../packages/contract/src/index'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
@@ -283,7 +284,7 @@ try {
   await page.goto(settings)
   await sendKey.selectOption('mod-enter-multiline')
   await followUp.selectOption('steer')
-  await page.waitForFunction(async () => /followUpBehavior\\?["']\s*:\s*\\?["']steer/.test(await fetch('/').then(response => response.text())))
+  await until(async () => /followUpBehavior\\?["']\s*:\s*\\?["']steer/.test(await page.evaluate(() => fetch('/').then(response => response.text()))))
   const touch = await browser.newContext({ viewport: { width: 360, height: 800 }, colorScheme: scheme, isMobile: true, hasTouch: true })
   try {
     const phone = await touch.newPage()
@@ -386,7 +387,7 @@ try {
   await threshold.fill('300000')
   await threshold.press('Tab')
   await invalid.waitFor({ state: 'hidden' })
-  await page.waitForFunction(async () => /claudeAutoCompactAfter\\?["']\s*:\s*300000/.test(await fetch('/').then(response => response.text())))
+  await until(async () => /claudeAutoCompactAfter\\?["']\s*:\s*300000/.test(await page.evaluate(() => fetch('/').then(response => response.text()))))
   assert.equal(await threshold.getAttribute('aria-invalid'), null)
 
   if (engine === webkit) {

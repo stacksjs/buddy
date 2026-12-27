@@ -51,7 +51,9 @@ try {
   const thread = derivedId('thread')
 
   const base = `http://127.0.0.1:${host.server.port}`
-  const owner = await browser.newContext({ colorScheme, viewport: { width: 1200, height: 900 } })
+  // Without the clipboard the link is offered in a dialog to copy by hand.
+  const owner = await browser.newContext({ colorScheme, viewport: { width: 1200, height: 900 },
+    ...(engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) })
   const page = await owner.newPage()
   page.setDefaultTimeout(15_000)
   await owner.addCookies([{ name: 'harness_token', value: host.access!.localToken, url: base, httpOnly: true, sameSite: 'Strict' }])

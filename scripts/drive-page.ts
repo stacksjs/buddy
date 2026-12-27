@@ -15,6 +15,7 @@
  */
 import type { Locator } from 'playwright-core'
 import { launchBrowser } from './support/browser'
+import { until } from './support/until'
 import type { HostSettings } from '../packages/contract/src/index'
 import type { ConversationRewindInput, Driver, DriverProbeOptions, ForkInput, ProviderEvent, ProviderInstance, StartTurnInput } from '../packages/drivers/src/types'
 import { fixtureGitRepository, fixturePullRequest, serveFixtureGit } from '../packages/server/test/fixtures/git-http'
@@ -1885,9 +1886,9 @@ check('Cmd+, opens the settings modal at its General route', true)
 const terminalShellSetting = settingsDialog.getByLabel('Terminal shell')
 check('new terminals default to the system shell', await terminalShellSetting.inputValue() === 'system')
 await terminalShellSetting.selectOption('den')
-await page.waitForFunction(async () => /terminalShell\\?["']\s*:\s*\\?["']den/.test(await fetch('/').then(response => response.text())))
+await until(async () => /terminalShell\\?["']\s*:\s*\\?["']den/.test(await page.evaluate(() => fetch('/').then(response => response.text()))))
 await terminalShellSetting.selectOption('system')
-await page.waitForFunction(async () => /terminalShell\\?["']\s*:\s*\\?["']system/.test(await fetch('/').then(response => response.text())))
+await until(async () => /terminalShell\\?["']\s*:\s*\\?["']system/.test(await page.evaluate(() => fetch('/').then(response => response.text()))))
 check('terminal shell preference reaches the host and can be reset', await terminalShellSetting.inputValue() === 'system')
 await page.selectOption('#settings-driver', 'opencode')
 await settingsDialog.getByRole('button', { name: 'Close settings' }).click()
