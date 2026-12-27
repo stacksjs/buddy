@@ -1,17 +1,25 @@
 import type { CLI } from '@stacksjs/types'
+import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import {
   buildTriagePrompt,
   buildTriageQueue,
   discoverLocalDevPorts,
+  estimateTextTokens,
+  evaluateContextBudget,
   evaluateHostWarnings,
+  exportThread,
   formatHostTelemetrySummary,
+  formatWorkspaceDiffSummary,
   inspectStorage,
   loadWorkspacePromptTemplates,
   renderPromptTemplate,
+  renderThreadMarkdown,
   runStorageMaintenance,
+  safeExportFilename,
   sampleHostTelemetry,
+  summarizeWorkspaceDiff,
 } from '@harness/server'
 import { ExitCode } from '@stacksjs/types'
 import { boot } from '../Support/engine'
@@ -165,6 +173,100 @@ export default function (cli: CLI) {
         console.log(`Prompt templates (${templates.length}):`)
         for (const tpl of templates) {
           console.log(`  ${tpl.shortcut.padEnd(18)} [${tpl.source.padEnd(9)}] ${tpl.title} - ${tpl.description}`)
+        }
+      }
+      process.exit(ExitCode.Success)
+    })
+
+  cli
+    .command('harness:diff', 'Inspect workspace Git diff stats, risk flags, and conventional commit scope')
+    .option('--workspace [dir]', 'Git workspace directory to inspect', { default: '.' })
+    .option('--fail-on-warning', 'Exit non-zero if any warning-severity diff risk is detected', { default: false })
+    .option('--json', 'Output machine-readable JSON', { default: false })
+    .action(async (options: { workspace: string, failOnWarning: boolean, json: boolean }) => {
+      const summary = summarizeWorkspaceDiff(resolve(options.workspace))
+      if (options.json) {
+        console.log(JSON.stringify(summary, null, 2))
+      }
+      else {
+        console.log(formatWorkspaceDiffSummary(summary))
+        for (const file of summary.files) {
+          const counts = file.binary ? 'binary' : `+${file.insertions}/-${file.deletions}`
+          console.log(`  [${file.status.padEnd(2)}] ${file.path} (${counts})`)
+        }
+        for (const risk of summary.risks) {
+          console.log(`  [${risk.severity.toUpperCase()}] ${risk.kind}: ${risk.path} - ${risk.message}`)
+        }
+      }
+      const hasWarning = summary.risks.some(r => r.severity === 'warning')
+      process.exit(options.failOnWarning && hasWarning ? ExitCode.FatalError : ExitCode.Success)
+    })
+
+  cli
+    .command('harness:export', 'Export a saved Harness thread as Markdown or JSON')
+    .option('--thread [id]', 'Thread/session ID to export')
+    .option('--format [fmt]', 'Output format: md or json', { default: 'md' })
+    .option('--out [file]', 'Write output to file path instead of stdout')
+    .action(async (options: { thread?: string, format: string, out?: string }) => {
+      const engine = await boot()
+      const state = engine.current
+      const sessionId = options.thread ? Number(options.thread) : state.sessions.keys().next().value
+      const session = sessionId ? state.sessions.get(sessionId) : undefined
+      if (!session) {
+        console.error('No matching Harness thread found.')
+        process.exit(ExitCode.FatalError)
+      }
+      const workspace = state.workspaces.get(session.workspaceId)
+      const bundle = exportThread(session, workspace?.path)
+      const fmt = options.format === 'json' ? 'json' : 'md'
+      const content = fmt === 'json' ? `${JSON.stringify(bundle, null, 2)}\n` : renderThreadMarkdown(bundle)
+      if (options.out) {
+        const dest = resolve(options.out === 'auto' ? safeExportFilename(bundle.thread.title, fmt) : options.out)
+        writeFileSync(dest, content, 'utf8')
+        console.log(`Exported thread #${session.id} to ${dest}`)
+      }
+      else {
+        console.log(content)
+      }
+      process.exit(ExitCode.Success)
+    })
+
+  cli
+    .command('harness:budget', 'Evaluate model context-window budget for a saved Harness thread')
+    .option('--thread [id]', 'Thread/session ID to inspect')
+    .option('--model [name]', 'Override model name for window lookup')
+    .option('--json', 'Output machine-readable JSON', { default: false })
+    .action(async (options: { thread?: string, model?: string, json: boolean }) => {
+      const engine = await boot()
+      const state = engine.current
+      const sessionId = options.thread ? Number(options.thread) : state.sessions.keys().next().value
+      const session = sessionId ? state.sessions.get(sessionId) : undefined
+      if (!session) {
+        console.error('No matching Harness thread found.')
+        process.exit(ExitCode.FatalError)
+      }
+      let conversationTokens = 0
+      let toolOutputTokens = 0
+      for (const turn of session.turns) {
+        conversationTokens += estimateTextTokens(turn.prompt) + estimateTextTokens(turn.response)
+        for (const call of turn.toolCalls) {
+          toolOutputTokens += estimateTextTokens(call.detail ?? '')
+        }
+      }
+      const report = evaluateContextBudget({
+        model: options.model || session.model || 'claude-sonnet-4-6',
+        conversationTokens,
+        toolOutputTokens,
+        turnCount: session.turns.length,
+      })
+      if (options.json) {
+        console.log(JSON.stringify({ sessionId: session.id, report }, null, 2))
+      }
+      else {
+        console.log(`Thread #${session.id} (${report.model}): ${report.usedPct}% of ${report.windowTokens} tokens [${report.status.toUpperCase()}]`)
+        console.log(`  Used: ${report.usedTokens} | Headroom: ${report.headroomTokens} | Est. remaining turns: ${report.estimatedRemainingTurns ?? 'n/a'}`)
+        for (const rec of report.recommendations) {
+          console.log(`  - ${rec.label} (~${rec.estimatedSavingsTokens} tokens)`)
         }
       }
       process.exit(ExitCode.Success)

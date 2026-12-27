@@ -103,11 +103,29 @@ export { PREVIEW_TUNNEL_FRAME_BYTES, PREVIEW_TUNNEL_QUEUE_BYTES } from './previe
 export type { PreviewForwardInventory } from './preview-tunnel'
 export { detectActiveRuntimeKind, formatToolchainSummary, probeRuntimeToolchain } from './runtime-toolchain'
 export type { ActiveRuntimeKind, RuntimeToolchainHealth, ToolchainProbeDeps } from './runtime-toolchain'
-export { buildThreadExportBundle, MAX_IMPORT_BYTES, MAX_IMPORT_TEXT_LENGTH, MAX_IMPORT_TURNS, renderThreadMarkdown, safeExportFilename, THREAD_EXPORT_SCHEMA, validateImportedThreadBundle } from './thread-export'
+export { buildThreadExportBundle, exportThread, MAX_IMPORT_BYTES, MAX_IMPORT_TEXT_LENGTH, MAX_IMPORT_TURNS, renderThreadMarkdown, safeExportFilename, THREAD_EXPORT_SCHEMA, validateImportedThreadBundle } from './thread-export'
 export type { ExportedThreadBundle, ExportedToolCall, ExportedTurn, ThreadExportInput, ThreadImportError, ThreadImportResult } from './thread-export'
 export { estimateTextTokens, evaluateContextBudget, resolveModelContextWindow } from './context-budget'
 export type { ContextBudgetInput, ContextBudgetRecommendation, ContextBudgetReport, ContextBudgetStatus, ContextCompactionAction } from './context-budget'
 export { BUILTIN_PROMPT_TEMPLATES, extractTemplateVariables, loadWorkspacePromptTemplates, renderPromptTemplate } from './prompt-templates'
 export type { PromptTemplate, PromptTemplateVariable, RenderedPromptTemplate } from './prompt-templates'
 export { classifyListeningPort, discoverLocalDevPorts, parseLsofListeners, parseSsListeners } from './port-scanner'
+export {
+  detectDiffRisks,
+  formatWorkspaceDiffSummary,
+  inferConventionalCommit,
+  normalizeGitRenamePath,
+  parseGitNumstat,
+  parseGitStatusPorcelainZ,
+  summarizeWorkspaceDiff,
+} from './git-summary'
+export type {
+  ConventionalCommitHint,
+  DiffFileStat,
+  DiffRisk,
+  DiffRiskKind,
+  NumstatRow,
+  PorcelainEntry,
+  WorkspaceDiffSummary,
+} from './git-summary'
 export type { DiscoveredDevPort } from './port-scanner'
