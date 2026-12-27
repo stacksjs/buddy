@@ -3824,7 +3824,18 @@ const liveFind = page.getByRole('search', { name: 'Find in thread' })
 await liveFind.getByRole('searchbox').fill('Steer directly from the composer.')
 await liveFind.getByText('0/0', { exact: true }).waitFor()
 await promptBox.fill('Steer directly from the composer.')
-await page.getByRole('button', { name: 'Steer', exact: true }).click()
+try {
+  await page.getByRole('button', { name: 'Steer', exact: true }).click({ timeout: 10_000 })
+}
+catch (error) {
+  console.error('Steer button:', await page.locator('[data-composer]').evaluate(form => ({
+    steerReady: form.getAttribute('data-steer-ready'), online: form.getAttribute('data-session-online'), hidden: form.hasAttribute('hidden'),
+    inert: Boolean(form.closest('[inert]')), send: form.querySelector('[data-send]')?.outerHTML,
+    text: form.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value, picker: form.querySelector('[data-draft-picker-trigger]')?.textContent?.trim(),
+    dialogs: [...document.querySelectorAll('dialog[open]')].map(dialog => dialog.getAttribute('aria-label') ?? dialog.id),
+  })), pageErrors)
+  throw error
+}
 try {
   await originalTurn.getByText('Steer directly from the composer.').waitFor({ timeout: 5000 })
 }
