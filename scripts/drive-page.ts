@@ -5448,9 +5448,13 @@ try {
   await page.keyboard.type(`"${process.execPath}" --config=/dev/null "${nestedLinkScript}"`)
   await page.keyboard.press('Enter')
   const nestedTerminalFile = terminalHost.locator(`[data-terminal-file="ledger.txt:1:4"][data-terminal-cwd="${nestedMarker}"]`)
-  await nestedTerminalFile.evaluate(link => link.dispatchEvent(new PointerEvent('click', {
-    bubbles: true, cancelable: true, pointerType: 'touch', detail: 2,
-  })))
+  await nestedTerminalFile.waitFor()
+  // Found and clicked in one step: printing the prompt draws the output again,
+  // and a click on the link it replaced goes nowhere.
+  check('the nested file link is on the page', await terminalHost.evaluate((host, cwd) => {
+    const link = [...host.querySelectorAll('[data-terminal-file="ledger.txt:1:4"]')].find(item => item.getAttribute('data-terminal-cwd') === cwd)
+    return link?.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: 'touch', detail: 2 })) === false
+  }, nestedMarker))
   await filePanel.getByText('Nested ledger source', { exact: true }).waitFor()
   check('a touch click with a repeated click count opens the recorded directory', await filePanel.getByText('Column 4', { exact: true }).isVisible())
   await capture('workspace-terminal-directory-file-phone')
