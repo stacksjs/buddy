@@ -30,13 +30,17 @@ interface LicenseEntry {
 
 const nativeTools = {
   bun: {
-    name: 'Bun', surface: 'Host runtime', repo: 'oven-sh/bun', tag: 'bun-v', versions: ['1.3.14'],
+    name: 'Bun', surface: 'Host runtime', repo: 'oven-sh/bun', tag: 'bun-v',
+    // The bundled notice for each release whose LICENSE.md was compared with it.
+    versions: { '1.3.14': 'bun.txt', '1.4.4': 'bun-1.4.4.txt' },
   },
   craft: {
-    name: 'Craft', surface: 'Desktop launcher', repo: 'craft-native/craft', tag: 'v', versions: ['0.0.499', '0.0.553'],
+    name: 'Craft', surface: 'Desktop launcher', repo: 'craft-native/craft', tag: 'v',
+    versions: { '0.0.499': 'craft.txt', '0.0.553': 'craft.txt', '0.0.605': 'craft.txt' },
   },
   den: {
-    name: 'Den', surface: 'Optional workspace shell', repo: 'den-shell/den', tag: 'v', versions: ['0.2.3', '0.2.4'],
+    name: 'Den', surface: 'Optional workspace shell', repo: 'den-shell/den', tag: 'v',
+    versions: { '0.2.3': 'den.txt', '0.2.4': 'den.txt' },
   },
 } as const
 
@@ -70,19 +74,19 @@ function installedNativeNotices(root: string, versions: NativeVersions): License
     if (installedVersion === undefined) continue
     const info = nativeTools[tool]
     const version = exactVersion.test(installedVersion) ? installedVersion : ''
-    const archived = info.versions.some(release => release === version)
-    const ref = archived ? info.tag + version : 'HEAD'
+    const notice = (info.versions as Record<string, string>)[version]
+    const ref = notice ? info.tag + version : 'HEAD'
     const repo = 'https://github.com/' + info.repo
     entries.push({
       id: 'native:' + tool + (version ? '@' + version : ''),
       name: info.name,
       version,
       license: 'MIT',
-      source: archived ? repo + '/tree/' + ref : repo,
+      source: notice ? repo + '/tree/' + ref : repo,
       upstreamLicense: repo + '/blob/' + ref + '/LICENSE.md',
       attribution: null,
       surfaces: new Set([info.surface]),
-      files: new Map(archived ? [['LICENSE.md', join(root, 'resources/licenses/native', tool + '.txt')]] : []),
+      files: new Map(notice ? [['LICENSE.md', join(root, 'resources/licenses/native', notice)]] : []),
     })
   }
   return entries
