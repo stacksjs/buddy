@@ -9,28 +9,7 @@ on:
       - 'config/css.ts'
       - 'packages/**'
       - 'resources/**'
-      - 'scripts/drive-page.ts'
-      - 'scripts/drive-approval-feedback.ts'
-      - 'scripts/drive-permission-modes.ts'
-      - 'scripts/drive-chat-settings.ts'
-      - 'scripts/drive-provider-updates.ts'
-      - 'scripts/drive-restart-continuation.ts'
-      - 'scripts/drive-subagents.ts'
-      - 'scripts/drive-assistant-citations.ts'
-      - 'scripts/drive-thread-mentions.ts'
-      - 'scripts/drive-terminal-typography.ts'
-      - 'scripts/drive-kiro.ts'
-      - 'scripts/drive-pi.ts'
-      - 'scripts/drive-issues.ts'
-      - 'scripts/drive-azure-issues.ts'
-      - 'scripts/drive-linear-issues.ts'
-      - 'scripts/drive-thread-notifications.ts'
-      - 'scripts/drive-workflows.ts'
-      - 'scripts/drive-usage.ts'
-      - 'scripts/drive-licenses.ts'
-      - 'scripts/drive-stacked-pr.ts'
-      - 'scripts/drive-direct-pairing.ts'
-      - 'scripts/drive-environments.ts'
+      - 'scripts/drive-*.ts'
   pull_request:
     branches: [main]
     paths:
@@ -39,28 +18,11 @@ on:
       - 'config/css.ts'
       - 'packages/**'
       - 'resources/**'
-      - 'scripts/drive-page.ts'
-      - 'scripts/drive-approval-feedback.ts'
-      - 'scripts/drive-permission-modes.ts'
-      - 'scripts/drive-chat-settings.ts'
-      - 'scripts/drive-provider-updates.ts'
-      - 'scripts/drive-restart-continuation.ts'
-      - 'scripts/drive-subagents.ts'
-      - 'scripts/drive-assistant-citations.ts'
-      - 'scripts/drive-thread-mentions.ts'
-      - 'scripts/drive-terminal-typography.ts'
-      - 'scripts/drive-kiro.ts'
-      - 'scripts/drive-pi.ts'
-      - 'scripts/drive-issues.ts'
-      - 'scripts/drive-azure-issues.ts'
-      - 'scripts/drive-linear-issues.ts'
-      - 'scripts/drive-thread-notifications.ts'
-      - 'scripts/drive-workflows.ts'
-      - 'scripts/drive-usage.ts'
-      - 'scripts/drive-licenses.ts'
-      - 'scripts/drive-stacked-pr.ts'
-      - 'scripts/drive-direct-pairing.ts'
-      - 'scripts/drive-environments.ts'
+      - 'scripts/drive-*.ts'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -68,6 +30,7 @@ permissions:
 jobs:
   page-drive:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -128,6 +91,9 @@ jobs:
       - run: bun --config=/dev/null scripts/drive-thread-mentions.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/thread-mentions
+      - run: bun --config=/dev/null scripts/drive-mcp-servers.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/mcp-servers
       - run: bun --config=/dev/null scripts/drive-terminal-typography.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/terminal-typography

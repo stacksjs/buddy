@@ -9,9 +9,13 @@ on:
     branches:
       - main
 
+# A newer push replaces the run before it, on main as well as on a pull request.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   lint:
@@ -21,6 +25,7 @@ jobs:
       fail-fast: false
 
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
 
     steps:
       - name: Checkout Code
@@ -36,6 +41,11 @@ jobs:
         run: |
           bun --version | grep -qx '1.3.14' || { echo "Expected Bun 1.3.14 — see PLAN.md §2"; exit 1; }
 
+      # Before install, which is the step a wrong lockfile breaks. The config is
+      # skipped because it preloads packages that are not installed yet.
+      - name: Lockfile Version Guard
+        run: bun --config=/dev/null .github/scripts/check-lockfile-version.ts
+
       - name: Use cached node_modules
         uses: actions/cache@v4
         with:
@@ -47,15 +57,12 @@ jobs:
       - name: Install Dependencies
         run: bun install --frozen-lockfile
 
-      # After install, per the bunfig preload ordering note (PLAN.md §14).
-      - name: Lockfile Version Guard
-        run: bun run deps:lockfile:check
-
       - name: Lint
         run: bun buddy lint
 
   typecheck:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
 
     strategy:
       matrix:
@@ -95,8 +102,12 @@ jobs:
       - name: Typecheck
         run: bun x --bun tsc --noEmit -p tsconfig.json --pretty false
 
+      - name: Typecheck Tests and Scripts
+        run: bun x --bun tsc --noEmit -p tsconfig.tests.json --pretty false
+
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
 
     strategy:
       matrix:
@@ -146,3 +157,53 @@ jobs:
         run: bun --config=/dev/null scripts/performance-budgets.ts
         env:
           HARNESS_BUDGET_SLACK: '2'
+
+  # What a new contributor does first: migrate an empty database, start the
+  # host, and open the page.
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@485c7b102fe14f8af00b57441a13dc3daa1505e7 # v0.10.39
+        with:
+          version: '0.11.231'
+          install: 'false'
+
+      - name: Use cached node_modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ hashFiles('**/bun.lock') }}
+          restore-keys: |
+            node-modules-
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Set Application Key
+        run: bun buddy key:generate
+
+      - name: Migrate an Empty Database
+        run: bun buddy migrate
+
+      # A model changed without its migration works on the author's machine and
+      # is rejected by everyone else's database.
+      - name: Migrations Match the Models
+        run: |
+          bun buddy generate:migrations
+          changes=$(git status --porcelain -- database/migrations)
+          test -z "$changes" || { echo "Commit the migration for this model change:"; echo "$changes"; exit 1; }
+
+      - name: Start the Host
+        run: |
+          bun buddy harness:serve --port 3789 > host.log 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:3789/health > /dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3789/ | grep -q '<html' || { cat host.log; exit 1; }
