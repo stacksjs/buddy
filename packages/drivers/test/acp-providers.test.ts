@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { CursorDriver, GrokDriver, OpenCodeDriver } from '../src/acp'
 import { AcpAgentRegistry } from '../src/acp-registry'
 import { runConformance } from '../src/conformance'
-import { AntigravityDriver, FxDriver, MuseDriver } from '../src/extra-providers'
+import { AntigravityDriver, FxDriver } from '../src/extra-providers'
 import { resolveDriver } from '../src/registry'
 
 /**
@@ -189,22 +189,6 @@ for await (const line of console) {
       expect(await calls(AntigravityDriver, 'gemini')).toEqual([{ args: ['acp'] }, { configId: 'model', value: 'gemini' }])
       expect(await calls(FxDriver, 'default')).toEqual([{ args: ['acp'] }])
       expect(await calls(FxDriver, 'grok')).toEqual([{ args: ['acp', '--model', 'grok'] }])
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('reports an installed Muse Code as unsupported instead of ready', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'harness-muse-'))
-    try {
-      const bin = makeAcpFixture(dir)
-      const probe = await MuseDriver.probe({ workspacePath: dir, binaryPath: bin })
-      expect(probe.status).toBe('failed')
-      expect(probe.message).toContain('cannot run Muse Code yet')
-      expect((await MuseDriver.probe({ workspacePath: dir, binaryPath: join(dir, 'missing') })).status).toBe('unavailable')
-      expect(resolveDriver('muse')).toBe(MuseDriver)
-      await expect(MuseDriver.create({ workspacePath: dir, binaryPath: bin })).rejects.toThrow('cannot run Muse Code yet')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

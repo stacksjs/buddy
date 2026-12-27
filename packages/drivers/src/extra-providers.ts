@@ -1,17 +1,14 @@
 /**
- * Additional providers: Antigravity, fx, and Muse Code.
- *
- * Antigravity and fx speak ACP over stdio. Muse Code speaks its own session
- * protocol, so it is registered but reports why it cannot run yet.
+ * Additional providers that speak ACP over stdio: Antigravity and fx.
  *
  * Launch arguments and sign-in commands follow each vendor's CLI reference
- * (antigravity.google/docs/cli/reference, fx.sh/docs/using-fx/cli,
- * dev.meta.ai/docs/muse-code), checked on 2026-12-26.
+ * (antigravity.google/docs/cli/reference, fx.sh/docs/using-fx/cli),
+ * checked on 2026-12-26.
  */
 
 import type { Driver, DriverConfig, ProbeResult } from './types'
 import { createAcpDriver } from './acp'
-import { probeBinary, runQuiet } from './cli-driver'
+import { runQuiet } from './cli-driver'
 
 const ANTIGRAVITY_LOGIN = 'Run `agy login`, or set GEMINI_API_KEY on this host.'
 
@@ -37,17 +34,6 @@ export const AntigravityDriver: Driver = {
     const login = await runQuiet(config.binaryPath ?? 'agy', ['login', '--status'], config.home)
     return login.ok ? result : { ...result, status: 'unauthenticated', message: ANTIGRAVITY_LOGIN }
   },
-}
-
-const MUSE_UNSUPPORTED = 'Harness cannot run Muse Code yet. Muse Code uses its own session protocol instead of ACP.'
-
-export const MuseDriver: Driver = {
-  kind: 'muse',
-  async probe(config: DriverConfig): Promise<ProbeResult> {
-    const result = await probeBinary(config.binaryPath ?? 'muse', config.home)
-    return result.status === 'ready' ? { ...result, status: 'failed', message: MUSE_UNSUPPORTED } : result
-  },
-  create: () => Promise.reject(new Error(MUSE_UNSUPPORTED)),
 }
 
 export const FxDriver: Driver = createAcpDriver({
