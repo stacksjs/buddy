@@ -19,6 +19,9 @@
     <button type="button" data-thread-action @click="copyThreadLink" :aria-keyshortcuts="shortcutKeys('thread.copyReference')">
       <span class="i-hugeicons-link-01" aria-hidden="true"></span>Copy thread link
     </button>
+    <a data-thread-action download href="/s/{{ activeSession.id }}/export" @click="closeThreadActions()">
+      <span class="i-hugeicons-download-01" aria-hidden="true"></span>Export as Markdown
+    </a>
     <button type="button" data-thread-action :hidden="!threadNavigation().archivedAt" @click="organizeThread('restore')" :disabled="threadActionBusy()">
       <span class="i-hugeicons-archive-02" aria-hidden="true"></span>Restore thread
     </button>

@@ -5,6 +5,9 @@
  * workspaces without losing turn structure, tool summaries, or cost totals.
  */
 
+import type { SessionState } from '@harness/engine'
+import { threadDisplayTitle } from '@harness/contract'
+
 export const THREAD_EXPORT_SCHEMA = 'harness.thread.v1' as const
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024
 export const MAX_IMPORT_TURNS = 500
@@ -21,7 +24,8 @@ export interface ExportedTurn {
   prompt: string
   response: string
   status: string
-  createdAt: number
+  /** Absent when the source did not record it, as threads read from the projection do not. */
+  createdAt?: number
   completedAt?: number | null
   inputTokens?: number
   outputTokens?: number
@@ -39,8 +43,8 @@ export interface ExportedThreadBundle {
     model: string
     workspacePath?: string
     tags: string[]
-    createdAt: number
-    updatedAt: number
+    createdAt?: number
+    updatedAt?: number
   }
   totals: {
     turns: number
@@ -58,8 +62,8 @@ export interface ThreadExportInput {
   model: string
   workspacePath?: string
   tags?: readonly string[]
-  createdAt: number
-  updatedAt: number
+  createdAt?: number
+  updatedAt?: number
   turns: readonly ExportedTurn[]
 }
 
@@ -105,8 +109,8 @@ export function buildThreadExportBundle(input: ThreadExportInput, now = new Date
       prompt: stripControls(turn.prompt),
       response: stripControls(turn.response),
       status: stripControls(turn.status || 'completed'),
-      createdAt: Number.isFinite(turn.createdAt) ? turn.createdAt : 0,
-      completedAt: turn.completedAt ?? null,
+      ...(turn.createdAt !== undefined ? { createdAt: turn.createdAt } : {}),
+      ...(turn.completedAt != null ? { completedAt: turn.completedAt } : {}),
       inputTokens: inTok,
       outputTokens: outTok,
       costMicros: cost,
@@ -128,8 +132,8 @@ export function buildThreadExportBundle(input: ThreadExportInput, now = new Date
       model: stripControls(input.model || ''),
       ...(input.workspacePath ? { workspacePath: stripControls(input.workspacePath) } : {}),
       tags: (input.tags ?? []).map(t => stripControls(t.trim())).filter(Boolean),
-      createdAt: input.createdAt,
-      updatedAt: input.updatedAt,
+      ...(input.createdAt !== undefined ? { createdAt: input.createdAt } : {}),
+      ...(input.updatedAt !== undefined ? { updatedAt: input.updatedAt } : {}),
     },
     totals: {
       turns: turns.length,
@@ -139,6 +143,31 @@ export function buildThreadExportBundle(input: ThreadExportInput, now = new Date
     },
     turns,
   }
+}
+
+/** A thread as Harness holds it, ready to save or share. */
+export function exportThread(session: SessionState, workspacePath?: string, now?: Date): ExportedThreadBundle {
+  return buildThreadExportBundle({
+    id: session.id,
+    title: threadDisplayTitle(session.navigation?.title, session.turns[0]?.prompt),
+    provider: session.driverKind,
+    model: session.modelName || session.model,
+    workspacePath,
+    turns: session.turns.map(turn => ({
+      id: turn.id,
+      prompt: turn.prompt,
+      response: turn.response,
+      status: turn.status,
+      inputTokens: turn.tokensIn,
+      outputTokens: turn.tokensOut,
+      costMicros: turn.cost,
+      toolCalls: turn.toolCalls.map(call => ({
+        name: call.name,
+        status: call.ok === null ? 'running' : call.ok ? 'completed' : 'failed',
+        ...(call.detail ? { summary: call.detail } : {}),
+      })),
+    })),
+  }, now)
 }
 
 export function renderThreadMarkdown(bundle: ExportedThreadBundle): string {
@@ -242,7 +271,7 @@ export function validateImportedThreadBundle(raw: unknown): ThreadImportResult |
       prompt,
       response,
       status: typeof t.status === 'string' ? t.status : 'completed',
-      createdAt: typeof t.createdAt === 'number' && Number.isFinite(t.createdAt) ? t.createdAt : 0,
+      createdAt: typeof t.createdAt === 'number' && Number.isFinite(t.createdAt) ? t.createdAt : undefined,
       completedAt: typeof t.completedAt === 'number' && Number.isFinite(t.completedAt) ? t.completedAt : null,
       inputTokens: typeof t.inputTokens === 'number' && Number.isFinite(t.inputTokens) ? Math.max(0, Math.trunc(t.inputTokens)) : 0,
       outputTokens: typeof t.outputTokens === 'number' && Number.isFinite(t.outputTokens) ? Math.max(0, Math.trunc(t.outputTokens)) : 0,
@@ -258,8 +287,8 @@ export function validateImportedThreadBundle(raw: unknown): ThreadImportResult |
     model: typeof threadMeta.model === 'string' ? threadMeta.model : '',
     workspacePath: typeof threadMeta.workspacePath === 'string' ? threadMeta.workspacePath : undefined,
     tags: Array.isArray(threadMeta.tags) ? threadMeta.tags.filter((x): x is string => typeof x === 'string') : [],
-    createdAt: typeof threadMeta.createdAt === 'number' && Number.isFinite(threadMeta.createdAt) ? threadMeta.createdAt : Date.now(),
-    updatedAt: typeof threadMeta.updatedAt === 'number' && Number.isFinite(threadMeta.updatedAt) ? threadMeta.updatedAt : Date.now(),
+    createdAt: typeof threadMeta.createdAt === 'number' && Number.isFinite(threadMeta.createdAt) ? threadMeta.createdAt : undefined,
+    updatedAt: typeof threadMeta.updatedAt === 'number' && Number.isFinite(threadMeta.updatedAt) ? threadMeta.updatedAt : undefined,
     turns: parsedTurns,
   })
 

@@ -40,7 +40,6 @@ import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { aggregateProjectRepositories, summarizeSessionSubagents, type ProjectRepoStatusInput } from './subagents-and-multirepo'
 import { cleanDictationTranscript, synthesizeThreadTitle } from './text-helpers'
-import { buildThreadExportBundle, renderThreadMarkdown, safeExportFilename, validateImportedThreadBundle } from './thread-export'
 import { applySavedView, SavedViewStore, ThreadTagStore, type SavedViewFilter } from './thread-tags-and-views'
 import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
 import { renderTableAsSvgImage } from './transcript-read-aloud'
@@ -100,8 +99,6 @@ export const operationRoutes = new Set([
   '/api/prompt-templates',
   '/api/prompt-templates/render',
   '/api/threads/context-budget',
-  '/api/threads/export',
-  '/api/threads/import',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -1148,63 +1145,6 @@ export async function respondOperations(
       turnCount: typeof body.turnCount === 'number' ? body.turnCount : 0,
     })
     return json({ budget: report })
-  }
-
-  if (url.pathname === '/api/threads/export') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const body = await parseJson(request)
-    if (!body || typeof body.sessionId !== 'number') return json({ error: 'invalid' }, 400)
-    const session = state.sessions.get(body.sessionId)
-    if (!session) return json({ error: 'missing-session' }, 404)
-    const workspace = state.workspaces.get(session.workspaceId)
-    const bundle = buildThreadExportBundle({
-      id: session.id,
-      title: session.title || `Thread ${session.id}`,
-      provider: session.driver,
-      model: session.model ?? '',
-      workspacePath: workspace?.path,
-      tags: [],
-      createdAt: session.createdAt,
-      updatedAt: session.updatedAt,
-      turns: session.turns.map(t => ({
-        id: t.id,
-        prompt: t.prompt,
-        response: t.output ?? '',
-        status: t.status,
-        createdAt: t.startedAt,
-        completedAt: t.endedAt ?? null,
-        inputTokens: t.usage?.inputTokens ?? 0,
-        outputTokens: t.usage?.outputTokens ?? 0,
-        costMicros: t.usage?.costMicros ?? 0,
-        toolCalls: t.toolCalls.map(tc => ({
-          name: tc.name,
-          status: tc.status,
-          summary: tc.detail,
-        })),
-      })),
-    })
-    const format = body.format === 'md' || body.format === 'markdown' ? 'md' : 'json'
-    if (format === 'md') {
-      const markdown = renderThreadMarkdown(bundle)
-      return new Response(markdown, {
-        status: 200,
-        headers: {
-          ...headers,
-          'content-type': 'text/markdown; charset=utf-8',
-          'content-disposition': `attachment; filename="${safeExportFilename(bundle.thread.title, 'md')}"`,
-        },
-      })
-    }
-    return json({ filename: safeExportFilename(bundle.thread.title, 'json'), bundle })
-  }
-
-  if (url.pathname === '/api/threads/import') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const body = await parseJson(request)
-    if (!body || !('payload' in body)) return json({ error: 'invalid' }, 400)
-    const result = validateImportedThreadBundle(body.payload)
-    if (!result.ok) return json({ error: result.error }, 400)
-    return json({ bundle: result.bundle, warnings: result.warnings })
   }
 
   // Keep private LAN helper referenced for environment link validation consumers.

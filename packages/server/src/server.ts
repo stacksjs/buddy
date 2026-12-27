@@ -86,6 +86,7 @@ import { renderSubagentAnswers, subagentTranscript } from './subagent-transcript
 import type { HistoryProvider, NativeUsageFeed } from './native-usage'
 import { NativeUsageHistory } from './native-usage'
 import { recentSearchThreads, searchThreadMentions, searchThreads, threadSearchPickQuery } from './thread-search'
+import { exportThread, renderThreadMarkdown, safeExportFilename } from './thread-export'
 import { ThreadSearchHistory } from './thread-search-history'
 import { ThreadMessageIndex } from './thread-message-index'
 import { respondWorkspaceEditor } from './workspace-editors'
@@ -3160,6 +3161,21 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (!turn?.response) return new Response(null, { status: 404 })
         return new Response(turn.response, { headers: {
           'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+        } })
+      }
+
+      const exportRoute = /^\/s\/([1-9]\d*)\/export$/u.exec(url.pathname)
+      if (exportRoute) {
+        if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
+        const session = engine.current.sessions.get(Number(exportRoute[1]))
+        if (!session) return new Response(null, { status: 404 })
+        const asJson = url.searchParams.get('format') === 'json'
+        const bundle = exportThread(session, engine.current.workspaces.get(session.workspaceId)?.path)
+        return new Response(asJson ? JSON.stringify(bundle, null, 2) : renderThreadMarkdown(bundle), { headers: {
+          'content-type': asJson ? 'application/json' : 'text/markdown; charset=utf-8',
+          'content-disposition': `attachment; filename="${safeExportFilename(bundle.thread.title, asJson ? 'json' : 'md')}"`,
+          'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
         } })
       }
 
