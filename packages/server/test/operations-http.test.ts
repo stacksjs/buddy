@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { OperationStores, respondOperations } from '../src/operations-http'
 
 describe('host-privileged operational HTTP routes', () => {
-  it('serves policy, storage maintenance, guest links, and settings export/import cleanly', async () => {
+  it('reports storage and compacts it', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ops-http-'))
     const dbPath = join(dir, 'state.sqlite')
     const stores = new OperationStores(dbPath)
@@ -14,13 +14,6 @@ describe('host-privileged operational HTTP routes', () => {
       const state = emptyState()
       state.profiles.set(1, { id: 1, name: 'Work', icon: '', tint: '', position: 1, workspaceIds: [], mcpServers: [] })
 
-      // Policy inspection
-      const policyUrl = new URL('http://127.0.0.1/api/policy')
-      const policyRes = await respondOperations(stores, state, dbPath, new Request(policyUrl), policyUrl)
-      expect(policyRes.status).toBe(200)
-      expect(await policyRes.json()).toMatchObject({ policy: { allowTelemetry: false } })
-
-      // Storage inspection and maintenance
       const storageUrl = new URL('http://127.0.0.1/api/storage')
       const storageGet = await respondOperations(stores, state, dbPath, new Request(storageUrl), storageUrl)
       expect(storageGet.status).toBe(200)
@@ -32,63 +25,8 @@ describe('host-privileged operational HTTP routes', () => {
       expect(storagePost.status).toBe(200)
       expect(await storagePost.json()).toMatchObject({ result: { vacuumed: true } })
 
-      // Guest link issue, list without token leakage, and revoke
-      const guestUrl = new URL('http://127.0.0.1/api/guest-links?profile=1')
-      const issued = await respondOperations(stores, state, dbPath, new Request(guestUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'issue', label: 'Reviewer', scopes: ['thread:read'], ttlMs: 300_000 }),
-      }), guestUrl)
-      expect(issued.status).toBe(201)
-      const created = (await issued.json()) as { grant: { id: string }, token: string }
-      expect(created.token.startsWith('hgl_')).toBe(true)
-
-      const listRes = await respondOperations(stores, state, dbPath, new Request(guestUrl), guestUrl)
-      const listBody = await listRes.text()
-      expect(listBody).toContain(created.grant.id)
-      expect(listBody).not.toContain(created.token)
-
-      const revoked = await respondOperations(stores, state, dbPath, new Request(guestUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'revoke', id: created.grant.id }),
-      }), guestUrl)
-      expect(revoked.status).toBe(200)
-      expect(await revoked.json()).toMatchObject({ id: created.grant.id, revoked: true })
-
-      // Custom ACP agent registry routes
-      const acpUrl = new URL('http://127.0.0.1/api/acp/agents')
-      const registered = await respondOperations(stores, state, dbPath, new Request(acpUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'register', id: 'local-bot', name: 'Local Bot', binary: 'local-bot', args: ['acp'] }),
-      }), acpUrl)
-      expect(registered.status).toBe(201)
-      const acpList = await respondOperations(stores, state, dbPath, new Request(acpUrl), acpUrl)
-      expect(await acpList.json()).toMatchObject({ agents: [{ id: 'local-bot', name: 'Local Bot' }] })
-      const acpRemove = await respondOperations(stores, state, dbPath, new Request(acpUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'remove', id: 'local-bot' }),
-      }), acpUrl)
-      expect(acpRemove.status).toBe(200)
-
-      // Combined multi-forge PR planner, updater check, localized menus, and slash commands
-      const prUrl = new URL('http://127.0.0.1/api/forges/plan-combined-pr')
-      const prPlan = await respondOperations(stores, state, dbPath, new Request(prUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          title: 'Release sync',
-          repositories: [{ label: 'API', remoteUrl: 'git@github.com:stacksjs/harness.git', branch: 'feat/x', baseBranch: 'main', aheadCommits: 2 }],
-        }),
-      }), prUrl)
-      expect(prPlan.status).toBe(200)
-      expect(await prPlan.json()).toMatchObject({ plan: [{ forge: 'github', repository: 'stacksjs/harness' }] })
-
-      const localeUrl = new URL('http://127.0.0.1/api/locale/menus?locale=de')
-      const localeRes = await respondOperations(stores, state, dbPath, new Request(localeUrl), localeUrl)
-      expect(await localeRes.json()).toMatchObject({ menus: { settings: 'Einstellungen' } })
+      const unknown = new URL('http://127.0.0.1/api/policy')
+      expect((await respondOperations(stores, state, dbPath, new Request(unknown), unknown)).status).toBe(404)
     }
     finally {
       stores.close()

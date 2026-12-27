@@ -3,11 +3,9 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emptyState } from '@harness/engine'
 import { isGeneratedChangedFile, isTestChangedFile } from '../src/browser-diff'
 import { isPrivateLanHost, validatePeerEnvironmentUrl } from '../src/hosted-relay'
 import { isNotebookFilePath, renderNotebookPreview } from '../src/notebook-preview'
-import { OperationStores, respondOperations } from '../src/operations-http'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from '../src/pr-review-guide'
 import { runStorageMaintenance } from '../src/storage-maintenance'
 
@@ -34,7 +32,7 @@ const SAMPLE_PATCH = [
 ].join('\n')
 
 describe('Pull Request Review Guides', () => {
-  test('groups changed files into prioritized stops with attention callouts and persists in SQLite', async () => {
+  test('groups changed files into prioritized stops with attention callouts and persists in SQLite', () => {
     const guide = buildReviewGuideFromPatch({
       key: 'pr:42',
       title: 'Auth and header update',
@@ -54,39 +52,6 @@ describe('Pull Request Review Guides', () => {
     expect(store.remove('pr:42')).toBe(true)
     expect(store.get('pr:42')).toBeNull()
     db.close()
-
-    const dir = mkdtempSync(join(tmpdir(), 'harness-review-guide-'))
-    const dbPath = join(dir, 'ops.db')
-    const stores = new OperationStores(dbPath)
-    try {
-      const post = await respondOperations(
-        stores,
-        emptyState(),
-        dbPath,
-        new Request('http://127.0.0.1/api/reviews/guide', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ key: 'pr:99', title: 'Review', patch: SAMPLE_PATCH }),
-        }),
-        new URL('http://127.0.0.1/api/reviews/guide'),
-      )
-      expect(post.status).toBe(201)
-
-      const get = await respondOperations(
-        stores,
-        emptyState(),
-        dbPath,
-        new Request('http://127.0.0.1/api/reviews/guide?key=pr:99'),
-        new URL('http://127.0.0.1/api/reviews/guide?key=pr:99'),
-      )
-      const data = await get.json() as { guide: { key: string, stops: unknown[] } }
-      expect(data.guide.key).toBe('pr:99')
-      expect(data.guide.stops.length).toBe(3)
-    }
-    finally {
-      stores.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })
 

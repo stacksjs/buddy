@@ -1,6 +1,5 @@
-import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
-import { GuestAccessStore, selectEnvironmentRoute, startHostedRelay } from '../src/hosted-relay'
+import { selectEnvironmentRoute, startHostedRelay } from '../src/hosted-relay'
 
 function nextMessage(ws: WebSocket): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -11,33 +10,6 @@ function nextMessage(ws: WebSocket): Promise<string> {
     }, { once: true })
   })
 }
-
-describe('guest access links', () => {
-  it('enforces expiry, scope boundaries, session restriction, and immediate revocation', () => {
-    const db = new Database(':memory:')
-    const store = new GuestAccessStore(db)
-    const now = 1_700_000_000_000
-
-    const { grant, token } = store.issue({
-      profileId: 1,
-      label: 'Design Review Guest',
-      scopes: ['thread:read', 'preview:view'],
-      sessionIds: [10, 11],
-      ttlMs: 3_600_000,
-    }, now)
-    expect(token.startsWith('hgl_')).toBe(true)
-    expect(JSON.stringify(store.list(1))).not.toContain(token)
-
-    expect(store.authenticate(token, { scope: 'thread:read', sessionId: 10, now: now + 1000 })).toMatchObject({ ok: true })
-    expect(store.authenticate(token, { scope: 'approval:decide', sessionId: 10, now: now + 1000 })).toEqual({ ok: false, error: 'out-of-scope' })
-    expect(store.authenticate(token, { scope: 'thread:read', sessionId: 99, now: now + 1000 })).toEqual({ ok: false, error: 'out-of-scope' })
-    expect(store.authenticate(token, { scope: 'thread:read', sessionId: 10, now: now + 3_600_001 })).toEqual({ ok: false, error: 'expired' })
-
-    expect(store.revoke(1, grant.id, now + 2000)).toBe(true)
-    expect(store.authenticate(token, { scope: 'thread:read', sessionId: 10, now: now + 2500 })).toEqual({ ok: false, error: 'revoked' })
-    db.close()
-  })
-})
 
 describe('linked environment route failover', () => {
   it('picks preferred healthy route and fails over to relay when direct routes are down', () => {

@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { emptyState, type SessionState } from '@harness/engine'
+import type { SessionState } from '@harness/engine'
 import { translateUi, uiCatalogFor } from '../src/i18n-catalog'
-import { OperationStores, respondOperations } from '../src/operations-http'
 import { aggregateProjectRepositories, summarizeSessionSubagents } from '../src/subagents-and-multirepo'
 import { buildTranscriptionPostProcessingPrompt, cleanDictationTranscript, synthesizeThreadTitle } from '../src/text-helpers'
 
@@ -14,6 +10,7 @@ describe('8-locale UI catalog, smart titles, dictation cleanup, subagents, and m
     expect(translateUi('es-MX', 'usage.estimatedValue', { value: '$4.20' })).toBe('Valor API est.: $4.20')
     expect(uiCatalogFor('fr').strings['nav.triage']).toBe('Triage')
     expect(uiCatalogFor('unknown').locale).toBe('en')
+    expect(uiCatalogFor('de')).toMatchObject({ locale: 'de', strings: { 'nav.settings': 'Einstellungen' } })
   })
 
   test('synthesizes clean thread titles and cleans dictation self-corrections', () => {
@@ -28,7 +25,7 @@ describe('8-locale UI catalog, smart titles, dictation cleanup, subagents, and m
     expect(prompt).toContain('Correction cue: "scratch that"')
   })
 
-  test('summarizes session subagents (#49751) and aggregates multi-repo projects (#35925)', async () => {
+  test('summarizes session subagents (#49751) and aggregates multi-repo projects (#35925)', () => {
     const session: SessionState = {
       id: 14,
       workspaceId: 1,
@@ -80,22 +77,5 @@ describe('8-locale UI catalog, smart titles, dictation cleanup, subagents, and m
     expect(multi.overallStatus).toBe('dirty')
     expect(multi.branchesAligned).toBe(true)
     expect(multi.totalDirtyFiles).toBe(2)
-
-    const dir = mkdtempSync(join(tmpdir(), 'harness-i18n-sub-'))
-    const dbPath = join(dir, 'ops.db')
-    const stores = new OperationStores(dbPath)
-    const state = emptyState()
-    state.sessions.set(14, session)
-    try {
-      const locRes = await respondOperations(stores, state, dbPath, new Request('http://127.0.0.1/api/locale/strings?locale=de'), new URL('http://127.0.0.1/api/locale/strings?locale=de'))
-      expect(await locRes.json()).toMatchObject({ locale: 'de', strings: { 'nav.settings': 'Einstellungen' } })
-
-      const subRes = await respondOperations(stores, state, dbPath, new Request('http://127.0.0.1/api/threads/subagents?session=14'), new URL('http://127.0.0.1/api/threads/subagents?session=14'))
-      expect(await subRes.json()).toMatchObject({ subagents: { total: 2, activeCount: 1 } })
-    }
-    finally {
-      stores.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })

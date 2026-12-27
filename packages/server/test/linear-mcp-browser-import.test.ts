@@ -1,77 +1,23 @@
+import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emptyState } from '@harness/engine'
 import { discoverBrowserProfiles } from '../src/browser-profile-import'
+import { LinearAccountStore } from '../src/linear-accounts'
 import { detectMcpAuthWarning } from '../src/mcp-warning-auth'
-import { OperationStores, respondOperations } from '../src/operations-http'
 
 describe('Multi-account Linear, MCP auth warning sign-in, and browser profile discovery', () => {
-  test('manages multiple Linear accounts and resolves accounts by team key (#39179)', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'harness-linear-multi-'))
-    const dbPath = join(dir, 'ops.db')
-    const stores = new OperationStores(dbPath)
-    const state = emptyState()
-    state.profiles.set(1, { id: 1, name: 'Work', icon: '', tint: '', position: 1, workspaceIds: [], mcpServers: [] })
-
-    try {
-      // Reject raw API keys; require secret references
-      const rawReject = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/linear/accounts?profile=1', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ label: 'Bad', workspaceSlug: 'acme', tokenRef: 'lin_api_rawsecret' }),
-        }),
-        new URL('http://127.0.0.1/api/linear/accounts?profile=1'),
-      )
-      expect(rawReject.status).toBe(400)
-
-      // Save two workspaces with distinct teams
-      const acc1 = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/linear/accounts?profile=1', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ label: 'Core Eng', workspaceSlug: 'core-org', teamKeys: ['ENG', 'INFRA'], tokenRef: '${LINEAR_CORE_KEY}' }),
-        }),
-        new URL('http://127.0.0.1/api/linear/accounts?profile=1'),
-      )
-      expect(acc1.status).toBe(201)
-
-      const acc2 = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/linear/accounts?profile=1', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ label: 'Client Co', workspaceSlug: 'client-co', teamKeys: ['CLNT'], tokenRef: 'op://Work/Linear/token' }),
-        }),
-        new URL('http://127.0.0.1/api/linear/accounts?profile=1'),
-      )
-      expect(acc2.status).toBe(201)
-
-      const lookup = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/linear/accounts?profile=1&team=CLNT'),
-        new URL('http://127.0.0.1/api/linear/accounts?profile=1&team=CLNT'),
-      )
-      const data = await lookup.json() as { accounts: unknown[], resolved: { workspaceSlug: string } }
-      expect(data.accounts.length).toBe(2)
-      expect(data.resolved.workspaceSlug).toBe('client-co')
-    }
-    finally {
-      stores.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
+  test('manages multiple Linear accounts and resolves accounts by team key (#39179)', () => {
+    using db = new Database(':memory:')
+    const accounts = new LinearAccountStore(db)
+    // A raw API key is refused; only a reference to a secret is stored.
+    expect(() => accounts.upsert(1, { label: 'Bad', workspaceSlug: 'acme', teamKeys: [], tokenRef: 'lin_api_rawsecret' })).toThrow()
+    accounts.upsert(1, { label: 'Core Eng', workspaceSlug: 'core-org', teamKeys: ['ENG', 'INFRA'], tokenRef: '${LINEAR_CORE_KEY}' })
+    accounts.upsert(1, { label: 'Client Co', workspaceSlug: 'client-co', teamKeys: ['CLNT'], tokenRef: 'op://Work/Linear/token' })
+    expect(accounts.list(1)).toHaveLength(2)
+    expect(accounts.list(2)).toEqual([])
+    expect(accounts.resolveForTeam(1, 'CLNT')?.workspaceSlug).toBe('client-co')
   })
 
   test('detects MCP auth warnings and builds sign-in actions (#39921)', () => {

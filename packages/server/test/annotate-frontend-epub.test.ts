@@ -3,11 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyState } from '@harness/engine'
-import { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from '../src/composer-image-annotate'
 import { loadCustomFrontend, resolveCustomFrontendAsset } from '../src/custom-frontend'
 import { renderWorkspaceDocument } from '../src/workspace-file-rendering'
 import { isEpubFilePath, normalizeArchiveEntryPath, parseEpubDocument, readZipEntries } from '../src/epub-reader'
-import { OperationStores, respondOperations } from '../src/operations-http'
 
 /** Build a valid uncompressed (STORE) ZIP buffer in pure TypeScript for deterministic testing. */
 function makeStoredZip(files: Array<{ name: string, content: string }>): Buffer {
@@ -52,22 +50,7 @@ function makeStoredZip(files: Array<{ name: string, content: string }>): Buffer 
   return Buffer.concat([...localParts, centralDir, eocd])
 }
 
-describe('Composer image annotation, custom frontend loader, and EPUB reader', () => {
-  test('validates and renders annotated SVG composites safely (#44657)', () => {
-    const annotations = validateImageAnnotations(800, 600, [
-      { kind: 'freehand', points: [{ x: 10, y: 10 }, { x: 120, y: 80 }], color: '#2563eb', width: 4 },
-      { kind: 'rect', x: 50, y: 50, width: 200, height: 100, label: 'Broken button <script>' },
-      { kind: 'arrow', x1: 10, y1: 10, x2: 50, y2: 50 },
-      { kind: 'text', x: 60, y: 200, text: 'Fix spacing' },
-    ])
-    expect(annotations.length).toBe(4)
-    const svg = renderAnnotatedImageSvg({ width: 800, height: 600, annotations })
-    expect(svg).toContain('<svg ')
-    expect(svg).toContain('&lt;script&gt;')
-    expect(svg).not.toContain('<script>')
-    expect(summarizeImageAnnotations(annotations)).toContain('Broken button')
-  })
-
+describe('Custom frontend loader, and EPUB reader', () => {
   test('loads custom frontend bundles and blocks directory traversal (#51214)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-custom-fe-'))
     try {

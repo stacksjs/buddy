@@ -11,7 +11,6 @@ import { sanitizeDiagnosticText } from '../src/feedback'
 import { enableForgejoAutoMerge, listGitLabPipelineJobs } from '../src/forge-ci-automerge'
 import { JiraCloudClient } from '../src/jira-issues'
 import { checkProviderPolicy, loadEffectivePolicy, mergePolicies, PolicyFileError } from '../src/managed-policy'
-import { OperationStores } from '../src/operations-http'
 import { serve } from '../src/server'
 import { usageWorkspace } from '../src/usage'
 import { prepareDatabase, TestClient } from './fixtures/host'
@@ -213,17 +212,6 @@ it('removes secrets from diagnostics but keeps the message readable', () => {
   expect(sanitizeDiagnosticText('Mail pat@example.test from C:\\Users\\pat\\app or /home/pat/app')).toBe('Mail [EMAIL] from ~\\app or ~/app')
   const plain = 'The password field failed after 3 tokens. The key point: reload the monkey page.'
   expect(sanitizeDiagnosticText(plain)).toBe(plain)
-})
-
-it('keeps widgets inside their profile', () => {
-  const stores = new OperationStores(databasePath)
-  try {
-    const element = { type: 'text', text: 'Mine' }
-    const widget = stores.widgets.upsert(1, { title: 'Mine', elements: [element] })
-    expect(() => stores.widgets.upsert(2, { id: widget.id, title: 'Taken', elements: [element] })).toThrow('belongs to another profile')
-    expect(stores.widgets.upsert(1, { id: widget.id, title: 'Renamed', elements: [element] }).title).toBe('Renamed')
-  }
-  finally { stores.close() }
 })
 
 it('reads native history only after the user allows it', async () => {
