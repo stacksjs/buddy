@@ -247,6 +247,9 @@ export class ClaudeInstance implements ProviderInstance {
       // SDK only reports complete assistant messages and the UI shows nothing
       // until the turn ends.
       includePartialMessages: true,
+      // The SDK starts with a blank system prompt unless asked for this one, and
+      // the agent then runs without Claude Code's own instructions.
+      systemPrompt: { type: 'preset', preset: 'claude_code' },
     }
     // Keyed by name, which is how the provider addresses a server's tools.
     if (this.config.mcpServers?.length) {
