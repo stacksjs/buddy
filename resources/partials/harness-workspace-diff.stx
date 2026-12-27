@@ -219,7 +219,7 @@
                         </template>
                         <div data-diff-hunk :hidden="!row.header" :text="row.header || ''"></div>
                         <div data-diff-row :hidden="Boolean(row.header || row.gap)">
-                          <template :for="(cell, side) in row.cells">
+                          <template :for="(cell, side) in row.cells" :key="side">
                             <div data-diff-cell :data-kind="cell?.kind || 'empty'">
                               <button type="button" data-diff-line-number data-diff-side="before" tabindex="-1"
                                 :hidden="diffLayout() === 'split'" :disabled="cell?.before == null" :aria-hidden="cell?.before == null"

@@ -156,7 +156,7 @@ if (limitUrl) void refreshLimits()
             <div><dt class="text-neutral-600 dark:text-neutral-300">Est. value</dt><dd class="font-semibold tabular-nums text-sm" :text="wrappedReport().formattedEstimatedCost"></dd></div>
           </dl>
           <ul :if="wrappedReport().highlights && wrappedReport().highlights.length" class="grid gap-1 text-neutral-700 text-xs dark:text-neutral-300">
-            <li :for="highlight in wrappedReport().highlights" :text="highlight"></li>
+            <li :for="highlight in wrappedReport().highlights" :key="highlight" :text="highlight"></li>
           </ul>
           <p :if="!wrappedReport().turns" class="text-neutral-600 text-xs dark:text-neutral-300">No recorded sessions in this window yet.</p>
         </div>

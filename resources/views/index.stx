@@ -165,22 +165,22 @@ const deployRoutes = [
        * answer, which is what `prefers-color-scheme` is for.
        */
       ;(function () {
-        var modes = ['colored', 'light', 'dark']
-        var ok = function (t) { return modes.indexOf(t) !== -1 }
+        const modes = ['colored', 'light', 'dark']
+        const ok = function (t) { return modes.indexOf(t) !== -1 }
 
-        var queryTheme = ''
+        let queryTheme = ''
         try { queryTheme = new URLSearchParams(location.search).get('theme') || '' }
         catch {}
 
-        var savedTheme = ''
+        let savedTheme = ''
         try { savedTheme = localStorage.getItem('stacks-theme') || localStorage.getItem('stacks-blog-theme') || '' }
         catch {}
 
-        var prefersDark = false
+        let prefersDark = false
         try { prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches }
         catch {}
 
-        var theme = ok(queryTheme) ? queryTheme : (ok(savedTheme) ? savedTheme : (prefersDark ? 'dark' : 'light'))
+        const theme = ok(queryTheme) ? queryTheme : (ok(savedTheme) ? savedTheme : (prefersDark ? 'dark' : 'light'))
         document.documentElement.setAttribute('data-theme', theme)
 
         window.stxTheme = function (next) {
@@ -188,7 +188,7 @@ const deployRoutes = [
           try { localStorage.setItem('stacks-theme', next) }
           catch {}
           document.documentElement.setAttribute('data-theme', next)
-          var group = document.querySelector('.theme-toggle')
+          const group = document.querySelector('.theme-toggle')
           if (group) {
             group.querySelectorAll('button').forEach(function (b) {
               b.setAttribute('aria-pressed', String(b.getAttribute('data-t') === next))
@@ -1499,7 +1499,7 @@ $ buddy deploy       <span class="term-com"># web, docs, blog, API, cloud</span>
       // Mark the active button once the toggle exists (the theme itself was
       // applied pre-paint by the head script).
       ;(function () {
-        var current = document.documentElement.getAttribute('data-theme')
+        const current = document.documentElement.getAttribute('data-theme')
         document.querySelectorAll('.theme-toggle button').forEach(function (b) {
           b.setAttribute('aria-pressed', String(b.getAttribute('data-t') === current))
         })

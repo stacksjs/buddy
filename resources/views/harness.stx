@@ -632,7 +632,7 @@ defineClientPayload({
     @if(activeSession)
       <nav data-thread-issues aria-label="Linked issues" hidden :hidden="!threadIssues().length">
         <span>Issues</span>
-        <template :for="(issue, index) in threadIssues()">
+        <template :for="issue in threadIssues()" :key="issueHref(issue)">
           <a :href="issueHref(issue)" :text="issueLabel(issue)" :target="projectCloneAllowed ? null : '_blank'" rel="noreferrer"></a>
         </template>
       </nav>
@@ -818,6 +818,7 @@ defineClientPayload({
         <button
           type="button"
           :for="suggestion in promptSuggestions()"
+          :key="suggestion"
           @click="applyPromptSuggestion(suggestion)"
           class="px-2.5 py-1 text-[11px] rounded-full border border-black/10 bg-black/[0.03] hover:bg-black/[0.07] dark:border-white/15 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] truncate max-w-full"
           :text="suggestion"

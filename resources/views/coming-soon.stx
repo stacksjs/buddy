@@ -366,9 +366,9 @@ const siteDescription = 'Stacks is a full-stack TypeScript framework for web app
       // Plain holding-page script (not an stx SFC block): posts the email to
       // the same rate-limited endpoint the framework form used.
       ;(function () {
-        var form = document.getElementById('subscribe-form')
-        var input = document.getElementById('subscribe-email')
-        var note = document.getElementById('form-note')
+        const form = document.getElementById('subscribe-form')
+        const input = document.getElementById('subscribe-email')
+        const note = document.getElementById('form-note')
         if (!form || !input || !note) return
 
         function setNote(message, state) {
@@ -378,7 +378,7 @@ const siteDescription = 'Stacks is a full-stack TypeScript framework for web app
 
         form.addEventListener('submit', function (event) {
           event.preventDefault()
-          var email = input.value ? input.value.trim() : ''
+          const email = input.value ? input.value.trim() : ''
           if (!email || email.indexOf('@') === -1) {
             setNote('Please enter a valid email address.', 'err')
             return
