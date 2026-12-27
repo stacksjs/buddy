@@ -5662,7 +5662,7 @@ describe('harness serve — HTTP', () => {
       const checks = await fetch(checksRoute + '?number=999&owner=attacker')
       expect(checks.status).toBe(200)
       expect(checks.headers.get('cache-control')).toBe('private, no-store')
-      expect(await checks.json()).toEqual({ title: 'Review the report', state: 'OPEN', draft: true, head: local, truncated: false, checks: [
+      expect(await checks.json()).toEqual({ title: 'Review the report', state: 'OPEN', draft: true, head: local, truncated: false, watching: false, checks: [
         { id: '1', name: 'Integration', status: 'failed', url: 'https://ci.example.com/build' },
         { id: '2', name: 'Upload', status: 'pending', description: 'Upload queued' },
         { id: '3', name: 'Lint', status: 'passed' },
