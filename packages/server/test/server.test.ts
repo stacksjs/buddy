@@ -2433,7 +2433,7 @@ describe('workflow webhooks', () => {
     expect((await completed((await latest.json()).runId)).version).toBe(2)
 
     await start(file, true, false)
-    expect((await deliver(custom.path, { method: 'GET', headers: { host: 'untrusted.example' } })).status).toBe(404)
+    expect((await deliver(custom.path, { method: 'GET', headers: { host: 'untrusted.example' } })).status).toBe(403)
     expect((await deliver(custom.path, { method: 'GET' })).status).toBe(202)
   }, 30_000)
 
