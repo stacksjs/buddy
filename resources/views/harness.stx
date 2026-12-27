@@ -9869,25 +9869,10 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
 
   // ── The live wire ─────────────────────────────────────────────────────
   // Set by connectLiveSession once the socket and codec exist. Everything
-  // that talks to the server — command dispatch, terminal frames — goes
-  // through it, so the template handlers above can be plain top-level
+  // that talks to the server without waiting for a receipt, such as terminal
+  // frames, goes through it, so the template handlers above can be plain top-level
   // functions the binding scope can see.
   let sendFrame = () => false
-
-  // A command id the server can deduplicate on. Every dispatch carries one,
-  // so a retry after a dropped ack replays the receipt rather than starting a
-  // second agent run.
-  let commandCounter = 0
-  function dispatch(command) {
-    sendFrame({
-      t: 'dispatch',
-      envelope: {
-        id: `web_${sessionId}_${Date.now().toString(36)}_${++commandCounter}`,
-        at: Date.now(),
-        command,
-      },
-    })
-  }
 
   function trackTranscriptPosition(event) {
     const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
@@ -11268,7 +11253,13 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   function stopTurn() {
     if (!sessionId || !sessionOnline()) return
     stopPressed.set(true)
-    dispatch({ type: 'session.turn.interrupt', sessionId })
+    // The button comes back if the host did not take it: a turn that is still
+    // running with no way to stop it is the worst thing this could leave behind.
+    void sendCommand({ type: 'session.turn.interrupt', sessionId }).catch((error) => {
+      if (!stopPressed()) return
+      stopPressed.set(false)
+      stxAlert('Could not stop this turn. ' + error.message)
+    })
   }
 
   function approvalBusy(id) {
