@@ -11,9 +11,12 @@ import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget,
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
 import { cancelForgejoAutoMerge, enableForgejoAutoMerge, listGitLabPipelineJobs, retryFailedGitLabPipelineJobs, retryGitLabJob, type ForgejoMergeMethod } from './forge-ci-automerge'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
+import { buildSanitizedDiagnosticTrace, FEEDBACK_CATEGORIES, FeedbackStore, type FeedbackCategory } from './feedback'
+import { HomeWidgetStore } from './home-widgets'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, isPrivateLanHost, validatePeerEnvironmentUrl, type GuestAccessScope } from './hosted-relay'
 import { JiraCloudClient } from './jira-issues'
 import { loadEffectivePolicy } from './managed-policy'
+import { MILESTONE_KINDS, MilestoneHub, type MilestoneKind } from './milestones'
 import { renderNotebookPreview } from './notebook-preview'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
@@ -62,6 +65,9 @@ export const operationRoutes = new Set([
   '/api/saved-views',
   '/api/triage',
   '/api/usage/wrapped',
+  '/api/milestones',
+  '/api/widgets',
+  '/api/feedback',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -75,6 +81,9 @@ export class OperationStores {
   readonly reviewGuides: ReviewGuideStore
   readonly threadTags: ThreadTagStore
   readonly savedViews: SavedViewStore
+  readonly widgets: HomeWidgetStore
+  readonly feedback: FeedbackStore
+  readonly milestones = new MilestoneHub()
   readonly previewAuth = new PreviewAuthVault()
 
   constructor(databasePath: string) {
@@ -86,6 +95,8 @@ export class OperationStores {
     this.reviewGuides = new ReviewGuideStore(this.db)
     this.threadTags = new ThreadTagStore(this.db)
     this.savedViews = new SavedViewStore(this.db)
+    this.widgets = new HomeWidgetStore(this.db)
+    this.feedback = new FeedbackStore(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
         id TEXT PRIMARY KEY,
@@ -725,6 +736,103 @@ export async function respondOperations(
     const profileParam = url.searchParams.get('profile')
     const profileId = profileParam && Number(profileParam) > 0 ? Number(profileParam) : null
     return json({ wrapped: computeHarnessWrapped(state, { period, profileId }) })
+  }
+
+  if (url.pathname === '/api/milestones') {
+    if (request.method === 'GET') {
+      const since = Number(url.searchParams.get('since') ?? '0')
+      const profileId = Number(url.searchParams.get('profile') ?? '0')
+      const limit = Number(url.searchParams.get('limit') ?? '50')
+      return json(stores.milestones.since(Number.isFinite(since) ? since : 0, {
+        profileId: profileId > 0 ? profileId : undefined,
+        limit: Number.isFinite(limit) ? limit : 50,
+      }))
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.kind !== 'string' || !(MILESTONE_KINDS as readonly string[]).includes(body.kind)
+      || typeof body.summary !== 'string') {
+      return json({ error: 'invalid' }, 400)
+    }
+    const profileId = typeof body.profileId === 'number' && body.profileId > 0
+      ? body.profileId
+      : (state.profiles.keys().next().value ?? 1)
+    const event = stores.milestones.publish({
+      kind: body.kind as MilestoneKind,
+      profileId,
+      sessionId: typeof body.sessionId === 'number' ? body.sessionId : undefined,
+      summary: body.summary,
+      actor: {
+        type: body.actorType === 'user' || body.actorType === 'agent' || body.actorType === 'guest' ? body.actorType : 'system',
+        label: typeof body.actorLabel === 'string' ? body.actorLabel : undefined,
+      },
+      dedupeKey: typeof body.dedupeKey === 'string' ? body.dedupeKey : undefined,
+    })
+    return json({ event, deduplicated: event === null }, event ? 201 : 200)
+  }
+
+  if (url.pathname === '/api/widgets') {
+    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
+    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
+    if (request.method === 'GET') {
+      return json({ profileId, widgets: stores.widgets.list(profileId) })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    try {
+      if (body.action === 'remove' && typeof body.id === 'string') {
+        const removed = stores.widgets.remove(profileId, body.id)
+        return json({ id: body.id, removed }, removed ? 200 : 404)
+      }
+      if (typeof body.title === 'string') {
+        const widget = stores.widgets.upsert(profileId, {
+          id: typeof body.id === 'string' ? body.id : undefined,
+          title: body.title,
+          sessionId: typeof body.sessionId === 'number' ? body.sessionId : null,
+          elements: body.elements,
+        })
+        return json({ widget }, 201)
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/feedback') {
+    if (request.method === 'GET') {
+      return json({ reports: stores.feedback.list() })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    if (body.action === 'resolve' && typeof body.id === 'string') {
+      const resolved = stores.feedback.resolve(body.id)
+      return json({ id: body.id, resolved }, resolved ? 200 : 404)
+    }
+    if (typeof body.summary !== 'string') return json({ error: 'invalid' }, 400)
+    try {
+      const includeDiagnostics = body.includeDiagnostics !== false
+      const diagnostics = includeDiagnostics
+        ? buildSanitizedDiagnosticTrace(state, typeof body.diagnosticNotes === 'string' ? body.diagnosticNotes : '')
+        : null
+      const category = typeof body.category === 'string' && (FEEDBACK_CATEGORIES as readonly string[]).includes(body.category)
+        ? body.category as FeedbackCategory
+        : 'other'
+      const report = stores.feedback.submit({
+        category,
+        summary: body.summary,
+        details: typeof body.details === 'string' ? body.details : '',
+        sessionId: typeof body.sessionId === 'number' ? body.sessionId : null,
+        diagnostics,
+      })
+      return json({ report }, 201)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
   }
 
   // Keep private LAN helper referenced for environment link validation consumers.
