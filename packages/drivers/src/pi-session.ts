@@ -55,6 +55,8 @@ interface PiTurn {
   compactError?: string
   liveUsage?: { usedTokens: number, at: number }
   tokensIn: number
+  cacheRead: number
+  cacheWrite: number
   tokensOut: number
   costMicros: number
   completion: PromiseWithResolvers<void>
@@ -127,6 +129,8 @@ export class PiSession implements ProviderInstance {
       modelFailed: false,
       compacting: false,
       tokensIn: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
       tokensOut: 0,
       costMicros: 0,
       completion: Promise.withResolvers<void>(),
@@ -566,6 +570,8 @@ export class PiSession implements ProviderInstance {
   private addUsage(turn: PiTurn, raw: unknown): void {
     const usage = piRecord(raw)
     turn.tokensIn += nonnegative(usage?.input) + nonnegative(usage?.cacheRead) + nonnegative(usage?.cacheWrite)
+    turn.cacheRead += nonnegative(usage?.cacheRead)
+    turn.cacheWrite += nonnegative(usage?.cacheWrite)
     turn.tokensOut += nonnegative(usage?.output)
     turn.costMicros += Math.round(nonnegative(piRecord(usage?.cost)?.total) * 1_000_000)
   }
@@ -611,7 +617,8 @@ export class PiSession implements ProviderInstance {
         this.contextUsage(turn), turn.assistantResponded ? this.captureForkBoundary() : undefined,
       ])
       this.finish(turn, turn.interrupted ? undefined : {
-        type: 'turn-complete', tokensIn: turn.tokensIn, tokensOut: turn.tokensOut, costMicros: turn.costMicros,
+        type: 'turn-complete', tokensIn: turn.tokensIn, tokensOut: turn.tokensOut,
+        ...(turn.cacheRead ? { cacheRead: turn.cacheRead } : {}), ...(turn.cacheWrite ? { cacheWrite: turn.cacheWrite } : {}), costMicros: turn.costMicros,
         ...(turn.compaction ? { contextCompacted: true, contextCompaction: turn.compaction } : {}),
         ...(contextUsage ? { contextUsage } : {}),
         ...(providerTurnId ? { providerTurnId } : {}),

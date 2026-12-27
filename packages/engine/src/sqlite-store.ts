@@ -38,6 +38,8 @@ interface UsageEventRow {
   model: string | null
   tokensIn: number | null
   tokensOut: number | null
+  cacheRead: number | null
+  cacheWrite: number | null
   cost: number | null
 }
 
@@ -206,6 +208,8 @@ export class SqliteStore implements EngineStore {
           ELSE json_extract(payload, '$.model') END AS model,
         json_extract(payload, '$.tokensIn') AS tokensIn,
         json_extract(payload, '$.tokensOut') AS tokensOut,
+        json_extract(payload, '$.cacheRead') AS cacheRead,
+        json_extract(payload, '$.cacheWrite') AS cacheWrite,
         json_extract(payload, '$.cost') AS cost
       FROM events
       WHERE type IN ('workspace.added', 'session.created', 'session.provider-switched',

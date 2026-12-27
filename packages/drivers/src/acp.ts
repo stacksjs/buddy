@@ -159,6 +159,31 @@ export function permissionChoice(options: any[] | undefined, allow: boolean): st
   return null
 }
 
+interface AcpUsage {
+  inputTokens?: unknown
+  outputTokens?: unknown
+  thoughtTokens?: unknown
+  cachedReadTokens?: unknown
+  cachedWriteTokens?: unknown
+  totalTokens?: unknown
+}
+
+/**
+ * Agents disagree on whether `inputTokens` already holds the cached part. The
+ * total they send with it settles that; without one, the number is left alone.
+ */
+function turnTokens(usage: AcpUsage | undefined): { tokensIn: number, tokensOut: number, cacheRead?: number, cacheWrite?: number } {
+  const input = tokenCount(usage?.inputTokens)
+  const tokensOut = tokenCount(usage?.outputTokens)
+  const cacheRead = tokenCount(usage?.cachedReadTokens)
+  const cacheWrite = tokenCount(usage?.cachedWriteTokens)
+  const cached = cacheRead + cacheWrite
+  const total = tokenCount(usage?.totalTokens)
+  const beside = cached > 0 && (input < cached
+    || total === input + cached + tokensOut || total === input + cached + tokensOut + tokenCount(usage?.thoughtTokens))
+  return { tokensIn: beside ? input + cached : input, tokensOut, ...(cacheRead ? { cacheRead } : {}), ...(cacheWrite ? { cacheWrite } : {}) }
+}
+
 /**
  * The prompt response → the turn's terminal event.
  *
@@ -171,14 +196,13 @@ export function permissionChoice(options: any[] | undefined, allow: boolean): st
  * session-cumulative, and a wrong per-turn cost compounds across a session
  * where zero merely undercounts.
  */
-export function terminalOf(result: { stopReason?: unknown, usage?: { inputTokens?: unknown, outputTokens?: unknown } } | undefined): ProviderEvent {
+export function terminalOf(result: { stopReason?: unknown, usage?: AcpUsage } | undefined): ProviderEvent {
   switch (result?.stopReason) {
     case 'end_turn':
     case 'cancelled':
       return {
         type: 'turn-complete',
-        tokensIn: tokenCount(result?.usage?.inputTokens),
-        tokensOut: tokenCount(result?.usage?.outputTokens),
+        ...turnTokens(result?.usage),
         costMicros: 0,
       }
     case 'max_tokens':

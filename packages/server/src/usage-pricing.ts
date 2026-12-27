@@ -42,6 +42,7 @@ export function resolveModelRate(
 
 /**
  * Estimate API-equivalent cost in microdollars ($1 = 1,000,000 micros).
+ * `input` is all input; the cache counts are parts of it with their own rates.
  * Returns 0 when the model has no known rate.
  */
 export function estimateCostMicros(
@@ -51,10 +52,12 @@ export function estimateCostMicros(
 ): number {
   const rate = resolveModelRate(model, customRates)
   if (!rate) return 0
-  const inputUsd = (Math.max(0, tokens.input) / 1_000_000) * rate.inputPerMillion
+  const cacheRead = Math.max(0, tokens.cacheRead ?? 0)
+  const cacheWrite = Math.max(0, tokens.cacheWrite ?? 0)
+  const inputUsd = (Math.max(0, tokens.input - cacheRead - cacheWrite) / 1_000_000) * rate.inputPerMillion
   const outputUsd = (Math.max(0, tokens.output) / 1_000_000) * rate.outputPerMillion
-  const cacheReadUsd = (Math.max(0, tokens.cacheRead ?? 0) / 1_000_000) * (rate.cacheReadPerMillion ?? rate.inputPerMillion * 0.1)
-  const cacheWriteUsd = (Math.max(0, tokens.cacheWrite ?? 0) / 1_000_000) * (rate.cacheWritePerMillion ?? rate.inputPerMillion * 1.25)
+  const cacheReadUsd = (cacheRead / 1_000_000) * (rate.cacheReadPerMillion ?? rate.inputPerMillion * 0.1)
+  const cacheWriteUsd = (cacheWrite / 1_000_000) * (rate.cacheWritePerMillion ?? rate.inputPerMillion * 1.25)
   return Math.round((inputUsd + outputUsd + cacheReadUsd + cacheWriteUsd) * 1_000_000)
 }
 

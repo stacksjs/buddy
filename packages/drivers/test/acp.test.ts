@@ -156,6 +156,14 @@ describe('acp stop reasons', () => {
       .toEqual({ type: 'turn-complete', tokensIn: 7032, tokensOut: 4, costMicros: 0 })
   })
 
+  it('counts cached input once, however the agent reports it', () => {
+    const usage = (inputTokens: number, totalTokens?: number) => terminalOf({ stopReason: 'end_turn', usage: { inputTokens, outputTokens: 10, cachedReadTokens: 60, cachedWriteTokens: 20, totalTokens } })
+    const cache = { cacheRead: 60, cacheWrite: 20, tokensOut: 10 }
+    expect(usage(100, 190)).toMatchObject({ tokensIn: 180, ...cache }) // beside the input
+    expect(usage(100, 110)).toMatchObject({ tokensIn: 100, ...cache }) // inside it
+    expect(usage(5)).toMatchObject({ tokensIn: 85, ...cache }) // cannot be inside it
+  })
+
   it('reports zero for usage it cannot trust', () => {
     // Token counts are summed across turns; NaN or a negative would poison a
     // session total where zero merely undercounts.

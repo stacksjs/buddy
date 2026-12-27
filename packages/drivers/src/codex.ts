@@ -260,13 +260,29 @@ export function threadStartParams(config: DriverConfig, extra?: Record<string, u
   }
 }
 
-/** Codex reports tokens but never cost, so cost is 0 rather than an invention. */
-export function usageOf(tokenUsage: any): { tokensIn: number, tokensOut: number } {
-  const last = tokenUsage?.last
-  return {
-    tokensIn: Math.max(0, Number(last?.inputTokens ?? 0)),
-    tokensOut: Math.max(0, Number(last?.outputTokens ?? 0)),
-  }
+export interface CodexUsage { tokensIn: number, tokensOut: number, cacheRead: number, cacheWrite: number }
+
+function usageCounters(raw: any): CodexUsage {
+  const read = (value: unknown) => Math.max(0, Number(value ?? 0)) || 0
+  return { tokensIn: read(raw?.inputTokens), tokensOut: read(raw?.outputTokens), cacheRead: read(raw?.cachedInputTokens), cacheWrite: read(raw?.cacheWriteInputTokens) }
+}
+
+function usageBetween(from: CodexUsage, to: CodexUsage): CodexUsage {
+  const change = (key: keyof CodexUsage) => Math.max(0, to[key] - from[key])
+  return { tokensIn: change('tokensIn'), tokensOut: change('tokensOut'), cacheRead: change('cacheRead'), cacheWrite: change('cacheWrite') }
+}
+
+/**
+ * What one turn used. Codex reports the thread's running `total` and its `last`
+ * model request; a turn that runs tools makes many requests, so neither is the
+ * turn. The total just before the turn's first request is where it started.
+ */
+export function usageOf(tokenUsage: any, startedAt?: CodexUsage): { used: CodexUsage, startedAt?: CodexUsage } {
+  const last = usageCounters(tokenUsage?.last)
+  if (typeof tokenUsage?.total?.inputTokens !== 'number') return { used: last, startedAt }
+  const total = usageCounters(tokenUsage.total)
+  startedAt ??= usageBetween(last, total)
+  return { used: usageBetween(startedAt, total), startedAt }
 }
 
 class CodexInstance implements ProviderInstance {
@@ -288,7 +304,7 @@ class CodexInstance implements ProviderInstance {
   private compaction: { confirmed: boolean } | undefined
   private contextUsage: (ProviderContextUsage & { turnId: string }) | undefined
   private queue: EventQueue | null = null
-  private usage = { tokensIn: 0, tokensOut: 0 }
+  private usage: ReturnType<typeof usageOf> & { turnId?: string } = { used: usageCounters(undefined) }
   /**
    * Codex sends an `error` notification *and then* a failed `turn/completed`.
    * Holding the error until completion is what keeps the turn to exactly one
@@ -645,7 +661,7 @@ class CodexInstance implements ProviderInstance {
       case 'thread/tokenUsage/updated': {
         const { turnId, tokenUsage } = frame.params ?? {}
         if (this.turnId && this.turnId !== turnId) return
-        this.usage = usageOf(tokenUsage)
+        this.usage = { turnId, ...usageOf(tokenUsage, this.usage.turnId === turnId ? this.usage.startedAt : undefined) }
         const usedTokens = tokenUsage?.last?.totalTokens
         const maxTokens = tokenUsage?.modelContextWindow
         if (typeof turnId === 'string' && Number.isSafeInteger(usedTokens) && usedTokens > 0) {
@@ -682,6 +698,9 @@ class CodexInstance implements ProviderInstance {
         const compaction = this.compaction
         const finalResponse = !error && !compaction ? this.finishedAnswer(providerTurnId, frame.params?.turn?.items) : undefined
         this.answerItems.clear()
+        // A reopened thread first repeats the usage of its previous turn.
+        const { cacheRead, cacheWrite, ...counted } = this.usage.turnId === undefined || this.usage.turnId === providerTurnId ? this.usage.used : usageCounters(undefined)
+        const turnUsage = { ...counted, ...(cacheRead ? { cacheRead } : {}), ...(cacheWrite ? { cacheWrite } : {}) }
         const context = this.contextUsage?.turnId === providerTurnId ? this.contextUsage : undefined
         this.turnId = null
         this.compaction = undefined
@@ -691,7 +710,7 @@ class CodexInstance implements ProviderInstance {
         this.queue?.finish(failure
           ? { type: 'error', message: failure }
           : {
-              type: 'turn-complete', ...this.usage, costMicros: 0,
+              type: 'turn-complete', ...turnUsage, costMicros: 0,
               ...(finalResponse ? { finalResponse } : {}),
               ...(typeof providerTurnId === 'string' && providerTurnId ? { providerTurnId } : {}),
               ...(compaction ? { contextCompacted: true } : {}),
@@ -766,7 +785,7 @@ class CodexInstance implements ProviderInstance {
     this.queue = queue
     this.turnId = null
     this.answerItems.clear()
-    this.usage = { tokensIn: 0, tokensOut: 0 }
+    this.usage = { used: usageCounters(undefined) }
     this.contextUsage = undefined
     this.turnError = null
     this.handoffDeferred = false

@@ -1734,6 +1734,8 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           ...(command.contextCompacted ? {
             contextCompacted: true, ...(command.contextCompaction ? { contextCompaction: command.contextCompaction } : {}),
           } : {}),
+          ...(command.cacheRead ? { cacheRead: command.cacheRead } : {}),
+          ...(command.cacheWrite ? { cacheWrite: command.cacheWrite } : {}),
           ...(command.contextUsage ? { contextUsage: command.contextUsage } : {}),
           ...(command.handoffDeferredThroughTurnId !== undefined && session.handoff?.pending
             ? { handoffDeferredThroughTurnId: command.handoffDeferredThroughTurnId } : {}),

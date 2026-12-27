@@ -802,6 +802,8 @@ export class ProviderRuntime {
               turnId,
               tokensIn: event.tokensIn,
               tokensOut: event.tokensOut,
+              ...(event.cacheRead ? { cacheRead: event.cacheRead } : {}),
+              ...(event.cacheWrite ? { cacheWrite: event.cacheWrite } : {}),
               cost: event.costMicros,
               ...(!compaction && event.finalResponse ? { finalResponse: event.finalResponse } : {}),
               ...(event.providerTurnId ? { providerTurnId: event.providerTurnId } : {}),

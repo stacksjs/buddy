@@ -930,10 +930,15 @@ export function translate(message: SDKMessage): ProviderEvent[] {
       // transcript showed a turn that finished and said nothing.
       const failed = (message as { is_error?: boolean }).is_error === true
       if (message.subtype === 'success' && !failed) {
+        // Claude reports cached input beside `input_tokens`, not inside it.
+        const cacheRead = message.usage.cache_read_input_tokens ?? 0
+        const cacheWrite = message.usage.cache_creation_input_tokens ?? 0
         return [{
           type: 'turn-complete',
-          tokensIn: message.usage.input_tokens ?? 0,
+          tokensIn: (message.usage.input_tokens ?? 0) + cacheRead + cacheWrite,
           tokensOut: message.usage.output_tokens ?? 0,
+          ...(cacheRead ? { cacheRead } : {}),
+          ...(cacheWrite ? { cacheWrite } : {}),
           costMicros: toMicros(message.total_cost_usd ?? 0),
           ...(typeof message.result === 'string' && message.result.trim() ? { finalResponse: message.result } : {}),
         }]

@@ -665,6 +665,15 @@ describe('Claude driver — turn completion', () => {
     ])
   })
 
+  it('counts cached input, which Claude reports beside the rest', () => {
+    const message = successResult(0, 100, 250) as unknown as { usage: Record<string, number> }
+    message.usage.cache_read_input_tokens = 4000
+    message.usage.cache_creation_input_tokens = 900
+    expect(translate(message as unknown as SDKMessage)).toEqual([
+      { type: 'turn-complete', tokensIn: 5000, tokensOut: 250, cacheRead: 4000, cacheWrite: 900, costMicros: 0 },
+    ])
+  })
+
   it('carries the successful result as the final answer without emitting it again as a delta', () => {
     const message = { ...successResult(0, 100, 200), result: 'The final answer from Claude.' }
     expect(translate(message)).toEqual([{

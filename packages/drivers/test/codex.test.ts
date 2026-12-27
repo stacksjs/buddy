@@ -911,18 +911,22 @@ describe('codex notification translation', () => {
 })
 
 describe('codex usage', () => {
-  it('reads the last turn, not the running total', () => {
-    // `total` accumulates across the thread. Charging a turn the thread total
-    // would over-report every turn after the first.
-    expect(usageOf({
-      last: { inputTokens: 120, outputTokens: 30, cachedInputTokens: 100, reasoningOutputTokens: 12, totalTokens: 150 },
-      total: { inputTokens: 9000, outputTokens: 800, cachedInputTokens: 0, reasoningOutputTokens: 0, totalTokens: 9800 },
-    })).toEqual({ tokensIn: 120, tokensOut: 30 })
+  const counts = (inputTokens: number, outputTokens: number, cachedInputTokens = 0) => ({ inputTokens, outputTokens, cachedInputTokens })
+
+  it('counts every request of a turn, and nothing from the turns before it', () => {
+    const first = usageOf({ last: counts(120, 30, 100), total: counts(9120, 830, 4100) })
+    expect(first.used).toEqual({ tokensIn: 120, tokensOut: 30, cacheRead: 100, cacheWrite: 0 })
+    const second = usageOf({ last: counts(200, 10, 150), total: counts(9320, 840, 4250) }, first.startedAt)
+    expect(second.used).toEqual({ tokensIn: 320, tokensOut: 40, cacheRead: 250, cacheWrite: 0 })
+  })
+
+  it('reads the last request when Codex sends no running total', () => {
+    expect(usageOf({ last: counts(120, 30) }).used).toMatchObject({ tokensIn: 120, tokensOut: 30 })
   })
 
   it('reports zero rather than NaN when usage is absent', () => {
-    expect(usageOf(undefined)).toEqual({ tokensIn: 0, tokensOut: 0 })
-    expect(usageOf({ last: {} })).toEqual({ tokensIn: 0, tokensOut: 0 })
+    expect(usageOf(undefined).used).toEqual({ tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0 })
+    expect(usageOf({ last: {} }).used).toEqual({ tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0 })
   })
 })
 

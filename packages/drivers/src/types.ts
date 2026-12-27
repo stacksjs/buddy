@@ -35,7 +35,8 @@ export type ProviderEvent =
   | { type: 'input-request', requestId: string, questions: InputQuestion[] }
   | { type: 'input-cancelled', requestId: string }
   | { type: 'context-usage', usage: ProviderContextUsage }
-  | { type: 'turn-complete', finalResponse?: string, tokensIn: number, tokensOut: number, costMicros: number, providerTurnId?: string, contextCompacted?: true, contextCompaction?: ProviderCompaction, contextUsage?: ProviderContextUsage, handoffDeferred?: true }
+  /** `tokensIn` counts all input. The cache counts are the parts of it that were read from or written to a cache. */
+  | { type: 'turn-complete', finalResponse?: string, tokensIn: number, tokensOut: number, cacheRead?: number, cacheWrite?: number, costMicros: number, providerTurnId?: string, contextCompacted?: true, contextCompaction?: ProviderCompaction, contextUsage?: ProviderContextUsage, handoffDeferred?: true }
   | { type: 'error', message: string }
 
 export type BackgroundSubagentEvent = Extract<ProviderEvent, {

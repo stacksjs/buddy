@@ -59,6 +59,11 @@ describe('usage pricing and quota pace', () => {
       'acme-fast': { inputPerMillion: 2, outputPerMillion: 6 },
     })
     expect(customCost).toBe(4_000_000) // $1 + $3 = $4
+
+    // The cached part of the input is charged at its own rate, not at both.
+    expect(estimateCostMicros('acme-fast-1', { input: 1_000_000, output: 0, cacheRead: 600_000, cacheWrite: 200_000 }, {
+      'acme-fast': { inputPerMillion: 10, outputPerMillion: 0, cacheReadPerMillion: 1, cacheWritePerMillion: 5 },
+    })).toBe(3_600_000) // $2 + $0.60 + $1
   })
 
   it('computes quota pace utilization, ratio, projection, and status', () => {

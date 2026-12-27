@@ -67,6 +67,8 @@ interface MuseTurn {
   started: boolean
   settled: PromiseWithResolvers<void>
   tokensIn: number
+  cacheRead: number
+  cacheWrite: number
   tokensOut: number
   costAtStart: number | undefined
   /** An earlier message in this turn has text, so the next one needs a gap. */
@@ -268,7 +270,7 @@ export class MuseInstance implements ProviderInstance {
     // its notifications can be matched even if they arrive before the reply.
     const turn: MuseTurn = {
       id: Bun.randomUUIDv7(), queue, started: false, settled: Promise.withResolvers<void>(),
-      tokensIn: 0, tokensOut: 0, costAtStart: this.cost, needsBreak: false,
+      tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0, costAtStart: this.cost, needsBreak: false,
     }
     if (this.turn) this.nativeTurns.add(this.turn.id)
     this.turn = turn
@@ -407,6 +409,8 @@ export class MuseInstance implements ProviderInstance {
       type: 'turn-complete',
       tokensIn: turn.tokensIn || count(params.usage?.inputTokens),
       tokensOut: turn.tokensOut || count(params.usage?.outputTokens),
+      ...(turn.cacheRead ? { cacheRead: turn.cacheRead } : {}),
+      ...(turn.cacheWrite ? { cacheWrite: turn.cacheWrite } : {}),
       costMicros: Math.max(0, Math.round(spent * 1_000_000)),
     }
   }
@@ -442,7 +446,7 @@ export class MuseInstance implements ProviderInstance {
     const queue = new EventQueue()
     const turn: MuseTurn = {
       id: turnId, queue, started: true, settled: Promise.withResolvers<void>(),
-      tokensIn: 0, tokensOut: 0, costAtStart: this.cost, needsBreak: false,
+      tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0, costAtStart: this.cost, needsBreak: false,
     }
     this.queue = queue
     this.turn = turn
@@ -465,6 +469,8 @@ export class MuseInstance implements ProviderInstance {
     if (!this.turn) return
     this.turn.tokensIn += count(params.usage?.inputTokens ?? params.promptTokens)
     this.turn.tokensOut += count(params.usage?.outputTokens)
+    this.turn.cacheRead += count(params.usage?.cacheReadTokens ?? params.usage?.cachedTokens)
+    this.turn.cacheWrite += count(params.usage?.cacheWriteTokens)
   }
 
   private say(item: TrackedItem, text: string): void {
