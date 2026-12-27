@@ -1,15 +1,17 @@
 /**
- * Secrets added to a message. The value goes into a private file on this host
- * and the message carries only its path, so it never reaches the event log.
+ * Secrets added to a message, or given to an agent that asked for one. The value
+ * goes into a private file on this host and only its path is passed on, so it
+ * never reaches the event log.
  *
- * Adapted from T3 Code pull request #60929 (MIT).
+ * Adapted from T3 Code pull request #60929 and its SecretRequests service (MIT).
  */
+import { randomBytes } from 'node:crypto'
 import { mkdir, open, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isValidOnePasswordReference, resolveSecretString } from './secret-references'
 
 export const COMPOSER_SECRET_TTL = 24 * 60 * 60 * 1000
-const MAX_SECRET_LENGTH = 4096
+export const MAX_SECRET_LENGTH = 4096
 /** JSON can spend six bytes on one escaped character. */
 const MAX_BODY_BYTES = MAX_SECRET_LENGTH * 6 + 256
 const keyPattern = /^[a-f\d]{32}$/u
@@ -68,6 +70,11 @@ export class ComposerSecrets {
         headers,
       })
     }
+  }
+
+  /** Keeps a value the user gave an agent, and returns the file its commands can read. */
+  async keep(value: string): Promise<string> {
+    return this.write(join(this.directory, randomBytes(16).toString('hex')), { owner: 'agent', canReadReferences: false }, { value })
   }
 
   /** A retry gets the file the first call wrote, so a command already holding the path never reads another value. */

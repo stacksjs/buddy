@@ -29,7 +29,7 @@
   <div data-agent-tools hidden :hidden="!canChangePermissions || mcpLoading() || Boolean(mcpError()) || mcpServers().some(server => server.builtIn)" class="flex flex-wrap gap-3 items-center p-3 mb-4 border border-black/10 rounded-lg dark:border-white/15">
     <div class="flex-1 min-w-60">
       <h4 class="font-medium text-[13px]">Thread tools</h4>
-      <p class="text-neutral-600 text-xs dark:text-neutral-300">Let agents in {{ profileSettingsName }} read, message, rename, and start threads in this profile. A message never reaches a thread with more access than its sender.</p>
+      <p class="text-neutral-600 text-xs dark:text-neutral-300">Let agents in {{ profileSettingsName }} read, message, rename, and start threads in this profile, and ask you for a secret in a private field. A message never reaches a thread with more access than its sender.</p>
     </div>
     <button type="button" :disabled="mcpBusy()" @click="addAgentTools" class="px-3 min-h-11 text-[13px] font-medium border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Add thread tools</button>
   </div>

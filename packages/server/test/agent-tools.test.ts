@@ -2,13 +2,13 @@ import type { ClientCommand, PermissionMode } from '@harness/contract'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { derivedId } from '@harness/engine'
 import { agentToolsCommand } from '../src/browser-mcp-servers'
 import { serve } from '../src/server'
-import { prepareDatabase } from './fixtures/host'
+import { prepareDatabase, TestClient } from './fixtures/host'
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'harness-agent-tools-')))
 type Server = { url: string, headers: Record<string, string> }
@@ -96,7 +96,7 @@ afterAll(async () => {
 it('offers tools to a standard client, and lists only this profile', async () => {
   const [here, there] = [await open(project), await open(elsewhere)]
   const { client, call, turn } = await agent(here, 'Fix the login page')
-  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['thread_list', 'thread_read', 'thread_wait', 'thread_rename', 'thread_send', 'thread_create'])
+  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['thread_list', 'thread_read', 'thread_wait', 'thread_rename', 'thread_send', 'thread_create', 'secret_request'])
   const listed = await call('thread_list')
   expect(listed).toMatchObject({ this_thread: here, threads: [{ thread_id: here, title: 'Fix the login page', project: 'app', state: 'running' }] })
   for (const [name, args] of [['thread_read', {}], ['thread_wait', {}], ['thread_send', { message: 'hi' }], ['thread_rename', { title: 'Mine' }]] as const)
@@ -179,4 +179,48 @@ it('refuses other callers, pages, stopped agents, and threads that turned it off
   const log = JSON.stringify([...host.engine.current.profiles.values()].map(row => row.mcpServers))
   expect(log).toContain('harness:threads')
   expect(log).not.toContain('Bearer')
+})
+
+/** Answers the way a page does, because only that reaches the waiting agent. */
+async function answer(sessionId: number, response: { value: string } | { answers: null }) {
+  const pending = await until(() => session(sessionId).pendingInputs[0])
+  const page = await TestClient.connect(`ws://127.0.0.1:${host.server.port}/ws`)
+  page.send({ t: 'dispatch', envelope: { id: `agent-tools-${++next}`, at: Date.now(), command: { type: 'session.input.respond', sessionId, requestId: pending.requestId, ...response } } })
+  await until(() => !session(sessionId).pendingInputs.length)
+  page.close()
+  return pending
+}
+
+it('gives an agent a secret as a private file, and never records it', async () => {
+  const id = await open(project)
+  const { call, turn } = await agent(id, 'Set up payments')
+  expect(await call('secret_request', { name: 'not a name', reason: 'x' })).toContain('like an environment variable')
+  const waiting = call('secret_request', { name: 'STRIPE_API_KEY', reason: 'To list\n your products' })
+  const asked = await answer(id, { value: '  sk-very-private-value ' })
+  expect(asked.questions[0]).toMatchObject({ sensitive: true, question: 'Enter STRIPE_API_KEY for the agent', header: expect.stringContaining('"To list your products"') })
+  const saved = await waiting
+  expect(saved).toMatchObject({ name: 'STRIPE_API_KEY', status: 'saved' })
+  expect(readFileSync(saved.file, 'utf8')).toBe('sk-very-private-value')
+  expect(statSync(saved.file).mode & 0o777).toBe(0o600)
+  turn.finish()
+  await until(() => session(id).state === 'idle')
+  for (const name of readdirSync(folder).filter(name => name.startsWith('test.sqlite') && statSync(join(folder, name)).isFile()))
+    expect(readFileSync(join(folder, name)).includes('sk-very-private-value')).toBe(false)
+})
+
+it('takes no for an answer, and closes a request with its turn', async () => {
+  const id = await open(project)
+  const { call, turn } = await agent(id, 'Read the mail')
+  const waiting = call('secret_request', { name: 'MAIL_PASSWORD', reason: 'To sign in' })
+  await until(() => session(id).pendingInputs[0])
+  expect(await call('secret_request', { name: 'OTHER', reason: 'Too' })).toContain('not answered your request for MAIL_PASSWORD')
+  await answer(id, { answers: null })
+  expect(await waiting).toContain('The user declined')
+  // Asking again in the same turn does not reach the user.
+  expect(await call('secret_request', { name: 'MAIL_PASSWORD', reason: 'Please' })).toContain('The user declined')
+  expect(session(id).pendingInputs).toHaveLength(0)
+  const unanswered = call('secret_request', { name: 'OTHER', reason: 'Too' })
+  await until(() => session(id).pendingInputs[0])
+  turn.finish()
+  expect(await unanswered).toMatch(/closed when the turn stopped|turn has ended/u)
 })

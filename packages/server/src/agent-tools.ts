@@ -1,19 +1,21 @@
 /**
  * Thread tools for agents: an MCP server Harness hosts itself, so an agent can
- * read, rename, message, and start threads in its own profile.
+ * read, rename, message, and start threads in its own profile, and ask the user
+ * for a secret without it entering the conversation.
  *
  * The tools and the rule that work never gains access follow T3 Code's
- * orchestrator toolkit (MIT). The limit on relayed messages is Harness's own.
+ * orchestrator toolkit and its secret requests (MIT). The limit on relayed messages is Harness's own.
  */
-import type { ClientCommand, HarnessEvent, PermissionMode } from '@harness/contract'
+import type { ClientCommand, HarnessEvent, InputQuestion, InputResponse, PermissionMode } from '@harness/contract'
 import type { HarnessState, SessionState } from '@harness/engine'
 import type { ResolvedMcpServer } from './mcp'
 import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
-import { effectivePermissionMode, isPermissionModeAbove, threadDisplayTitle } from '@harness/contract'
+import { effectivePermissionMode, inputResponseValues, isPermissionModeAbove, threadDisplayTitle } from '@harness/contract'
 import { InvalidCommand, threadMcpServers } from '@harness/engine'
 import { hashToken } from './access'
 import { agentToolsAddress } from './agent-tools-address'
+import { MAX_SECRET_LENGTH } from './composer-secrets'
 import { readRepositoryBody } from './repository-commit'
 
 export const agentToolsPath = '/api/agent-tools'
@@ -33,8 +35,13 @@ export interface AgentToolsHost {
   dispatch: (command: ClientCommand) => Promise<HarnessEvent[]>
   launch: (events: HarnessEvent[]) => void
   advance: (sessionId: number) => void
+  /** Shows the user a question in a thread, and returns its id if the turn is still running. */
+  ask: (sessionId: number, turnId: number, questions: InputQuestion[]) => Promise<string | undefined>
+  /** Saves a secret to a private file on this host and returns its path. */
+  keepSecret: (value: string) => Promise<string>
 }
 
+type SecretRequest = { sessionId: number, turnId: number, name: string, question: InputQuestion, file?: Promise<string> }
 type Args = Record<string, unknown>
 type Call = { caller: SessionState, args: Args, signal: AbortSignal }
 
@@ -75,6 +82,10 @@ const tools = {
     title: string('A short title.', 200),
     worktree: { type: 'boolean', description: 'Give the thread its own Git worktree, so it does not edit the same files.' },
   }, ['message']),
+  secret_request: tool('Ask the user for a key, token, or password you need. They type it in a private field, and you get the path of a file that holds it. Never ask for one in a message. If the answer is still being waited for, call again with the same name.', {
+    name: string('What to call it, like an environment variable: STRIPE_API_KEY.', 64),
+    reason: string('Why you need it, and where the user can find it.', 240),
+  }, ['name', 'reason'], { destructiveHint: false }),
 } as const
 type ToolName = keyof typeof tools
 
@@ -105,6 +116,7 @@ function checked(name: ToolName, args: unknown): Args {
 export class AgentTools {
   private readonly connections = new Map<string, number>()
   private readonly spent = new Map<number, { turn: number, threads: number, messages: number }>()
+  private readonly secrets = new Map<string, SecretRequest>()
 
   constructor(private readonly host: AgentToolsHost) {}
 
@@ -166,6 +178,19 @@ export class AgentTools {
     const state = this.host.state()
     return state.workspaces.get(session.workspaceId)?.trusted
       && threadMcpServers(state, session).some(server => server.enabled && server.url === agentToolsAddress) ? session : null
+  }
+
+  /** Takes the user's answer to a secret request. Returns false for any other question. */
+  answer(requestId: string, response: InputResponse): boolean {
+    const request = this.secrets.get(requestId)
+    if (!request) return false
+    const value = inputResponseValues(response, [request.question])?.[0]?.values[0]
+    if (value !== undefined) {
+      request.file = this.host.keepSecret(value)
+      // The waiting call reports a failure, and there may be none by then.
+      request.file.catch(() => {})
+    }
+    return true
   }
 
   private reachable(caller: SessionState): SessionState[] {
@@ -288,5 +313,45 @@ export class AgentTools {
     await this.host.dispatch({ type: 'session.organize', sessionId, action: 'rename', title: oneLine(String(args.title ?? args.message), args.title ? 200 : 80) })
     this.host.launch(await this.host.dispatch({ type: 'session.turn.start', sessionId, text: this.relayed(caller, relay, args.message) }))
     return this.describe(this.target(caller, sessionId))
+  }
+
+  private async secret_request({ caller, args, signal }: Call) {
+    const name = String(args.name).trim()
+    if (!/^[A-Z_][A-Z0-9_]{0,63}$/iu.test(name)) throw new ToolProblem('Name the secret like an environment variable, with letters, digits, and underscores.')
+    const turn = caller.turns.at(-1)
+    if (!turn || !working(caller)) throw new ToolProblem('This thread\'s turn has ended.')
+    for (const [id, request] of this.secrets) if (request.sessionId === caller.id && request.turnId !== turn.id) this.secrets.delete(id)
+    const mine = [...this.secrets].filter(([, request]) => request.sessionId === caller.id)
+    const outcome = (id: string) => this.host.state().sessions.get(caller.id)?.turns.find(item => item.id === turn.id)?.inputRequests?.find(item => item.requestId === id)?.outcome
+    const declined = 'The user declined. Do not ask for it in a message or another way. Say what it blocks, and go on without it.'
+    if (mine.some(([id, request]) => request.name === name && outcome(id) === 'declined')) throw new ToolProblem(declined)
+    const open = mine.find(([, request]) => request.name === name && request.file) ?? mine.find(([id]) => outcome(id) === 'pending')
+    if (open && open[1].name !== name) throw new ToolProblem(`The user has not answered your request for ${open[1].name} yet. Wait for that one first.`)
+    let id = open?.[0]
+    if (id === undefined) {
+      const question: InputQuestion = {
+        id: 'secret', kind: 'text', options: [], sensitive: true, maxLength: MAX_SECRET_LENGTH, question: `Enter ${name} for the agent`,
+        header: `The agent's reason: "${oneLine(String(args.reason), 240)}" Harness keeps the value out of the conversation, in a private file on this host that the agent's commands can read. The file is deleted after a day.`,
+      }
+      id = await this.host.ask(caller.id, turn.id, [question])
+      if (id === undefined) throw new ToolProblem('This thread\'s turn has ended.')
+      this.secrets.set(id, { sessionId: caller.id, turnId: turn.id, name, question })
+    }
+    const request = this.secrets.get(id)
+    const until = Date.now() + waitLimit * 1000
+    while (request && !signal.aborted) {
+      if (request.file) {
+        const file = await request.file.catch(() => undefined)
+        this.secrets.delete(id)
+        if (file === undefined) throw new ToolProblem('Harness could not save the secret. Ask again.')
+        return { name, status: 'saved', file, note: 'Read the file inside a command, such as $(cat file). Never print it or repeat it in a message.' }
+      }
+      const result = outcome(id)
+      if (result === 'declined') throw new ToolProblem(declined)
+      if (result === undefined || result === 'interrupted') throw new ToolProblem('The request closed when the turn stopped.')
+      if (Date.now() >= until) break
+      await Bun.sleep(100)
+    }
+    return { name, status: 'waiting', note: 'The user has not answered yet. Call again with the same name to keep waiting.' }
   }
 }

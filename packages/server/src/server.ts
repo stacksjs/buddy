@@ -560,6 +560,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     },
     launch: events => startAcceptedTurn(events),
     advance: sessionId => advanceFollowUps(sessionId),
+    async ask(sessionId, turnId, questions) {
+      const id = 'agent_tool_' + crypto.randomUUID()
+      const { events } = await engine.dispatchInternal({ id, at: Date.now(), command: { type: 'thread.input.request', sessionId, turnId, questions } })
+      broadcast(events)
+      return events.length ? id : undefined
+    },
+    keepSecret: value => composerSecrets.keep(value),
   })
   const runtime = new ProviderRuntime({
     agentTools,
@@ -2630,6 +2637,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       const resolution = result.events.find(event => event.payload.type === 'input.resolved')?.payload
       const submitted = resolution?.type === 'input.resolved' ? resolution.attachments : undefined
       const answers = 'answers' in command ? command.answers : null
+      if (resolution && agentTools.answer(command.requestId, command)) return
       if (submitted?.length && answers) {
         await runtime.respondInput(command.sessionId, command.requestId, {
           answers: answers.map(({ questionId, values }) => {
