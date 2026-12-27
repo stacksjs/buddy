@@ -1,5 +1,5 @@
 import { claudeExecutable } from './claude-executable'
-import type { CommitMessageInput, DriverConfig, PullRequestTextInput } from './types'
+import type { CommitMessageInput, DriverConfig, PullRequestTextInput, ReviewGuideInput } from './types'
 import type { Query } from '@anthropic-ai/claude-agent-sdk'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -61,7 +61,11 @@ export function generateCodexPullRequestText(config: DriverConfig, input: PullRe
   return generateCodexText(config, input.signal, pullRequestPrompt(input), pullRequestSchema)
 }
 
-function generateCodexText(config: DriverConfig, signal: AbortSignal, prompt: string, shape: Record<string, unknown>): Promise<unknown> {
+export function generateCodexReviewGuide(config: DriverConfig, input: ReviewGuideInput): Promise<unknown> {
+  return generateCodexText(config, input.signal, input.prompt, input.schema, input.cwd)
+}
+
+function generateCodexText(config: DriverConfig, signal: AbortSignal, prompt: string, shape: Record<string, unknown>, checkout?: string): Promise<unknown> {
   return withGenerationDirectory(async (cwd) => {
     signal.throwIfAborted()
     const plan = config.chatGptPlan
@@ -77,17 +81,19 @@ function generateCodexText(config: DriverConfig, signal: AbortSignal, prompt: st
       const child = Bun.spawn([
         config.binaryPath ?? 'codex', ...codexAccountArgs(config), '-a', 'never', ...(broker ? managedChatGptArgs(broker.program, broker.args) : []),
         'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
-        '--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps', '--disable', 'shell_tool',
-        '--disable', 'unified_exec', '--disable', 'multi_agent', '-c', 'web_search="disabled"',
+        '--disable', 'hooks', '--disable', 'plugins', '--disable', 'apps',
+        // The read-only sandbox also has no network. A checkout's AGENTS.md is the author's, not the reader's.
+        ...(checkout ? ['-c', 'project_doc_max_bytes=0'] : ['--disable', 'shell_tool', '--disable', 'unified_exec']),
+        '--disable', 'multi_agent', '-c', 'web_search="disabled"',
         ...(config.model ? ['--model', config.model] : []),
         '--output-schema', schema, '--output-last-message', output, '-',
       ], {
-        cwd, env: codexEnvironment(config), stdin: new Blob([prompt]),
+        cwd: checkout ?? cwd, env: codexEnvironment(config), stdin: new Blob([prompt]),
         stdout: 'ignore', stderr: 'ignore', signal, killSignal: 'SIGKILL',
       })
       const code = await child.exited
       signal.throwIfAborted()
-      if (code !== 0 || (await stat(output)).size > 16_384) throw new Error('Codex could not generate the requested text.')
+      if (code !== 0 || (await stat(output)).size > (checkout ? 262_144 : 16_384)) throw new Error('Codex could not generate the requested text.')
       return JSON.parse(await readFile(output, 'utf8'))
     }
     finally { await broker?.close() }
@@ -102,7 +108,23 @@ export function generateClaudePullRequestText(config: DriverConfig, input: PullR
   return generateClaudeText(config, input.signal, pullRequestPrompt(input), pullRequestSchema)
 }
 
-function generateClaudeText(config: DriverConfig, signal: AbortSignal, prompt: string, shape: Record<string, unknown>): Promise<unknown> {
+export function generateClaudeReviewGuide(config: DriverConfig, input: ReviewGuideInput): Promise<unknown> {
+  return generateClaudeText(config, input.signal, input.prompt, input.schema, input.cwd)
+}
+
+/**
+ * What an agent may do in a checkout it only reads, adapted from T3 Code's
+ * ClaudeTextGeneration.ts (https://github.com/pingdotgg/t3code, MIT). `dontAsk`
+ * refuses everything else, including files outside the checkout. The refused
+ * options would let an allowed command write a file or read one elsewhere.
+ */
+const claudeReading = {
+  tools: ['Read', 'Grep', 'Glob', 'Bash'],
+  allowedTools: ['Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)'],
+  disallowedTools: ['Bash(git * --output*)', 'Bash(git * -o *)', 'Bash(git * --no-index*)'],
+}
+
+function generateClaudeText(config: DriverConfig, signal: AbortSignal, prompt: string, shape: Record<string, unknown>, checkout?: string): Promise<unknown> {
   return withGenerationDirectory(async (cwd) => {
     const { query } = await import('@anthropic-ai/claude-agent-sdk')
     const abort = new AbortController()
@@ -114,9 +136,9 @@ function generateClaudeText(config: DriverConfig, signal: AbortSignal, prompt: s
       run = query({
         prompt,
         options: {
-          cwd, abortController: abort, pathToClaudeCodeExecutable: claudeExecutable(config.binaryPath), model: config.model,
+          cwd: checkout ?? cwd, abortController: abort, pathToClaudeCodeExecutable: claudeExecutable(config.binaryPath), model: config.model,
           persistSession: false, settingSources: [], settings: { disableAllHooks: true },
-          tools: [], permissionMode: 'dontAsk', strictMcpConfig: true, mcpServers: {},
+          ...(checkout ? claudeReading : { tools: [] }), permissionMode: 'dontAsk', strictMcpConfig: true, mcpServers: {},
           outputFormat: { type: 'json_schema', schema: shape },
           env: {
             ...claudeEnvironment(config), ENABLE_CLAUDEAI_MCP_SERVERS: 'false',

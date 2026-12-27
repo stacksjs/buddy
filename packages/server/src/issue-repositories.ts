@@ -51,7 +51,7 @@ export function azureDevOpsRemote(remote: string) {
   catch { return null }
 }
 
-function gitLabRemote(remote: string): RemoteProject | null {
+export function gitLabRemote(remote: string): RemoteProject | null {
   const scp = /^git@([^/:]+):(.+)$/u.exec(remote)
   const location = scp ? 'ssh://git@' + scp[1] + '/' + scp[2] : remote
   let url: URL

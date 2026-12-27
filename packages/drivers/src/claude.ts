@@ -26,7 +26,7 @@ import { Worker } from 'node:worker_threads'
 import type { ClaudeHistoryRequest, ClaudeHistoryResult } from './claude-history-worker'
 import { claudeEnvironment } from './account-environment'
 import { claudePermissionFallback } from './claude-permissions'
-import { generateClaudeCommitMessage, generateClaudePullRequestText } from './commit-message'
+import { generateClaudeCommitMessage, generateClaudePullRequestText, generateClaudeReviewGuide } from './commit-message'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
 import { settledWithin, STOP_TIMEOUT } from './process-exit'
 import { providerCommands } from './provider-commands'
@@ -1087,6 +1087,7 @@ export const ClaudeDriver: Driver = {
   kind: 'claude',
   generateCommitMessage: generateClaudeCommitMessage,
   generatePullRequestText: generateClaudePullRequestText,
+  generateReviewGuide: generateClaudeReviewGuide,
   signInToMcpServer: (config, server) => new ClaudeInstance(config).signInToMcpServer(server),
 
   /** Read the same Claude account used by the SDK without sending a prompt. */

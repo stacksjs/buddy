@@ -24,7 +24,7 @@ import { codexApproval } from './codex-approval'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { spawn } from 'node:child_process'
 import { codexAccountArgs, codexEnvironment } from './account-environment'
-import { generateCodexCommitMessage, generateCodexPullRequestText } from './commit-message'
+import { generateCodexCommitMessage, generateCodexPullRequestText, generateCodexReviewGuide } from './commit-message'
 import { CodexHomeLayoutError, prepareCodexHome } from './codex-home-layout'
 import { parseCodexModelPage } from './codex-models'
 import { codexUsageLimitReset, parseCodexUsage, routesToNativeCodex } from './codex-usage'
@@ -1234,6 +1234,7 @@ export const CodexDriver: Driver = {
   supportsHandoffHistory: true,
   generateCommitMessage: generateCodexCommitMessage,
   generatePullRequestText: generateCodexPullRequestText,
+  generateReviewGuide: generateCodexReviewGuide,
   signInToMcpServer: (config, server) => new CodexInstance(config).signInToMcpServer(server),
 
   async probe(config: DriverConfig, options = {}): Promise<ProbeResult> {

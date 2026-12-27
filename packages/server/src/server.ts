@@ -18,7 +18,7 @@ import type { ChatGptTransport } from '@harness/drivers'
 import { ChatGptCredentialStore, driverKinds, providerConfigPath, resolveDriver as resolveRegisteredDriver } from '@harness/drivers'
 import { AgentTools, agentToolsPath } from './agent-tools'
 import type { DoomedWorktree } from './runtime'
-import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers } from '@harness/contract'
+import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers, providerNames } from '@harness/contract'
 import { findDenShell } from './pty'
 import type { EventLogCursor, HarnessState, HostLease, SessionState } from '@harness/engine'
 import { checkpointReviewRepositories, claimDatabase, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, usageLimitDeadline, workspaceSettings } from '@harness/engine'
@@ -75,6 +75,7 @@ import { previewCommitPublication, publicationKey, publicationMarker, Repository
 import { readRepositoryStatus } from './repository-status'
 import { generatedPullRequestText, openRepositoryPullRequest, parsePullRequestSubmission, prepareRepositoryPullRequest, readPullRequestPatch, readPullRequestSubmission, readRepositoryPullRequestTitle, RepositoryPullRequestError } from './repository-pull-request'
 import { readRepositoryPullRequestChecks } from './repository-pull-request-checks'
+import { ReviewGuideError, writeReviewGuide } from './pr-review-guide'
 import { watchPullRequests } from './pull-request-watch'
 import { featureBranchDestination, RepositorySyncError, repositorySyncPreview, syncRepository } from './repository-sync'
 import type { RepositorySyncAction } from './repository-sync'
@@ -113,7 +114,7 @@ import { escapeTranscriptText } from './transcript-markdown'
 import { open as openTunnel } from './tunnel'
 import { parseFreshDraftId, renderHarnessTemplate, renderHarnessView, viewProps } from './views'
 import { PullRequestReplyReceipts } from './pull-request-reply-receipts'
-import { loadWorkspaceReviewComments, pullRequestWorkspace, renderPullRequestMarkdown, submitWorkspaceInlineReview, submitWorkspaceReviewReply, updateWorkspaceFileViewed, updateWorkspacePullRequestLabels, updateWorkspacePullRequestLifecycle, updateWorkspacePullRequestReviewers, updateWorkspaceReviewConversation } from './pull-request-workspace'
+import { loadWorkspaceReviewComments, pullRequestWorkspace, renderPullRequestMarkdown, reviewGuideKey, reviewGuideStillTrusted, reviewGuideTarget, submitWorkspaceInlineReview, submitWorkspaceReviewReply, updateWorkspaceFileViewed, updateWorkspacePullRequestLabels, updateWorkspacePullRequestLifecycle, updateWorkspacePullRequestReviewers, updateWorkspaceReviewConversation } from './pull-request-workspace'
 import type { PullRequestLabelDraft, PullRequestLabelEditor, PullRequestLifecycleDraft, PullRequestReplyDraft, PullRequestReviewerDraft, PullRequestReviewerEditor } from './pull-request-workspace'
 import { TerminalHistoryStore } from './terminal-history'
 import { WorkspaceTerminals } from './workspace-terminals'
@@ -1102,6 +1103,53 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   function pullRequestGenerator(session: SessionState, profileId: number, root: string) {
     const profile = repositoryTextProfile(session, profileId, root)
     return profile?.driver.generatePullRequestText && { ...profile, run: profile.driver.generatePullRequestText }
+  }
+
+  /** Agents that can read a checkout without changing it: this host's own sign-in, then the profile's accounts. */
+  function reviewGuideAgents(profileId: number, path?: string) {
+    return (['claude', 'codex'] as const).flatMap((kind) => {
+      const run = resolveDriver(kind)?.generateReviewGuide
+      if (!run) return []
+      const label = providerNames[kind]
+      return [{ value: kind, label, kind, run, launch: {} },
+        ...savedProviders.list(profileId, path).filter(account => account.kind === kind && account.enabled)
+          .map(account => ({ value: kind + ':' + account.id, label: label + ' (' + account.name + ')', kind, run, launch: account.launch }))]
+    })
+  }
+
+  async function startReviewGuide(query: URLSearchParams, request: Request, signal: AbortSignal): Promise<{ status: number, error?: string, location?: string }> {
+    const profile = Number(query.get('profile'))
+    const address = (query.get('selectedUrl') ?? '').slice(0, 512)
+    const values = new URLSearchParams(await readRepositoryBody(request, 16_384) ?? '')
+    const instructions = values.get('instructions') ?? ''
+    if (!engine.current.profiles.has(profile) || instructions.length > 4000) return { status: 400, error: 'Check the guide request and try again.' }
+    try {
+      const target = await reviewGuideTarget(engine.current, profile, address, signal)
+      if (!target) return { status: 409, error: 'Choose a pull request in a trusted project in this profile.' }
+      const agent = reviewGuideAgents(profile, target.source.path).find(item => item.value === values.get('agent'))
+      if (!agent) return { status: 409, error: 'Choose an agent that is turned on in this profile.' }
+      const pull = await target.read(signal)
+      if (pull.head !== values.get('head')) return { status: 409, error: 'The pull request changed. Refresh to see its latest commit, then write the guide.' }
+      const trusted = () => {
+        if (!reviewGuideStillTrusted(engine.current, target)) throw new ReviewGuideError('This project is no longer trusted.')
+      }
+      operationStores.reviewGuides.start(reviewGuideKey(profile, address), pull.head, agent.label, async (signal) => {
+        trusted()
+        const config = await providerLaunchConfig(chatGptCredentials, agent.launch)
+        const stops = await writeReviewGuide(target.source, { ...pull, instructions }, signal, (input) => {
+          trusted()
+          return agent.run({ ...config, workspacePath: input.cwd }, input)
+        })
+        trusted()
+        return stops
+      })
+      const location = new URLSearchParams(query)
+      location.set('tab', 'guide')
+      return { status: 303, location: '/pull-requests?' + location }
+    }
+    catch (error) {
+      return { status: 503, error: error instanceof RepositoryPullRequestError ? error.message : 'Could not start the guide. Try again.' }
+    }
   }
 
   async function resolveRepositoryBranch(session: SessionState, attempt: GitBranchAttempt, live: boolean): Promise<boolean> {
@@ -4385,7 +4433,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return render().catch(unavailable)
       }
 
-      if (['/pull-requests', '/pull-requests/results', '/pull-requests/viewed', '/pull-requests/conversation', '/pull-requests/reply', '/pull-requests/comments', '/pull-requests/review', '/pull-requests/lifecycle', '/pull-requests/labels', '/pull-requests/reviewers'].includes(url.pathname)) {
+      if (['/pull-requests', '/pull-requests/results', '/pull-requests/viewed', '/pull-requests/conversation', '/pull-requests/reply', '/pull-requests/comments', '/pull-requests/review', '/pull-requests/lifecycle', '/pull-requests/labels', '/pull-requests/reviewers', '/pull-requests/guide'].includes(url.pathname)) {
         const headers = { 'cache-control': 'private, no-store', 'content-type': 'text/html; charset=utf-8',
           'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin' }
         const site = request.headers.get('sec-fetch-site')
@@ -4410,7 +4458,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return loadWorkspaceReviewComments(engine.current, url.searchParams, signal).then(({ status, body }) =>
             Response.json(body, { status, headers: { ...headers, 'content-type': 'application/json' } }))
         }
+        if (url.pathname === '/pull-requests/guide' && request.method === 'GET') {
+          const { run } = operationStores.reviewGuides.read(reviewGuideKey(Number(url.searchParams.get('profile')), url.searchParams.get('selectedUrl') ?? ''))
+          return Response.json({ running: run?.state === 'running' }, { headers: { ...headers, 'content-type': 'application/json' } })
+        }
         const render = async (query: URLSearchParams, status = 200, formState?: {
+          guideError?: string
           replyDraft?: PullRequestReplyDraft
           lifecycleDraft?: PullRequestLifecycleDraft
           lifecycleError?: string
@@ -4426,9 +4479,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const view = await pullRequestWorkspace(engine.current, query, signal)
             if (!signal.aborted && view.selected && 'title' in view.selected && view.selected.forge === 'GitHub')
               await rememberPullRequestTitle(view.profile, view.selected, observedAt)
-            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-pull-requests.stx'), { ...view, ...formState,
+            const guide = view.tab === 'guide' && view.selected && 'url' in view.selected ? {
+              ...operationStores.reviewGuides.read(reviewGuideKey(view.profile, view.selected.url)), agents: reviewGuideAgents(view.profile).map(({ value, label }) => ({ value, label })),
+            } : null
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-pull-requests.stx'), { ...view, ...formState, guide,
               diffColorScheme: diffColorSchemeFromCookie(request.headers.get('cookie')), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
-            return new Response(renderPullRequestMarkdown(html, view), { status, headers })
+            return new Response(renderPullRequestMarkdown(html, view, guide?.guide), { status, headers })
           }
           catch { return new Response('Could not load the pull request workspace. Try again.', { status: 503, headers }) }
         }
@@ -4440,6 +4496,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           if (request.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded')
             return new Response(null, { status: 415, headers })
           srv.timeout(request, 150)
+          if (url.pathname === '/pull-requests/guide')
+            return startReviewGuide(url.searchParams, request, signal).then(({ status, error, location }) =>
+              location ? new Response(null, { status: 303, headers: { ...headers, location } }) : render(url.searchParams, status, { guideError: error }))
           if (url.pathname === '/pull-requests/labels') {
             const acceptsJson = request.headers.get('accept') === 'application/json'
             const jsonHeaders = { ...headers, 'content-type': 'application/json' }
@@ -4898,7 +4957,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       pullRequestWatcher.close()
       for (const timer of compactTimers.values()) clearTimeout(timer)
       compactTimers.clear()
-      const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll()])
+      const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll(), operationStores.reviewGuides.close()])
       settlementAbort.abort()
       terminals.shutdown()
       previewTunnels.endMatching(() => true, 'Host is closing.')

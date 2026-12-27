@@ -6,54 +6,7 @@ import { join } from 'node:path'
 import { isGeneratedChangedFile, isTestChangedFile } from '../src/browser-diff'
 import { isPrivateLanHost, validatePeerEnvironmentUrl } from '../src/hosted-relay'
 import { isNotebookFilePath, renderNotebookPreview } from '../src/notebook-preview'
-import { buildReviewGuideFromPatch, ReviewGuideStore } from '../src/pr-review-guide'
 import { runStorageMaintenance } from '../src/storage-maintenance'
-
-const SAMPLE_PATCH = [
-  'diff --git a/packages/server/src/auth/policy.ts b/packages/server/src/auth/policy.ts',
-  '--- a/packages/server/src/auth/policy.ts',
-  '+++ b/packages/server/src/auth/policy.ts',
-  '@@ -1,2 +1,4 @@',
-  ' export function allow() {',
-  '+  // enforce strict token checks',
-  '   return true',
-  ' }',
-  'diff --git a/resources/views/harness.stx b/resources/views/harness.stx',
-  '--- a/resources/views/harness.stx',
-  '+++ b/resources/views/harness.stx',
-  '@@ -10,1 +10,2 @@',
-  ' <header>',
-  '+  <button aria-label="Health">OK</button>',
-  'diff --git a/packages/server/test/policy.test.ts b/packages/server/test/policy.test.ts',
-  '--- a/packages/server/test/policy.test.ts',
-  '+++ b/packages/server/test/policy.test.ts',
-  '@@ -1,1 +1,2 @@',
-  '+expect(allow()).toBe(true)',
-].join('\n')
-
-describe('Pull Request Review Guides', () => {
-  test('groups changed files into prioritized stops with attention callouts and persists in SQLite', () => {
-    const guide = buildReviewGuideFromPatch({
-      key: 'pr:42',
-      title: 'Auth and header update',
-      patch: SAMPLE_PATCH,
-    })
-
-    expect(guide.stops.length).toBe(3)
-    expect(guide.stops[0]?.attention?.kind).toBe('risk')
-    expect(guide.stops[0]?.files[0]?.path).toBe('packages/server/src/auth/policy.ts')
-    expect(guide.stops[1]?.attention?.kind).toBe('accessibility')
-    expect(guide.stops[2]?.title).toContain('test')
-
-    const db = new Database(':memory:')
-    const store = new ReviewGuideStore(db)
-    store.save(guide)
-    expect(store.get('pr:42')?.stops.length).toBe(3)
-    expect(store.remove('pr:42')).toBe(true)
-    expect(store.get('pr:42')).toBeNull()
-    db.close()
-  })
-})
 
 describe('Notebook preview with damaged chart fallback (#66241)', () => {
   test('falls back to saved plain text when chart PNG bytes are corrupted', () => {

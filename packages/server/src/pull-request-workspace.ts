@@ -10,8 +10,10 @@ import { trustedGitHubRepositories } from './github-workspace-repositories'
 import type { HostedFile, HostedRequestRepository } from './hosted-pull-requests'
 import type { HostedRequestSelection } from './prompt-links'
 import { hostedActionReached, hostedForge, hostedRefusal, hostedRequests } from './hosted-pull-requests'
-import { trustedIssueRepositories } from './issue-repositories'
-import { newThreadLink, parseHostedRequest, parsePullRequest } from './prompt-links'
+import { forgejoTeaLogins, forgejoTeaTarget } from './forgejo-tea'
+import { gitLabRemote, trustedIssueRepositories } from './issue-repositories'
+import type { ReviewGuide, ReviewGuideRequest, ReviewGuideSource } from './pr-review-guide'
+import { newThreadLink, parseHostedRequest, parsePullRequest, repositoryFromRemote } from './prompt-links'
 import { assignReviewSplitRows, placeReviewConversations, readReviewCommentPage, readReviewConversations, readReviewConversationState, reviewComment, reviewCommentCursor, ReviewConversationConflict, reviewConversationAnchor, reviewLineSelection, reviewThreadId, writeReviewConversation, writeReviewReply } from './pull-request-conversations'
 import { deleteWorkspacePullRequestBranch } from './pull-request-delete-branch'
 import { findPullRequestThread } from './pull-request-links'
@@ -53,7 +55,7 @@ type ChangedFile = { path: string, previousPath?: string, status: string, additi
 const listStates = ['open', 'closed', 'merged', 'all'] as const
 type ListState = typeof listStates[number]
 type ListSort = PullRequestListSort
-const tabs = ['summary', 'timeline', 'code'] as const
+const tabs = ['summary', 'timeline', 'code', 'guide'] as const
 const MAX_LIST_PAGE = 100
 const LIST_PAGE_SIZE = 20
 const MAX_RESTORED_ROWS = 500
@@ -495,6 +497,7 @@ async function readPullRequestWorkspace(state: HarnessState, query: URLSearchPar
     if (!data || data.number !== selection.number) throw new RepositoryPullRequestError('This pull request is unavailable to the GitHub account on this host.')
     const tabData = tab === 'timeline' ? readActivity(selectionRepo, data, detailPage, signal)
       : tab === 'code' ? readFiles(selectionRepo, data, detailPage, signal, query)
+        : tab === 'guide' ? Promise.resolve({ checks: [], truncated: false, head: data.head })
         : readRepositoryPullRequestChecks(selectionRepo.path, { ...selection, repositoryKey: '' }, signal)
     const [extra, current, reviewHistory] = await Promise.all([
       tabData.catch(error => ({ error: message(error) })),
@@ -666,7 +669,7 @@ async function readPullRequestWorkspace(state: HarnessState, query: URLSearchPar
     pageNext: !restoreRetry && nextPage && through < MAX_LIST_PAGE ? pageHref(through + 1) : '',
     selected, savedViewScope, savedViewDetail: savedViewDetail.toString(), listSelectionFields,
     selectionError: selectionInProfile && query.has('selectedUrl') && !hasSelection ? 'Choose a pull request in a trusted project in this profile.' : '',
-    listHref: href(), summaryHref: detailsHref('summary'), timelineHref: detailsHref('timeline'), codeHref: detailsHref('code'),
+    listHref: href(), summaryHref: detailsHref('summary'), timelineHref: detailsHref('timeline'), codeHref: detailsHref('code'), guideHref: detailsHref('guide'), guideAction: detailsHref('guide').replace('/pull-requests?', '/pull-requests/guide?'),
     detailBack: detailsHref(tab, detailPage - 1), detailNext: detailsHref(tab, detailPage + 1),
     viewedAction: reviewAction('viewed'),
     viewedAnchor: query.get('file') ?? '', viewedNotice: viewedMessages.get(query.get('viewedResult') ?? '') ?? '',
@@ -1431,10 +1434,71 @@ export async function submitWorkspaceInlineReview(state: HarnessState, query: UR
   catch { return finish(attempted ? 'pending' : 'unavailable') }
 }
 
-export function renderPullRequestMarkdown(html: string, view: Awaited<ReturnType<typeof pullRequestWorkspace>>) {
+/** Which saved guide belongs to a request: the profile's own, because each profile chooses its agent accounts. */
+export function reviewGuideKey(profile: number, url: string) {
+  return JSON.stringify([profile, url.toLowerCase()])
+}
+
+export type ReviewGuideTarget = { workspace: WorkspaceState, source: ReviewGuideSource, read: (signal: AbortSignal) => Promise<Omit<ReviewGuideRequest, 'instructions'>> }
+
+/** The trusted checkout a guide is written from, and how to read the request from its host. */
+export async function reviewGuideTarget(state: HarnessState, profile: number, url: string, signal: AbortSignal): Promise<ReviewGuideTarget | null> {
+  const selection = parsePullRequest(url)
+  const hostedSelection = parseHostedRequest(url)
+  if (!selection && !hostedSelection) return null
+  const { github, hosted } = await requestRepositories(state, profile, signal)
+  const repository = selection && github.get(selection.repository.toLowerCase())
+  if (selection && repository) return {
+    workspace: repository.workspace,
+    source: { path: repository.path, requestRef: 'refs/pull/' + selection.number + '/head',
+      matches: address => repositoryFromRemote(address)?.toLowerCase() === selection.repository.toLowerCase() },
+    async read(signal) {
+      const credential = await repositoryGitHubCredential(repository.path, signal)
+      const reply = await repositoryGitHubRequest(repository.path, `repos/${repository.name}/pulls/${selection.number}`, undefined, signal, credential)
+      const pull = reply.status === 200 ? readPull(reply.body, repository.name) : null
+      if (!pull) throw new RepositoryPullRequestError('This pull request is unavailable to the GitHub account on this host.')
+      // A guide is still useful without them, so an account that cannot read threads can write one.
+      const review = await readReviewConversations(repository.path, repository.name, pull.number, pull.head, pull.url, signal, credential).catch(() => null)
+      const settled = (review?.conversations ?? []).filter(thread => thread.isResolved || thread.outdated).flatMap((thread) => {
+        const opener = thread.comments[0]
+        return opener ? ['- ' + thread.path + ' (' + (thread.isResolved ? 'resolved' : 'outdated') + ', ' + (opener.author || 'unknown') + '): ' + opener.text.replace(/\s+/gu, ' ').trim().slice(0, 200)] : []
+      })
+      return { number: pull.number, title: pull.title, description: pull.description, settled: settled.join('\n'), head: pull.head,
+        headRef: pull.headRef, baseRef: pull.baseRef, merged: pull.status === 'Merged' }
+    },
+  }
+  const host = hostedSelection && hosted.get(hostedSelection.key)
+  if (!hostedSelection || !host) return null
+  const logins = host.tracker === 'forgejo' ? await forgejoTeaLogins(signal) ?? [] : []
+  return {
+    workspace: host.workspace,
+    source: { path: host.path, requestRef: (host.tracker === 'gitlab' ? 'refs/merge-requests/' : 'refs/pull/') + hostedSelection.number + '/head',
+      matches(address) {
+        const remote = host.tracker === 'gitlab' ? gitLabRemote(address) : forgejoTeaTarget(address, logins)
+        return remote?.host === host.host && remote.name.toLowerCase() === host.name.toLowerCase()
+      } },
+    async read(signal) {
+      const { request } = await hostedRequests(host).read(hostedSelection.number, signal)
+      return { number: request.number, title: request.title, description: request.description, settled: '', head: request.head,
+        headRef: request.headRef, baseRef: request.baseRef, merged: request.status === 'Merged' }
+    },
+  }
+}
+
+export function reviewGuideStillTrusted(state: HarnessState, target: ReviewGuideTarget) {
+  return stillTrusted(state, target.workspace)
+}
+
+/** The prose of a guide, by the element that shows it. */
+export function reviewGuideMarkdown(guide: ReviewGuide | null | undefined) {
+  return new Map((guide?.stops ?? []).flatMap((stop, index) => [
+    ['guide-' + index, stop.summary] as const, ...stop.notes.map((note, at) => ['guide-' + index + '-note-' + at, note.body] as const)]))
+}
+
+export function renderPullRequestMarkdown(html: string, view: Awaited<ReturnType<typeof pullRequestWorkspace>>, guide?: ReviewGuide | null) {
   const selected = view.selected
   if (!selected || !('description' in selected)) return html
-  const bodies = new Map<string, string>([['description', selected.description]])
+  const bodies = new Map<string, string>([['description', selected.description], ...reviewGuideMarkdown(guide)])
   if ('items' in selected) for (const item of selected.items) bodies.set(item.id, item.text)
   if ('files' in selected) {
     const conversations = selected.files.flatMap(file => file.sections.flatMap(section => section.conversations)).concat(selected.detachedConversations)

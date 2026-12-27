@@ -34,7 +34,19 @@ export const reviewOptions = [{ value: '', label: 'Any' }, { value: 'approved', 
 export const checkOptions = [{ value: '', label: 'Any' }, { value: 'passing', label: 'Passing' }, { value: 'failing', label: 'Failing' }]
 export const codeHref = $props.codeHref
 export const tabOptions = [{ value: 'summary', label: 'Summary', href: $props.summaryHref },
-  { value: 'timeline', label: 'Timeline', href: $props.timelineHref }, { value: 'code', label: 'Code', href: codeHref }]
+  { value: 'timeline', label: 'Timeline', href: $props.timelineHref }, { value: 'code', label: 'Code', href: codeHref }, { value: 'guide', label: 'Guide', href: $props.guideHref }]
+export const reviewGuide = $props.guide || null
+const guideAttention = { tradeoff: 'Tradeoff', contract: 'Compatibility', product: 'Product decision', risk: 'Risk', accessibility: 'Accessibility' }
+export const guideStops = (reviewGuide?.guide?.stops || []).map((stop, index) => ({ ...stop, index, anchor: 'guide-stop-' + (index + 1),
+  attention: stop.attention && { ...stop.attention, label: guideAttention[stop.attention.kind] },
+  notes: stop.notes.map((note, at) => ({ ...note, body: note.body && 'guide-' + index + '-note-' + at, marker: String.fromCharCode(65 + at) })) }))
+export const guideRunning = reviewGuide?.run?.state === 'running'
+export const guideFailure = $props.guideError || (reviewGuide?.run?.state === 'failed' && reviewGuide.run.head === selected?.head ? reviewGuide.run.detail : '')
+export const guideStale = Boolean(reviewGuide?.guide && selected?.head && reviewGuide.guide.head !== selected.head)
+export const guideAction = $props.guideAction || ''
+export const guideByline = reviewGuide?.guide ? 'Written by ' + reviewGuide.guide.agent + ' for commit ' + reviewGuide.guide.head.slice(0, 7) : ''
+export const guideMarkers = (stop, excerpt, line) => stop.notes.filter(note => note.path === excerpt.path && note.line === (excerpt.side === 'new' ? line.after : line.before))
+  .map(note => note.marker).join(' ')
 const outcomes = { failed: 'Failed', cancelled: 'Cancelled', 'action-required': 'Action required', pending: 'Pending', passed: 'Passed', skipped: 'Skipped', neutral: 'Neutral', unknown: 'Unknown' }
 const attention = check => !['passed', 'neutral', 'skipped'].includes(check.status)
 export const checks = (selected?.checks || []).filter(attention).sort((a, b) => Number(a.status === 'pending') - Number(b.status === 'pending'))
@@ -835,6 +847,15 @@ async function sendReviewReply(event) {
   finally { replySending.update(value => ({ ...value, [anchor]: false })) }
 }
 </script>
+@elseif(guideRunning)
+<script client>
+const guideProgress = useRef('guideProgress')
+// The page is drawn by the host, so it is read again once the guide is ready.
+useInterval(async () => {
+  const response = await fetch(@json(guideAction)).catch(() => null)
+  if (response?.ok && !(await response.json()).running) guideProgress.current?.ownerDocument.location.reload()
+}, 3000)
+</script>
 @elseif(selected?.lifecycle?.branchToDelete || selected?.workflowApproval || labelEditor)
 <script client>
 import { openLegacyBranchDeletion } from '../functions/pull-request-dialogs'
@@ -1281,6 +1302,8 @@ function prFiltersKeydown(event) {
             @endif
           @elseif(selected.error)
             <p role="status">{{ selected.error }}</p>
+          @elseif(tab === 'guide')
+            @include('../partials/harness-pr-guide')
           @elseif(tab === 'timeline')
             @if(!selected.items?.length)<p>No conversation activity on this page.</p>@endif
             <ol data-pr-activity>
@@ -1410,7 +1433,7 @@ function prFiltersKeydown(event) {
               </details>
             @endif
           @endif
-          @if(tab !== 'summary' && (detailPage > 1 || selected.more))
+          @if(tab !== 'summary' && tab !== 'guide' && (detailPage > 1 || selected.more))
             <nav data-pr-pagination aria-label="Detail pages">
               @if(detailPage > 1)<a href="{{ detailBack }}">Previous page</a>@endif
               <span>Page {{ detailPage }}</span>

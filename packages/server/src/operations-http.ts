@@ -9,6 +9,7 @@ import { Database } from 'bun:sqlite'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
 import { buildSanitizedDiagnosticTrace, FEEDBACK_CATEGORIES, FeedbackStore, type FeedbackCategory } from './feedback'
 import { conditionalCompressedJson } from './http-caching'
+import { ReviewGuides } from './pr-review-guide'
 import { PullRequestWatchStore } from './pull-request-watch'
 import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
@@ -38,6 +39,7 @@ export class OperationStores {
   readonly threadTags: ThreadTagStore
   readonly feedback: FeedbackStore
   readonly pullRequestWatches: PullRequestWatchStore
+  readonly reviewGuides: ReviewGuides
   readonly eventLoop = new EventLoopStallMonitor()
 
   constructor(databasePath: string) {
@@ -47,6 +49,7 @@ export class OperationStores {
     this.threadTags = new ThreadTagStore(this.db)
     this.feedback = new FeedbackStore(this.db)
     this.pullRequestWatches = new PullRequestWatchStore(this.db)
+    this.reviewGuides = new ReviewGuides(this.db)
   }
 
   close() {

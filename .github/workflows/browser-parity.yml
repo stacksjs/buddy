@@ -153,6 +153,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/hosted-pull-requests
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-review-guide.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/review-guide
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-kiro.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/kiro

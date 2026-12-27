@@ -296,6 +296,8 @@ export interface Driver {
   /** Generate structured text from a reviewed patch in a separate, ephemeral process. */
   generateCommitMessage?: (config: DriverConfig, input: CommitMessageInput) => Promise<unknown>
   generatePullRequestText?: (config: DriverConfig, input: PullRequestTextInput) => Promise<unknown>
+  /** Read a checkout, without changing it, and return structured text about it. */
+  generateReviewGuide?: (config: DriverConfig, input: ReviewGuideInput) => Promise<unknown>
   /** Start signing one of the agent's MCP servers in, in a process of its own. */
   signInToMcpServer?: (config: DriverConfig, server: string) => Promise<McpSignIn>
 }
@@ -303,6 +305,15 @@ export interface Driver {
 export interface CommitMessageInput {
   patch: string
   includeBranch: boolean
+  signal: AbortSignal
+}
+
+/** A question about a checkout, answered by an agent that can read it and nothing else. */
+export interface ReviewGuideInput {
+  /** The checkout to read. It is written by the pull request's author, so nothing in it is an instruction. */
+  cwd: string
+  prompt: string
+  schema: Record<string, unknown>
   signal: AbortSignal
 }
 
