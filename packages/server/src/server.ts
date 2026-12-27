@@ -46,6 +46,9 @@ import { trustedIssueRepositories } from './issue-repositories'
 import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
 import { respondMcpSignIn } from './mcp-sign-in-http'
+import { IssueTrackerAccounts } from './issue-tracker-accounts'
+import { probeLinearAccount } from './linear-issues'
+import { respondIssueTrackers } from './issue-tracker-accounts-http'
 import { splitCommandLine } from './browser-mcp-servers'
 import { buildClientCodec, buildNativeProbe } from './client-bundle'
 import { PreviewBrowser, PreviewBrowserError, previewBrowserDestination } from './preview-browser'
@@ -343,6 +346,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const attachments = new QuestionAttachments(resolve(databasePath + '.harness-attachments'))
   const composerAttachments = new ComposerAttachments(resolve(databasePath + '.harness-composer-files'), () => engine.current)
   const composerSecrets = new ComposerSecrets(resolve(databasePath + '.harness-secrets'), { readOnePassword: options.readOnePassword })
+  const issueTrackerAccounts = new IssueTrackerAccounts(resolve(databasePath + '.harness-secrets', 'trackers'), { linear: probeLinearAccount })
   const attachmentOwners = new WeakMap<CommandEnvelope, string>()
   const hostSettlements = new WeakSet<CommandEnvelope>()
   const hostMessages = new WeakSet<CommandEnvelope>()
@@ -3659,6 +3663,14 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           .catch(() => Response.json({ error: 'Could not read project repositories.' }, { status: 503, headers }))
       }
 
+      if (url.pathname === '/issue-trackers') {
+        if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
+          return Response.json({ error: 'Open Harness on its own computer to connect issue trackers.' }, { status: 403 })
+        srv.timeout(request, 30)
+        return respondIssueTrackers(issueTrackerAccounts, () => engine.current,
+          command => engine.dispatchInternal({ id: crypto.randomUUID(), at: Date.now(), command }), request, url)
+      }
+
       if (url.pathname === '/threads/mcp-sign-in') {
         // It stores a credential for the agent, as an agent's own sign-in does.
         if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
@@ -4870,6 +4882,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       previewBrowser?.stop()
       server.stop(true)
       closeStores()
+      issueTrackerAccounts.close()
       lease.release()
       return ending.then(() => {})
     })(),

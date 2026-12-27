@@ -366,7 +366,9 @@ Run `bun --config=/dev/null scripts/drive-issues.ts` from the Harness root. Set 
 
 ### Read Linear issues in a trusted project
 
-Create a Linear key with read access to the intended team and save it as a single line in a private file outside your project (mode `0600` on Unix). Find the Harness profile ID with `./buddy profiles:list` and open a new draft from the project sidebar to find its `workspace` ID in the address. Set `HARNESS_LINEAR_TEAMS` in the Harness **host** environment before startup. Replace the example IDs, Linear workspace slug, team key, and file path with your own.
+Open **Settings, Issue trackers** on the Harness host, connect a Linear API key, then choose the teams each project shows. You can connect several workspaces. Harness keeps each key in a private file beside its database, and never sends it to a page or the event log. Giving the key write permissions lets you edit issues too.
+
+A host without a browser can use an environment variable instead. Create a Linear key with read access to the intended team and save it as a single line in a private file outside your project (mode `0600` on Unix). Find the Harness profile ID with `./buddy profiles:list` and open a new draft from the project sidebar to find its `workspace` ID in the address. Set `HARNESS_LINEAR_TEAMS` in the Harness **host** environment before startup. Replace the example IDs, Linear workspace slug, team key, and file path with your own.
 
 ```sh
 export HARNESS_LINEAR_TEAMS='[{"profileId":1,"workspaceId":42,"organization":"atlas","team":"ENG","credentialFile":"/absolute/private/linear-key"}]'

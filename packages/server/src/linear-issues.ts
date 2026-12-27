@@ -16,6 +16,8 @@ import { issueActivityCursor } from './issue-activity'
 import { issueReactionEmoji, reactionBar } from './issue-reactions'
 import { parsePullRequest } from './prompt-links'
 import { RepositoryPullRequestError } from './repository-pull-request'
+import type { TrackerAccountIdentity } from './issue-tracker-accounts'
+import { accountBindings, TrackerAccountError } from './issue-tracker-accounts'
 
 const endpoint = 'https://api.linear.app/graphql'
 const dateLabel = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
@@ -128,14 +130,12 @@ type LinearIssue = LinearReactionSubject & {
 /** The host binds teams explicitly. Credential files are never sent to clients or loaded into process.env. */
 export function linearIssueBindingsFor(workspace: WorkspaceState): LinearIssueRepository[] {
   if (!workspace.trusted || workspace.scratch) return []
-  const raw = process.env.HARNESS_LINEAR_TEAMS
-  if (!raw || raw.length > 32_768) return []
-  let bindings: unknown
-  try { bindings = JSON.parse(raw) }
-  catch { return [] }
-  if (!Array.isArray(bindings)) return []
+  const connected = accountBindings(workspace, 'linear').map(({ account, project }) => ({
+    profileId: workspace.profileId, workspaceId: workspace.id, organization: account.scope, team: project, credentialFile: account.credentialFile,
+  }))
+  const bindings = [...connected, ...environmentBindings()]
   const teams = new Map<string, LinearIssueRepository>()
-  for (const value of bindings.slice(0, 100)) {
+  for (const value of bindings) {
     if (!value || value.profileId !== workspace.profileId || value.workspaceId !== workspace.id) continue
     const team = linearIssueTeam(value.organization, value.team)
     if (!team || typeof value.credentialFile !== 'string' || !isAbsolute(value.credentialFile) || value.credentialFile.includes('\0')) continue
@@ -146,6 +146,55 @@ export function linearIssueBindingsFor(workspace: WorkspaceState): LinearIssueRe
     })
   }
   return [...teams.values()]
+}
+
+/** Teams named in the host's environment, which came before accounts in Settings. */
+function environmentBindings() {
+  const raw = process.env.HARNESS_LINEAR_TEAMS
+  if (!raw || raw.length > 32_768) return []
+  try {
+    const bindings = JSON.parse(raw)
+    return Array.isArray(bindings) ? bindings.slice(0, 100) : []
+  }
+  catch { return [] }
+}
+
+const linearKey = /^lin_api_[a-z\d_-]{8,200}$/iu
+
+/** Who a key belongs to and which teams it reads. */
+export async function probeLinearAccount(key: string, signal: AbortSignal): Promise<TrackerAccountIdentity> {
+  if (!linearKey.test(key)) throw new TrackerAccountError('Enter a Linear API key. It starts with lin_api_.')
+  const projects: { key: string, name: string }[] = []
+  let identified: Omit<TrackerAccountIdentity, 'projects'> | undefined
+  let after: string | null = null
+  for (let page = 0; page < 10; page++) {
+    const response: Response | null = await linearRequest(key, `
+      query HarnessLinearAccount($after: String) {
+        ${identity}
+        viewer { id displayName email }
+        teams(first: 100, after: $after) { nodes { key name } pageInfo { hasNextPage endCursor } }
+      }`, { after }, signal).catch(() => null)
+    if (!response) throw new TrackerAccountError('Could not reach Linear. Try again.')
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      await response.body?.cancel()
+      throw new TrackerAccountError('Linear did not accept this key.')
+    }
+    type Account = { organization?: { urlKey?: string }, viewer?: LinearUser, teams?: Connection<{ key?: string, name?: string }> }
+    const data: Account | undefined = response.ok ? (await response.json().catch(() => null) as { data?: Account } | null)?.data : undefined
+    const scope = data?.organization?.urlKey
+    const viewer = data?.viewer?.id
+    if (!scope || !viewer || !uuid.test(viewer) || !Array.isArray(data?.teams?.nodes))
+      throw new TrackerAccountError('Linear could not read this account. Try again.')
+    identified ??= { scope: scope.toLowerCase(), viewer, name: (data.viewer?.displayName || data.viewer?.email || scope).slice(0, 160) }
+    for (const team of data.teams.nodes) {
+      const binding = linearIssueTeam(scope, team?.key)
+      if (binding) projects.push({ key: binding.team, name: (team.name || binding.team).slice(0, 160) })
+    }
+    const next: string | undefined = data.teams.pageInfo?.endCursor
+    if (!data.teams.pageInfo?.hasNextPage || !next || next === after) break
+    after = next
+  }
+  return { ...identified!, projects }
 }
 
 async function linearCredential(repository: LinearIssueRepository) {
@@ -162,7 +211,7 @@ async function linearCredential(repository: LinearIssueRepository) {
     }
     finally { await file.close() }
   }
-  if (!key || !/^lin_api_[a-z\d_-]{8,200}$/iu.test(key))
+  if (!key || !linearKey.test(key))
     throw new RepositoryPullRequestError('Configure the Linear API key on this host to read this team.')
   return key
 }

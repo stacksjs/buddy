@@ -6,6 +6,8 @@
  * states, and the whole reason for keeping a log evaporates.
  */
 
+import type { IssueProjectBinding } from '@harness/contract'
+import { acceptedIssueProjects } from '@harness/contract'
 import type { ApprovalSelection, ClaudeAccountCompaction, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, CombinedWorktreeIntent, ComposerAttachment, ConnectorApproval, ConversationRewindPoint, DriverKind, EventPayload, FollowUpQueue, ForkSource, GitBranchAttempt, ImportedNativeConversation, IssueReference, HarnessEvent, HostSettings, InputQuestion, ModelFavorite, PermissionFallback, PermissionMode, ProfileSettings, ProjectSettings, ProviderCompaction, ProviderContextUsage, ProviderHandoff, PullRequestCheckout, QuestionAttachment, RepositoryCheckpoint, RepositoryPullRequest, Subagent, SubagentReply, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, ThreadUsageLimit, ToolApprovalChoice, WorktreeIntent, WorktreeSelection } from '@harness/contract'
 
 import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, acceptedProjectSettings, acceptedSettings, applyFollowUpEvent, effectiveSettings, hostSettings, isPermissionMode, pinOrder, rewindGaps, sameIssue, samePullRequestIdentity, threadDisplayTitle } from '@harness/contract'
@@ -292,6 +294,8 @@ export interface WorkspaceState {
   scratch?: boolean
   /** Only the settings this project answers for itself. */
   settings?: ProjectSettings
+  /** Tracker teams and projects whose issues this project shows. */
+  issueProjects?: IssueProjectBinding[]
 }
 
 /**
@@ -668,6 +672,15 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
     case 'device.revoked':
       state.devices.delete(p.deviceId)
       break
+
+    case 'workspace.issue-projects-changed': {
+      const workspace = state.workspaces.get(p.workspaceId)
+      if (!workspace) return state
+      const projects = acceptedIssueProjects(p.projects) ?? []
+      if (projects.length) workspace.issueProjects = projects
+      else delete workspace.issueProjects
+      return state
+    }
 
     case 'workspace.trust-changed': {
       const workspace = state.workspaces.get(p.workspaceId)

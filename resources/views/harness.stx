@@ -2146,6 +2146,7 @@ defineClientPayload({
         @endif
       </section>
       @include('../partials/harness-mcp-servers')
+      @include('../partials/harness-issue-trackers')
       <section :hidden="settingsSelection() !== 'environments'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="environments" tabindex="-1">Environments</h3>
         <div class="mb-6 mt-4">
@@ -8704,6 +8705,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     if (settingsSelection() === 'maintenance' && storageAllowed && !storageBusy()) void readStorage()
     if (settingsSelection() === 'mcp') void refreshMcpServers()
     else closeKiroKeyForm()
+    if (settingsSelection() === 'trackers') void changeIssueTrackers('GET')
+    else trackerToken.set('')
     if (settingsSelection() === 'threads') {
       snoozePreviewTime.set(new Date())
       snoozePreviewTimer.resume()
@@ -9285,6 +9288,66 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
 
   function editProfileName(event) {
     profileNameDraft.set(event.currentTarget.value)
+  }
+
+  // Issue tracker accounts. A key goes to the host once and is never read back.
+  const trackers = state({ accounts: [], projects: [] })
+  const trackerBusy = state(false)
+  const trackerError = state('')
+  const trackerStatus = state('')
+  const trackerToken = state('')
+  const trackerProject = state('')
+  const trackerTeam = state('')
+  const trackerName = tracker => tracker === 'linear' ? 'Linear' : tracker
+  const accountLabel = account => trackerName(account.tracker) + ' · ' + account.scope
+  const shownTeams = () => trackers().projects.flatMap(project => project.issueProjects.map((binding) => {
+    const account = trackers().accounts.find(item => item.id === binding.account)
+    return { key: project.id + ' ' + binding.account + ' ' + binding.project, binding, project, team: binding.project,
+      label: binding.project + (account ? ' from ' + accountLabel(account) : ' (account removed)') }
+  }))
+  const teamChoices = () => trackers().accounts.flatMap(account => account.projects.map(team => ({
+    value: account.id + ' ' + team.key, label: accountLabel(account) + ' · ' + team.name + ' (' + team.key + ')',
+  })))
+
+  async function changeIssueTrackers(method, body, account) {
+    if (!profileSettingsId || !canChangePermissions || trackerBusy()) return false
+    trackerBusy.set(true)
+    trackerError.set('')
+    trackerStatus.set('')
+    try {
+      trackers.set(await (await import(codecUrl)).issueTrackers(profileSettingsId, method, body, account))
+      return true
+    }
+    catch (error) {
+      trackerError.set(error.message)
+      return false
+    }
+    finally { trackerBusy.set(false) }
+  }
+
+  async function connectTracker() {
+    if (!await changeIssueTrackers('POST', { tracker: 'linear', token: trackerToken() })) return
+    trackerToken.set('')
+    trackerStatus.set('Account connected. Choose the teams each project shows.')
+  }
+
+  async function disconnectTracker(account) {
+    if (await stxConfirm(`Remove ${accountLabel(account)}? Its issues leave every project, and Harness deletes the saved key.`, { confirmText: 'Remove account', cancelText: 'Keep account' })
+      && await changeIssueTrackers('DELETE', undefined, account.id)) trackerStatus.set('Account removed.')
+  }
+
+  const saveTeams = (project, issueProjects) => changeIssueTrackers('PUT', { workspace: project.id, projects: issueProjects })
+
+  async function addTeam() {
+    const project = trackers().projects.find(item => String(item.id) === trackerProject())
+    const [account, team] = trackerTeam().split(' ')
+    if (!project || !team) return
+    if (await saveTeams(project, [...project.issueProjects, { account, project: team }])) trackerStatus.set(project.name + ' shows issues from ' + team + '.')
+  }
+
+  async function removeTeam(row) {
+    if (await saveTeams(row.project, row.project.issueProjects.filter(item => item !== row.binding)))
+      trackerStatus.set(row.project.name + ' no longer shows issues from ' + row.team + '.')
   }
 
   // MCP servers. The host reads any secret itself, so only names reach this page.

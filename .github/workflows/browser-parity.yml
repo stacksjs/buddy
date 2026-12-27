@@ -141,6 +141,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/mcp-sign-in
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-issue-trackers.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/issue-trackers
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-kiro.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/kiro

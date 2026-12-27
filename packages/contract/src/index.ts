@@ -68,3 +68,5 @@ export { effectivePermissionMode, isPermissionMode, isPermissionModeAbove, permi
 
 export { usageLimitContinuation, usageLimitReset } from './usage-limit'
 export type { ThreadUsageLimit, UsageLimitStop } from './usage-limit'
+export type { IssueProjectBinding } from './issue-projects'
+export { acceptedIssueProjects } from './issue-projects'

@@ -8,6 +8,7 @@
  * ordering and one audit trail rather than two.
  */
 
+import type { IssueProjectBinding } from './issue-projects'
 import type { GitBranchAttempt, ImportedThreadHistory, ProviderCompaction, ProviderContextUsage, PullRequestCheckout, RepositoryCheckpoint, RepositoryPullRequest, WorktreeIntent, WorktreeSelection } from './events'
 import type { PermissionFallback, PermissionMode } from './permission-modes'
 import type { SteeringOutcome } from './follow-ups'
@@ -277,6 +278,8 @@ export type InternalCommand =
    * without being able to reproduce one.
    */
   | { type: 'device.pair', deviceId: string, name: string, tokenHash: string }
+  /** Internal because the server first checks that the account can read each one. */
+  | { type: 'workspace.issue-projects', workspaceId: number, projects: IssueProjectBinding[] }
   | { type: 'device.renew', deviceId: string, previousTokenHash: string, tokenHash: string }
 
 export type Command = ClientCommand | InternalCommand

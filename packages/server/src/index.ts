@@ -66,8 +66,6 @@ export { loadCustomFrontend, resolveCustomFrontendAsset } from './custom-fronten
 export type { CustomFrontendManifest, LoadedCustomFrontend } from './custom-frontend'
 export { isEpubFilePath, normalizeArchiveEntryPath, parseEpubDocument, readZipEntries } from './epub-reader'
 export type { EpubChapter, EpubPreviewDocument, ZipEntry } from './epub-reader'
-export { LinearAccountStore } from './linear-accounts'
-export type { LinearAccountInput, LinearAccountRecord } from './linear-accounts'
 export { BROWSER_IMPORT_SOURCE_IDS, discoverBrowserProfiles } from './browser-profile-import'
 export type { BrowserImportProfileEntry, BrowserImportSourceId, BrowserImportSourceReport, BrowserImportStatus } from './browser-profile-import'
 export { conditionalCompressedJson, contentEtag, matchesConditionalHeaders, matchesIfNoneMatch, negotiateEncoding, weakFileEtag } from './http-caching'

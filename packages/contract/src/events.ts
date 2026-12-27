@@ -1,3 +1,4 @@
+import type { IssueProjectBinding } from './issue-projects'
 import type { ProviderHandoff } from './provider-handoff'
 /**
  * The event surface — what actually happened, in order.
@@ -257,6 +258,7 @@ export type EventPayload =
   | { type: 'workspace.added', workspaceId: number, profileId: number, path: string, scratch?: boolean }
   | { type: 'workspace.promoted', workspaceId: number }
   | { type: 'workspace.trust-changed', workspaceId: number, trusted: boolean }
+  | { type: 'workspace.issue-projects-changed', workspaceId: number, projects: IssueProjectBinding[] }
   | { type: 'device.paired', deviceId: string, name: string, tokenHash: string, at: number }
   | { type: 'device.renewed', deviceId: string, tokenHash: string }
   | { type: 'device.revoked', deviceId: string }
@@ -284,6 +286,7 @@ const GLOBAL_EVENT_TYPES: ReadonlySet<string> = new Set<EventType>([
   'workspace.added',
   'workspace.promoted',
   'workspace.trust-changed',
+  'workspace.issue-projects-changed',
 ])
 
 export function isGlobalEvent(type: string): boolean {

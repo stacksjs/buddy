@@ -6,6 +6,7 @@
  * identical state rather than a similar one.
  */
 
+import { acceptedIssueProjects } from '@harness/contract'
 import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, DriverKind, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, UsageLimitStop } from '@harness/contract'
 import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, modelSelectionDrivers, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, usageLimitContinuation, usageLimitReset, validInputAnswers, validTerminalExcerpts, providerNames } from '@harness/contract'
 import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, usageLimitDeadline, workspaceSettings } from './projections'
@@ -775,6 +776,18 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           workspaceId: command.workspaceId,
           trusted: command.trusted,
         },
+      }]
+    }
+
+    case 'workspace.issue-projects': {
+      const workspace = state.workspaces.get(command.workspaceId)
+      if (!workspace || workspace.scratch) throw new InvalidCommand('This project is no longer available.')
+      const projects = acceptedIssueProjects(command.projects)
+      if (!projects) throw new InvalidCommand('Choose teams or projects from a connected account.')
+      if (JSON.stringify(projects) === JSON.stringify(workspace.issueProjects ?? [])) return []
+      return [{
+        sessionId: GLOBAL_SESSION_ID, commandId, at,
+        payload: { type: 'workspace.issue-projects-changed', workspaceId: workspace.id, projects },
       }]
     }
 
