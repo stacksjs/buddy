@@ -7,6 +7,7 @@ import type { HarnessState } from '@harness/engine'
 import { AcpAgentRegistry, type CustomAcpAgentEntry } from '@harness/drivers'
 import { Database } from 'bun:sqlite'
 import { SecretRequestStore, ThreadMetadataMutationStore, validateWorktreeHandoffInput, type ThreadMetadataAction } from './agent-self-mcp'
+import { discoverBrowserProfiles } from './browser-profile-import'
 import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type NextPromptContext } from './composer-enhancements'
 import { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from './composer-image-annotate'
 import { loadCustomFrontend, resolveCustomFrontendAsset } from './custom-frontend'
@@ -19,7 +20,9 @@ import { buildSanitizedDiagnosticTrace, FEEDBACK_CATEGORIES, FeedbackStore, type
 import { HomeWidgetStore } from './home-widgets'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, isPrivateLanHost, validatePeerEnvironmentUrl, type GuestAccessScope } from './hosted-relay'
 import { JiraCloudClient } from './jira-issues'
+import { LinearAccountStore } from './linear-accounts'
 import { loadEffectivePolicy } from './managed-policy'
+import { detectMcpAuthWarning } from './mcp-warning-auth'
 import { MILESTONE_KINDS, MilestoneHub, type MilestoneKind } from './milestones'
 import { renderNotebookPreview } from './notebook-preview'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
@@ -80,6 +83,9 @@ export const operationRoutes = new Set([
   '/api/composer/annotate-image',
   '/api/frontend/custom',
   '/api/files/epub-preview',
+  '/api/linear/accounts',
+  '/api/mcp/auth-warning',
+  '/api/preview/browser-profiles',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -98,6 +104,7 @@ export class OperationStores {
   readonly prWatches: PrWatchStore
   readonly usageRecovery: UsageLimitRecoveryStore
   readonly threadMetadata: ThreadMetadataMutationStore
+  readonly linearAccounts: LinearAccountStore
   readonly secretRequests = new SecretRequestStore()
   readonly milestones = new MilestoneHub()
   readonly previewAuth = new PreviewAuthVault()
@@ -116,6 +123,7 @@ export class OperationStores {
     this.prWatches = new PrWatchStore(this.db)
     this.usageRecovery = new UsageLimitRecoveryStore(this.db)
     this.threadMetadata = new ThreadMetadataMutationStore(this.db)
+    this.linearAccounts = new LinearAccountStore(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
         id TEXT PRIMARY KEY,
@@ -1038,6 +1046,61 @@ export async function respondOperations(
     catch (error) {
       return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
     }
+  }
+
+  if (url.pathname === '/api/linear/accounts') {
+    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
+    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
+    if (request.method === 'GET') {
+      const teamKey = url.searchParams.get('team')
+      return json({
+        profileId,
+        accounts: stores.linearAccounts.list(profileId),
+        ...(teamKey ? { resolved: stores.linearAccounts.resolveForTeam(profileId, teamKey) } : {}),
+      })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    try {
+      if (body.action === 'remove' && typeof body.id === 'string') {
+        const removed = stores.linearAccounts.remove(profileId, body.id)
+        return json({ id: body.id, removed }, removed ? 200 : 404)
+      }
+      if (typeof body.label === 'string' && typeof body.workspaceSlug === 'string' && typeof body.tokenRef === 'string') {
+        const account = stores.linearAccounts.upsert(profileId, {
+          id: typeof body.id === 'string' ? body.id : undefined,
+          label: body.label,
+          workspaceSlug: body.workspaceSlug,
+          teamKeys: Array.isArray(body.teamKeys) ? body.teamKeys.filter((k): k is string => typeof k === 'string') : [],
+          defaultTeamKey: typeof body.defaultTeamKey === 'string' ? body.defaultTeamKey : null,
+          tokenRef: body.tokenRef,
+          isDefault: body.isDefault === true,
+        })
+        return json({ account }, 201)
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/mcp/auth-warning') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.serverName !== 'string' || typeof body.diagnosticText !== 'string') {
+      return json({ error: 'invalid' }, 400)
+    }
+    const warning = detectMcpAuthWarning(body.serverName, body.diagnosticText, {
+      hasOAuthConfig: body.hasOAuthConfig !== false,
+    })
+    return json({ warning })
+  }
+
+  if (url.pathname === '/api/preview/browser-profiles') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    return json({ sources: discoverBrowserProfiles() })
   }
 
   // Keep private LAN helper referenced for environment link validation consumers.
