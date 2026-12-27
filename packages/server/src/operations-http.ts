@@ -20,6 +20,7 @@ import { buildSanitizedDiagnosticTrace, FEEDBACK_CATEGORIES, FeedbackStore, type
 import { HomeWidgetStore } from './home-widgets'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, isPrivateLanHost, validatePeerEnvironmentUrl, type GuestAccessScope } from './hosted-relay'
 import { conditionalCompressedJson } from './http-caching'
+import { uiCatalogFor } from './i18n-catalog'
 import { JiraCloudClient } from './jira-issues'
 import { LinearAccountStore } from './linear-accounts'
 import { loadEffectivePolicy } from './managed-policy'
@@ -33,6 +34,8 @@ import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
+import { aggregateProjectRepositories, summarizeSessionSubagents, type ProjectRepoStatusInput } from './subagents-and-multirepo'
+import { cleanDictationTranscript, synthesizeThreadTitle } from './text-helpers'
 import { normalizeQuestionTopic, resolveThreadMcpServers, resolveThreadSkills, ThreadCapabilitiesStore } from './thread-capabilities'
 import { applySavedView, SavedViewStore, ThreadTagStore, type SavedViewFilter } from './thread-tags-and-views'
 import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
@@ -88,6 +91,10 @@ export const operationRoutes = new Set([
   '/api/linear/accounts',
   '/api/mcp/auth-warning',
   '/api/preview/browser-profiles',
+  '/api/locale/strings',
+  '/api/threads/subagents',
+  '/api/projects/repositories-summary',
+  '/api/text/prepare',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -1116,6 +1123,37 @@ export async function respondOperations(
   if (url.pathname === '/api/preview/browser-profiles') {
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
     return json({ sources: discoverBrowserProfiles() })
+  }
+
+  if (url.pathname === '/api/locale/strings') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    return conditionalCompressedJson(request, uiCatalogFor(url.searchParams.get('locale')), { headers })
+  }
+
+  if (url.pathname === '/api/threads/subagents') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const sessionId = Number(url.searchParams.get('session') ?? '0')
+    const session = state.sessions.get(sessionId)
+    if (!session) return json({ error: 'missing-session' }, 404)
+    return json({ subagents: summarizeSessionSubagents(session) })
+  }
+
+  if (url.pathname === '/api/projects/repositories-summary') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || !Array.isArray(body.repositories)) return json({ error: 'invalid' }, 400)
+    return json({ summary: aggregateProjectRepositories(body.repositories as ProjectRepoStatusInput[]) })
+  }
+
+  if (url.pathname === '/api/text/prepare') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.text !== 'string') return json({ error: 'invalid' }, 400)
+    if (body.mode === 'dictation') {
+      const cue = typeof body.correctionCue === 'string' ? body.correctionCue : 'scratch that'
+      return json({ text: cleanDictationTranscript(body.text, cue) })
+    }
+    return json({ title: synthesizeThreadTitle(body.text) })
   }
 
   // Keep private LAN helper referenced for environment link validation consumers.
