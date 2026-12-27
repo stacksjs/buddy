@@ -7,9 +7,12 @@
  */
 
 import type { HarnessState } from '@harness/engine'
+import type { UsageLog } from './usage-turns'
 import { basename } from 'node:path'
 import { loadEffectivePolicy } from './managed-policy'
+import { timeZoneOf } from './usage'
 import { estimateCostMicros } from './usage-pricing'
+import { completedTurns } from './usage-turns'
 
 export type WrappedPeriod = '7d' | '30d' | '90d' | '365d' | 'all'
 
@@ -117,19 +120,25 @@ function formatUsdMicros(micros: number): string {
 }
 
 export function computeHarnessWrapped(
-  state: Pick<HarnessState, 'profiles' | 'workspaces' | 'sessions'>,
+  store: UsageLog,
+  state: Pick<HarnessState, 'workspaces'>,
   options: {
     period?: WrappedPeriod
     profileId?: number | null
     now?: number
+    /** Days, hours, and weekdays are the reader's, not the server's. */
+    timeZone?: string | null
   } = {},
 ): HarnessWrappedReport {
   const period: WrappedPeriod = options.period ?? '30d'
   const now = options.now ?? Date.now()
-  const cutoff = periodCutoffMs(period, now)
   const customRates = loadEffectivePolicy().customPricingRates
+  const timeZone = timeZoneOf(options.timeZone ?? null)
+  const clock = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23',
+  })
 
-  let sessionsCount = 0
+  const sessions = new Set<number>()
   let turnsCount = 0
   let tokensIn = 0
   let tokensOut = 0
@@ -143,70 +152,48 @@ export function computeHarnessWrapped(
   const weekdayCounts = new Array<number>(7).fill(0)
   const activeDayKeys = new Set<string>()
 
-  for (const session of state.sessions.values()) {
-    const workspace = state.workspaces.get(session.workspaceId)
-    if (options.profileId && workspace && workspace.profileId !== options.profileId) continue
+  for (const turn of completedTurns(store, periodCutoffMs(period, now), now)) {
+    if (options.profileId && turn.profileId !== options.profileId) continue
+    const { driver, workspaceId, sessionId } = turn
+    const model = turn.model || driver
+    const tokens = turn.input + turn.output
 
-    const sessionTimestamp = session.lastActivityAt ?? 0
-    if (cutoff > 0 && sessionTimestamp > 0 && sessionTimestamp < cutoff) continue
+    turnsCount += 1
+    sessions.add(sessionId)
+    tokensIn += turn.input
+    tokensOut += turn.output
+    recordedCostMicros += turn.cost
+    estimatedCostMicros += turn.cost || estimateCostMicros(model, turn, customRates)
 
-    const turns = session.turns ?? []
-    if (turns.length === 0) continue
+    const provider = providerStats.get(driver) ?? { sessions: new Set(), turns: 0, tokens: 0 }
+    providerStats.set(driver, provider)
+    provider.sessions.add(sessionId)
+    provider.turns += 1
+    provider.tokens += tokens
 
-    sessionsCount += 1
-    const driver = session.driverKind.toLowerCase()
-    const model = session.model || session.modelName || driver
-    let prov = providerStats.get(driver)
-    if (!prov) {
-      prov = { sessions: new Set(), turns: 0, tokens: 0 }
-      providerStats.set(driver, prov)
-    }
-    prov.sessions.add(session.id)
+    const modelKey = JSON.stringify([driver, model])
+    const modelStat = modelStats.get(modelKey) ?? { model, driver, turns: 0, tokens: 0 }
+    modelStats.set(modelKey, modelStat)
+    modelStat.turns += 1
+    modelStat.tokens += tokens
 
-    let wsStat = workspaceStats.get(session.workspaceId)
-    if (!wsStat) {
-      const wsName = workspace ? basename(workspace.path) || workspace.path : `Workspace #${session.workspaceId}`
-      wsStat = { name: wsName, sessions: new Set(), turns: 0 }
-      workspaceStats.set(session.workspaceId, wsStat)
-    }
-    wsStat.sessions.add(session.id)
+    const path = state.workspaces.get(workspaceId)?.path
+    const project = workspaceStats.get(workspaceId)
+      ?? { name: path ? basename(path) || path : 'Removed project', sessions: new Set(), turns: 0 }
+    workspaceStats.set(workspaceId, project)
+    project.sessions.add(sessionId)
+    project.turns += 1
 
-    const modelKey = `${driver}:${model}`
-    let mod = modelStats.get(modelKey)
-    if (!mod) {
-      mod = { model, driver, turns: 0, tokens: 0 }
-      modelStats.set(modelKey, mod)
-    }
-
-    for (const turn of turns) {
-      const tIn = typeof turn.tokensIn === 'number' && turn.tokensIn > 0 ? turn.tokensIn : 0
-      const tOut = typeof turn.tokensOut === 'number' && turn.tokensOut > 0 ? turn.tokensOut : 0
-      const tCost = typeof turn.cost === 'number' && turn.cost > 0 ? Math.round(turn.cost * 1_000_000) : 0
-      const est = tCost > 0
-        ? tCost
-        : estimateCostMicros(model, { input: tIn, output: tOut }, customRates)
-
-      turnsCount += 1
-      tokensIn += tIn
-      tokensOut += tOut
-      recordedCostMicros += tCost
-      estimatedCostMicros += est
-
-      prov.turns += 1
-      prov.tokens += tIn + tOut
-      mod.turns += 1
-      mod.tokens += tIn + tOut
-      wsStat.turns += 1
-    }
-
-    if (sessionTimestamp > 0) {
-      const d = new Date(sessionTimestamp)
-      hourCounts[d.getUTCHours()] = (hourCounts[d.getUTCHours()] ?? 0) + turns.length
-      weekdayCounts[d.getUTCDay()] = (weekdayCounts[d.getUTCDay()] ?? 0) + turns.length
-      activeDayKeys.add(d.toISOString().slice(0, 10))
-    }
+    const part = Object.fromEntries(clock.formatToParts(turn.at).map(({ type, value }) => [type, value]))
+    const day = `${part.year}-${part.month}-${part.day}`
+    const hour = Number(part.hour)
+    const weekday = new Date(day + 'T00:00:00Z').getUTCDay()
+    activeDayKeys.add(day)
+    hourCounts[hour] = (hourCounts[hour] ?? 0) + 1
+    weekdayCounts[weekday] = (weekdayCounts[weekday] ?? 0) + 1
   }
 
+  const sessionsCount = sessions.size
   const totalTokens = tokensIn + tokensOut
   const topProviders: WrappedProviderRank[] = [...providerStats.entries()]
     .map(([driver, entry]) => ({
@@ -273,7 +260,7 @@ export function computeHarnessWrapped(
     highlights.push(`Longest daily coding streak: ${longestStreakDays} consecutive days.`)
   }
   if (busiestWeekday && busiestHour) {
-    highlights.push(`Peak focus window: ${busiestWeekday.label} around ${busiestHour.label} UTC.`)
+    highlights.push(`Peak focus window: ${busiestWeekday.label} around ${busiestHour.label}.`)
   }
 
   return {

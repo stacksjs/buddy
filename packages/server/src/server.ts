@@ -3762,7 +3762,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const site = request.headers.get('sec-fetch-site')
         if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')
           || site === 'cross-site' || site === 'same-site') return new Response(null, { status: 403 })
-        return respondOperations(operationStores, engine.current, databasePath, request, url)
+        return respondOperations(operationStores, engine.current, databasePath, request, url, store)
       }
 
       if (workflowRoutes.has(url.pathname)) {

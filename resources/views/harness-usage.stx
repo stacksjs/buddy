@@ -13,6 +13,8 @@ const limitAccounts = state([])
 const wrappedOpen = state(false)
 const wrappedLoading = state(false)
 const wrappedReport = state(null)
+const wrappedError = state('')
+const usageTimeZone = @json(view.timeZone)
 const historyError = state('')
 let limitRequest
 
@@ -32,16 +34,18 @@ async function toggleWrapped() {
   const next = !wrappedOpen()
   wrappedOpen.set(next)
   if (!next || wrappedReport() || wrappedLoading()) return
+  wrappedError.set('')
   wrappedLoading.set(true)
   const periodMap = { 1: '7d', 7: '7d', 30: '30d', 90: '90d' }
   const periodParam = periodMap[usagePeriodValue] || '30d'
-  const query = new URLSearchParams({ period: periodParam })
+  const query = new URLSearchParams({ period: periodParam, tz: usageTimeZone })
   if (usageProfileValue) query.set('profile', String(usageProfileValue))
   const data = await fetch('/api/usage/wrapped?' + query.toString(), { mode: 'same-origin' })
     .then(response => response.ok ? response.json() : null)
     .catch(() => null)
   wrappedLoading.set(false)
   if (data?.wrapped) wrappedReport.set(data.wrapped)
+  else wrappedError.set('Could not build this summary. Close it and open it again to retry.')
 }
 
 function stopLimitRequest() {
@@ -142,6 +146,7 @@ if (limitUrl) void refreshLimits()
           <span class="text-neutral-600 text-xs dark:text-neutral-300" :if="wrappedReport()" :text="'Period: ' + wrappedReport().period"></span>
         </div>
         <p role="status" :if="wrappedLoading()" class="text-neutral-600 text-xs dark:text-neutral-300">Building activity summary...</p>
+        <p role="alert" :if="wrappedError()" :text="wrappedError()" class="text-red-700 text-xs dark:text-red-300"></p>
         <div :if="!wrappedLoading() && wrappedReport()" class="grid gap-3">
           <dl class="flex flex-wrap gap-x-6 gap-y-2 text-xs">
             <div><dt class="text-neutral-600 dark:text-neutral-300">Sessions</dt><dd class="font-semibold tabular-nums text-sm" :text="String(wrappedReport().sessions)"></dd></div>

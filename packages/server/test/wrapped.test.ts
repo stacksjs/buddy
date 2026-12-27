@@ -1,94 +1,91 @@
+import type { EventPayload } from '@harness/contract'
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emptyState, type SessionState } from '@harness/engine'
+import { emptyState, SqliteStore } from '@harness/engine'
 import { OperationStores, respondOperations } from '../src/operations-http'
 import { computeHarnessWrapped, formatWrappedText, normalizeWrappedProviderLabel } from '../src/wrapped'
 
-function makeSession(overrides: Partial<SessionState> & { id: number, workspaceId: number }): SessionState {
+const now = Date.parse('2026-12-26T18:00:00Z')
+
+type Row = ReturnType<SqliteStore['usageEvents']> extends Iterable<infer T> ? T : never
+
+/** The columns `usageEvents` reads, from the events a thread really writes. */
+function usageLog(events: { sessionId: number | null, at: number, payload: EventPayload }[]): Pick<SqliteStore, 'usageEvents'> {
   return {
-    driverKind: 'claude',
-    model: 'claude-sonnet-4',
-    providerSessionId: '',
-    state: 'idle',
-    lastSeq: 10,
-    turns: [],
-    checkpoints: [],
-    pendingApprovals: [],
-    pendingInputs: [],
-    followUps: { items: [] },
-    isolate: false,
-    worktreePath: '',
-    ...overrides,
-  } as SessionState
+    usageEvents: (from, until) => events
+      .filter(({ payload, at }) => payload.type !== 'turn.completed' || (at >= from && at <= until))
+      .map(({ sessionId, at, payload }) => {
+        const p = payload as Record<string, any>
+        const read = (key: string) => p[key] ?? null
+        return {
+          type: payload.type, session_id: sessionId, at, recordedAt: at,
+          providerSessionId: read('providerSessionId'), providerTurnId: read('providerTurnId'),
+          workspaceId: read('workspaceId'), profileId: read('profileId'), driverKind: read('driverKind'), model: read('model'),
+          tokensIn: read('tokensIn'), tokensOut: read('tokensOut'), cacheRead: read('cacheRead'), cacheWrite: read('cacheWrite'), cost: read('cost'),
+        } as Row
+      }),
+  }
+}
+
+function fixture() {
+  const state = emptyState()
+  state.workspaces.set(10, { id: 10, profileId: 1, path: '/projects/harness', trusted: true })
+  const early = Date.parse('2026-01-01T00:00:00Z')
+  const events: Parameters<typeof usageLog>[0] = [
+    { sessionId: null, at: early, payload: { type: 'workspace.added', workspaceId: 10, profileId: 1, path: '/projects/harness' } },
+    { sessionId: null, at: early, payload: { type: 'workspace.added', workspaceId: 11, profileId: 2, path: '/projects/other' } },
+    { sessionId: 1, at: early, payload: { type: 'session.created', workspaceId: 10, driverKind: 'claude', model: 'claude-sonnet-4' } },
+    { sessionId: 2, at: early, payload: { type: 'session.created', workspaceId: 10, driverKind: 'grok', model: 'grok-code-fast' } },
+    { sessionId: 3, at: early, payload: { type: 'session.created', workspaceId: 11, driverKind: 'claude', model: 'claude-sonnet-4' } },
+  ]
+  const finish = (sessionId: number, at: string, tokensIn: number, tokensOut: number, cost: number) => events.push({
+    sessionId, at: Date.parse(at), payload: { type: 'turn.completed', turnId: events.length, tokensIn, tokensOut, cost },
+  })
+  // An old turn in a thread that is still being used.
+  finish(1, '2026-06-01T15:00:00Z', 70_000, 70_000, 9_000_000)
+  finish(1, '2026-12-24T15:00:00Z', 1000, 500, 20_000)
+  finish(1, '2026-12-25T15:00:00Z', 1200, 600, 30_000)
+  finish(2, '2026-12-25T15:30:00Z', 800, 400, 0)
+  finish(1, '2026-12-26T03:00:00Z', 500, 250, 10_000)
+  finish(3, '2026-12-26T04:00:00Z', 10, 5, 5000)
+  return { state, log: usageLog(events) }
 }
 
 describe('Harness Wrapped analytics', () => {
-  test('computes provider share, model ranks, streaks, busiest windows, and Grok Build normalization', async () => {
+  test('dates each turn by when it finished and reads recorded costs as millionths of a dollar', () => {
     expect(normalizeWrappedProviderLabel('grok')).toBe('Grok Build')
-
-    const now = Date.parse('2026-12-26T18:00:00Z')
-    const state = emptyState()
-    state.profiles.set(1, { id: 1, name: 'Work', icon: '', tint: '', position: 1, workspaceIds: [10], mcpServers: [] })
-    state.workspaces.set(10, { id: 10, profileId: 1, path: '/Users/dev/harness', trusted: true })
-    state.sessions.set(1, makeSession({
-      id: 1,
-      workspaceId: 10,
-      driverKind: 'claude',
-      model: 'claude-sonnet-4',
-      lastActivityAt: Date.parse('2026-12-24T15:00:00Z'),
-      turns: [
-        { id: 1, role: 'user', status: 'complete', prompt: 'a', response: 'b', toolCalls: [], tokensIn: 1000, tokensOut: 500, cost: 0.02 },
-        { id: 2, role: 'user', status: 'complete', prompt: 'c', response: 'd', toolCalls: [], tokensIn: 1200, tokensOut: 600, cost: 0.03 },
-      ],
-    }))
-    state.sessions.set(2, makeSession({
-      id: 2,
-      workspaceId: 10,
-      driverKind: 'grok',
-      model: 'grok-code-fast',
-      lastActivityAt: Date.parse('2026-12-25T15:00:00Z'),
-      turns: [
-        { id: 1, role: 'user', status: 'complete', prompt: 'e', response: 'f', toolCalls: [], tokensIn: 800, tokensOut: 400, cost: 0 },
-      ],
-    }))
-    state.sessions.set(3, makeSession({
-      id: 3,
-      workspaceId: 10,
-      driverKind: 'claude',
-      model: 'claude-sonnet-4',
-      lastActivityAt: Date.parse('2026-12-26T15:00:00Z'),
-      turns: [
-        { id: 1, role: 'user', status: 'complete', prompt: 'g', response: 'h', toolCalls: [], tokensIn: 500, tokensOut: 250, cost: 0.01 },
-      ],
-    }))
-
-    const report = computeHarnessWrapped(state, { period: '30d', now })
-    expect(report.sessions).toBe(3)
-    expect(report.turns).toBe(4)
-    expect(report.totalTokens).toBe(5250)
-    expect(report.activeDays).toBe(3)
-    expect(report.longestStreakDays).toBe(3)
-    expect(report.topProviders[0]?.label).toBe('Claude Code')
-    expect(report.topProviders[1]?.label).toBe('Grok Build')
-    expect(report.busiestHour?.hour).toBe(15)
+    const { state, log } = fixture()
+    const report = computeHarnessWrapped(log, state, { period: '30d', now, profileId: 1, timeZone: 'UTC' })
+    expect(report).toMatchObject({
+      sessions: 2, turns: 4, totalTokens: 5250, activeDays: 3, longestStreakDays: 3, recordedCostMicros: 60_000,
+      busiestHour: { hour: 15, turns: 3 }, topWorkspaces: [{ workspaceId: 10, name: 'harness', sessions: 2, turns: 4 }],
+    })
+    expect(report.topProviders.map(entry => entry.label)).toEqual(['Claude Code', 'Grok Build'])
     expect(formatWrappedText(report)).toContain('Harness Wrapped (30d)')
 
+    expect(computeHarnessWrapped(log, state, { period: 'all', now, profileId: 1 }).turns).toBe(5)
+    expect(computeHarnessWrapped(log, state, { period: '30d', now }).turns).toBe(5)
+  })
+
+  test('counts days and hours in the reader\'s time zone', () => {
+    const { state, log } = fixture()
+    // 03:00 UTC on the 26th is still the evening of the 25th in New York.
+    expect(computeHarnessWrapped(log, state, { period: '30d', now, profileId: 1, timeZone: 'America/New_York' }))
+      .toMatchObject({ activeDays: 2, longestStreakDays: 2, busiestHour: { hour: 10 } })
+  })
+
+  test('serves the summary over HTTP', async () => {
+    const { state, log } = fixture()
     const dir = mkdtempSync(join(tmpdir(), 'harness-wrapped-http-'))
     const dbPath = join(dir, 'ops.db')
     const stores = new OperationStores(dbPath)
     try {
-      const res = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/usage/wrapped?period=all'),
-        new URL('http://127.0.0.1/api/usage/wrapped?period=all'),
-      )
+      const url = new URL('http://127.0.0.1/api/usage/wrapped?period=all&profile=1')
+      const res = await respondOperations(stores, state, dbPath, new Request(url), url, log)
       expect(res.status).toBe(200)
-      const data = await res.json() as { wrapped: { turns: number } }
-      expect(data.wrapped.turns).toBe(4)
+      expect(((await res.json()) as { wrapped: { turns: number } }).wrapped.turns).toBe(5)
     }
     finally {
       stores.close()

@@ -35,7 +35,7 @@ export default function (cli: CLI) {
         if (options.wrapped) {
           const periodMap: Record<string, WrappedPeriod> = { '7': '7d', '30': '30d', '90': '90d', '365': '365d', 'all': 'all' }
           const wrappedPeriod = periodMap[options.period] ?? '30d'
-          const report = computeHarnessWrapped(engine.current, { period: wrappedPeriod })
+          const report = computeHarnessWrapped(store, engine.current, { period: wrappedPeriod })
           console.log(options.json ? JSON.stringify(report, null, 2) : formatWrappedText(report))
           process.exit(ExitCode.Success)
         }

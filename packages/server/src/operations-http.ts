@@ -41,6 +41,7 @@ import { applySavedView, SavedViewStore, ThreadTagStore, type SavedViewFilter } 
 import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
 import { prepareReadAloudSegments, renderTableAsSvgImage } from './transcript-read-aloud'
 import { buildTriagePrompt, buildTriageQueue } from './triage'
+import type { UsageLog } from './usage-turns'
 import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
 import { filterComposerCommands } from './workspace-parity'
 import { computeHarnessWrapped, type WrappedPeriod } from './wrapped'
@@ -188,6 +189,7 @@ export async function respondOperations(
   databasePath: string,
   request: Request,
   url: URL,
+  usage?: UsageLog,
 ): Promise<Response> {
   const json = (value: unknown, status = 200) => Response.json(value, { status, headers })
 
@@ -784,7 +786,8 @@ export async function respondOperations(
     const period: WrappedPeriod = allowedPeriods.includes(rawPeriod as WrappedPeriod) ? rawPeriod as WrappedPeriod : '30d'
     const profileParam = url.searchParams.get('profile')
     const profileId = profileParam && Number(profileParam) > 0 ? Number(profileParam) : null
-    return json({ wrapped: computeHarnessWrapped(state, { period, profileId }) })
+    if (!usage) return json({ error: 'Usage is not available.' }, 503)
+    return json({ wrapped: computeHarnessWrapped(usage, state, { period, profileId, timeZone: url.searchParams.get('tz') }) })
   }
 
   if (url.pathname === '/api/milestones') {
