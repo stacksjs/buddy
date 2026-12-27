@@ -1,6 +1,7 @@
 import type { NativeClipboard } from './browser-clipboard'
 import { alignedTable, fenced } from './aligned-table'
 import { writeClipboardText } from './browser-clipboard'
+import { tableImage } from './browser-table-image'
 import { setTranscriptCodeWrap } from './transcript-markdown'
 
 /**
@@ -97,6 +98,13 @@ async function writeHtml(target: Element, native: NativeClipboard | undefined, h
   })])
 }
 
+async function writeTableImage(target: Element, table: HTMLTableElement): Promise<void> {
+  const clipboard = target.ownerDocument.defaultView?.navigator.clipboard
+  if (!clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('Image clipboard unavailable')
+  // The image is passed as a promise, so the browser keeps the click that allowed the copy.
+  await clipboard.write([new ClipboardItem({ 'image/png': tableImage(table, cell => tableCell(cell, false)) })])
+}
+
 export async function useTranscriptControl(target: EventTarget | null, native?: NativeClipboard): Promise<string | undefined> {
   if (!(target instanceof Element)) return
   const wrap = target.closest('[data-wrap-code]')
@@ -128,6 +136,7 @@ export async function useTranscriptControl(target: EventTarget | null, native?: 
   if (!table) return
   if (format === 'html') await writeHtml(copy, native, table.outerHTML)
   else if (format === 'chat') await writeForChat(copy, native, table)
+  else if (format === 'image') await writeTableImage(copy, table)
   else await writeClipboardText(copy, format === 'csv' ? tableCsv(table) : tableMarkdown(table), native)
   const details = copy.closest('details')
   if (details) {
