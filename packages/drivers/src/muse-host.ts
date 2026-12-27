@@ -43,14 +43,23 @@ export function museErrorMessage(error: MuseError | undefined): string {
   return error?.message?.trim().slice(0, 500) || 'Muse Code could not complete the request.'
 }
 
-/** A session must not start replacing the program it is running. */
-export function museEnvironment(config: DriverConfig): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
+/**
+ * The environment Muse runs in.
+ *
+ * META_API_KEY is left out unless HARNESS_MUSE_API_KEY=1. Muse prefers it over
+ * the signed-in plan without saying so, and a key exported for another tool
+ * would be billed for every thread.
+ */
+export function museEnvironment(config: Pick<DriverConfig, 'home' | 'previewOwner'>, host: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...host,
+    // A session must not start replacing the program it is running.
     MUSE_NO_AUTO_UPDATE: '1',
     ...(config.home ? { HOME: config.home } : {}),
     ...(config.previewOwner ? { [PREVIEW_THREAD_ENV]: config.previewOwner } : {}),
   }
+  if (host.HARNESS_MUSE_API_KEY !== '1') delete env.META_API_KEY
+  return env
 }
 
 export class MuseHost {

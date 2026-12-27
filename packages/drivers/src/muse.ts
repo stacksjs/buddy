@@ -649,7 +649,7 @@ async function readModels(config: DriverConfig): Promise<ProbeResult['models']> 
 export const MuseDriver: Driver = {
   kind: 'muse',
   async probe(config: DriverConfig, options?: DriverProbeOptions): Promise<ProbeResult> {
-    const result = await probeBinary(config.binaryPath ?? 'muse', config.home, { ...process.env, MUSE_NO_AUTO_UPDATE: museEnvironment(config).MUSE_NO_AUTO_UPDATE })
+    const result = await probeBinary(config.binaryPath ?? 'muse', config.home, museEnvironment(config))
     if (result.status !== 'ready' || !options?.includeModels) return result
     const models = await readModels(config)
     if (!models) return { ...result, status: 'failed', message: 'Muse Code did not list its models. Check that `muse serve` starts on this host.' }
