@@ -19,7 +19,7 @@ import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { compactCommand, effectivePermissionMode, inputResponseValues, providerNames, rewindGaps, textWithPromptContext } from '@harness/contract'
 import { resolveDriver } from '@harness/drivers'
-import { CommandRejected, effectiveClaudeCompaction, InvalidCommand, isolatedRewindScope, providerConversation } from '@harness/engine'
+import { CommandRejected, effectiveClaudeCompaction, InvalidCommand, isolatedRewindScope, providerConversation, threadMcpServers } from '@harness/engine'
 import { nestedWorktrees, openCombinedRepository, openCombinedWorktree, planCombinedWorktree, releaseCombinedWorktree } from './combined-worktree'
 import type { RepositoryRestoreTarget } from './checkpoint'
 import { capture, pruneCheckpoints, restore, restoreRepositories, rewindReference } from './checkpoint'
@@ -69,6 +69,8 @@ export interface RuntimeOptions {
 
 interface Running {
   instance: ProviderInstance
+  /** The MCP servers it was started with. */
+  mcpVersion: string
   savedLaunch?: SavedProviderLaunch
   kiroCredentialVersion?: string
   claudeAutoCompactAfter?: number
@@ -271,6 +273,9 @@ export class ProviderRuntime {
       : undefined
     if (session?.worktreePath && !await this.ensureWorktree(sessionId, allowProjectCommands, restoreMissing)) return null
     const permissionMode = effectivePermissionMode(driverKind, session?.permissionMode, this.options.permissionCeiling)
+    // An agent reads its MCP servers when it starts, so a changed list needs a new process.
+    const mcpServerList = session ? threadMcpServers(this.options.engine.current, session).filter(server => server.enabled) : []
+    const mcpVersion = JSON.stringify(mcpServerList)
     const existing = this.sessions.get(sessionId)
     if (existing) {
       if (existing.savedLaunch?.binaryPath !== savedLaunch?.binaryPath
@@ -287,6 +292,7 @@ export class ProviderRuntime {
       }
       if (existing.claudeAutoCompactAfter === claudeAutoCompactAfter
         && existing.kiroCredentialVersion === kiroConnection?.version
+        && existing.mcpVersion === mcpVersion
         && existing.permissionMode === permissionMode) return existing
       await this.stopSession(sessionId)
     }
@@ -389,10 +395,9 @@ export class ProviderRuntime {
       return null
     }
 
-    // The profile's servers, not the session's: a project's tools belong to the
-    // project, and every session in it should reach the same ones.
-    const profile = workspace ? state.profiles.get(workspace.profileId) : undefined
-    const { servers: mcpServers, unavailable } = await resolveForDriver(profile?.mcpServers ?? [])
+    // A project's tools belong to its profile, so every thread starts with the
+    // same ones. A thread can turn one on or off for itself.
+    const { servers: mcpServers, unavailable } = await resolveForDriver(mcpServerList)
     for (const server of unavailable) {
       await this.emit({
         type: 'thread.notice',
@@ -409,6 +414,7 @@ export class ProviderRuntime {
     }
     const running: Running = {
       instance,
+      mcpVersion,
       ...(permissionMode ? { permissionMode } : {}),
       ...(savedLaunch ? { savedLaunch } : {}),
       ...(kiroConnection ? { kiroCredentialVersion: kiroConnection.version } : {}),

@@ -42,6 +42,8 @@ export interface SessionState {
   workspaceId: number
   driverKind: DriverKind
   permissionMode?: PermissionMode
+  /** MCP servers this thread turned on or off for itself, by name. The rest follow the profile. */
+  mcpServers?: Record<string, boolean>
   permissionFallback?: PermissionFallback
   providerInstanceId?: number
   /** Model override for this session. Empty means the provider's own default. */
@@ -241,6 +243,12 @@ export interface McpServerState {
   url?: string
   headers?: Record<string, string>
   enabled: boolean
+}
+
+/** The MCP servers a thread's agent gets: its profile's, with the thread's own choices applied. */
+export function threadMcpServers(state: HarnessState, session: SessionState): McpServerState[] {
+  const profile = state.profiles.get(state.workspaces.get(session.workspaceId)?.profileId ?? 0)
+  return (profile?.mcpServers ?? []).map(server => ({ ...server, enabled: session.mcpServers?.[server.name] ?? server.enabled }))
 }
 
 export interface ProfileState {
@@ -602,6 +610,12 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       const profile = state.profiles.get(p.profileId)
       if (!profile) break
       profile.mcpServers = profile.mcpServers.filter(server => server.name !== p.name)
+      // A later server with this name is a different one, so no thread has chosen it.
+      for (const session of state.sessions.values()) {
+        if (!session.mcpServers || !(p.name in session.mcpServers) || !profile.workspaceIds.includes(session.workspaceId)) continue
+        delete session.mcpServers[p.name]
+        if (!Object.keys(session.mcpServers).length) delete session.mcpServers
+      }
       break
     }
 
@@ -679,6 +693,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
         workspaceId: p.workspaceId,
         driverKind: p.driverKind,
         ...(isPermissionMode(p.permissionMode) ? { permissionMode: p.permissionMode } : {}),
+        ...(p.mcpServers ? { mcpServers: { ...p.mcpServers } } : {}),
         ...(p.providerInstanceId !== undefined ? { providerInstanceId: p.providerInstanceId } : {}),
         model: p.model ?? '',
         ...(p.modelName ? { modelName: p.modelName } : {}),
@@ -805,6 +820,17 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
         session.providerSessionId = ''
         session.handoff = { afterTurnId: p.afterTurnId, pending: true }
       }
+      break
+    }
+
+    case 'session.mcp-changed': {
+      const session = state.sessions.get(event.sessionId)
+      if (!session) break
+      const choices = { ...session.mcpServers }
+      if (p.enabled === null) delete choices[p.name]
+      else choices[p.name] = p.enabled
+      if (Object.keys(choices).length) session.mcpServers = choices
+      else delete session.mcpServers
       break
     }
 

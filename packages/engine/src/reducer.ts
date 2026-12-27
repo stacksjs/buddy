@@ -943,6 +943,18 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       }]
     }
 
+    case 'session.mcp.set': {
+      const session = state.sessions.get(command.sessionId)
+      if (!session || session.navigation?.archivedAt) throw new InvalidCommand('Choose an available thread.')
+      if (command.enabled !== null && typeof command.enabled !== 'boolean') throw new InvalidCommand('Choose whether this thread uses the server.')
+      const server = state.profiles.get(state.workspaces.get(session.workspaceId)?.profileId ?? 0)?.mcpServers.find(server => server.name === command.name)
+      if (!server) throw new InvalidCommand(`no MCP server named ${command.name} on this profile`)
+      // A choice that says what the profile says is not kept, so the thread follows later changes.
+      const enabled = command.enabled === server.enabled ? null : command.enabled
+      if ((session.mcpServers?.[server.name] ?? null) === enabled) return []
+      return [{ sessionId: session.id, commandId, at, payload: { type: 'session.mcp-changed', name: server.name, enabled } }]
+    }
+
     case 'session.permission.set': {
       const session = state.sessions.get(command.sessionId)
       if (!session || session.navigation?.archivedAt || !state.workspaces.get(session.workspaceId)?.trusted)
@@ -979,6 +991,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           workspaceId: source.workspaceId,
           driverKind: source.driverKind,
           ...(source.permissionMode ? { permissionMode: source.permissionMode } : {}),
+          ...(source.mcpServers ? { mcpServers: source.mcpServers } : {}),
           ...(source.providerInstanceId !== undefined ? { providerInstanceId: source.providerInstanceId } : {}),
           ...sessionModel(source),
           ...(source.modelName ? { modelName: source.modelName } : {}),

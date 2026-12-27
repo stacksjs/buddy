@@ -479,6 +479,51 @@ it('drains a compatible queued prompt without closing the SDK stream of its back
   }
 }, 120_000)
 
+describe('MCP servers for a thread', () => {
+  it('restarts the agent, in the same conversation, only when its servers changed', async () => {
+    const launches: string[][] = []
+    const resumes: Array<string | undefined> = []
+    harness = await serve({ port, databasePath: join(dir, 'test.sqlite'), resolveDriver: () => ({
+      kind: 'claude',
+      async probe() { return { status: 'ready' } },
+      async create(config) {
+        launches.push((config.mcpServers ?? []).map(server => server.name))
+        return {
+          async *startTurn(input) {
+            resumes.push(input.providerSessionId)
+            if (!input.providerSessionId) yield { type: 'session-bound', providerSessionId: 'mcp-native-thread' }
+            yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 }
+          },
+          async respondApproval() {},
+          async interrupt() {},
+          async stop() {},
+        }
+      },
+    }) })
+    const client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
+    try {
+      const { sessionId } = await bootstrap(client)
+      const { engine, runtime } = harness
+      let next = 0
+      const send = (command: Command) => engine.dispatch({ id: `mcp-${++next}`, at: Date.now(), command })
+      const turn = async () => {
+        await send({ type: 'session.turn.start', sessionId, text: 'Go' })
+        await runtime.runTurn(sessionId, engine.current.sessions.get(sessionId)!.turns.at(-1)!.id, 'Go')
+      }
+      const profileId = [...engine.current.profiles.keys()][0]!
+      for (const name of ['tracker', 'database']) await send({ type: 'mcp.add', profileId, name, transport: 'stdio', command: name })
+      await turn()
+      await turn()
+      expect(launches).toEqual([['tracker', 'database']])
+      await send({ type: 'session.mcp.set', sessionId, name: 'database', enabled: false })
+      await turn()
+      expect(launches).toEqual([['tracker', 'database'], ['tracker']])
+      expect(resumes).toEqual([undefined, 'mcp-native-thread', 'mcp-native-thread'])
+    }
+    finally { client.close() }
+  }, 20_000)
+})
+
 describe('thread permission policy', () => {
   it('snapshots project defaults, resumes with a changed mode and reapplies a lower host ceiling', async () => {
     const databasePath = join(dir, 'test.sqlite')

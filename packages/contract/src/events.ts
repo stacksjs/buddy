@@ -149,9 +149,10 @@ export interface ImportedNativeConversation {
 }
 
 export type EventPayload =
-  | { type: 'session.created', workspaceId: number, driverKind: DriverKind, permissionMode?: PermissionMode, providerInstanceId?: number, model?: string, modelName?: string, codexTurnOptions?: CodexTurnOptions, reasoningEffort?: string, kiroAgent?: string, isolate?: boolean, worktree?: WorktreeSelection, forkFrom?: ForkSource, pullRequest?: PullRequestCheckout, issue?: IssueReference, importedHistory?: ImportedThreadHistory }
+  | { type: 'session.created', workspaceId: number, driverKind: DriverKind, permissionMode?: PermissionMode, mcpServers?: Record<string, boolean>, providerInstanceId?: number, model?: string, modelName?: string, codexTurnOptions?: CodexTurnOptions, reasoningEffort?: string, kiroAgent?: string, isolate?: boolean, worktree?: WorktreeSelection, forkFrom?: ForkSource, pullRequest?: PullRequestCheckout, issue?: IssueReference, importedHistory?: ImportedThreadHistory }
   | { type: 'session.stopped' }
   | { type: 'session.permission-changed', mode: PermissionMode }
+  | { type: 'session.mcp-changed', name: string, enabled: boolean | null }
   | { type: 'session.permission-fallback', fallback: PermissionFallback | null }
   | { type: 'session.navigation-changed', changes: Partial<ThreadNavigation>, undo?: ThreadUndoRecord, undoScope?: ThreadUndoScopeUpdate }
   | { type: 'session.failed', message: string, usageLimit?: UsageLimitStop & { resume: boolean } }
