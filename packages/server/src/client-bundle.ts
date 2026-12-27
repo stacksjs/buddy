@@ -18,6 +18,7 @@
 import type { ExternalizedAsset } from '@stacksjs/stx'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { appRoot } from './app-root'
 
 /**
  * Re-exported, not assigned to globals: the island is a module and imports it,
@@ -82,7 +83,7 @@ let cached: ExternalizedAsset | null = null
 
 /** Build the classic script that instruments Craft before the workspace mounts. */
 export async function buildNativeProbe(): Promise<ExternalizedAsset | null> {
-  const source = Bun.file(join(import.meta.dir, '../../../resources/client/native-probe.ts'))
+  const source = Bun.file(join(appRoot, 'resources/client/native-probe.ts'))
   if (!await source.exists()) return null
 
   const contents = new Bun.Transpiler({ loader: 'ts', target: 'browser' }).transformSync(await source.text())
@@ -102,7 +103,7 @@ export async function buildNativeProbe(): Promise<ExternalizedAsset | null> {
 export async function buildClientCodec(): Promise<ExternalizedAsset | null> {
   if (cached) return cached
 
-  const contract = join(process.cwd(), 'packages/contract/src/index.ts')
+  const contract = join(appRoot, 'packages/contract/src/index.ts')
   if (!existsSync(contract)) return null
 
   const built = await Bun.build({
@@ -122,7 +123,7 @@ export async function buildClientCodec(): Promise<ExternalizedAsset | null> {
         build.onLoad({ filter: /.*/, namespace: 'harness-codec' }, () => ({
           contents: codecEntry,
           loader: 'ts',
-          resolveDir: process.cwd(),
+          resolveDir: appRoot,
         }))
       },
     }],

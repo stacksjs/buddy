@@ -1,3 +1,4 @@
+import { appRoot } from './app-root'
 import type { DesktopTailnetState } from './direct-environment'
 /**
  * Server-rendered views.
@@ -492,13 +493,12 @@ let viewPath: string | null | undefined
 /** Resolve the template once; a missing one is a 404, not a crash. */
 function resolveView(): string | null {
   if (viewPath !== undefined) return viewPath
-  const candidate = join(process.cwd(), 'resources/views/harness.stx')
+  const candidate = join(appRoot, 'resources/views/harness.stx')
   viewPath = existsSync(candidate) ? candidate : null
   return viewPath
 }
 
 let cachedRenderer: {
-  cwd: string
   renderView: typeof import('@stacksjs/stx/build-views').renderView
   ui: Record<string, unknown>
   componentsDir: string
@@ -540,18 +540,16 @@ export async function renderHarnessView(props: ViewProps): Promise<string | null
 }
 
 export async function renderHarnessTemplate(path: string, props: Record<string, unknown>, options: { autoShell?: boolean, externalizePageSetup?: boolean } = {}) {
-  const cwd = process.cwd()
-  if (!cachedRenderer || cachedRenderer.cwd !== cwd) {
+  if (!cachedRenderer) {
     // Socket-only hosts never need the renderer. Web requests load its STX
     // subpath directly so rendering does not also load the other SDK features.
     const { renderView } = await import('@stacksjs/stx/build-views')
-    const uiPath = join(cwd, 'config/ui.ts')
+    const uiPath = join(appRoot, 'config/ui.ts')
     const ui = existsSync(uiPath) ? (await import(uiPath)).default as Record<string, unknown> : {}
     cachedRenderer = {
-      cwd,
       renderView,
       ui,
-      componentsDir: join(cwd, 'node_modules/@stacksjs/components/src/ui'),
+      componentsDir: join(appRoot, 'node_modules/@stacksjs/components/src/ui'),
     }
   }
   return cachedRenderer.renderView(path, props, {

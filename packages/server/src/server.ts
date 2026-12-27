@@ -22,6 +22,7 @@ import { findDenShell } from './pty'
 import type { EventLogCursor, HarnessState, HostLease, SessionState } from '@harness/engine'
 import { checkpointReviewRepositories, claimDatabase, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, usageLimitDeadline, workspaceSettings } from '@harness/engine'
 import { AccessControl, isLoopbackHost, matchesLoopbackTlsOrigin, sessionCookie, writeLocalToken } from './access'
+import { appRoot } from './app-root'
 import { toSvg } from 'ts-qr-codes'
 import type { DesktopTailnetState, EnvironmentRouteFailure } from './direct-environment'
 import { desktopEnvironmentSwitchPath, desktopSshSwitchPath, desktopTailnetPath, directOrigin, environmentOpenPath, environmentProbePath, environmentReturnPath, environmentsPath, environmentVerifyPath, isEnvironmentId, tailnetHttpsOrigin } from './direct-environment'
@@ -3871,7 +3872,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               if (result.response) return result.response
               query.set('page', result.page ?? 'start')
               const view = workflowWorkspace(workflows, engine.current, selectedProfile, query, result.draft, undefined, result.taskDraft)
-              const html = await renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+              const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
               return new Response(html, { status: 422, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } })
             }
             if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
@@ -3879,7 +3880,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const view = workflowWorkspace(workflows, engine.current, selectedProfile, query,
               undefined, requested ? await workflows.definitionSource(requested) : undefined)
             if (url.pathname === '/workflows/view') return Response.json(view, { headers })
-            const html = await renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
             return new Response(html, { status: view.missingRun ? 404 : 200, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } })
           }
           return serveView().catch(() => new Response('Could not load workflows.', { status: 503, headers }))
@@ -3901,7 +3902,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])
           return loadAzureIssueActivity(engine.current, url.searchParams, signal).then(async (page) => {
             if (!page) return Response.json({ error: 'issue-unavailable' }, { status: 404, headers: jsonHeaders })
-            const fragment = await renderHarnessTemplate(join(process.cwd(), 'resources/partials/harness-issue-activity-rows.stx'),
+            const fragment = await renderHarnessTemplate(join(appRoot, 'resources/partials/harness-issue-activity-rows.stx'),
               { activityRows: page.activityRows, textForge: 'Azure DevOps' }, { autoShell: false })
             return Response.json({ html: renderIssueActivityMarkdown(fragment, page.activityRows), olderHref: page.olderHref }, { headers: jsonHeaders })
           }).catch(() => Response.json({ error: 'activity-unavailable' }, { status: 503, headers: jsonHeaders }))
@@ -3995,7 +3996,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const message = status ? messages[status]
               : templateId && !template ? 'That Linear template is unavailable. Start a blank issue or choose another template.'
                 : project && !authority?.canCreate ? 'This ' + (linear ? 'Linear team' : 'Azure Boards project') + ' could not accept a new ' + noun + '.' : ''
-            const html = await renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-issue-new.stx'), {
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-issue-new.stx'), {
               projects, project, profile, listHref, draft, message, linear, selectedLabels: draft.labels.split(',').filter(Boolean),
               templateId, templates: authority?.templates ?? [], externalTemplates: authority?.externalTemplates ?? [],
               labelChoices: authority?.labelChoices ?? [], assigneeChoices: authority?.assigneeChoices ?? [], pending: status === 'pending',
@@ -4037,7 +4038,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])
         const render = async (writes: Parameters<typeof issueWorkspace>[3] = {}, result?: string) => {
           const view = await issueWorkspace(engine.current, url.searchParams, signal, writes)
-          const html = await renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-issues.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-issues.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
           const status = !result || ['search', 'preview', 'write'].includes(result) ? 200 : result === 'pending' ? 202
             : result === 'denied' ? 403 : result === 'invalid' ? 422 : 409
           return new Response(renderIssueMarkdown(html, view), { status, headers })
@@ -4118,7 +4119,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           srv.timeout(request, 150)
           return pullRequestWorkspace(engine.current, url.searchParams, signal, true).then(async (view) => {
             if (view.listUnavailable) return new Response(null, { status: 503, headers })
-            const html = await renderHarnessTemplate(join(process.cwd(), 'resources/partials/harness-pr-results.stx'), view, { autoShell: false })
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/partials/harness-pr-results.stx'), view, { autoShell: false })
             return Response.json({ html, scope: view.savedViewScope, search: view.search, draft: view.draftChoice,
               filterCount: view.activeFilterCount,
               partial: view.incompleteSearch || view.partitionsUnavailable || view.failures.length > 0,
@@ -4147,7 +4148,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const view = await pullRequestWorkspace(engine.current, query, signal)
             if (!signal.aborted && view.selected && 'title' in view.selected)
               await rememberPullRequestTitle(view.profile, view.selected, observedAt)
-            const html = await renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-pull-requests.stx'), { ...view, ...formState,
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-pull-requests.stx'), { ...view, ...formState,
               diffColorScheme: diffColorSchemeFromCookie(request.headers.get('cookie')), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
             return new Response(renderPullRequestMarkdown(html, view), { status, headers })
           }
@@ -4258,7 +4259,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const now = Date.now()
         return readUsageHistory(url.searchParams, now)
           .then(history => usageWorkspace(store, engine.current, url.searchParams, now, history, provider => operationStores.consent.hasConsent(provider, 'usage-history')))
-          .then(view => renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-usage.stx'), view))
+          .then(view => renderHarnessTemplate(join(appRoot, 'resources/views/harness-usage.stx'), view))
           .then(html => new Response(html, { headers }))
           .catch((error) => {
             console.error('[usage] could not render the page:', error)
@@ -4291,9 +4292,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         srv.timeout(request, 30)
         try {
           licenseCatalog ??= nativeLicenseVersions(options.craftExecutable, findDenShell())
-            .then(versions => readLicenseCatalog(process.cwd(), versions))
+            .then(versions => readLicenseCatalog(appRoot, versions))
           const view = await licenseCatalogView(await licenseCatalog, url.searchParams)
-          const html = await renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-licenses.stx'), view)
+          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-licenses.stx'), view)
           return new Response(html, { status: view.missing ? 404 : 200, headers })
         }
         catch {
@@ -4353,7 +4354,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         }
         const path = fragment ? 'resources/partials/harness-subagent-content.stx' : 'resources/views/harness-subagent.stx'
         const assets = fragment ? Promise.resolve({ codecUrl: '' }) : loadBrowserAssets()
-        return assets.then(({ codecUrl }) => renderHarnessTemplate(join(process.cwd(), path), {
+        return assets.then(({ codecUrl }) => renderHarnessTemplate(join(appRoot, path), {
           ...view, childContent, live, codecUrl, refreshHref: url.pathname,
         }, fragment ? { autoShell: false } : undefined))
           .then(html => new Response(renderSubagentAnswers(html, view), { status, headers }))
