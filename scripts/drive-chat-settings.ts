@@ -5,6 +5,7 @@ import { release, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { decode } from '../packages/contract/src/index'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
@@ -95,7 +96,7 @@ const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const scheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const destination = process.env.HARNESS_SCREENSHOT_DIR
 if (destination) mkdirSync(destination, { recursive: true })
-const browser = await engine.launch()
+const browser = await launchBrowser(engine)
 try {
   const workspaceId = derivedId('activity-project')
   const sessionId = derivedId('activity-session')
@@ -426,7 +427,9 @@ try {
 
   // Keep the existing thread visible while its shared setup factory is in
   // flight. A draft typed into server-rendered HTML must survive attachment.
-  const factoryPath = /data-stx-page-factory src="([^"]+)"/u.exec(await fetch(thread).then(response => response.text()))?.[1]
+  // The page's own setup, which follows the composer. Component setups come first.
+  const beforeSetup = (await fetch(thread).then(response => response.text())).split(' data-stx-page-setup')[0]!
+  const factoryPath = [...beforeSetup.matchAll(/data-stx-page-factory src="([^"]+)"/gu)].at(-1)?.[1]
   assert.ok(factoryPath)
   const earlyContext = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme })
   const factoryRequested = Promise.withResolvers<void>()

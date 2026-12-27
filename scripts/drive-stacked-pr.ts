@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { serve } from '../packages/server/src/index'
 import { fixtureGitHubCli } from '../packages/server/test/fixtures/github-cli'
 
@@ -93,7 +94,7 @@ try {
 
   const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
   const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
-  browser = await engine.launch()
+  browser = await launchBrowser(engine)
   const page = await browser.newPage({ colorScheme, reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(45_000)
   await page.clock.setFixedTime(now)
@@ -124,6 +125,8 @@ try {
     await openChanges()
     const trigger = page.getByRole('button', { name: 'Commit, push & PR', exact: true })
     const review = page.getByRole('dialog', { name: 'Commit, push & create PR', exact: true })
+    // Git actions wait for the turn to finish, which is after its last message shows.
+    await page.locator('button:enabled', { hasText: 'Commit, push & PR' }).waitFor()
     await trigger.press('Enter')
     await review.getByText('fixture/notebook:main', { exact: true }).waitFor()
     await page.keyboard.press('Escape')

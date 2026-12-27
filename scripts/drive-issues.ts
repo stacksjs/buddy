@@ -613,6 +613,7 @@ try {
     url: (form as HTMLFormElement).action,
     body: new URLSearchParams(Array.from(new FormData(form as HTMLFormElement), ([key, value]) => [key, String(value)])).toString(),
   }))
+  await page.waitForLoadState('load') // The shortcut works once the page has started.
   await commentBody.press('Control+Enter')
   const checkComment = commentForm.getByRole('button', { name: 'Check GitHub', exact: true })
   await checkComment.waitFor()
@@ -732,6 +733,7 @@ try {
   await textForm.getByRole('button', { name: 'Write', exact: true }).click()
   assert.equal(await description.inputValue(), markdown)
   alterForge(current => { current.issueRefuseText = true })
+  await page.waitForLoadState('load') // The shortcut works once the page has started.
   await description.press('Control+Enter')
   await textForm.getByText('GitHub rejected the edit. Review your draft and try again.', { exact: true }).waitFor()
   assert.equal(await description.inputValue(), markdown)
@@ -1138,6 +1140,7 @@ try {
     assert.equal(await commentInput.inputValue(), note)
     assert.equal(readForge().gitlab.commentWrites, undefined)
     alterForge(current => { delete current.gitlab.refuseComment })
+    await page.waitForLoadState('load') // The shortcut works once the page has started.
     await commentInput.press('Control+Enter')
     await page.getByText('Comment posted to GitLab.', { exact: true }).waitFor()
     const firstCommentId = readForge().gitlab.notes.at(-1).id
@@ -1590,6 +1593,7 @@ try {
   assert.equal(await forgejoComment.inputValue(), firstForgejoText)
   assert.equal(readForge().forgejo.commentWrites, undefined)
   alterForge(current => { delete current.forgejo.refuseComment })
+  await page.waitForLoadState('load') // The shortcut works once the page has started.
   await forgejoComment.press('Control+Enter')
   await page.getByText('Comment posted to Forgejo.', { exact: true }).waitFor()
   assert.equal(new URL(page.url()).hash, '#issue-comment-703')

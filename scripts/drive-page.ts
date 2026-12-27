@@ -10,10 +10,11 @@
  *   bun --config=/dev/null scripts/drive-page.ts
  *
  * Needs a Chromium: playwright-core is a dev dependency and the executable
- * defaults to playwright's cached build; point PLAYWRIGHT_CHROMIUM elsewhere
+ * defaults to playwright's cached build; point HARNESS_BROWSER_PATH elsewhere
  * if yours lives somewhere else.
  */
 import type { Locator } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import type { HostSettings } from '../packages/contract/src/index'
 import type { ConversationRewindInput, Driver, DriverProbeOptions, ForkInput, ProviderEvent, ProviderInstance, StartTurnInput } from '../packages/drivers/src/types'
 import { fixtureGitRepository, fixturePullRequest, serveFixtureGit } from '../packages/server/test/fixtures/git-http'
@@ -620,8 +621,8 @@ const warmup = await harness.server.fetch(new Request(baseUrl))
 if (!warmup.ok) throw new Error(`Could not render the browser fixture: HTTP ${warmup.status}`)
 await warmup.body?.cancel()
 const browser = browserName === 'webkit'
-  ? await webkit.launch()
-  : await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM, headless: true })
+  ? await launchBrowser(webkit)
+  : await launchBrowser(chromium)
 browserVersion = browser.version()
 const browserContext = await browser.newContext({ colorScheme, reducedMotion })
 const page = await browserContext.newPage()
@@ -1114,8 +1115,9 @@ try {
     await repositoryStatus.waitFor({ state: 'hidden' })
   }
   finally {
+    // Left in place: it now passes requests on at once, and removing it while
+    // one is held answers that request twice.
     releaseStatus.resolve()
-    await page.unroute(statusRoute)
   }
   await repositoryStatus.waitFor()
   await page.waitForFunction(() => {
@@ -1298,7 +1300,7 @@ try {
   })
   await touchPrompt.fill('')
   await touch.locator('[data-header-terminal]').tap()
-  const screen = touch.locator('[data-terminal-screen]')
+  const screen = touch.locator('#harness-terminal-output [data-terminal-screen]')
   await screen.filter({ hasText: 'Harness test terminal' }).waitFor()
   const keyboard = touch.getByRole('button', { name: 'Terminal keyboard', exact: true })
   await capture('terminal-touch-keyboard-closed', touch)
@@ -1353,7 +1355,7 @@ try {
   await ctrl.tap()
   await keyboard.tap()
   check('closing the touch keyboard restores terminal scrollback focus', !await enter.isVisible()
-    && await touch.locator('[data-terminal-host]').evaluate(element => element === document.activeElement))
+    && await touch.locator('#harness-terminal-output [data-terminal-host]').evaluate(element => element === document.activeElement))
   await keyboard.tap()
   check('closing the terminal keyboard clears the armed modifier', await ctrl.getAttribute('aria-pressed') === 'false')
   await touch.evaluate(() => {
@@ -1483,13 +1485,13 @@ check('shrinking the window resizes the live PTY', colsAfter > 0 && colsAfter < 
 await page.setViewportSize({ width: 1280, height: 720 })
 await page.keyboard.type('n=42; echo "kept-$n"')
 await page.keyboard.press('Enter')
-const terminalScreen = page.locator('[data-terminal-screen]')
+const terminalScreen = page.locator('#harness-terminal-output [data-terminal-screen]')
 const waitForTerminalLine = (line: string) => page.waitForFunction(expected =>
   document.querySelector('[data-terminal-screen]')?.textContent?.split('\n').some(row => row.trim() === expected), line)
 await waitForTerminalLine('kept-42')
 await page.reload()
 await waitForTerminalLine('kept-42')
-await page.locator('[data-terminal-host]').focus()
+await page.locator('#harness-terminal-output [data-terminal-host]').focus()
 await page.keyboard.type('echo "still-$((n+2))"')
 await page.keyboard.press('Enter')
 await waitForTerminalLine('still-44')
@@ -1505,7 +1507,7 @@ if (screenshotDir) {
   }
 }
 await page.setViewportSize({ width: 1280, height: 720 })
-const terminalHost = page.locator('[data-terminal-host]')
+const terminalHost = page.locator('#harness-terminal-output [data-terminal-host]')
 const terminalCaret = terminalHost.locator('[data-terminal-cursor]')
 const caretProgram = join(fixtureBin, 'terminal-caret.sh')
 writeFileSync(caretProgram, [
@@ -1688,7 +1690,7 @@ await waitForTerminalLine('away-42')
 check('ending one terminal selects the remaining live tab', await secondTerminalTab.count() === 0
   && await firstTerminalTab.getAttribute('aria-selected') === 'true')
 
-const splitOutput = page.locator('[data-terminal-output]')
+const splitOutput = page.locator('#harness-terminal-output')
 const terminalGroupPicker = page.getByRole('group', { name: 'Terminals in split' })
 const splitColumns = page.getByRole('button', { name: 'Split terminal side by side' })
 const splitRows = page.getByRole('button', { name: 'Split terminal top and bottom' })
@@ -2358,10 +2360,12 @@ await workAccountRow.getByText('Work', { exact: false }).waitFor()
 check('renaming it back restores the original name', await workAccountToggle.isChecked())
 
 await page.click('[data-agent-row="codex"] [data-agent-login]')
-await settingsDialog.waitFor({ state: 'hidden', timeout: 4000 })
-await page.waitForFunction(() => document.querySelector('[data-terminal]')?.hasAttribute('hidden') === false, undefined, { timeout: 4000 })
-await page.waitForFunction(() => (document.querySelector('[data-terminal-screen]')?.textContent ?? '').includes('Codex test sign-in'), undefined, { timeout: 8000 })
-check('Log in opens the terminal and runs the fixture login command', true)
+const signIn = page.getByRole('dialog', { name: 'Sign in to Codex' })
+await signIn.getByText('Codex test sign-in', { exact: false }).waitFor({ timeout: 8000 })
+check('Log in runs the fixture login command in its own dialog, with Settings still open',
+  await settingsDialog.evaluate(dialog => (dialog as HTMLDialogElement).open))
+await signIn.getByRole('button', { name: 'Close sign-in' }).click()
+await signIn.waitFor({ state: 'hidden' })
 
 // A CLI that is installed, signed in and advertising a model can still be
 // unable to run a turn. The refusal arrives on the thread the user is looking
@@ -6522,7 +6526,7 @@ check('phone setup recovery actions are reachable without horizontal overflow', 
 }))
 await scriptDialog.getByRole('button', { name: 'View setup terminal' }).click()
 await page.getByRole('tab', { name: 'Prepare checkout' }).waitFor()
-await page.locator('[data-terminal-screen]').getByText('Preparing the fixture checkout', { exact: false }).waitFor()
+await page.locator('#harness-terminal-output [data-terminal-screen]').getByText('Preparing the fixture checkout', { exact: false }).waitFor()
 await capture('workspace-worktree-setup-terminal-mobile')
 await page.setViewportSize({ width: 1440, height: 900 })
 await setupStatus.getByRole('button', { name: 'Setup details' }).click()
@@ -6657,7 +6661,7 @@ check('settlement output and its terminal action fit the phone viewport', await 
 await openCleanupTerminal.click()
 const cleanupTab = page.getByRole('tab', { name: 'Clean checkout', exact: true })
 await cleanupTab.waitFor()
-await page.locator('[data-terminal-screen]').getByText('Cleaning the fixture checkout', { exact: false }).waitFor()
+await page.locator('#harness-terminal-output [data-terminal-screen]').getByText('Cleaning the fixture checkout', { exact: false }).waitFor()
 await page.waitForFunction(() => {
   const tab = document.querySelector('[data-terminal-tabs] [aria-selected="true"]')
   if (!(tab instanceof HTMLElement)) return false
@@ -6682,7 +6686,7 @@ await changeSettlement('Settle thread')
 await settlementCard.getByText('Running settlement script…').waitFor()
 await openCleanupTerminal.click()
 await cleanupTab.nth(1).waitFor()
-await page.locator('[data-terminal-screen]').getByText('Cleaning the fixture checkout', { exact: false }).waitFor()
+await page.locator('#harness-terminal-output [data-terminal-screen]').getByText('Cleaning the fixture checkout', { exact: false }).waitFor()
 writeFileSync(successfulCleanupGate, '')
 await cleanupTab.nth(1).waitFor({ state: 'hidden' })
 await settlementCard.waitFor({ state: 'hidden' })
