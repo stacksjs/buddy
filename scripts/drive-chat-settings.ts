@@ -144,6 +144,16 @@ try {
     await page.getByRole('button', { name: 'Send', exact: true }).click()
   }
 
+  // Finding a setting does not wait for the workspace's own code to load.
+  const early = await page.context().newPage()
+  await early.route(/\/codec\.[0-9a-f]+\.js/u, route => route.abort())
+  await early.goto(settings.replace('/settings/chat', '/settings/general'))
+  await early.getByRole('searchbox', { name: 'Search settings' }).fill('tool calls')
+  await early.getByRole('button', { name: 'General', exact: true }).waitFor({ state: 'hidden' })
+  await early.getByRole('searchbox', { name: 'Search settings' }).press('Enter')
+  await early.waitForURL(settings)
+  await early.close()
+
   await page.goto(settings.replace('/settings/chat', '/settings/general'))
   const settingsSearch = page.getByRole('searchbox', { name: 'Search settings' })
   await settingsSearch.fill('tool calls')

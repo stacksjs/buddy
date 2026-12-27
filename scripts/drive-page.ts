@@ -2080,8 +2080,8 @@ await redrawKeyRow.getByRole('button', { name: 'Reset shortcut for Redraw termin
 await settingsNavigation.getByRole('button', { name: 'Access' }).click()
 await page.waitForURL(url => url.pathname === '/settings/access')
 await keyboardRows.first().waitFor({ state: 'detached' })
-check('settings navigation moves keyboard focus to the selected section',
-  await settingsDialog.getByRole('heading', { name: 'Access' }).evaluate(heading => document.activeElement === heading))
+await until(() => settingsDialog.getByRole('heading', { name: 'Access' }).evaluate(heading => document.activeElement === heading))
+check('settings navigation moves keyboard focus to the selected section', true)
 
 await page.keyboard.press('Escape')
 await settingsDialog.waitFor({ state: 'hidden', timeout: 4000 })

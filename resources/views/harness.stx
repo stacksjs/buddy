@@ -2335,7 +2335,9 @@ defineClientPayload({
 @endif
 
 <script client>
+import { currentSettingsSection, leaveSettings, showSettingsSection } from '../../packages/server/src/browser-settings-location'
 import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/server/src/diff-colors'
+import { searchSettings } from '../../packages/server/src/settings-location'
   // The live island. Everything above this is static HTML; this wires the
   // socket to the one turn that can still change.
   //
@@ -8548,10 +8550,6 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     link.href = '/settings/about/licenses?' + new URLSearchParams({ from })
   }
 
-  function settingsLocation() {
-    return codecUrl ? import(codecUrl).catch(() => undefined) : Promise.resolve(undefined)
-  }
-
   function focusSettingsHeading() {
     if (settingsSelection() !== 'environments') cancelEnvironmentConnection()
     if (settingsSelection() === 'environments' && composerDraftTools)
@@ -8580,8 +8578,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     workspaceActionsOpen.set(false)
     settingsSelection.set(section)
     dialog.showModal()
-    if (updateLocation)
-      void settingsLocation().then(location => dialog.open && location?.showSettingsSection(section))
+    if (updateLocation) showSettingsSection(section)
     annotateDriverPickers()
     const box = settingsDriverRef.current
     if (box) box.value = defaultDriver()
@@ -8616,15 +8613,10 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     return names
   }
 
-  async function updateSettingsQuery(event) {
+  function updateSettingsQuery(event) {
     const query = event.currentTarget.value
     settingsQuery.set(query)
-    if (!query.trim()) {
-      settingsMatched.set(null)
-      return
-    }
-    const location = await settingsLocation()
-    if (location && settingsQuery() === query) settingsMatched.set(location.searchSettings(query, settingNames()))
+    settingsMatched.set(query.trim() ? searchSettings(query, settingNames()) : null)
   }
 
   function clearSettingsSearch() {
@@ -8658,7 +8650,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const setting = matchedSetting(section)
     clearSettingsSearch()
     settingsSelection.set(section)
-    void settingsLocation().then(location => settingsDialogRef.current?.open && settingsSelection() === section && location?.showSettingsSection(section))
+    showSettingsSection(section)
     focusSettingsHeading()
     if (setting) revealSetting(setting)
   }
@@ -8681,7 +8673,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   function closeSettings() {
     cancelEnvironmentConnection()
     hideSettings()
-    void settingsLocation().then(location => location?.leaveSettings())
+    leaveSettings()
   }
 
   function cancelSettings(event) {
@@ -8690,18 +8682,16 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   }
 
   useEventListener('popstate', () => {
-    void settingsLocation().then((location) => {
-      const section = location?.currentSettingsSection()
-      if (!section) {
-        if (settingsDialogRef.current?.open) hideSettings()
-        return
-      }
-      if (!settingsDialogRef.current?.open) openSettings(undefined, section, false)
-      else {
-        settingsSelection.set(section)
-        focusSettingsHeading()
-      }
-    })
+    const section = currentSettingsSection()
+    if (!section) {
+      if (settingsDialogRef.current?.open) hideSettings()
+      return
+    }
+    if (!settingsDialogRef.current?.open) openSettings(undefined, section, false)
+    else {
+      settingsSelection.set(section)
+      focusSettingsHeading()
+    }
   })
 
   onMount(() => {
