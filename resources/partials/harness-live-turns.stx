@@ -102,6 +102,7 @@
       @click="openTurnDiff(turn.id, $event)" class="harness-response-action">
       <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
     </button>
+    <button type="button" :data-copy-response="'/s/' + sessionId + '/turns/' + turn.id + '/response'" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!turn.hasResponse || turnRunning(turn.id)" class="harness-response-action">@include('../partials/harness-copy-response')</button>
       <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
         @click="forkResponse(turn.id)" :disabled="forkingResponseId() !== 0"
         hidden :hidden="!canForkResponse(turn.id)" class="harness-response-action"><span class="inline-block size-4 i-hugeicons-git-branch" aria-hidden="true"></span>

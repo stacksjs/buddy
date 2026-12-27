@@ -3121,6 +3121,17 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           .then(response => response ?? new Response(null, { status: 404 }))
       }
 
+      const responseRoute = /^\/s\/([1-9]\d*)\/turns\/([1-9]\d*)\/response$/u.exec(url.pathname)
+      if (responseRoute) {
+        if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
+        const turn = engine.current.sessions.get(Number(responseRoute[1]))?.turns.find(turn => turn.id === Number(responseRoute[2]))
+        if (!turn?.response) return new Response(null, { status: 404 })
+        return new Response(turn.response, { headers: {
+          'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+        } })
+      }
+
       const attachmentRoute = /^\/s\/([1-9]\d*)\/question-attachments(?:\/([a-f\d-]{36}))?$/u.exec(url.pathname)
       if (attachmentRoute) {
         if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })

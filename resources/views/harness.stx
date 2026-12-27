@@ -3285,6 +3285,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   }
 
   const uiBusy = derived(() => uiState() === 'running' || uiState() === 'awaiting-approval' || uiState() === 'awaiting-input')
+  function turnRunning(turnId) { return uiBusy() && runningTurnId() === turnId }
   const showResume = derived(() => Boolean(sessionId && !uiBusy() && followUps().held && followUps().entries.length && !steeringPending() && followUps().entries[0]?.steeringIssue !== 'uncertain' && !hasComposerMessage() && !editingFollowUp()))
   const showSend = derived(() => !showResume() && Boolean(!uiBusy() || hasComposerMessage() || editingFollowUp()))
   const sendLabel = derived(() => {

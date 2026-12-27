@@ -11,14 +11,19 @@ function craftClipboard(target: Element): NativeClipboard | undefined {
   return view?.craft?.clipboard
 }
 
-export async function writeClipboardText(target: Element, text: string, native?: NativeClipboard): Promise<void> {
+/** Text that still has to be fetched is passed as a promise, so the browser keeps the click that allowed the copy. */
+export async function writeClipboardText(target: Element, text: string | Promise<string>, native?: NativeClipboard): Promise<void> {
   native ??= craftClipboard(target)
-  if (native?.writeText) await native.writeText(text)
-  else if (native?.write) await native.write(text)
+  if (native?.writeText) await native.writeText(await text)
+  else if (native?.write) await native.write(await text)
   else {
     const clipboard = target.ownerDocument.defaultView?.navigator.clipboard
     if (!clipboard) throw new Error('Clipboard unavailable')
-    await clipboard.writeText(text)
+    if (typeof text !== 'string' && typeof clipboard.write === 'function' && typeof ClipboardItem !== 'undefined') {
+      await clipboard.write([new ClipboardItem({ 'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })) })])
+      return
+    }
+    await clipboard.writeText(await text)
   }
 }
 

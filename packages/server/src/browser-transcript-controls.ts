@@ -89,6 +89,15 @@ export async function useTranscriptControl(target: EventTarget | null, native?: 
     setTranscriptCodeWrap(wrap, wrap.getAttribute('aria-pressed') !== 'true')
     return
   }
+  const reply = target.closest('[data-copy-response]')
+  if (reply) {
+    // The page holds the rendered reply. Its Markdown is asked for when needed.
+    await writeClipboardText(reply, fetch(reply.getAttribute('data-copy-response')!).then((response) => {
+      if (!response.ok) throw new Error('Could not load this reply.')
+      return response.text()
+    }), native)
+    return 'Reply copied to clipboard.'
+  }
   const copy = target.closest('[data-copy-code], [data-copy-table]')
   if (!copy) return
   const format = copy.getAttribute('data-copy-table')

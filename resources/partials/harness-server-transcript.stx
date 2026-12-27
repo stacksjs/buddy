@@ -144,6 +144,9 @@
       <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
     </button>
     @endif
+    @if(turn.response)
+      <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ turn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" class="harness-response-action">@include('../partials/harness-copy-response')</button>
+    @endif
     @if(turn.status === 'complete' && turn.response)
       <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
         @click="forkResponse({{ turn.id }})" :disabled="forkingResponseId() !== 0" @if(!turn.forkable || (initialFork && initialFork.state !== 'ready') || initialNavigation.archivedAt)hidden@endif :hidden="!canForkResponse({{ turn.id }})" class="harness-response-action"><span class="inline-block size-4 i-hugeicons-git-branch" aria-hidden="true"></span>
@@ -342,6 +345,7 @@
       @click="openTurnDiff({{ liveTurn.id }}, $event)" class="harness-response-action">
       <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
     </button>
+    <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ liveTurn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!ssrHasResponse() || turnRunning({{ liveTurn.id }})" class="harness-response-action">@include('../partials/harness-copy-response')</button>
       <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
         @click="forkResponse({{ liveTurn.id }})" :disabled="forkingResponseId() !== 0"
         @if(!liveTurn.forkable || (initialFork && initialFork.state !== 'ready') || initialNavigation.archivedAt)hidden@endif :hidden="!canForkResponse({{ liveTurn.id }})" class="harness-response-action"><span class="inline-block size-4 i-hugeicons-git-branch" aria-hidden="true"></span>
