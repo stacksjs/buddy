@@ -287,6 +287,69 @@ describe('Muse Code sessions', () => {
     expect(await late.promise).toEqual([session, { type: 'subagent-update', update: { kind: 'changed', taskId: 'task', providerSessionId: session, title: 'Look', status: 'completed' } }])
   })
 
+  const agent = (revision: number, status: string) => ({ method: 'item/updated', item: { itemId: 'task', kind: 'subagent', subagentId: 's', objective: 'Look', revision, status } })
+  const childApproval = {
+    method: 'approval/requested', approvalId: 'child', currentRequirementId: { approvalId: 'child', sourceIndex: 0 },
+    toolName: 'bash', rawArgs: '{"command":"ls"}', subagentOrigin: { subagentId: 's' },
+    availableChoices: [{ choiceId: 'yes', label: 'Allow once', decision: 'approved', scope: 'once' }, { choiceId: 'no', label: 'Reject', decision: 'abort', scope: 'once' }],
+  }
+
+  it('keeps the turn open until a sub-agent it outran has its answer', async () => {
+    const instance = await open({ permissionMode: 'approval-required' })
+    const events = await collect(instance.startTurn({
+      text: script(agent(1, 'inProgress'), childApproval, done, 'await approval/decide', { method: 'approval/resolved', approvalId: 'child' }),
+    }), async (event) => {
+      if (event.type !== 'approval-request') return
+      await Bun.sleep(30)
+      await instance.respondApproval(event.requestId, true)
+    })
+    expect(events.map(event => event.type)).toEqual(['session-bound', 'steering-ready', 'subagent-update', 'approval-request', 'turn-complete'])
+    expect(sent('approval/decide').map(({ params }) => params.choiceId)).toEqual(['yes'])
+  })
+
+  it('brings an approval raised between turns to the next one', async () => {
+    const waiting = Promise.withResolvers<string | undefined>()
+    const instance = await open({ permissionMode: 'approval-required' })
+    await collect(instance.startTurn({
+      text: script(agent(1, 'inProgress'), done, childApproval),
+      onBackgroundSubagent: async (_session, event) => {
+        if (event.type === 'subagent-update') waiting.resolve(event.update.summary)
+        return true
+      },
+    }))
+    expect(await waiting.promise).toBe('Waiting for approval to use bash. Send a message in the thread to answer it.')
+    expect(sent('approval/decide')).toEqual([])
+    const next = await collect(instance.startTurn({
+      text: script('await approval/decide', { method: 'approval/resolved', approvalId: 'child' }, done),
+    }), (event) => { if (event.type === 'approval-request') return instance.respondApproval(event.requestId, false) })
+    expect(find(next, 'approval-request')).toMatchObject([{ requestId: 'child:0', toolName: 'bash' }])
+    expect(sent('approval/decide').map(({ params }) => params.choiceId)).toEqual(['no'])
+  })
+
+  it.each([true, false])('follows the turn Muse starts when a sub-agent reports back (accepted: %s)', async (accepted) => {
+    const reported: string[] = []
+    const followed = Promise.withResolvers<ProviderEvent[]>()
+    const instance = await open()
+    await collect(instance.startTurn({
+      text: script(agent(1, 'inProgress'), done, agent(2, 'completed'), { method: 'turn/started', turnId: 'wake' },
+        { method: 'item/completed', item: { itemId: 'w', kind: 'agentMessage', revision: 1, status: 'completed', text: 'It found two.' } },
+        { method: 'turn/completed', turnId: 'wake', terminal: 'completed' }),
+      onBackgroundSubagent: async () => { await Bun.sleep(5); reported.push('update'); return true },
+      onNativeSubagentContinuation: async (_session, taskId, events) => {
+        reported.push(taskId)
+        if (accepted) void collect(events).then(followed.resolve)
+        else followed.resolve([])
+        return accepted
+      },
+    }))
+    const events = await followed.promise
+    // The host learns that the task finished before it is asked to continue from it.
+    expect(reported).toEqual(['update', 'task'])
+    expect(text(events)).toBe(accepted ? 'It found two.' : '')
+    if (accepted) expect(events.at(-1)).toMatchObject({ type: 'turn-complete' })
+    expect((await collect(instance.startTurn({ text: 'hello' }))).at(-1)).toMatchObject({ type: 'turn-complete' })
+  })
+
   it('compacts a saved conversation and says when there is nothing to compact', async () => {
     expect(await collect((await open()).compact!('saved'))).toEqual([{ type: 'turn-complete', tokensIn: 0, tokensOut: 0, costMicros: 0, contextCompacted: true }])
     expect(await collect((await open()).compact!('short'))).toEqual([{ type: 'error', message: 'Muse Code had nothing to compact (tooShort).' }])

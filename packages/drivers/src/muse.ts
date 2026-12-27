@@ -71,6 +71,8 @@ interface MuseTurn {
   costAtStart: number | undefined
   /** An earlier message in this turn has text, so the next one needs a gap. */
   needsBreak: boolean
+  /** How the turn ended, held back while a sub-agent still waits for an approval. */
+  ending?: ProviderEvent
 }
 
 interface MuseApprovalRequest {
@@ -83,6 +85,8 @@ interface MuseApprovalRequest {
   offered: any[]
   choices: ToolApprovalChoice[]
   answered: boolean
+  /** Put in front of the user. One raised between turns waits for the next turn. */
+  shown: boolean
 }
 
 function parseObject(text: unknown): Record<string, unknown> | undefined {
@@ -120,6 +124,11 @@ export class MuseInstance implements ProviderInstance {
   private compaction: EventQueue | undefined
   private interrupting: Promise<void> | undefined
   private background: StartTurnInput['onBackgroundSubagent']
+  private continuation: StartTurnInput['onNativeSubagentContinuation']
+  /** Sub-agent updates still on their way to the host, which has to know a task before a turn can follow from it. */
+  private reports: Promise<unknown> = Promise.resolve()
+  /** Finished sub-agents whose result can make Muse start a turn, newest last. */
+  private finished: string[] = []
   /** The session's running cost. Undefined until a resumed session first reports it. */
   private cost: number | undefined
   /** Turns Muse started by itself that are still running. */
@@ -261,8 +270,11 @@ export class MuseInstance implements ProviderInstance {
       id: Bun.randomUUIDv7(), queue, started: false, settled: Promise.withResolvers<void>(),
       tokensIn: 0, tokensOut: 0, costAtStart: this.cost, needsBreak: false,
     }
+    if (this.turn) this.nativeTurns.add(this.turn.id)
     this.turn = turn
     this.background = input.onBackgroundSubagent
+    this.continuation = input.onNativeSubagentContinuation
+    this.finished = []
     const reply = await this.command('turn/start', {
       input: content, displayText: input.text, workspaceRoots: [root], ifBusy: 'queue', ...(reasoningEffort ? { reasoningEffort } : {}),
     }, turn.id)
@@ -321,15 +333,23 @@ export class MuseInstance implements ProviderInstance {
     if (!this.sessionId || params.sessionId !== this.sessionId) return
     switch (method) {
       case 'turn/started':
-        if (params.turnId !== this.turn?.id) this.nativeTurns.add(params.turnId)
-        else if (!this.turn!.started) {
+        if (params.turnId === this.turn?.id) {
+          if (this.turn!.started) return
           this.turn!.started = true
           this.turn!.queue.push({ type: 'steering-ready' })
+          for (const approval of this.approvals.values()) if (!approval.shown) this.showApproval(approval)
         }
+        else if (!this.followNativeTurn(params.turnId)) this.nativeTurns.add(params.turnId)
         return
       case 'turn/completed':
         this.nativeTurns.delete(params.turnId)
-        if (this.turn && params.turnId === this.turn.id) this.settle(this.turn, this.terminal(this.turn, params))
+        if (this.turn && params.turnId === this.turn.id) {
+          const ending = this.terminal(this.turn, params)
+          // A sub-agent can outlive the turn and still be waiting for an answer,
+          // which can only be given while the turn is open.
+          if (params.terminal === 'completed' && this.awaitingAnswer) this.turn.ending = ending
+          else this.settle(this.turn, ending)
+        }
         return
       case 'item/started':
       case 'item/updated':
@@ -355,6 +375,7 @@ export class MuseInstance implements ProviderInstance {
         const approval = this.approvals.get(params.approvalId)
         this.approvals.delete(params.approvalId)
         if (approval && !approval.answered) this.queue?.push({ type: 'approval-cancelled', requestId: approval.requestId })
+        this.finishHeldTurn()
         return
       }
       case 'userInput/requested': this.onInput(params); return
@@ -394,9 +415,43 @@ export class MuseInstance implements ProviderInstance {
     if (this.turn !== turn) return
     this.turn = undefined
     this.inputs.clear()
-    for (const approval of this.approvals.values()) if (!approval.answered) this.approvals.delete(approval.approvalId)
+    for (const approval of this.approvals.values()) {
+      if (approval.answered) continue
+      // Nobody will answer it now, and Muse would wait for that forever.
+      this.refuse(approval)
+      this.approvals.delete(approval.approvalId)
+    }
     turn.queue.finish(event)
     turn.settled.resolve()
+  }
+
+  private get awaitingAnswer(): boolean {
+    return [...this.approvals.values()].some(approval => approval.shown && !approval.answered)
+  }
+
+  private finishHeldTurn(): void {
+    if (this.turn?.ending && !this.awaitingAnswer) this.settle(this.turn, this.turn.ending)
+  }
+
+  /** Muse starts a turn of its own when a sub-agent reports back after ours. Show it as a turn of the thread. */
+  private followNativeTurn(turnId: string): boolean {
+    const { continuation, sessionId } = this
+    const taskId = this.finished.at(-1)
+    if (!continuation || !sessionId || !taskId || this.turn || this.compaction || (this.queue && !this.queue.closed)) return false
+    this.finished = []
+    const queue = new EventQueue()
+    const turn: MuseTurn = {
+      id: turnId, queue, started: true, settled: Promise.withResolvers<void>(),
+      tokensIn: 0, tokensOut: 0, costAtStart: this.cost, needsBreak: false,
+    }
+    this.queue = queue
+    this.turn = turn
+    void this.reports.then(() => continuation(sessionId, taskId, queue)).catch(() => false).then((followed) => {
+      if (followed || this.turn !== turn) return
+      this.nativeTurns.add(turnId)
+      this.settle(turn)
+    })
+    return true
   }
 
   private onUsage(params: any): void {
@@ -484,14 +539,19 @@ export class MuseInstance implements ProviderInstance {
       item.began = true
       this.reportSubagent({ type: 'subagent-update', update: { kind: 'started', ...common } })
     }
+    const status = subagentStatus(raw, done)
     if (done || item.revision > 1)
-      this.reportSubagent({ type: 'subagent-update', update: { kind: 'changed', ...common, status: subagentStatus(raw, done) } })
+      this.reportSubagent({ type: 'subagent-update', update: { kind: 'changed', ...common, status } })
+    if (status === 'completed' && !this.finished.includes(raw.itemId)) this.finished.push(raw.itemId)
   }
 
   /** A sub-agent can outlive the turn that started it. */
   private reportSubagent(event: BackgroundSubagentEvent): void {
     if (this.queue && !this.queue.closed) this.queue.push(event)
-    else void this.background?.(this.sessionId!, event).catch(() => {})
+    else {
+      const { background, sessionId } = this
+      if (background) this.reports = this.reports.then(() => background(sessionId!, event)).catch(() => {})
+    }
   }
 
   private onApproval(params: any): void {
@@ -507,7 +567,7 @@ export class MuseInstance implements ProviderInstance {
 
     const offered = Array.isArray(params.availableChoices) ? params.availableChoices : previous?.offered ?? []
     const approval: MuseApprovalRequest = {
-      requestId, approvalId, requirement, offered, choices: museApprovalChoices(offered), answered: false,
+      requestId, approvalId, requirement, offered, choices: museApprovalChoices(offered), answered: false, shown: false,
       toolName: params.toolName ?? previous?.toolName ?? params.subject?.kind ?? 'tool',
       args: parseObject(params.rawArgs) ?? previous?.args ?? params.subject ?? {},
     }
@@ -518,16 +578,26 @@ export class MuseInstance implements ProviderInstance {
       void this.decide(approval, once).catch(() => {})
       return
     }
-    const listening = this.queue !== undefined && !this.queue.closed
-    if (!listening || !approval.choices.length) {
-      // Nobody can answer, and an unanswered request would block Muse.
-      const refusal = approval.choices.find(choice => choice.decision !== 'allowed')
-      if (refusal) void this.decide(approval, refusal).catch(() => {})
-      else if (listening) this.fail('Muse Code asked for an approval Harness cannot show.')
-      return
-    }
+    if (this.queue && !this.queue.closed) return this.showApproval(approval)
+    // Only a turn can show a request, so this one waits for the next.
+    const task = this.subagents.get(params.subagentOrigin?.subagentId)
+    if (!approval.choices.length || !task?.taskId || !this.background) return this.refuse(approval)
+    this.reportSubagent({ type: 'subagent-update', update: {
+      kind: 'changed', taskId: task.taskId, providerSessionId: this.sessionId!,
+      summary: `Waiting for approval to use ${approval.toolName}. Send a message in the thread to answer it.`,
+    } })
+  }
+
+  private refuse(approval: MuseApprovalRequest): void {
+    const refusal = approval.choices.find(choice => choice.decision !== 'allowed')
+    if (refusal) void this.decide(approval, refusal).catch(() => {})
+  }
+
+  private showApproval(approval: MuseApprovalRequest): void {
+    if (!approval.choices.length) return this.fail('Muse Code asked for an approval Harness cannot show.')
+    approval.shown = true
     this.queue!.push({
-      type: 'approval-request', requestId, toolName: approval.toolName, args: approval.args, choices: approval.choices,
+      type: 'approval-request', requestId: approval.requestId, toolName: approval.toolName, args: approval.args, choices: approval.choices,
       ...(this.takesFeedback(approval, approval.choices.find(choice => choice.decision === 'denied' && choice.scope === 'once')) ? { supportsFeedback: true } : {}),
     })
   }
@@ -618,6 +688,8 @@ export class MuseInstance implements ProviderInstance {
     this.sentEffort = false
     this.compaction = undefined
     this.background = undefined
+    this.continuation = undefined
+    this.finished = []
     this.nativeTurns.clear()
     this.items.clear()
     this.subagents.clear()

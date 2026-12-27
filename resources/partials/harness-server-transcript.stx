@@ -22,7 +22,7 @@
     @if(turn.freshContext)<p data-fresh-context class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">New session</p>@endif
     @if(turn.nativeContinuationHref)
       <p data-native-continuation class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">
-        Claude continued after a <a href="{{ turn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.
+        The agent continued after a <a href="{{ turn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.
       </p>
     @endif
     @if(!turn.automaticCompaction && !turn.restartedFromTurnId && !turn.nativeContinuationHref)<div class="sr-only">You</div>@endif
@@ -212,7 +212,7 @@
     @if(liveTurn.freshContext)<p data-fresh-context class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">New session</p>@endif
     @if(liveTurn.nativeContinuationHref)
       <p data-native-continuation class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">
-        Claude continued after a <a href="{{ liveTurn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.
+        The agent continued after a <a href="{{ liveTurn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.
       </p>
     @endif
     @if(!liveTurn.automaticCompaction && !liveTurn.restartedFromTurnId && !liveTurn.nativeContinuationHref)<div class="sr-only">You</div>@endif

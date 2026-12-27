@@ -120,6 +120,7 @@ export function museInputQuestions(questions: MuseQuestion[]): InputQuestion[] {
       question: question.question,
       kind: !options.length ? 'text' : multiple ? 'multiple' : 'choice',
       options,
+      maxLength: MAX_CUSTOM_ANSWER,
       ...(options.length ? { allowOther: true } : {}),
       ...(multiple && question.selection?.minSelections !== undefined ? { minSelections: question.selection.minSelections } : {}),
       ...(multiple && question.selection?.maxSelections !== undefined ? { maxSelections: question.selection.maxSelections } : {}),

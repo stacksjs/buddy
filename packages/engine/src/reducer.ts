@@ -1569,7 +1569,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       const { sourceTurnId, taskId, providerSessionId } = command
       const session = state.sessions.get(command.sessionId)
       const latest = session?.turns.at(-1)
-      if (session?.driverKind !== 'claude' || session.state !== 'idle' || session.navigation?.archivedAt
+      if (!session || (session.driverKind !== 'claude' && session.driverKind !== 'muse') || session.state !== 'idle' || session.navigation?.archivedAt
         || session.handoff?.pending || session.conversationRewind || !state.workspaces.get(session.workspaceId)?.trusted
         || !providerSessionId || session.providerSessionId !== providerSessionId || latest?.status !== 'complete'
         || latest.boundProviderSessionId !== providerSessionId

@@ -2883,16 +2883,16 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const server = Bun.serve<SocketData, never>({
     port,
     hostname,
-
-    async fetch(request, srv) {
-      const url = new URL(request.url)
-      // Serve preserves Host and sets both forwarding headers over loopback.
     // Bun's development error page shows source code and paths to whoever asked.
     development: false,
     error(error) {
       console.error('[http] request failed:', error)
       return new Response('Harness could not handle this request.', { status: 500, headers: { 'cache-control': 'no-store' } })
     },
+
+    async fetch(request, srv) {
+      const url = new URL(request.url)
+      // Serve preserves Host and sets both forwarding headers over loopback.
       // Reconstruct HTTPS only for a paired host's tailnet authority.
       if (access && url.protocol === 'http:' && request.headers.get('x-forwarded-proto') === 'https'
         && isLoopbackHost(srv?.requestIP(request)?.address ?? '')) {

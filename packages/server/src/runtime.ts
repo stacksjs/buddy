@@ -187,7 +187,7 @@ export class ProviderRuntime {
     try {
       await this.record(command)
     }
-    catch {
+    catch (error) {
       // A reducer that refuses a provider event (a late completion on an
       // interrupted turn, say) is a normal outcome, not a runtime failure.
       // So is one that arrives while the host closes its database.
@@ -202,6 +202,11 @@ export class ProviderRuntime {
   }
 
   private async instanceFor(sessionId: number, driverKind: DriverKind, allowProjectCommands: boolean, restoreMissing = true): Promise<Running | null> {
+    const refusedByPolicy = this.options.providerRefusal?.(driverKind)
+    if (refusedByPolicy) {
+      await this.emit({ type: 'thread.error', sessionId, message: refusedByPolicy })
+      return null
+    }
     const session = this.options.engine.current.sessions.get(sessionId)
     const workspace = session ? this.options.engine.current.workspaces.get(session.workspaceId) : undefined
     const savedId = session?.providerInstanceId
@@ -209,11 +214,6 @@ export class ProviderRuntime {
       ? this.options.savedProviders?.find(savedId, workspace.profileId, driverKind, workspace.path) ?? undefined
       : undefined
     if (savedId !== undefined && !savedLaunch) {
-    const refusedByPolicy = this.options.providerRefusal?.(driverKind)
-    if (refusedByPolicy) {
-      await this.emit({ type: 'thread.error', sessionId, message: refusedByPolicy })
-      return null
-    }
       const turnedOff = workspace !== undefined
         && (this.options.savedProviders?.turnedOff(savedId, workspace.profileId, driverKind) ?? false)
       await this.emit({
@@ -566,6 +566,9 @@ export class ProviderRuntime {
       const claudeConversation = session.driverKind === 'claude' ? returning ?? providerConversation(session) : undefined
       const resumeSessionAt = providerSessionId && claudeConversation?.providerSessionId === providerSessionId ? claudeConversation.resumeSessionAt : undefined
       const claudeResume = resumeSessionAt ? { ...forkResume, resumeSessionAt } : forkResume
+      // These depend on the original conversation, not on what was said in it.
+      const requireResume = Boolean(returning || session.importedNative || nativeFork || resumeSessionAt || turn.replacesTurnId !== undefined || restartedTurn
+        || (running.savedLaunch?.kiroCredentialId && providerSessionId))
       const nativeImages: string[] = []
       const acpImages: NonNullable<StartTurnInput['acpImages']> = []
       const fileReferences: string[] = []
@@ -578,9 +581,6 @@ export class ProviderRuntime {
           if (!mimeType) throw new Error(`Attachment "${file.name}" is unreadable. Attach it again and resend.`)
           acpImages.push({ path, mimeType })
         }
-      // These depend on the original conversation, not on what was said in it.
-      const requireResume = Boolean(returning || session.importedNative || nativeFork || resumeSessionAt || turn.replacesTurnId !== undefined || restartedTurn
-        || (running.savedLaunch?.kiroCredentialId && providerSessionId))
         else fileReferences.push(JSON.stringify(path))
       }
       if (running.abandoned || running.interrupted || running.turnId !== turnId) return
@@ -631,10 +631,6 @@ export class ProviderRuntime {
             await this.recordSubagentActivity(sessionId, turnId, event, nativeId, retainedQuery)
             return true
           },
-        } : {}),
-        ...(driverKind === 'claude' ? {
-          onBackgroundSubagentsSettled: () => this.options.onBackgroundSubagentsSettled?.(sessionId),
-          waitForHostSettlement: () => rootSettled.promise,
           onNativeSubagentContinuation: async (nativeId: string, taskId: string, events: AsyncIterable<ProviderEvent>, retainedQuery?: true) => {
             if (!await ownsBackground(nativeId, retainedQuery)) return false
             const result = await this.options.engine.dispatchInternal(this.envelope({
@@ -645,12 +641,16 @@ export class ProviderRuntime {
             this.options.onEvents?.(result.events)
             void this.runTurn(sessionId, started.turnId, '', allowProjectCommands, { running, events })
               .catch(() => this.emit({
-                type: 'thread.error', sessionId, turnId: started.turnId, message: 'Could not attach to the Claude continuation.',
+                type: 'thread.error', sessionId, turnId: started.turnId, message: `Could not follow what ${providerNames[driverKind] ?? driverKind} did after its subagent finished.`,
               }))
               .finally(() => this.options.onBackgroundSubagentsSettled?.(sessionId))
               .catch(() => {})
             return true
           },
+        } : {}),
+        ...(driverKind === 'claude' ? {
+          onBackgroundSubagentsSettled: () => this.options.onBackgroundSubagentsSettled?.(sessionId),
+          waitForHostSettlement: () => rootSettled.promise,
         } : {}),
         codexSelection: turn.codexSelection,
         ...(turn.modelSelection ? { modelSelection: turn.modelSelection } : {}),
@@ -674,7 +674,6 @@ export class ProviderRuntime {
           case 'resume-unavailable':
             if (running.interrupted) return
             if (session.importedNative) throw new Error('The provider could not reopen the imported conversation. Check the selected account or fork the saved history.')
-            if (!returning) throw new Error('The provider could not reopen the conversation.')
             // Resume ended before the provider accepted either history or the
             // request. A fresh attempt can include the entire saved history.
             if (returning) await this.record({ type: 'thread.session.set', sessionId, providerSessionId: '' })
@@ -1131,25 +1130,26 @@ export class ProviderRuntime {
     const children = combined || session.worktreePath ? [] : await scanProjectRepositories(workspacePath)
     if (!combined && children.length === 0) {
       const result = await this.takeCheckpoint(workspacePath, message)
-      else if (result.reason === 'git-failed') await this.noticeMissingCheckpoint(sessionId, kind)
       if (result.ref) await this.emit({ type: 'thread.checkpoint.capture', sessionId, turnId, kind, vcsRef: result.ref, tree: result.tree })
+      else if (result.reason === 'git-failed') await this.noticeMissingCheckpoint(sessionId, kind)
       return
     }
 
     const scopes = await this.checkpointScopes(session, workspacePath, children)
-    const failed: string[] = []
     const repositories: RepositoryCheckpoint[] = []
+    const failed: string[] = []
     for (let offset = 0; offset < scopes.length; offset += 4) {
       const batch = await Promise.all(scopes.slice(offset, offset + 4).map(async ({ key, label, open, excluded }) => {
         const path = await open()
         if (!path) return null
-        if (!result || result.reason === 'git-failed') failed.push(label)
         const result = await this.takeCheckpoint(path, message, excluded).catch(() => null)
+        if (!result || result.reason === 'git-failed') failed.push(label)
         return result?.ref ? { key, vcsRef: result.ref, tree: result.tree } : null
       }))
       for (const point of batch) if (point) repositories.push(point)
     }
     const primary = repositories[0]
+    if (primary) await this.emit({ type: 'thread.checkpoint.capture', sessionId, turnId, kind, vcsRef: primary.vcsRef, repositories })
     if (failed.length) await this.noticeMissingCheckpoint(sessionId, kind, failed)
   }
 
@@ -1161,7 +1161,6 @@ export class ProviderRuntime {
       sessionId,
       message: `Git could not save an undo point${repositories ? ` in ${repositories.join(', ')}` : ''}, so changes this turn makes there cannot be undone from Harness.`,
     })
-    if (primary) await this.emit({ type: 'thread.checkpoint.capture', sessionId, turnId, kind, vcsRef: primary.vcsRef, repositories })
   }
 
   /** Take an undo point Git will keep, and drop expired ones the first time a checkout is used. */
@@ -1444,6 +1443,7 @@ export class ProviderRuntime {
 
   /** Tear every provider down. Called when the server shuts down. */
   async stopAll(): Promise<void> {
+    this.stopping = true
     for (const creation of this.worktreeCreations.values()) creation.cancel.abort()
     await Promise.all([...this.sessions.keys()].map(id => this.stopSession(id)))
   }
@@ -1457,7 +1457,6 @@ export interface DoomedWorktree {
 }
 
 /**
-    this.stopping = true
  * The worktrees a profile's sessions are holding.
  *
  * Read *before* the profile is deleted, because afterwards the sessions are

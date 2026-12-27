@@ -12,6 +12,8 @@ export interface InputQuestion {
   options: InputOption[]
   allowOther?: boolean
   optional?: boolean
+  /** The longest answer the agent accepts, when it is shorter than usual. */
+  maxLength?: number
   sensitive?: boolean
   minSelections?: number
   maxSelections?: number
@@ -38,7 +40,8 @@ export const MAX_QUESTION_FILE_BYTES = 50 * 1024 * 1024
 export const MAX_QUESTION_IMAGE_BYTES = 10 * 1024 * 1024
 export const MAX_QUESTION_TOTAL_IMAGE_BYTES = 80 * 1024 * 1024
 export function questionAllowsAttachments(question: InputQuestion): boolean {
-  return !question.sensitive && !question.textEntry && (question.kind === 'text' || (question.kind === 'choice' && question.allowOther === true))
+  // Attachments reach the agent as paths inside the answer, which a short limit has no room for.
+  return !question.sensitive && !question.textEntry && question.maxLength === undefined && (question.kind === 'text' || (question.kind === 'choice' && question.allowOther === true))
 }
 
 export type InputResponse = { answers: InputAnswer[] | null } | { value: string }
@@ -54,7 +57,7 @@ export function inputResponseValues(response: InputResponse, questions: InputQue
 export const MAX_INPUT_ANSWER_LENGTH = 4096
 
 export function inputAnswerLength(question: InputQuestion): number {
-  return question.textEntry?.multiline ? 65_536 : MAX_INPUT_ANSWER_LENGTH
+  return question.maxLength ?? (question.textEntry?.multiline ? 65_536 : MAX_INPUT_ANSWER_LENGTH)
 }
 
 /** Check the browser's answer against the outstanding provider request. */
@@ -67,7 +70,8 @@ export function validInputAnswers(questions: InputQuestion[], answers: unknown):
     const question = questions.find(question => question.id === answer.questionId)
     const values: unknown = answer.values
     if (!question || !Array.isArray(values) || values.length > Math.max(1, question.options.length)
-      || values.some(value => typeof value !== 'string' || value.length > inputAnswerLength(question))) return false
+      || values.some(value => typeof value !== 'string'
+        || (value.length > inputAnswerLength(question) && !question.options.some(option => option.value === value)))) return false
     const ids: unknown = answer.attachmentIds
     if (ids !== undefined) {
       if (!questionAllowsAttachments(question) || !Array.isArray(ids) || ids.length > MAX_QUESTION_ATTACHMENTS) return false
