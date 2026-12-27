@@ -97,7 +97,7 @@ try {
   const commands = page.getByRole('listbox', { name: 'Commands' })
   await editor.fill('/')
   await commands.getByRole('option', { name: /\/review <branch>/ }).waitFor()
-  assert.deepEqual(await commands.getByRole('option').evaluateAll(rows => rows.map(row => row.children[1]!.textContent)), ['/clear', '/compact', '/review <branch>'])
+  assert.deepEqual(await commands.getByRole('option').evaluateAll(rows => rows.map(row => row.children[1]!.textContent)), ['/clear', '/compact', '/review <branch>', '/secret'])
   if (output) await page.screenshot({ path: join(output, 'command-picker-desktop.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
   if (output) await page.screenshot({ path: join(output, 'command-picker-phone.png'), animations: 'disabled' })
