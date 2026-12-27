@@ -7,7 +7,7 @@
  */
 
 import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, DriverKind, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord } from '@harness/contract'
-import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, validInputAnswers, validTerminalExcerpts, providerNames } from '@harness/contract'
+import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, modelSelectionDrivers, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, validInputAnswers, validTerminalExcerpts, providerNames } from '@harness/contract'
 import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, workspaceSettings } from './projections'
 import { claudeIdleCompaction, effectiveClaudeCompaction } from './idle-compaction'
 import type { AppendableEvent } from './store'
@@ -65,7 +65,7 @@ function validateReasoningEffort(effort: unknown): void {
 }
 
 function supportsModelSelection(driverKind: unknown): boolean {
-  return driverKind === 'kiro' || driverKind === 'pi' || driverKind === 'muse'
+  return modelSelectionDrivers.includes(driverKind as DriverKind)
 }
 
 function sessionModel(command: { driverKind: unknown, model?: string, codexTurnOptions?: CodexTurnOptions, reasoningEffort?: string, kiroAgent?: string }): {
@@ -80,7 +80,9 @@ function sessionModel(command: { driverKind: unknown, model?: string, codexTurnO
     throw new InvalidCommand('Choose a valid Kiro agent.')
   const model = command.model ? { model: command.model } : kiroAgent ? { model: 'default' } : {}
   if (command.reasoningEffort !== undefined) {
-    if (!supportsModelSelection(command.driverKind) || typeof command.model !== 'string' || !command.model.trim() || command.model === 'default') {
+    // Claude lists its default as a model of its own, with effort levels.
+    if (!supportsModelSelection(command.driverKind) || typeof command.model !== 'string' || !command.model.trim()
+      || (command.model === 'default' && command.driverKind !== 'claude')) {
       const provider = supportsModelSelection(command.driverKind) ? providerNames[command.driverKind as DriverKind] : 'Kiro'
       throw new InvalidCommand(`Choose a specific ${provider} model to set reasoning effort.`)
     }

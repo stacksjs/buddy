@@ -8,8 +8,8 @@ import type { DesktopTailnetState } from './direct-environment'
  * has run.
  */
 
-import type { ClaudeAccountCompaction, HostSettings, PermissionMode, ProfileSettings, ProjectSettings, ThreadNavigation } from '@harness/contract'
-import { approvalOutcomeLabel, assistantCitationHref, assistantPromptText, handoffDivider, isPermissionModeAbove, modelSelectionLabel, permissionModes, splitAssistantCitations, supportsPermissionMode, terminalExcerptLabel } from '@harness/contract'
+import type { ClaudeAccountCompaction, DriverKind, HostSettings, PermissionMode, ProfileSettings, ProjectSettings, ThreadNavigation } from '@harness/contract'
+import { approvalOutcomeLabel, assistantCitationHref, assistantPromptText, handoffDivider, isPermissionModeAbove, modelSelectionDrivers, modelSelectionLabel, permissionModes, splitAssistantCitations, supportsPermissionMode, terminalExcerptLabel } from '@harness/contract'
 import type { HarnessState, SessionState } from '@harness/engine'
 import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, isForkableResponse, isolatedRewindScope, providerConversation } from '@harness/engine'
 import { existsSync } from 'node:fs'
@@ -86,6 +86,8 @@ export interface ViewProps {
    * and then correct itself.
    */
   hostSettings: HostSettings
+  /** Agents that can change model and effort between turns. */
+  modelSelectionDrivers: readonly DriverKind[]
   /**
    * What the project in view answers for itself, where it does not take the
    * host's answer, and which project that is. Only the keys it pins are here:
@@ -313,6 +315,7 @@ export function viewProps(state: HarnessState, options: {
     diffColorScheme: options.diffColorScheme ?? 'red-green',
     settingsSections,
     hostSettings: { ...state.settings },
+    modelSelectionDrivers,
     projectSettingsId: settingsWorkspaceId ?? 0,
     projectSettings: { ...(settingsWorkspaceId === undefined ? undefined : state.workspaces.get(settingsWorkspaceId)?.settings) },
     profileSettingsId: settingsProfileId ?? 0,

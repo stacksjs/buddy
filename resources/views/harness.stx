@@ -28,6 +28,7 @@ export const permissionOptions = $props.permissionOptions || []
 export const permissionCeiling = $props.permissionCeiling || null
 export const initialPermissionFallback = $props.activeSession?.permissionFallback || null
 export const initialPermissionMode = $props.activeSession?.permissionMode || null
+export const modelSelectionDrivers = $props.modelSelectionDrivers || []
 export const hostSettings = $props.hostSettings || { defaultDriver: 'claude', followUpBehavior: 'queue', terminalShell: 'system', claudeIdleCompaction: 'whenReturning', claudeAutoCompactAfter: null, autoSettleAfterDays: 7 }
 // What the project in view answers for itself, kept apart from the host's own
 // answers above: a row has to show which of the two it is following before it
@@ -138,7 +139,7 @@ export const sessionPullRequest = activeSession?.pullRequest || null
 export const initialLinkedPullRequests = activeSession?.linkedPullRequests || []
 export const initialLinkedIssues = activeSession?.linkedIssues || []
 export const promptLinkProfile = $props.promptLinkProfile || 0
-export const initialModelSelection = activeSession?.model && (activeCodex || ['kiro', 'pi', 'muse'].includes(sessionDriver))
+export const initialModelSelection = activeSession?.model && (activeCodex || modelSelectionDrivers.includes(sessionDriver))
   ? { model: activeSession.model, ...(activeCodex ? activeSession.codexTurnOptions : { effort: activeSession.reasoningEffort, agent: activeSession.kiroAgent }) } : null
 export const activeWorkspaceId = activeSession ? (activeSession.workspaceId || 0) : 0
 export const activeScratchSession = activeSession?.scratch === true
@@ -215,6 +216,7 @@ defineClientPayload({
   keybindings,
   desktopEnvironmentSwitch,
   hostSettings,
+  modelSelectionDrivers,
   canChangePermissions,
   sleepInhibitorAvailable,
   permissionOptions,
@@ -7224,7 +7226,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const draftSpeed = state(initialModelSelection?.serviceTier || '')
   const composerProviders = derived(() => [...defaultProviders(), ...providerAccounts()])
   const pendingProviderSwitch = derived(() => Boolean(sessionId && (draftProvider() !== activeDriverValue()
-    || (!['codex', 'kiro', 'pi', 'muse'].includes(currentDriver()) && draftModel() !== activeModel()))))
+    || (currentDriver() !== 'codex' && !modelSelectionDrivers.includes(currentDriver()) && draftModel() !== activeModel()))))
   const handoffBlocked = derived(() => pendingProviderSwitch() && !editingFollowUp() && (uiBusy() || !sessionOnline() || Boolean(followUps().entries.length) || Boolean(localFollowUps()?.length)))
   const handoffHint = derived(() => {
     if (!pendingProviderSwitch()) return ''
@@ -7234,7 +7236,8 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   })
   const draftIsCodex = derived(() => draftProvider().split(':')[0] === 'codex')
   const draftIsKiro = derived(() => draftProvider().split(':')[0] === 'kiro')
-  const draftIsPiOrMuse = derived(() => ['pi', 'muse'].includes(draftProvider().split(':')[0]))
+  // Every other agent here also accepts having no effort set, which means its own default.
+  const draftHasOwnEffort = derived(() => !draftIsKiro() && modelSelectionDrivers.includes(draftProvider().split(':')[0]))
   function draftCodexSelection() {
     if (!draftIsCodex() || !draftModel()) return undefined
     return {
@@ -7244,7 +7247,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }
   }
   function draftModelSelection() {
-    if ((!draftIsKiro() && !draftIsPiOrMuse()) || !draftModel()) return undefined
+    if ((!draftIsKiro() && !draftHasOwnEffort()) || !draftModel()) return undefined
     return { model: draftModel(), ...(draftEffort() ? { effort: draftEffort() } : {}), ...(draftIsKiro() && draftAgent() ? { agent: draftAgent() } : {}) }
   }
   function sameModelSelection(left, right) {
@@ -7287,7 +7290,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const effort = draftEffort()
     const speed = model?.speedTiers.find(tier => tier.id === draftSpeed())?.name || (draftSpeed() ? pickerEffortLabel(draftSpeed()) : '')
     const modelId = draftModel()
-    const fallbackName = namedDraftModel() || (modelId === 'default' && (draftIsKiro() || draftIsPiOrMuse()) ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : modelId)
+    const fallbackName = namedDraftModel() || (modelId === 'default' && (draftIsKiro() || draftHasOwnEffort()) ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : modelId)
     return model ? [model.name, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
       : fallbackName ? [fallbackName, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
         : selectedDraftAccount()?.name || DRIVER_LABELS[draftProvider().split(':')[0]]
@@ -7423,7 +7426,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   })))
   const pickerOptionModel = derived(() => {
     const model = selectedDraftModel()
-    return (pickerAccount() === draftProvider() || pickerAccount() === 'favorites') && (draftIsCodex() || draftIsKiro() || draftIsPiOrMuse())
+    return (pickerAccount() === draftProvider() || pickerAccount() === 'favorites') && (draftIsCodex() || draftIsKiro() || draftHasOwnEffort())
       && (model?.reasoningEfforts.length || model?.speedTiers.length) ? model : undefined
   })
   const pickerAgents = derived(() => draftIsKiro() && (pickerAccount() === draftProvider() || pickerAccount() === 'favorites')
@@ -7445,7 +7448,10 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const favoriteKeys = pickerFavoriteKeys()
     const accounts = composerProviders().filter(account => account.status === 'ready' && (favoritesOnly || search.length || account.value === pickerAccount()))
     return accounts.flatMap(account => {
-      const rows = favoritesOnly || ['kiro', 'pi'].includes(account.kind) || (sessionId && ['codex', 'muse'].includes(currentDriver()) && account.value === activeDriverValue()) ? account.models || [] : [{ id: '', name: 'Provider default' }, ...(account.models || [])]
+      // Some agents list their own default. An open conversation always names its model.
+      const namesDefault = ['kiro', 'pi'].includes(account.kind) || account.models?.some(model => model.id === 'default')
+      const changesInPlace = sessionId && account.value === activeDriverValue() && (currentDriver() === 'codex' || modelSelectionDrivers.includes(currentDriver()))
+      const rows = favoritesOnly || namesDefault || changesInPlace ? account.models || [] : [{ id: '', name: 'Provider default' }, ...(account.models || [])]
       return rows.filter(model => {
         if (favoritesOnly && !favoriteKeys.has(`${account.value}/${model.id}`)) return false
         const text = `${model.name} ${model.id} ${account.name}`.toLowerCase()
@@ -7468,12 +7474,12 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   })
 
   function pickerUsesDefaultEffort() {
-    if (draftIsPiOrMuse()) return !draftEffort()
+    if (draftHasOwnEffort()) return !draftEffort()
     return !draftEffort() || (sessionId && draftEffort() === pickerOptionModel()?.defaultReasoningEffort)
   }
 
   function chooseDefaultEffort() {
-    draftEffort.set(sessionId && !draftIsPiOrMuse() ? pickerOptionModel()?.defaultReasoningEffort || '' : '')
+    draftEffort.set(sessionId && !draftHasOwnEffort() ? pickerOptionModel()?.defaultReasoningEffort || '' : '')
   }
 
   const effortAnnouncement = state('')
@@ -7489,7 +7495,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       effortAnnouncement.set('This model has no reasoning effort to change.')
       return
     }
-    draftEffort.set(effort === standard && (!sessionId || draftIsPiOrMuse()) ? '' : effort)
+    draftEffort.set(effort === standard && (!sessionId || draftHasOwnEffort()) ? '' : effort)
     effortAnnouncement.set('Reasoning effort: ' + pickerEffortLabel(effort))
   }
 
@@ -10909,7 +10915,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       draftModel.set(typeof current.model === 'string' ? current.model : '')
     }
     if (draftIsCodex() && typeof current.codexSelection?.model === 'string') showDraftModelSelection(current.codexSelection)
-    if ((draftIsKiro() || draftIsPiOrMuse()) && typeof current.modelSelection?.model === 'string') showDraftModelSelection(current.modelSelection)
+    if ((draftIsKiro() || draftHasOwnEffort()) && typeof current.modelSelection?.model === 'string') showDraftModelSelection(current.modelSelection)
     const savedModel = current.displayModel
     restoredDraftModelName.set(savedModel?.account === draftProvider() && savedModel?.model === draftModel()
       && typeof savedModel.name === 'string' && savedModel.name.trim() && savedModel.name.length <= 200 ? savedModel : null)
@@ -11010,7 +11016,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       ...(choice.driverKind === 'codex' && (effort || serviceTier)
         ? { codexTurnOptions: { ...(effort ? { effort } : {}), ...(serviceTier ? { serviceTier } : {}) } }
         : {}),
-      ...(['kiro', 'pi', 'muse'].includes(choice.driverKind) && effort ? { reasoningEffort: effort } : {}),
+      ...(modelSelectionDrivers.includes(choice.driverKind) && effort ? { reasoningEffort: effort } : {}),
       ...(choice.driverKind === 'kiro' && selection.agent ? { kiroAgent: selection.agent } : {}),
     }
   }
@@ -12328,7 +12334,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }
     if ((command === 'composer.effortDown' || command === 'composer.effortUp') && canCompose && promptRef.current?.form && !promptRef.current.form.hidden
       && !threadUndoBlocked() && !editingFollowUp() && (!editable || editable === promptRef.current)) {
-      if (!draftIsCodex() && !draftIsKiro() && !draftIsPiOrMuse()) return
+      if (!draftIsCodex() && !draftIsKiro() && !draftHasOwnEffort()) return
       event.preventDefault()
       void stepDraftEffort(command === 'composer.effortUp' ? 1 : -1)
       return
@@ -12909,7 +12915,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
           draftProvider.set(target)
           showDraftModelSelection(selection)
         }
-        appliedModelSelection.set(payload.model && ['codex', 'kiro', 'pi', 'muse'].includes(payload.driverKind) ? selection : null)
+        appliedModelSelection.set(payload.model && (payload.driverKind === 'codex' || modelSelectionDrivers.includes(payload.driverKind)) ? selection : null)
       }
       if (payload.type === 'turn.started') {
         sessionError.set('')

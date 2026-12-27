@@ -12,10 +12,10 @@
  * that outlives the root turn are delivered through the host callback.
  */
 
-import type { AccountInfo, CanUseTool, ElicitationRequest, ElicitationResult, Options, PermissionResult, PermissionUpdate, Query, query as sdkQuery, resolveSettings as sdkResolveSettings, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { ApprovalSelection, InputAnswer, PermissionMode, ToolApprovalChoice } from '@harness/contract'
+import type { AccountInfo, CanUseTool, ElicitationRequest, ElicitationResult, ModelInfo, Options, PermissionResult, PermissionUpdate, Query, query as sdkQuery, resolveSettings as sdkResolveSettings, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ApprovalSelection, InputAnswer, ModelTurnSelection, PermissionMode, ToolApprovalChoice } from '@harness/contract'
 import { offeredToolApproval } from '@harness/contract'
-import type { BackgroundSubagentEvent, ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, ForkInput, ForkResult, NativeSubagentLaunch, ProbeResult, ProviderEvent, ProviderInstance, StartTurnInput } from './types'
+import type { BackgroundSubagentEvent, ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, NativeSubagentLaunch, ProbeResult, ProviderEvent, ProviderInstance, ProviderModel, StartTurnInput } from './types'
 import { lstat, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -239,7 +239,7 @@ export class ClaudeInstance implements ProviderInstance {
     })
   }
 
-  private options(interaction: () => EventQueue, providerSessionId?: string): Options {
+  private options(interaction: () => EventQueue, providerSessionId?: string, selection?: ModelTurnSelection): Options {
     const options: Options = {
       cwd: this.config.workspacePath,
       canUseTool: (toolName, input, options) => this.canUseTool(interaction(), toolName, input, options),
@@ -261,7 +261,9 @@ export class ClaudeInstance implements ProviderInstance {
           : { type: server.type, url: server.url, headers: server.headers },
       ]))
     }
-    if (this.config.model) options.model = this.config.model
+    const { model, effort } = selection ?? { model: this.config.model, effort: this.config.reasoningEffort }
+    if (model) options.model = model
+    if (effort) options.effort = effort as Options['effort']
     if (this.config.binaryPath) options.pathToClaudeCodeExecutable = this.config.binaryPath
     // `resume` continues the provider's own conversation. Without it every turn
     // starts a fresh Claude Code session and the agent forgets the last one.
@@ -445,7 +447,7 @@ export class ClaudeInstance implements ProviderInstance {
     try {
       const sdk = !this.queryFactory || input.readHandoffHistory ? await import('@anthropic-ai/claude-agent-sdk') : undefined
       const query = this.queryFactory ?? sdk!.query
-      const options = this.options(interactiveQueue, input.providerSessionId)
+      const options = this.options(interactiveQueue, input.providerSessionId, input.modelSelection)
       if (input.restartContinuation) {
         const available = input.providerSessionId && (input.forkAcrossWorktrees || await this.history({
           type: 'available', providerSessionId: input.providerSessionId, dir: this.config.workspacePath,
@@ -980,6 +982,17 @@ export function claudeProbeFailure(error: unknown, timedOut: boolean): ProbeResu
   return { status: 'failed', message: 'Claude Code failed to initialize while checking account status.' }
 }
 
+/** Claude names its own default as a model, and does not say which effort a model starts with. */
+export function claudeModels(models: ModelInfo[]): ProviderModel[] {
+  return models.map(model => ({
+    id: model.value,
+    name: model.displayName || model.value,
+    isDefault: model.value === 'default',
+    reasoningEfforts: model.supportsEffort ? model.supportedEffortLevels ?? [] : [],
+    speedTiers: [],
+  }))
+}
+
 export const ClaudeDriver: Driver = {
   supportsHandoffHistory: true,
   kind: 'claude',
@@ -987,7 +1000,7 @@ export const ClaudeDriver: Driver = {
   generatePullRequestText: generateClaudePullRequestText,
 
   /** Read the same Claude account used by the SDK without sending a prompt. */
-  async probe(config: DriverConfig): Promise<ProbeResult> {
+  async probe(config: DriverConfig, probeOptions?: DriverProbeOptions): Promise<ProbeResult> {
     const abort = new AbortController()
     const deadline = setTimeout(() => abort.abort(), claudeProbeTimeoutMs)
     let run: Query | undefined
@@ -1017,10 +1030,10 @@ export const ClaudeDriver: Driver = {
         },
       })
 
-      const { account } = await run.initializationResult()
+      const { account, models } = await run.initializationResult()
       if (claudeAuthStatus(account) === 'unauthenticated')
         return { status: 'unauthenticated', message: 'Run `claude auth login` on this machine.' }
-      return { status: 'ready' }
+      return { status: 'ready', ...(probeOptions?.includeModels ? { models: claudeModels(models) } : {}) }
     }
     catch (error) {
       return claudeProbeFailure(error, abort.signal.aborted)

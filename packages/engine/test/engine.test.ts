@@ -355,6 +355,20 @@ describe('Engine — the M1 exit criterion', () => {
     expect(session.reasoningEffort).toBe(undefined)
   })
 
+  it('sets Claude\'s effort, on its default model too, and keeps the last context report', async () => {
+    const { engine } = await bootedEngine()
+    const { workspaceId } = await withWorkspace(engine)
+    const create = envelope({ type: 'session.create', workspaceId, driverKind: 'claude', model: 'default', reasoningEffort: 'max' })
+    const sessionId = derivedId(create.id)
+    await engine.dispatch(create)
+    await engine.dispatch(envelope({ type: 'session.turn.start', sessionId, text: 'Start', modelSelection: { model: 'sonnet', effort: 'low' } }))
+    expect(engine.current.sessions.get(sessionId)).toMatchObject({ model: 'sonnet', reasoningEffort: 'low' })
+    const usage = { usedTokens: 9000, maxTokens: 200_000 }
+    await engine.dispatchInternal(envelope({ type: 'thread.turn.context-usage', sessionId, turnId: 1, usage }))
+    const done = await engine.dispatchInternal(envelope({ type: 'thread.turn.complete', sessionId, turnId: 1, tokensIn: 1, tokensOut: 1, cost: 0 }))
+    expect(done.events[0]?.payload).toMatchObject({ type: 'turn.completed', contextUsage: usage })
+  })
+
   it('keeps a Muse Code model, effort and access mode', async () => {
     const { engine } = await bootedEngine()
     const { workspaceId } = await withWorkspace(engine)

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'bun:test'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ClaudeInstance, claudeAuthStatus, claudeProbeFailure, claudeProbeTimeoutMs, translate } from '../src/claude'
+import { ClaudeInstance, claudeAuthStatus, claudeModels, claudeProbeFailure, claudeProbeTimeoutMs, translate } from '../src/claude'
 import { driverKinds, resolveDriver } from '../src/registry'
 
 describe('Claude account detection', () => {
@@ -103,6 +103,27 @@ function successResult(costUsd: number, tokensIn = 10, tokensOut = 20): SDKMessa
     session_id: 'sess_abc',
   } as unknown as SDKMessage
 }
+
+it('runs each turn with the model and effort chosen for it', async () => {
+  const asked: unknown[] = []
+  const instance = new ClaudeInstance({ workspacePath: tmpdir(), model: 'sonnet', reasoningEffort: 'low' }, ({ options }) => {
+    asked.push([options?.model, options?.effort])
+    return { async *[Symbol.asyncIterator]() { yield successResult(1) }, close() {} } as unknown as Query
+  })
+  for (const modelSelection of [undefined, { model: 'default', effort: 'max' }, { model: 'haiku' }])
+    for await (const _ of instance.startTurn({ text: 'hi', modelSelection })) void _
+  expect(asked).toEqual([['sonnet', 'low'], ['default', 'max'], ['haiku', undefined]])
+})
+
+it('lists the models Claude reports with the efforts each one accepts', () => {
+  expect(claudeModels([
+    { value: 'default', displayName: 'Default (recommended)', description: '', supportsEffort: true, supportedEffortLevels: ['low', 'max'] },
+    { value: 'haiku', displayName: 'Haiku', description: '' },
+  ])).toEqual([
+    { id: 'default', name: 'Default (recommended)', isDefault: true, reasoningEfforts: ['low', 'max'], speedTiers: [] },
+    { id: 'haiku', name: 'Haiku', isDefault: false, reasoningEfforts: [], speedTiers: [] },
+  ])
+})
 
 it.each([true, false])('runs Claude’s native command with completion confirmation set to %s', async confirmed => {
   const instance = new ClaudeInstance({ workspacePath: tmpdir() }, ({ prompt, options }) => {

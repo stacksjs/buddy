@@ -35,6 +35,9 @@ export interface ModelTurnSelection {
 
 export type CodexTurnSelection = Omit<ModelTurnSelection, 'agent'> & CodexTurnOptions
 
+/** Agents whose model and effort can change between turns of one conversation. Codex has its own selection, with speed tiers. */
+export const modelSelectionDrivers: readonly DriverKind[] = ['claude', 'kiro', 'pi', 'muse']
+
 export function modelSelectionLabel(selection: ModelTurnSelection & { serviceTier?: string }): string {
   const { model, effort, serviceTier, agent } = selection
   const display = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
