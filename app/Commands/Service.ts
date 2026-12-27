@@ -1,6 +1,6 @@
 import type { CLI } from '@stacksjs/types'
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname } from 'node:path'
 import process from 'node:process'
 import { ExitCode } from '@stacksjs/types'
 import {
