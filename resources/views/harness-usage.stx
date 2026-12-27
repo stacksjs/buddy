@@ -120,7 +120,7 @@ if (limitUrl) void refreshLimits()
           <a href="{{ metric.href }}" data-usage-command="{{ metric.id }}" aria-current="{{ metric.id === view.metric ? 'page' : 'false' }}" class="flex items-center px-3 min-h-11 text-xs rounded-md">{{ metric.label }}</a>
         @endforeach
       </nav>
-      <button type="button" data-usage-wrapped-toggle @click="toggleWrapped" :aria-expanded="wrappedOpen() ? 'true' : 'false'" class="flex gap-1.5 items-center px-3 min-h-11 text-xs border border-black/10 rounded-lg dark:border-white/15">
+      <button type="button" data-usage-wrapped-toggle @click="toggleWrapped" :aria-expanded="wrappedOpen() ? 'true' : 'false'" aria-label="Wrapped" title="Wrapped" class="flex gap-1.5 items-center justify-center px-3 min-h-11 text-xs border border-black/10 rounded-lg dark:border-white/15">
         <span class="inline-block size-4 i-hugeicons-sparkles" aria-hidden="true"></span>
         <span>Wrapped</span>
       </button>
@@ -486,5 +486,6 @@ if (limitUrl) void refreshLimits()
 @media (max-width: 22.5rem) {
   [data-usage-header] { column-gap: 0.125rem; }
   [data-usage-header] > :is(a, button) { width: 2.75rem; }
+  [data-usage-wrapped-toggle] > span:last-child { display: none; }
 }
 </style>

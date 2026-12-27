@@ -52,7 +52,8 @@ const host = await serve({
     async create() { throw new Error('The usage drive must not start a provider turn.') },
   }),
 })
-const browser = await engine.launch()
+// HARNESS_BROWSER_PATH runs an installed Chromium instead of Playwright's download.
+const browser = await engine.launch({ executablePath: process.env.HARNESS_BROWSER_PATH })
 try {
   const fixtures = [
     { driverKind: 'claude', model: 'fixture-a', tokensIn: 90, tokensOut: 10, cost: 375_000 },
@@ -119,7 +120,12 @@ try {
     for (const [width, height] of viewports) {
       await page.setViewportSize({ width, height })
       await page.mouse.move(1, 1)
-      assert.ok(await usagePage.evaluate(element => element.scrollWidth <= element.clientWidth))
+      const wide = await usagePage.evaluate((element) => {
+        const { right } = element.getBoundingClientRect()
+        return element.scrollWidth <= element.clientWidth ? []
+          : [...element.querySelectorAll('*')].filter(child => child.getBoundingClientRect().right > right + 0.5).map(child => child.outerHTML.slice(0, 160))
+      })
+      assert.deepEqual(wide, [], `The usage page scrolls sideways at ${width}px`)
       assert.ok(await usagePage.locator('select').evaluateAll(fields =>
         fields.every(field => field.getBoundingClientRect().height >= 44)), 'Usage filters have full-size touch targets.')
       if (destination) await page.screenshot({ path: join(destination, `usage-${mode}-${width}x${height}.png`), animations: 'disabled' })
