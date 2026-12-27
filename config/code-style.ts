@@ -1,4 +1,5 @@
 import type { PickierOptions } from 'pickier'
+import { dataMigrations } from './database'
 
 const config: PickierOptions = {
   format: {
@@ -15,6 +16,20 @@ const config: PickierOptions = {
   },
 
   pluginRules: {
+    // Data repairs, which no model can describe. Everything else is generated.
+    'pickier/no-handrolled-migrations': ['error', {
+      stacksOnly: true,
+      allow: dataMigrations,
+    }],
+    // Templates keep an element's attributes on its line; these would rewrap
+    // every one of them.
+    'stx/html-indent': 'off',
+    'stx/max-attributes-per-line': 'off',
+    'stx/first-attribute-linebreak': 'off',
+    'stx/html-closing-bracket-newline': 'off',
+    'stx/element-newline': 'off',
+    // The server draws a saved draft into its textarea before any script runs.
+    'stx/no-textarea-mustache': 'off',
     // Disable regexp rules that cause false positives on route definitions
     'regexp/no-unused-capturing-group': 'off',
     'regexp/no-super-linear-backtracking': 'off',

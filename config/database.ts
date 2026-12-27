@@ -1,6 +1,16 @@
 import type { DatabaseConfig } from '@stacksjs/types'
 import type { SupportedDialect } from 'bun-query-builder'
 import { env } from '@stacksjs/env'
+
+/** Repairs to existing rows, which no model can describe. Everything else is generated. */
+export const dataMigrations = [
+  '0000000098-revoke-legacy-long-lived-tokens.sql',
+  '0000000133-normalize-tag-uniques.sql',
+  '0000000166-sync-team-member-counts.sql',
+  '1785502251814-repair-seeded-image-urls.sql',
+  '1785502251838-backfill-team-invitation-pending-keys.sql',
+]
+
 /**
  * **Database Configuration**
  *
@@ -163,6 +173,8 @@ export default {
      * production and 'allow' (typed confirmation) everywhere else.
      */
     migrateFresh: env.DB_MIGRATE_FRESH ?? (env.APP_ENV === 'production' || env.APP_ENV === 'prod' ? 'disabled' : 'allow'),
+
+    allowHandWrittenMigrations: dataMigrations,
   },
 
   /**

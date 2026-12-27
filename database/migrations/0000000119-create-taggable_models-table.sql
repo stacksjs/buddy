@@ -1,3 +1,4 @@
+-- qb:generated
 -- Join table linking a taggable row to owning model instances. `tag_id` ->
 -- taggables.id, `taggable_type` -> the owning table (e.g. 'posts'). Matches
 -- TaggableModelsTable in
