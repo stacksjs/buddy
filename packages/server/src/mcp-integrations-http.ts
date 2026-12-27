@@ -6,6 +6,7 @@
 import type { HarnessState } from '@harness/engine'
 import { Database } from 'bun:sqlite'
 import { ExternalAgentStore, validateExternalAgentScopes } from './external-agents'
+import { checkFeaturePolicy, loadEffectivePolicy } from './managed-policy'
 import { resolveForDriver, secretReferencesOf } from './mcp'
 import { McpConnectorAuthStore, prepareMcpAppSurface } from './mcp-apps'
 import { readRepositoryBody } from './repository-commit'
@@ -39,6 +40,7 @@ export async function respondMcpIntegrations(
   state: HarnessState,
   request: Request,
   url: URL,
+  loadPolicy = loadEffectivePolicy,
 ): Promise<Response> {
   const json = (value: unknown, status = 200) => Response.json(value, { status, headers })
   const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
@@ -100,6 +102,8 @@ export async function respondMcpIntegrations(
   }
 
   if (url.pathname === '/api/external-agents') {
+    const policy = checkFeaturePolicy(loadPolicy(), 'allowExternalAgents')
+    if (!policy.allowed && request.method === 'POST') return json({ error: policy.reason }, 403)
     if (request.method === 'GET') {
       return json({ profileId, agents: stores.agents.list(profileId) })
     }

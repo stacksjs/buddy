@@ -2,9 +2,14 @@
  * Managed policy configuration and precedence resolution.
  *
  * Precedence order (highest wins):
- *   1. Managed machine policy (HARNESS_POLICY_PATH or OS managed path)
+ *   1. Managed machine policy, at a path only an administrator can write.
+ *      HARNESS_POLICY_PATH names one where that file does not exist. It cannot
+ *      replace it, or anyone could step around the policy with a variable.
  *   2. User policy (~/.harness/policy.json)
  *   3. Built-in defaults
+ *
+ * A policy that cannot be read is an error, not an absent policy. Carrying on
+ * with the defaults would quietly allow whatever the file was there to stop.
  *
  * Denied capabilities report their exact policy source so settings and CLI
  * operations explain why an action is unavailable.
@@ -84,16 +89,45 @@ export function defaultUserPolicyPath(home = homedir()): string {
   return join(home, '.harness', 'policy.json')
 }
 
+export class PolicyFileError extends Error {
+  constructor(readonly path: string, problem: string) {
+    super(`Harness cannot apply the policy in ${path}: ${problem} Correct the file, or remove it to use the defaults.`)
+    this.name = 'PolicyFileError'
+  }
+}
+
+const isStrings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string')
+const isBoolean = (value: unknown) => typeof value === 'boolean'
+const fieldChecks: Record<keyof HarnessPolicyDocument, [(value: unknown) => boolean, string]> = {
+  allowedProviders: [isStrings, 'a list of provider names'],
+  blockedProviders: [isStrings, 'a list of provider names'],
+  allowWorkflowWebhooks: [isBoolean, 'true or false'],
+  allowRemoteAccess: [isBoolean, 'true or false'],
+  allowTelemetry: [isBoolean, 'true or false'],
+  allowVoiceDictation: [isBoolean, 'true or false'],
+  allowExternalAgents: [isBoolean, 'true or false'],
+  textGenerationModel: [value => typeof value === 'string', 'a model name'],
+  maxRetentionDays: [value => Number.isSafeInteger(value) && (value as number) >= 1, 'a whole number of days'],
+  customPricingRates: [value => typeof value === 'object' && value !== null && !Array.isArray(value), 'an object of model rates'],
+}
+
 function readPolicyFile(path: string): HarnessPolicyDocument | null {
-  if (!path || !existsSync(path)) return null
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8'))
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    return parsed as HarnessPolicyDocument
+  let text: string
+  try { text = readFileSync(path, 'utf8') }
+  catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw new PolicyFileError(path, 'the file could not be opened.')
   }
-  catch {
-    return null
+  let parsed: unknown
+  try { parsed = JSON.parse(text) }
+  catch { throw new PolicyFileError(path, 'it is not valid JSON.') }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new PolicyFileError(path, 'it must contain a JSON object.')
+  for (const [field, [valid, expected]] of Object.entries(fieldChecks)) {
+    const value = (parsed as Record<string, unknown>)[field]
+    if (value !== undefined && !valid(value)) throw new PolicyFileError(path, `"${field}" must be ${expected}.`)
   }
+  return parsed as HarnessPolicyDocument
 }
 
 function sanitizeStringArray(input: unknown): string[] | undefined {
@@ -151,7 +185,8 @@ export function mergePolicies(
     if (!doc) return
     const allowed = sanitizeStringArray(doc.allowedProviders)
     if (allowed !== undefined) {
-      effective.allowedProviders = allowed
+      // A managed list replaces the default, but does not hand back what the user turned off.
+      effective.allowedProviders = effective.allowedProviders?.filter(kind => allowed.includes(kind)) ?? allowed
       effective.sources.allowedProviders = source
     }
     const blocked = sanitizeStringArray(doc.blockedProviders)
@@ -200,7 +235,8 @@ export function loadEffectivePolicy(options: {
   env?: Record<string, string | undefined>
 } = {}): EffectiveHarnessPolicy {
   const env = options.env ?? process.env
-  const managedPath = options.managedPath ?? env.HARNESS_POLICY_PATH ?? defaultManagedPolicyPath()
+  const machinePath = options.managedPath ?? defaultManagedPolicyPath()
+  const managedPath = existsSync(machinePath) ? machinePath : env.HARNESS_POLICY_PATH ?? machinePath
   const userPath = options.userPath ?? defaultUserPolicyPath()
   const filesLoaded: { source: 'managed' | 'user', path: string }[] = []
   const userDoc = readPolicyFile(userPath)
@@ -210,20 +246,31 @@ export function loadEffectivePolicy(options: {
   return mergePolicies(userDoc, managedDoc, filesLoaded)
 }
 
+const refusal = (source: PolicySource, what: string) =>
+  `${source === 'managed' ? 'The policy managed on this machine' : 'Your Harness policy file'} does not allow ${what}.`
+
+const featureNames = {
+  allowWorkflowWebhooks: 'workflow webhooks',
+  allowRemoteAccess: 'remote access',
+  allowTelemetry: 'telemetry',
+  allowVoiceDictation: 'voice dictation',
+  allowExternalAgents: 'external agents',
+}
+
 export function checkProviderPolicy(policy: EffectiveHarnessPolicy, driverKind: string): PolicyDecision {
   const kind = driverKind.trim().toLowerCase()
   if (policy.blockedProviders.includes(kind)) {
     return {
       allowed: false,
       source: policy.sources.blockedProviders,
-      reason: `Provider "${kind}" is blocked by ${policy.sources.blockedProviders} policy.`,
+      reason: refusal(policy.sources.blockedProviders, kind),
     }
   }
   if (policy.allowedProviders !== null && !policy.allowedProviders.includes(kind)) {
     return {
       allowed: false,
       source: policy.sources.allowedProviders,
-      reason: `Provider "${kind}" is not in the ${policy.sources.allowedProviders} policy allowlist.`,
+      reason: refusal(policy.sources.allowedProviders, kind),
     }
   }
   return { allowed: true, source: 'default' }
@@ -231,14 +278,14 @@ export function checkProviderPolicy(policy: EffectiveHarnessPolicy, driverKind: 
 
 export function checkFeaturePolicy(
   policy: EffectiveHarnessPolicy,
-  feature: 'allowWorkflowWebhooks' | 'allowRemoteAccess' | 'allowTelemetry' | 'allowVoiceDictation' | 'allowExternalAgents',
+  feature: keyof typeof featureNames,
 ): PolicyDecision {
   if (!policy[feature]) {
     const source = policy.sources[feature]
     return {
       allowed: false,
       source,
-      reason: `Feature "${feature}" is disabled by ${source} policy.`,
+      reason: refusal(source, featureNames[feature]),
     }
   }
   return { allowed: true, source: policy.sources[feature] }

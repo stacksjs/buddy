@@ -40,6 +40,8 @@ export interface RuntimeOptions {
   engine: Engine
   /** Injectable so tests bind a fake driver instead of spawning an agent. */
   resolve?: (kind: DriverKind) => Driver | null
+  /** Why policy forbids a provider here, checked before every launch. */
+  providerRefusal?: (kind: DriverKind) => string | undefined
   savedProviders?: Pick<SavedProviderInstances, 'find' | 'turnedOff'>
   chatGptCredentials?: ChatGptCredentialStore
   kiroCredentials?: KiroCredentialStore
@@ -195,6 +197,11 @@ export class ProviderRuntime {
       ? this.options.savedProviders?.find(savedId, workspace.profileId, driverKind, workspace.path) ?? undefined
       : undefined
     if (savedId !== undefined && !savedLaunch) {
+    const refusedByPolicy = this.options.providerRefusal?.(driverKind)
+    if (refusedByPolicy) {
+      await this.emit({ type: 'thread.error', sessionId, message: refusedByPolicy })
+      return null
+    }
       const turnedOff = workspace !== undefined
         && (this.options.savedProviders?.turnedOff(savedId, workspace.profileId, driverKind) ?? false)
       await this.emit({

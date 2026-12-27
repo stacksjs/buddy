@@ -101,7 +101,7 @@ import { loadWorkspaceReviewComments, pullRequestWorkspace, renderPullRequestMar
 import type { PullRequestLabelDraft, PullRequestLabelEditor, PullRequestLifecycleDraft, PullRequestReplyDraft, PullRequestReviewerDraft, PullRequestReviewerEditor } from './pull-request-workspace'
 import { TerminalHistoryStore } from './terminal-history'
 import { WorkspaceTerminals } from './workspace-terminals'
-import { loadEffectivePolicy } from './managed-policy'
+import { checkFeaturePolicy, checkProviderPolicy, loadEffectivePolicy } from './managed-policy'
 import { mcpIntegrationRoutes, McpIntegrationStores, respondMcpIntegrations } from './mcp-integrations-http'
 import { operationRoutes, OperationStores, respondOperations } from './operations-http'
 import { requestedDefinitionSource, workflowForm, workflowThreadId, workflowWorkspace } from './workflows/workspace'
@@ -132,6 +132,8 @@ export interface ServeOptions {
   kiroCredentialDirectory?: string
   /** Override the default CLI history homes for an isolated host or fixture. */
   usageHistoryHomes?: Partial<Record<HistoryProvider, string>>
+  /** Tests supply a policy. Hosts read the machine's and the user's files. */
+  policy?: typeof loadEffectivePolicy
   /** TypeScript definitions supplied by the host operator. */
   workflowDirectory?: string
   /** Disable workflow webhook ingress even when a loaded definition declares a hook. */
@@ -297,6 +299,21 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     )
   }
 
+  const loadPolicy = options.policy ?? loadEffectivePolicy
+  const startPolicy = loadPolicy()
+  if (remote) {
+    const decision = checkFeaturePolicy(startPolicy, 'allowRemoteAccess')
+    if (!decision.allowed) throw new Error(decision.reason)
+  }
+  /** Why this host may not run a provider, read fresh so a new policy applies to the next launch. */
+  function providerRefusal(kind: DriverKind): string | undefined {
+    try {
+      const decision = checkProviderPolicy(loadPolicy(), kind)
+      return decision.allowed ? undefined : decision.reason
+    }
+    catch (error) { return error instanceof Error ? error.message : String(error) }
+  }
+
   // After the bind check, so a refused start leaves no database behind.
   const databasePath = options.databasePath ?? 'database/stacks.sqlite'
   const lease = claim(databasePath)
@@ -353,6 +370,11 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           : command.type === 'settings.update' ? command.changes?.defaultPermissionMode : undefined
       if (isPermissionMode(requestedPermission) && isPermissionModeAbove(requestedPermission, permissionCeiling))
         throw new Error('This permission mode is restricted by the Harness host.')
+
+      if (command.type === 'session.create' || command.type === 'session.scratch.create' || command.type === 'session.handoff') {
+        const refusal = providerRefusal(command.driverKind)
+        if (refusal) throw new Error(refusal)
+      }
 
       if (command.type === 'profile.delete')
         deletionWorktrees.set(envelope, worktreesOfProfile(engine.current, command.profileId))
@@ -490,6 +512,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const runtime = new ProviderRuntime({
     engine,
     resolve: options.resolveDriver,
+    providerRefusal,
     savedProviders,
     chatGptCredentials,
     kiroCredentials,
@@ -629,6 +652,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     if (cached && (!refresh || (cached.refreshed && now - cached.at < 2000))) return cached.result
 
     const result = (async (): Promise<PublicProbe> => {
+      const refusal = providerRefusal(kind)
+      if (refusal) return { status: 'unavailable', message: refusal }
       const driver = resolveDriver(kind)
       if (!driver) return { status: 'unavailable' }
       try {
@@ -2836,8 +2861,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     }
   }
 
-  const effectivePolicy = loadEffectivePolicy()
-  const allowWorkflowWebhooks = options.workflowWebhooks !== false && process.env.HARNESS_WORKFLOW_WEBHOOKS !== '0' && effectivePolicy.allowWorkflowWebhooks
+  const allowWorkflowWebhooks = options.workflowWebhooks !== false && process.env.HARNESS_WORKFLOW_WEBHOOKS !== '0' && startPolicy.allowWorkflowWebhooks
   const workflowLocation = options.workflowDirectory ?? process.env.HARNESS_WORKFLOWS
   const workflows = workflowLocation
     ? await (await import('./workflows/runner')).WorkflowRunner.open(workflowLocation, databasePath, () => engine.current,
@@ -3711,7 +3735,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const site = request.headers.get('sec-fetch-site')
         if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')
           || site === 'cross-site' || site === 'same-site') return new Response(null, { status: 403 })
-        return respondMcpIntegrations(mcpIntegrations, engine.current, request, url)
+        return respondMcpIntegrations(mcpIntegrations, engine.current, request, url, loadPolicy)
       }
 
       if (operationRoutes.has(url.pathname)) {
