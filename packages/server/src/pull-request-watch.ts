@@ -208,7 +208,8 @@ export interface PullRequestWatcherOptions {
 }
 
 /** Reads each watched pull request in turn, and slows down for one that cannot be read. */
-export function watchPullRequests({ store, target, deliver, read = readWatchedPullRequest, interval = POLL_MS }: PullRequestWatcherOptions) {
+export function watchPullRequests(options: PullRequestWatcherOptions) {
+  const { store, target, deliver, read = readWatchedPullRequest, interval = POLL_MS } = options
   const abort = new AbortController()
   const waits = new Map<string, { failures: number, passes: number }>()
   let timer: ReturnType<typeof setTimeout> | undefined
