@@ -155,7 +155,6 @@ describe('profile settings scope', () => {
     expect(replay(await store.readAll()).profiles.get(client)!.settings).toEqual({ defaultDriver: 'codex' })
 
     const orphan = apply(emptyState(), {
-      id: 'evt_orphan',
       sessionId: 0,
       commandId: 'cmd_orphan',
       seq: 1,
@@ -172,7 +171,6 @@ describe('profile settings scope', () => {
 
     await engine.dispatch(envelope({ type: 'settings.update', profileId: client, changes: { defaultDriver: 'codex' } }))
     const poisoned = apply(replay(await store.readAll()), {
-      id: 'evt_retired',
       sessionId: 0,
       commandId: 'cmd_retired',
       seq: 999,

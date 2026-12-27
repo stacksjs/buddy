@@ -892,7 +892,7 @@ describe('Host settings', () => {
     }
     const presets = [{ kind: 'at', day: 'friday', time: '07:15' }, { kind: 'after', minutes: 43_200 }]
     await update(presets)
-    expect(replay(await store.read(0)).settings.snoozePresets).toEqual(presets)
+    expect(replay(await store.read(0)).settings.snoozePresets).toEqual<unknown>(presets)
     await update([...presets, presets[0]])
     expect(engine.current.settings.snoozePresets).toHaveLength(3)
     await update([])

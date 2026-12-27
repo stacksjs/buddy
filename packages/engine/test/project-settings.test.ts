@@ -151,7 +151,6 @@ describe('project settings scope', () => {
     // What an older build wrote and this one no longer accepts. The key falls
     // back to the host rather than landing in the projection as it stands.
     const poisoned = apply(replayed, {
-      id: 'evt_retired',
       sessionId: 0,
       commandId: 'cmd_retired',
       seq: 999,
@@ -163,7 +162,6 @@ describe('project settings scope', () => {
 
   it('drops an override for a project that is no longer there', () => {
     const state = apply(emptyState(), {
-      id: 'evt_orphan',
       sessionId: 0,
       commandId: 'cmd_orphan',
       seq: 1,

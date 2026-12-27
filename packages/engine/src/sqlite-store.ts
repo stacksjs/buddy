@@ -77,6 +77,14 @@ function fromRow(row: EventRow): HarnessEvent {
   }
 }
 
+/** The file is new, or was never migrated, so there is no log to read or append to. */
+export class DatabaseNotReadyError extends Error {
+  constructor(path: string) {
+    super(`The Harness database at ${path} is not set up yet. Run ./buddy migrate, then try again.`)
+    this.name = 'DatabaseNotReadyError'
+  }
+}
+
 export class SqliteStore implements EngineStore {
   private db: Database
 
@@ -90,6 +98,11 @@ export class SqliteStore implements EngineStore {
     // Harness opens this file from several places: the thread index, saved
     // accounts, a CLI command. Wait for their write rather than fail ours.
     this.db.exec('PRAGMA busy_timeout = 5000')
+    const tables = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN ('events', 'command_receipts')").all()
+    if (tables.length < 2) {
+      this.db.close()
+      throw new DatabaseNotReadyError(path)
+    }
   }
 
   close(): void {
