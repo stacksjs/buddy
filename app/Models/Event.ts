@@ -37,6 +37,14 @@ export default defineModel({
     },
   },
 
+  // Every append looks up its thread's last `seq`, and every reconnect and
+  // command retry reads by these. Neither is unique: a log written before
+  // these existed may hold a repeat, and refusing to migrate would not fix it.
+  indexes: [
+    { name: 'events_session_seq_lookup', columns: ['session_id', 'seq'] },
+    { name: 'events_command_lookup', columns: ['command_id'] },
+  ],
+
   attributes: {
     sessionId: {
       order: 1,
