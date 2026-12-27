@@ -17,6 +17,7 @@
     </p>
     <p data-model-change :hidden="!turn.modelChange" :text="turn.modelChange ? 'Switched to ' + turn.modelChange : ''" class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300"></p>
     <p data-fresh-context hidden :hidden="!turn.freshContext" class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">New session</p>
+    <p data-moved-to-worktree hidden :hidden="!turn.movedToWorktree" class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Moved to a new worktree</p>
     <p data-native-continuation :if="turn.nativeContinuationHref" class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">
       The agent continued after a <a :href="turn.nativeContinuationHref" class="underline underline-offset-2">subagent finished</a>.
     </p>

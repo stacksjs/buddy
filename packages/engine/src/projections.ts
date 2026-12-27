@@ -101,6 +101,8 @@ export interface SessionState {
   /** Whether this session asked for a checkout of its own. */
   isolate: boolean
   worktree?: WorktreeSelection
+  /** The provider conversation that began in the project folder, before the thread moved to a worktree. */
+  movedConversation?: string
   worktreeIntent?: WorktreeIntent
   combinedWorktree?: CombinedWorktreeIntent
   gitBranchAttempt?: GitBranchAttempt
@@ -151,6 +153,8 @@ export interface CheckpointState {
   vcsRef: string
   tree?: string
   repositories?: RepositoryCheckpoint[]
+  /** Taken in the project folder, before the thread moved to a worktree. It cannot be restored there. */
+  beforeWorktree?: true
   /** Set once this checkpoint has been reverted to at least once. */
   reverted: boolean
 }
@@ -191,6 +195,8 @@ export interface TurnState {
   compaction?: true
   automaticCompaction?: true
   freshContext?: true
+  /** The thread moved from its project folder to a worktree for this turn. */
+  movedToWorktree?: true
   contextCompacted?: true
   contextCompaction?: ProviderCompaction
   liveContextUsage?: ProviderContextUsage
@@ -999,6 +1005,12 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
         delete session.providerConversations
         delete session.handoff
       }
+      if (p.worktree) {
+        session.isolate = true
+        session.worktree = p.worktree
+        if (session.providerSessionId) session.movedConversation = session.providerSessionId
+        for (const checkpoint of session.checkpoints) checkpoint.beforeWorktree = true
+      }
       session.state = 'running'
       delete session.lastError
       delete session.usageLimit
@@ -1040,6 +1052,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
         ...(p.compaction ? { compaction: true } : {}),
         ...(p.automaticCompaction ? { automaticCompaction: true } : {}),
         ...(p.freshContext ? { freshContext: true } : {}),
+        ...(p.worktree ? { movedToWorktree: true } : {}),
         ...(p.replacesTurnId === undefined ? {} : { replacesTurnId: p.replacesTurnId }),
         ...(p.continuesLimitedTurnId === undefined ? {} : { continuesLimitedTurnId: p.continuesLimitedTurnId }),
         ...(p.restartedFromTurnId === undefined ? {} : { restartedFromTurnId: p.restartedFromTurnId, restartRequestedAt: event.at }),

@@ -442,6 +442,7 @@ export function viewProps(state: HarnessState, options: {
               } : {}),
               ...(turn.automaticCompaction ? { automaticCompaction: true } : {}),
               ...(turn.freshContext ? { freshContext: true } : {}),
+              ...(turn.movedToWorktree ? { movedToWorktree: true } : {}),
               restartedFromTurnId: turn.restartedFromTurnId,
               ...(turn.nativeContinuation ? {
                 nativeContinuationHref: `/s/${active.id}/subagents/${turn.nativeContinuation.sourceTurnId}/${encodeURIComponent(turn.nativeContinuation.taskId.toWellFormed())}`,
@@ -472,7 +473,7 @@ export function viewProps(state: HarnessState, options: {
               // The snapshot taken before this turn ran, which is what "undo
               // this turn" reverts to. 0 when there is none — a workspace that
               // is not a repository, or a turn from before checkpointing.
-              checkpointId: activeWorkspaceTrusted ? checkpointStarts.get(turn.id)?.id ?? 0 : 0,
+              checkpointId: activeWorkspaceTrusted && !checkpointStarts.get(turn.id)?.beforeWorktree ? checkpointStarts.get(turn.id)?.id ?? 0 : 0,
               checkpointResetsStaging: Boolean(checkpointStarts.get(turn.id)?.repositories),
               reviewRepositories: activeWorkspaceTrusted && turn.status === 'complete'
                 ? checkpointReviewRepositories(checkpointStarts.get(turn.id), checkpointEnds.get(turn.id)) : [],

@@ -3544,7 +3544,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   })
   function showQueueSend(entry) {
     return !entry.local && !entry.steering && entry.steeringIssue !== 'uncertain'
-      && editingFollowUp()?.id !== entry.id && (!uiBusy() || (!entry.freshContext && !entry.attachments?.length && !composerCompaction(entry.text, currentDriver()) && canSteer() && matchesActiveModelSelection(entry.modelSelection || entry.codexSelection)))
+      && editingFollowUp()?.id !== entry.id && (!uiBusy() || (!entry.freshContext && !entry.worktree && !entry.attachments?.length && !composerCompaction(entry.text, currentDriver()) && canSteer() && matchesActiveModelSelection(entry.modelSelection || entry.codexSelection)))
   }
   function sendQueuedFollowUp(id) {
     if (canSteer()) return followUpActions()?.steerQueued(id, runningTurnId())
@@ -14006,6 +14006,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
           responseByTurn.set(payload.turnId, '')
           if (!initialHasTurns && !liveTurns().length) currentThreadTitle.set(threadDisplayTitle(threadNavigation().title, payload.text))
           if (payload.switchedProvider || payload.freshContext) rewindableTurns.set([])
+          // Earlier turns changed the project folder, so they cannot be undone in the worktree.
+          if (payload.worktree) rewindCheckpoints.set({})
           if (threadNavigation().settledAt || threadNavigation().snoozedUntil)
             threadNavigation.update(previous => ({ ...previous, settledAt: null, snoozedUntil: null, settledAutomatically: false }))
           steerableTurn.set(0)
@@ -14022,6 +14024,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
             terminalExcerpts: payload.terminalExcerpts ?? [],
             automaticCompaction: payload.automaticCompaction === true,
             freshContext: payload.freshContext === true,
+            movedToWorktree: Boolean(payload.worktree),
             restartedFromTurnId: payload.restartedFromTurnId,
             nativeContinuationHref: payload.nativeContinuation
               ? '/s/' + activeSessionId + '/subagents/' + payload.nativeContinuation.sourceTurnId + '/' + encodeURIComponent(payload.nativeContinuation.taskId.toWellFormed()) : '',

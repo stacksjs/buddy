@@ -22,6 +22,7 @@
         <span data-queued-attachments :hidden="!(entry.fileNames?.length || entry.attachments?.length)" class="min-w-0 break-words text-neutral-600 dark:text-neutral-300" :text="(entry.fileNames ?? entry.attachments?.map(file => file.name) ?? []).join(', ')"></span>
         <div class="flex flex-wrap gap-1 items-center">
           <span data-queued-fresh-session hidden :hidden="!entry.freshContext" class="text-neutral-600 dark:text-neutral-300">New session</span>
+          <span data-queued-worktree hidden :hidden="!entry.worktree" class="text-neutral-600 dark:text-neutral-300">Moves to a new worktree</span>
           <span data-queued-model :hidden="matchesActiveModelSelection(entry.modelSelection || entry.codexSelection)" :text="(entry.modelSelection || entry.codexSelection)?.model || ''" class="text-neutral-600 dark:text-neutral-300"></span>
           <span :hidden="editingFollowUp()?.id !== entry.id" class="text-neutral-600 dark:text-neutral-300">Editing in composer</span>
           <span :hidden="!entry.local" class="text-neutral-600 dark:text-neutral-300" :text="entry.local ? (entry.error || 'Waiting to sync') : ''"></span>

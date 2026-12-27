@@ -1,7 +1,7 @@
 import type { CodexTurnSelection, ModelTurnSelection } from './commands'
 import type { ComposerAttachment } from './composer-attachments'
 import type { TerminalExcerpt } from './terminal-excerpts'
-import type { EventPayload } from './events'
+import type { EventPayload, WorktreeSelection } from './events'
 
 export type SteeringOutcome = 'delivered' | 'rejected' | 'uncertain'
 
@@ -14,6 +14,8 @@ export interface QueuedFollowUp {
   modelSelection?: ModelTurnSelection
   modelName?: string
   freshContext?: true
+  /** The thread moves to a worktree of its own before this message is sent. */
+  worktree?: WorktreeSelection
   steering?: { requestId: string, turnId: number }
   steeringIssue?: Exclude<SteeringOutcome, 'delivered'>
 }

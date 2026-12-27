@@ -193,6 +193,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/secret-request
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-worktree-move.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/worktree-move
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-terminal-typography.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/terminal-typography

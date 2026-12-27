@@ -469,7 +469,8 @@ export class ProviderRuntime {
     }
 
     const promptText = appendReferencedThreadContext(this.options.engine.current, session, text, textWithPromptContext(text, turn.terminalExcerpts))
-    if (turn.freshContext) await this.stopSession(sessionId)
+    // A process keeps the folder it started in.
+    if (turn.freshContext || turn.movedToWorktree) await this.stopSession(sessionId)
     const savedHandoff = continuation ? undefined : session.handoff
     const handoff = savedHandoff?.pending ? savedHandoff : undefined
     const recoverable = Boolean(savedHandoff && !savedHandoff.resumeNative && !compaction
@@ -580,7 +581,8 @@ export class ProviderRuntime {
         || restartedTurn?.id !== turn.restartedFromTurnId || restartedTurn.boundProviderSessionId !== providerSessionId))
         throw new Error('The original provider conversation is unavailable for restart continuation.')
       const nativeFork = Boolean(providerSessionId && session.fork?.nativeSessionId === providerSessionId)
-      const forkResume = nativeFork && session.driverKind === 'claude' && session.worktreePath ? { forkAcrossWorktrees: true as const } : undefined
+      const recordedElsewhere = nativeFork || Boolean(providerSessionId && session.movedConversation === providerSessionId)
+      const forkResume = recordedElsewhere && session.driverKind === 'claude' && session.worktreePath ? { forkAcrossWorktrees: true as const } : undefined
       const claudeConversation = session.driverKind === 'claude' ? returning ?? providerConversation(session) : undefined
       const resumeSessionAt = providerSessionId && claudeConversation?.providerSessionId === providerSessionId ? claudeConversation.resumeSessionAt : undefined
       const claudeResume = resumeSessionAt ? { ...forkResume, resumeSessionAt } : forkResume

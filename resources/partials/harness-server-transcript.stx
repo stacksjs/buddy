@@ -20,6 +20,7 @@
     </details>@endif
     @if(turn.modelChangeHtml)<p data-model-change class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Switched to {!! turn.modelChangeHtml !!}</p>@endif
     @if(turn.freshContext)<p data-fresh-context class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">New session</p>@endif
+    @if(turn.movedToWorktree)<p data-moved-to-worktree class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Moved to a new worktree</p>@endif
     @if(turn.nativeContinuationHref)
       <p data-native-continuation class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">
         The agent continued after a <a href="{{ turn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.
@@ -215,6 +216,7 @@
     </details>@endif
     @if(liveTurn.modelChangeHtml)<p data-model-change class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Switched to {!! liveTurn.modelChangeHtml !!}</p>@endif
     @if(liveTurn.freshContext)<p data-fresh-context class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">New session</p>@endif
+    @if(liveTurn.movedToWorktree)<p data-moved-to-worktree class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Moved to a new worktree</p>@endif
     @if(liveTurn.nativeContinuationHref)
       <p data-native-continuation class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">
         The agent continued after a <a href="{{ liveTurn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.

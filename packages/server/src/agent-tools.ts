@@ -1,10 +1,10 @@
 /**
  * Thread tools for agents: an MCP server Harness hosts itself, so an agent can
- * read, rename, message, and start threads in its own profile, and ask the user
- * for a secret without it entering the conversation.
+ * read, rename, message, and start threads in its own profile, ask the user for
+ * a secret without it entering the conversation, and move to a worktree.
  *
  * The tools and the rule that work never gains access follow T3 Code's
- * orchestrator toolkit and its secret requests (MIT). The limit on relayed messages is Harness's own.
+ * orchestrator toolkit, its secret requests, and its worktree handoff (MIT). The limit on relayed messages is Harness's own.
  */
 import type { ClientCommand, HarnessEvent, InputQuestion, InputResponse, PermissionMode } from '@harness/contract'
 import type { HarnessState, SessionState } from '@harness/engine'
@@ -37,6 +37,8 @@ export interface AgentToolsHost {
   advance: (sessionId: number) => void
   /** Shows the user a question in a thread, and returns its id if the turn is still running. */
   ask: (sessionId: number, turnId: number, questions: InputQuestion[]) => Promise<string | undefined>
+  /** Queues a message that continues the thread in a worktree of its own. */
+  moveToWorktree: (sessionId: number, turnId: number, text: string, baseBranch?: string) => Promise<void>
   /** Saves a secret to a private file on this host and returns its path. */
   keepSecret: (value: string) => Promise<string>
 }
@@ -82,6 +84,10 @@ const tools = {
     title: string('A short title.', 200),
     worktree: { type: 'boolean', description: 'Give the thread its own Git worktree, so it does not edit the same files.' },
   }, ['message']),
+  worktree_move: tool('Move this thread to its own Git worktree and branch, so its work does not touch the project folder. It happens when your turn ends, and you then continue there. Uncommitted changes in the project folder are not copied. Use it only when the user wants the work kept separate.', {
+    next: string('What you will do there. You get this as your next message, and the user can change it first.', 20_000),
+    base_branch: string('The branch to start from. The default is the commit the project has checked out.', 200),
+  }, ['next'], { destructiveHint: false }),
   secret_request: tool('Ask the user for a key, token, or password you need. They type it in a private field, and you get the path of a file that holds it. Never ask for one in a message. If the answer is still being waited for, call again with the same name.', {
     name: string('What to call it, like an environment variable: STRIPE_API_KEY.', 64),
     reason: string('Why you need it, and where the user can find it.', 240),
@@ -313,6 +319,14 @@ export class AgentTools {
     await this.host.dispatch({ type: 'session.organize', sessionId, action: 'rename', title: oneLine(String(args.title ?? args.message), args.title ? 200 : 80) })
     this.host.launch(await this.host.dispatch({ type: 'session.turn.start', sessionId, text: this.relayed(caller, relay, args.message) }))
     return this.describe(this.target(caller, sessionId))
+  }
+
+  private async worktree_move({ caller, args }: Call) {
+    const turn = caller.turns.at(-1)
+    if (!turn || !working(caller)) throw new ToolProblem('This thread\'s turn has ended.')
+    const base = args.base_branch === undefined ? undefined : String(args.base_branch).trim()
+    await this.host.moveToWorktree(caller.id, turn.id, `Continue in this thread's new Git worktree. Your note from before the move:\n\n${args.next}`, base)
+    return { status: 'scheduled', note: 'End your turn now. Harness then makes the worktree and sends you your note there. Do not edit more files in the project folder.' }
   }
 
   private async secret_request({ caller, args, signal }: Call) {

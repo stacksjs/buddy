@@ -1033,6 +1033,20 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       } }]
     }
 
+    case 'thread.worktree.move': {
+      const session = state.sessions.get(command.sessionId)
+      const workspace = session && state.workspaces.get(session.workspaceId)
+      if (!session || !workspace?.trusted || session.navigation?.archivedAt || !isTurnActive(session.state) || session.turns.at(-1)?.id !== command.turnId)
+        throw new InvalidCommand('This thread\'s turn has ended.')
+      if (session.isolate || session.worktreePath || session.importedCheckoutPath)
+        throw new InvalidCommand('This thread already has a checkout of its own.')
+      if (workspace.scratch) throw new InvalidCommand('Open a project before moving to a worktree.')
+      if (session.importedNative) throw new InvalidCommand('This imported conversation can only continue in its original folder.')
+      if (session.followUps.entries.some(entry => entry.worktree))
+        throw new InvalidCommand('This thread already moves to a worktree when its turn ends.')
+      return [{ sessionId: session.id, commandId, at, payload: { type: 'queue.added', entry: { id: commandId, text: followUpText(command.text, false), worktree: command.worktree } } }]
+    }
+
     case 'thread.worktree.reserve': {
       const session = state.sessions.get(command.sessionId)
       if (!session?.isolate || !state.workspaces.get(session.workspaceId)?.trusted || session.navigation?.archivedAt)
@@ -1173,7 +1187,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       const checkpoint = command.restoreFiles === true
         ? session.checkpoints.find(point => point.kind === 'turn-start' && point.turnId === command.turnId)
         : undefined
-      if (command.restoreFiles === true && (!isolatedRewindScope(state, session) || !checkpoint))
+      if (command.restoreFiles === true && (!isolatedRewindScope(state, session) || !checkpoint || checkpoint.beforeWorktree))
         throw new InvalidCommand('Reverting files with the conversation requires an isolated worktree and an earlier checkpoint.')
       return [{ sessionId: session.id, commandId, at, payload: {
         type: 'turn.rewind-requested', turnId: command.turnId, operation: commandId, point,
@@ -1206,6 +1220,8 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       const checkpoint = session.checkpoints.find(c => c.id === command.checkpointId)
       if (!checkpoint)
         throw new InvalidCommand(`no such checkpoint: ${command.checkpointId}`)
+      if (checkpoint.beforeWorktree)
+        throw new InvalidCommand('This turn changed the project folder, and the thread has since moved to a worktree. Undo it from the project instead.')
       if (!state.workspaces.get(session.workspaceId)?.trusted)
         throw new InvalidCommand('Trust this workspace before rewinding its files.')
       if (checkoutBranchPending(state, session)) throw new InvalidCommand('Wait for the Git branch action to finish.')
@@ -1409,7 +1425,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           throw new InvalidCommand('The queued terminal excerpts changed. Reopen the message to make changes.')
         const excerpts = terminalExcerpts ?? entry.terminalExcerpts
         const text = followUpText(command.text, Boolean(entry.attachments?.length || excerpts?.length))
-        if (((entry.attachments?.length || excerpts?.length || entry.freshContext) && isCompactCommand(text, session.driverKind)) || isClearCommand(text))
+        if (((entry.attachments?.length || excerpts?.length || entry.freshContext || entry.worktree) && isCompactCommand(text, session.driverKind)) || isClearCommand(text))
           throw new InvalidCommand('Write a message to start the fresh provider session.')
         return emit({ type: 'queue.edited', id: entry.id, text, ...(terminalExcerpts !== undefined ? { terminalExcerpts } : {}) })
       }
@@ -1446,6 +1462,8 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       if (!entry) throw new InvalidCommand('This message is no longer queued.')
       if ('freshContext' in entry && entry.freshContext)
         throw new InvalidCommand('A fresh session must wait for the current turn to finish.')
+      if ('worktree' in entry && entry.worktree)
+        throw new InvalidCommand('This message moves the thread to a worktree, so it waits for the current turn to finish.')
       if (isClearCommand(entry.text))
         throw new InvalidCommand('Use a fresh session with the next message.')
       if (isCompactCommand(entry.text, session.driverKind))
@@ -1528,7 +1546,10 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
         if (!id || command.confirmResend !== true)
           throw new InvalidCommand('Use Send again on the message whose delivery could not be confirmed.')
       }
-      return [{ sessionId: session.id, commandId, at, payload: turnStarted(session, entry.text, entry, entry.id, entry.freshContext === true, entry.attachments, entry.terminalExcerpts) }]
+      return [{ sessionId: session.id, commandId, at, payload: {
+        ...turnStarted(session, entry.text, entry, entry.id, entry.freshContext === true, entry.attachments, entry.terminalExcerpts),
+        ...(entry.worktree && !session.isolate && !session.worktreePath ? { worktree: entry.worktree } : {}),
+      } }]
     }
 
     case 'thread.turn.interrupt': {

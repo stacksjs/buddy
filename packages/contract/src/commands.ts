@@ -249,6 +249,8 @@ export type InternalCommand =
   | { type: 'thread.pull-request.link', sessionId: number, pullRequest: RepositoryPullRequest }
   | { type: 'thread.pull-request.title', sessionId: number, repository: string, number: number, title: string }
   | { type: 'thread.issue.set', sessionId: number, issue: IssueReference, linked: boolean }
+  /** Queues a message that moves the thread to a worktree when it is sent. */
+  | { type: 'thread.worktree.move', sessionId: number, turnId: number, text: string, worktree: WorktreeSelection }
   | { type: 'thread.worktree.reserve', sessionId: number, intent: WorktreeIntent }
   | { type: 'thread.worktree.set', sessionId: number, worktreePath: string, branch: string }
   | { type: 'thread.worktree.restored', sessionId: number }

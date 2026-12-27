@@ -97,6 +97,12 @@ async function commitAt(path: string, ref: string): Promise<string | null> {
   return result.ok ? result.out.trim() : null
 }
 
+/** Whether a branch exists here or on origin, by its short name. */
+export async function hasBranch(path: string, name: string): Promise<boolean> {
+  if (!(await git(path, ['check-ref-format', `refs/heads/${name}`])).ok) return false
+  return Boolean(await commitAt(path, `refs/heads/${name}`) ?? await commitAt(path, `refs/remotes/origin/${name}`))
+}
+
 export async function checkoutAtCommit(path: string, commit: string): Promise<string | null> {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(commit)) return null
   return await commitAt(path, commit) === commit ? commit : null

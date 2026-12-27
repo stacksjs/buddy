@@ -2,7 +2,7 @@ import type { ClientCommand, PermissionMode } from '@harness/contract'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { derivedId } from '@harness/engine'
@@ -12,7 +12,7 @@ import { prepareDatabase, TestClient } from './fixtures/host'
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'harness-agent-tools-')))
 type Server = { url: string, headers: Record<string, string> }
-type Turn = { text: string, server: Server, finish: (reply?: string) => void }
+type Turn = { text: string, folder: string, resumed?: string, server: Server, finish: (reply?: string) => void }
 const turns: Turn[] = []
 let host: Awaited<ReturnType<typeof serve>>
 let next = 0
@@ -66,7 +66,8 @@ beforeAll(async () => {
       return {
         async *startTurn(input) {
           const done = Promise.withResolvers<string>()
-          turns.push({ text: input.text, server: config.mcpServers![0] as unknown as Server, finish: (reply = 'Done.') => done.resolve(reply) })
+          turns.push({ text: input.text, folder: config.workspacePath, resumed: input.providerSessionId, server: config.mcpServers![0] as unknown as Server, finish: (reply = 'Done.') => done.resolve(reply) })
+          yield { type: 'session-bound', providerSessionId: input.providerSessionId ?? crypto.randomUUID() }
           const reply = await done.promise
           yield { type: 'assistant-delta', text: reply }
           yield { type: 'turn-complete', finalResponse: reply, tokensIn: 1, tokensOut: 1, costMicros: 0 }
@@ -96,7 +97,7 @@ afterAll(async () => {
 it('offers tools to a standard client, and lists only this profile', async () => {
   const [here, there] = [await open(project), await open(elsewhere)]
   const { client, call, turn } = await agent(here, 'Fix the login page')
-  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['thread_list', 'thread_read', 'thread_wait', 'thread_rename', 'thread_send', 'thread_create', 'secret_request'])
+  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['thread_list', 'thread_read', 'thread_wait', 'thread_rename', 'thread_send', 'thread_create', 'worktree_move', 'secret_request'])
   const listed = await call('thread_list')
   expect(listed).toMatchObject({ this_thread: here, threads: [{ thread_id: here, title: 'Fix the login page', project: 'app', state: 'running' }] })
   for (const [name, args] of [['thread_read', {}], ['thread_wait', {}], ['thread_send', { message: 'hi' }], ['thread_rename', { title: 'Mine' }]] as const)
@@ -181,13 +182,16 @@ it('refuses other callers, pages, stopped agents, and threads that turned it off
   expect(log).not.toContain('Bearer')
 })
 
-/** Answers the way a page does, because only that reaches the waiting agent. */
+/** Sends a command the way a page does, because only that runs an agent or answers one. */
+async function fromPage(command: ClientCommand, done: () => unknown) {
+  const page = await TestClient.connect(`ws://127.0.0.1:${host.server.port}/ws`)
+  page.send({ t: 'dispatch', envelope: { id: `agent-tools-${++next}`, at: Date.now(), command } })
+  await until(() => Boolean(done()))
+  page.close()
+}
 async function answer(sessionId: number, response: { value: string } | { answers: null }) {
   const pending = await until(() => session(sessionId).pendingInputs[0])
-  const page = await TestClient.connect(`ws://127.0.0.1:${host.server.port}/ws`)
-  page.send({ t: 'dispatch', envelope: { id: `agent-tools-${++next}`, at: Date.now(), command: { type: 'session.input.respond', sessionId, requestId: pending.requestId, ...response } } })
-  await until(() => !session(sessionId).pendingInputs.length)
-  page.close()
+  await fromPage({ type: 'session.input.respond', sessionId, requestId: pending.requestId, ...response } as ClientCommand, () => !session(sessionId).pendingInputs.length)
   return pending
 }
 
@@ -223,4 +227,62 @@ it('takes no for an answer, and closes a request with its turn', async () => {
   await until(() => session(id).pendingInputs[0])
   turn.finish()
   expect(await unanswered).toMatch(/closed when the turn stopped|turn has ended/u)
+})
+
+it('moves a thread to its own worktree when the turn ends', async () => {
+  const path = join(folder, 'repository')
+  mkdirSync(path)
+  const git = (cwd: string, ...args: string[]) => {
+    const run = Bun.spawnSync(['git', '-C', cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', ...args])
+    if (!run.success) throw new Error(run.stderr.toString())
+    return run.stdout.toString().trim()
+  }
+  git(path, 'init', '-q', '-b', 'main')
+  writeFileSync(join(path, 'app.ts'), 'one\n')
+  git(path, 'add', '.')
+  git(path, 'commit', '-qm', 'Start')
+  await send({ type: 'workspace.register', path, trusted: true })
+  const workspace = [...host.engine.current.workspaces.values()].find(row => row.path === path)!.id
+  const id = await open(workspace)
+  await fromPage({ type: 'session.turn.start', sessionId: id, text: 'Try a rewrite' }, () => turns.some(turn => turn.text === 'Try a rewrite'))
+  const first = await started('Try a rewrite')
+  expect(first.folder).toBe(path)
+  const call = (args: object) => fetch(first.server.url, { method: 'POST', headers: { ...first.server.headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'worktree_move', arguments: args } }) })
+    .then(reply => reply.json()).then(reply => reply.result as { isError: boolean, content: { text: string }[] })
+  expect((await call({ next: 'Go', base_branch: 'missing' })).content[0]!.text).toBe('This project has no branch named missing.')
+  expect(await call({ next: 'Rewrite the parser', base_branch: 'main' })).toMatchObject({ isError: false })
+  expect((await call({ next: 'Again' })).content[0]!.text).toContain('already moves to a worktree')
+  expect(session(id).followUps.entries).toMatchObject([{ worktree: { baseBranch: 'main' } }])
+  // Nothing moves while the agent still works in the project folder.
+  expect(session(id).worktreePath).toBe('')
+  await expect(send({ type: 'session.turn.steer', sessionId: id, turnId: 1, id: session(id).followUps.entries[0]!.id })).rejects.toThrow()
+  writeFileSync(join(path, 'app.ts'), 'edited in the project\n')
+  first.finish()
+
+  const second = await started('Rewrite the parser')
+  expect(second.folder).toBe(session(id).worktreePath)
+  expect(second.folder).not.toBe(path)
+  expect(second.resumed).toBe(session(id).turns[0]!.boundProviderSessionId)
+  expect(readFileSync(join(second.folder, 'app.ts'), 'utf8')).toBe('one\n')
+  expect(git(second.folder, 'branch', '--show-current')).toBe('harness/session-' + id)
+  writeFileSync(join(second.folder, 'new.ts'), 'two\n')
+  second.finish()
+  await until(() => session(id).state === 'idle')
+  expect(readFileSync(join(path, 'app.ts'), 'utf8')).toBe('edited in the project\n')
+  expect(existsSync(join(path, 'new.ts'))).toBe(false)
+
+  // Undo stays with the folder each turn changed.
+  const [before, after] = [1, 2].map(turnId => session(id).checkpoints.find(point => point.turnId === turnId && point.kind === 'turn-start')!)
+  await expect(send({ type: 'session.checkpoint.revert', sessionId: id, checkpointId: before!.id })).rejects.toThrow('has since moved to a worktree')
+  await fromPage({ type: 'session.checkpoint.revert', sessionId: id, checkpointId: after!.id }, () => !existsSync(join(second.folder, 'new.ts')))
+  expect(readFileSync(join(path, 'app.ts'), 'utf8')).toBe('edited in the project\n')
+})
+
+it('only moves a project thread that has no checkout of its own', async () => {
+  const id = await open(project)
+  const { call, turn } = await agent(id, 'Stay here')
+  expect(await call('worktree_move', { next: 'Go' })).toBe('This project is not a Git repository, so it cannot have worktrees.')
+  expect(session(id).followUps.entries).toHaveLength(0)
+  turn.finish()
 })

@@ -65,6 +65,7 @@ import type { ProjectSetupScope, SettlementReceipt } from './project-setup'
 import { ProjectSetup } from './project-setup'
 import { respondTranscriptHighlightWorker, TRANSCRIPT_HIGHLIGHT_WORKER } from './transcript-highlight-asset'
 import { projectWorktreeLayout, resolveProjectRepository, scanProjectRepositories } from './project-repositories'
+import { hasBranch } from './worktree'
 import { findPromptLinkProject, linkedProject, promptLinkProjects } from './prompt-link-projects'
 import { parsePullRequest, promptLinkKeys } from './prompt-links'
 import { fetchPullRequest, findPullRequestThread } from './pull-request-links'
@@ -567,6 +568,20 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       return events.length ? id : undefined
     },
     keepSecret: value => composerSecrets.keep(value),
+    async moveToWorktree(sessionId, turnId, text, baseBranch) {
+      const project = engine.current.workspaces.get(engine.current.sessions.get(sessionId)?.workspaceId ?? 0)
+      if (!project) return
+      if (!project.scratch) {
+        const repository = await isWorkspaceGitRoot(project.path)
+        if (!repository && !(await scanProjectRepositories(project.path)).length)
+          throw new InvalidCommand('This project is not a Git repository, so it cannot have worktrees.')
+        if (repository && baseBranch && !await hasBranch(project.path, baseBranch))
+          throw new InvalidCommand(`This project has no branch named ${baseBranch}.`)
+      }
+      const { events } = await engine.dispatchInternal({ id: 'agent_tool_' + crypto.randomUUID(), at: Date.now(),
+        command: { type: 'thread.worktree.move', sessionId, turnId, text, worktree: { baseBranch: baseBranch ?? 'HEAD' } } })
+      broadcast(events)
+    },
   })
   const runtime = new ProviderRuntime({
     agentTools,
@@ -1628,7 +1643,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return Response.json({ ...options, repositories, hasProjectRepository: rootIsGit ?? options.isRepository }, { headers })
       }
 
-      const baseline = checkpointRef(session?.checkpoints[0], repository || '')
+      const baseline = checkpointRef(session?.checkpoints.find(point => !point.beforeWorktree), repository || '')
       const context = operation === 'context'
       const ignoreWhitespace = url.searchParams.get('ignoreWhitespace') === '1'
       const readContext = (diff: NonNullable<Awaited<ReturnType<typeof reviewWorkspaceDiff>>>) =>
@@ -2531,7 +2546,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     const next = session?.followUps.entries[0]
     if (!session || session.state !== 'idle' || session.followUps.held || !next
       || session.followUps.entries.some(entry => entry.steering)) return
-    if (runtime.hasBackgroundSubagents(sessionId) && (!runtime.canReuseBackgroundQuery(sessionId) || next.freshContext
+    if (runtime.hasBackgroundSubagents(sessionId) && (!runtime.canReuseBackgroundQuery(sessionId) || next.freshContext || next.worktree
       || (next.modelSelection && (next.modelSelection.model !== session.model || next.modelSelection.effort !== session.reasoningEffort)))) return
     void engine.dispatchInternal({
       id: `queue_advance_${crypto.randomUUID()}`, at: Date.now(),
