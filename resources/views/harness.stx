@@ -59,6 +59,7 @@ export const codecUrl = $props.codecUrl || ''
 export const nativeProbeUrl = $props.nativeProbeUrl || ''
 export const desktopEnvironmentSwitch = Boolean($props.desktopEnvironmentSwitch)
 export const desktopTailnet = $props.desktopTailnet || null
+export const appUpdate = $props.appUpdate || null
 // The sequence this render already contains. The socket resumes from here so a
 // load replays only what is missing.
 export const sinceSeq = $props.sinceSeq || 0
@@ -220,6 +221,7 @@ defineClientPayload({
   initialDiffColorScheme,
   keybindings,
   desktopEnvironmentSwitch,
+  appUpdate,
   hostSettings,
   modelSelectionDrivers,
   canChangePermissions,
@@ -2273,6 +2275,16 @@ defineClientPayload({
       <section :hidden="settingsSelection() !== 'about'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="about" tabindex="-1">About</h3>
         <div class="max-w-prose">
+          @if(appUpdate)
+            <div data-app-update class="flex flex-wrap gap-3 items-center justify-between mb-4 py-2">
+              <div class="flex-1 min-w-0">
+                <p class="m-0 font-medium text-sm">Harness {{ appUpdate.version }}</p>
+                <p role="status" :data-failed="appUpdateState().failed ? 'true' : null" :text="appUpdateState().sentence" class="mb-0 mt-1 text-neutral-600 text-xs dark:text-neutral-300">{{ appUpdate.sentence }}</p>
+              </div>
+              <button type="button" :hidden="!appUpdateState().action" :disabled="appUpdateState().busy" @click="continueAppUpdate" :text="appUpdateState().label"
+                class="px-3 min-h-11 font-medium text-xs whitespace-nowrap hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">{{ appUpdate.label }}</button>
+            </div>
+          @endif
           @if(canLaunchWorkspaceEditor)
             <h4 class="mb-2 font-medium text-sm">Support</h4>
             <div class="flex flex-wrap gap-3 items-center justify-between mb-4 py-2">
@@ -9026,6 +9038,33 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     catch {
       pairLinkBox.current?.select()
       pairCopyStatus.set('Select and copy the pairing link.')
+    }
+  }
+
+  const appUpdateState = state(appUpdate || { sentence: '', action: null, label: '', busy: false, failed: false })
+  async function readAppUpdate(init) {
+    const response = await fetch('/desktop/update', init)
+    const result = await response.json().catch(() => null)
+    if (!response.ok || !result) throw new Error(result?.error || 'Could not reach Harness.')
+    return result
+  }
+  async function continueAppUpdate() {
+    const { action, sentence } = appUpdateState()
+    if (!action || appUpdateState().busy) return
+    appUpdateState.set({ ...appUpdateState(), busy: true, failed: false, sentence: action === 'relaunch' ? 'Restarting Harness…' : sentence })
+    try {
+      let next = await readAppUpdate({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) })
+      // A restart ends this page, so there is nothing further to ask.
+      if (action === 'relaunch') return
+      appUpdateState.set(next)
+      while (next.busy) {
+        await sleep(1000)
+        next = await readAppUpdate()
+        appUpdateState.set(next)
+      }
+    }
+    catch (error) {
+      appUpdateState.set({ ...appUpdateState(), action: 'check', label: 'Check for updates', busy: false, failed: true, sentence: error.message || 'Could not update Harness.' })
     }
   }
 

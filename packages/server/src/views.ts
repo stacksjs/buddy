@@ -73,6 +73,8 @@ export interface ViewProps {
   environmentLabel: string
   desktopEnvironmentSwitch: boolean
   desktopTailnet?: DesktopTailnetState
+  /** Set in the installed app, on the computer it runs on. */
+  appUpdate?: AppUpdateView
   canLaunchWorkspaceEditor: boolean
   canChangePermissions: boolean
   sleepInhibitorAvailable: boolean
@@ -194,6 +196,8 @@ export function viewProps(state: HarnessState, options: {
   environmentLabel?: string
   desktopEnvironmentSwitch?: boolean
   desktopTailnet?: DesktopTailnetState
+  /** Set in the installed app, on the computer it runs on. */
+  appUpdate?: AppUpdateView
   canLaunchWorkspaceEditor?: boolean
   canChangePermissions?: boolean
   sleepInhibitorAvailable?: boolean
@@ -303,6 +307,7 @@ export function viewProps(state: HarnessState, options: {
     environmentLabel: options.environmentLabel ?? 'Harness host',
     desktopEnvironmentSwitch: options.desktopEnvironmentSwitch === true,
     desktopTailnet: options.desktopTailnet,
+    appUpdate: options.appUpdate,
     canLaunchWorkspaceEditor: options.canLaunchWorkspaceEditor === true,
     canChangePermissions: options.canChangePermissions === true,
     sleepInhibitorAvailable: options.sleepInhibitorAvailable === true,

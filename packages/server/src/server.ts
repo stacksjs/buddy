@@ -25,6 +25,7 @@ import { AccessControl, isLoopbackHost, matchesLoopbackTlsOrigin, sessionCookie,
 import { appRoot, defaultDatabasePath } from './app-root'
 import { toSvg } from 'ts-qr-codes'
 import type { DesktopTailnetState, EnvironmentRouteFailure } from './direct-environment'
+import { type AppUpdater, appUpdatePath, appUpdateView, startAppUpdate } from './app-update'
 import { desktopEnvironmentSwitchPath, desktopSshSwitchPath, desktopTailnetPath, directOrigin, environmentOpenPath, environmentProbePath, environmentReturnPath, environmentsPath, environmentVerifyPath, isEnvironmentId, tailnetHttpsOrigin } from './direct-environment'
 import { describeEnvironment, environmentLabel } from './environment-identity'
 import { ASSET_PREFIX, AssetCache, respondStxAsset } from './assets'
@@ -124,6 +125,8 @@ export interface ServeOptions {
   craftExecutable?: string
   /** Chromium executable selected by the host for isolated browser previews. */
   previewBrowserExecutable?: string
+  /** Lets the installed app replace itself with a newer release. */
+  appUpdater?: AppUpdater
   switchDesktopEnvironment?: (origin: string) => Promise<void>
   switchDesktopSsh?: (input: unknown, signal: AbortSignal) => Promise<void>
   desktopTailnet?: {
@@ -2986,6 +2989,19 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (!access && !isLoopbackHost(url.hostname))
         return new Response('Open Harness at http://127.0.0.1 on its host.', { status: 403, headers: { 'cache-control': 'no-store' } })
 
+      if (url.pathname === appUpdatePath) {
+        const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
+        if (!options.appUpdater) return reply({ error: 'Only the installed app updates itself.' }, 404)
+        if (!canManageDevices(request, url, srv?.requestIP(request)?.address ?? '')) return reply({ error: 'Update Harness on its host.' }, 403)
+        if (request.method === 'GET') return reply(appUpdateView(await options.appUpdater.getStatus()))
+        if (request.method !== 'POST') return reply({ error: 'Use GET or POST.' }, 405)
+        if (request.headers.get('origin') !== url.origin) return reply({ error: 'Update Harness from its own window.' }, 403)
+        const body = await request.json().catch(() => null) as { action?: unknown } | null
+        srv?.timeout(request, 60)
+        const view = await startAppUpdate(options.appUpdater, body?.action)
+        return view ? reply(view) : reply({ error: 'Unknown update action.' }, 400)
+      }
+
       if (url.pathname === desktopTailnetPath) {
         const reply = (error: string, status: number) => Response.json({ error }, { status, headers: { 'cache-control': 'no-store' } })
         if (!options.desktopTailnet) return reply('Tailscale controls are available on the local desktop.', 404)
@@ -4581,6 +4597,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           environmentLabel: hostEnvironmentLabel,
           desktopEnvironmentSwitch: Boolean(options.switchDesktopEnvironment) && manageDevices,
           desktopTailnet: manageDevices ? options.desktopTailnet?.status() : undefined,
+          appUpdate: manageDevices && options.appUpdater ? appUpdateView(await options.appUpdater.getStatus()) : undefined,
           canLaunchWorkspaceEditor,
           canChangePermissions: canUseHostPrivileges(request, url),
           sleepInhibitorAvailable: Boolean(launchSleepInhibitor),
