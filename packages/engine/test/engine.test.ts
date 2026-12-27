@@ -355,6 +355,22 @@ describe('Engine — the M1 exit criterion', () => {
     expect(session.reasoningEffort).toBe(undefined)
   })
 
+  it('keeps a Muse Code model, effort and access mode', async () => {
+    const { engine } = await bootedEngine()
+    const { workspaceId } = await withWorkspace(engine)
+    const create = envelope({ type: 'session.create', workspaceId, driverKind: 'muse', model: 'muse-one', reasoningEffort: 'high', permissionMode: 'auto' })
+    const sessionId = derivedId(create.id)
+    await engine.dispatch(create)
+    expect(engine.current.sessions.get(sessionId)).toMatchObject({ model: 'muse-one', reasoningEffort: 'high', permissionMode: 'auto' })
+    const started = await engine.dispatch(envelope({ type: 'session.turn.start', sessionId, text: 'Start', modelSelection: { model: 'muse-two', effort: 'low' } }))
+    expect(started.events[0]?.payload).toMatchObject({ modelSelection: { model: 'muse-two', effort: 'low' } })
+    // Muse has no mode that accepts file edits and asks about the rest.
+    await expect(engine.dispatch(envelope({ type: 'session.create', workspaceId, driverKind: 'muse', permissionMode: 'auto-accept-edits' })))
+      .rejects.toThrow('Choose a permission mode supported by this provider')
+    await expect(engine.dispatch(envelope({ type: 'session.create', workspaceId, driverKind: 'muse', reasoningEffort: 'high' })))
+      .rejects.toThrow('specific Muse Code model')
+  })
+
   it('rejects Codex model options on an unselected model, a different provider, or an invalid tier', async () => {
     const { engine } = await bootedEngine()
     const { workspaceId } = await withWorkspace(engine)

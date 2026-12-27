@@ -303,7 +303,7 @@ export function viewProps(state: HarnessState, options: {
       mode,
       ...permissionLabels[mode],
       restricted: isPermissionModeAbove(mode, options.permissionCeiling),
-      providers: mode === 'approval-required' ? null : (['claude', 'codex'] as const).filter(provider => supportsPermissionMode(provider, mode)),
+      providers: mode === 'approval-required' ? null : (['claude', 'codex', 'muse'] as const).filter(provider => supportsPermissionMode(provider, mode)),
     })),
     canInitializeGit: Boolean(options.canLaunchWorkspaceEditor && !options.missingThread && selectedWorkspace?.trusted && !selectedWorkspace.scratch
       && !active?.isolate && !active?.worktreePath && !active?.importedCheckoutPath && !active?.navigation?.archivedAt && !existsSync(join(selectedWorkspace.path, '.git'))),

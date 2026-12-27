@@ -134,7 +134,7 @@ export const sessionPullRequest = activeSession?.pullRequest || null
 export const initialLinkedPullRequests = activeSession?.linkedPullRequests || []
 export const initialLinkedIssues = activeSession?.linkedIssues || []
 export const promptLinkProfile = $props.promptLinkProfile || 0
-export const initialModelSelection = activeSession?.model && (activeCodex || ['kiro', 'pi'].includes(sessionDriver))
+export const initialModelSelection = activeSession?.model && (activeCodex || ['kiro', 'pi', 'muse'].includes(sessionDriver))
   ? { model: activeSession.model, ...(activeCodex ? activeSession.codexTurnOptions : { effort: activeSession.reasoningEffort, agent: activeSession.kiroAgent }) } : null
 export const activeWorkspaceId = activeSession ? (activeSession.workspaceId || 0) : 0
 export const activeScratchSession = activeSession?.scratch === true
@@ -6971,7 +6971,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const draftSpeed = state(initialModelSelection?.serviceTier || '')
   const composerProviders = derived(() => [...defaultProviders(), ...providerAccounts()])
   const pendingProviderSwitch = derived(() => Boolean(sessionId && (draftProvider() !== activeDriverValue()
-    || (!['codex', 'kiro', 'pi'].includes(currentDriver()) && draftModel() !== activeModel()))))
+    || (!['codex', 'kiro', 'pi', 'muse'].includes(currentDriver()) && draftModel() !== activeModel()))))
   const handoffBlocked = derived(() => pendingProviderSwitch() && !editingFollowUp() && (uiBusy() || !sessionOnline() || Boolean(followUps().entries.length) || Boolean(localFollowUps()?.length)))
   const handoffHint = derived(() => {
     if (!pendingProviderSwitch()) return ''
@@ -6981,7 +6981,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   })
   const draftIsCodex = derived(() => draftProvider().split(':')[0] === 'codex')
   const draftIsKiro = derived(() => draftProvider().split(':')[0] === 'kiro')
-  const draftIsPi = derived(() => draftProvider().split(':')[0] === 'pi')
+  const draftIsPiOrMuse = derived(() => ['pi', 'muse'].includes(draftProvider().split(':')[0]))
   function draftCodexSelection() {
     if (!draftIsCodex() || !draftModel()) return undefined
     return {
@@ -6991,7 +6991,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }
   }
   function draftModelSelection() {
-    if ((!draftIsKiro() && !draftIsPi()) || !draftModel()) return undefined
+    if ((!draftIsKiro() && !draftIsPiOrMuse()) || !draftModel()) return undefined
     return { model: draftModel(), ...(draftEffort() ? { effort: draftEffort() } : {}), ...(draftIsKiro() && draftAgent() ? { agent: draftAgent() } : {}) }
   }
   function sameModelSelection(left, right) {
@@ -7034,7 +7034,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const effort = draftEffort()
     const speed = model?.speedTiers.find(tier => tier.id === draftSpeed())?.name || (draftSpeed() ? pickerEffortLabel(draftSpeed()) : '')
     const modelId = draftModel()
-    const fallbackName = namedDraftModel() || (modelId === 'default' && (draftIsKiro() || draftIsPi()) ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : modelId)
+    const fallbackName = namedDraftModel() || (modelId === 'default' && (draftIsKiro() || draftIsPiOrMuse()) ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : modelId)
     return model ? [model.name, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
       : fallbackName ? [fallbackName, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
         : selectedDraftAccount()?.name || DRIVER_LABELS[draftProvider().split(':')[0]]
@@ -7170,7 +7170,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   })))
   const pickerOptionModel = derived(() => {
     const model = selectedDraftModel()
-    return (pickerAccount() === draftProvider() || pickerAccount() === 'favorites') && (draftIsCodex() || draftIsKiro() || draftIsPi())
+    return (pickerAccount() === draftProvider() || pickerAccount() === 'favorites') && (draftIsCodex() || draftIsKiro() || draftIsPiOrMuse())
       && (model?.reasoningEfforts.length || model?.speedTiers.length) ? model : undefined
   })
   const pickerAgents = derived(() => draftIsKiro() && (pickerAccount() === draftProvider() || pickerAccount() === 'favorites')
@@ -7192,7 +7192,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const favoriteKeys = pickerFavoriteKeys()
     const accounts = composerProviders().filter(account => account.status === 'ready' && (favoritesOnly || search.length || account.value === pickerAccount()))
     return accounts.flatMap(account => {
-      const rows = favoritesOnly || ['kiro', 'pi'].includes(account.kind) || (sessionId && currentDriver() === 'codex' && account.value === activeDriverValue()) ? account.models || [] : [{ id: '', name: 'Provider default' }, ...(account.models || [])]
+      const rows = favoritesOnly || ['kiro', 'pi'].includes(account.kind) || (sessionId && ['codex', 'muse'].includes(currentDriver()) && account.value === activeDriverValue()) ? account.models || [] : [{ id: '', name: 'Provider default' }, ...(account.models || [])]
       return rows.filter(model => {
         if (favoritesOnly && !favoriteKeys.has(`${account.value}/${model.id}`)) return false
         const text = `${model.name} ${model.id} ${account.name}`.toLowerCase()
@@ -7215,12 +7215,12 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   })
 
   function pickerUsesDefaultEffort() {
-    if (draftIsPi()) return !draftEffort()
+    if (draftIsPiOrMuse()) return !draftEffort()
     return !draftEffort() || (sessionId && draftEffort() === pickerOptionModel()?.defaultReasoningEffort)
   }
 
   function chooseDefaultEffort() {
-    draftEffort.set(sessionId && !draftIsPi() ? pickerOptionModel()?.defaultReasoningEffort || '' : '')
+    draftEffort.set(sessionId && !draftIsPiOrMuse() ? pickerOptionModel()?.defaultReasoningEffort || '' : '')
   }
 
   const effortAnnouncement = state('')
@@ -7236,7 +7236,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       effortAnnouncement.set('This model has no reasoning effort to change.')
       return
     }
-    draftEffort.set(effort === standard && (!sessionId || draftIsPi()) ? '' : effort)
+    draftEffort.set(effort === standard && (!sessionId || draftIsPiOrMuse()) ? '' : effort)
     effortAnnouncement.set('Reasoning effort: ' + pickerEffortLabel(effort))
   }
 
@@ -10567,7 +10567,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       draftModel.set(typeof current.model === 'string' ? current.model : '')
     }
     if (draftIsCodex() && typeof current.codexSelection?.model === 'string') showDraftModelSelection(current.codexSelection)
-    if ((draftIsKiro() || draftIsPi()) && typeof current.modelSelection?.model === 'string') showDraftModelSelection(current.modelSelection)
+    if ((draftIsKiro() || draftIsPiOrMuse()) && typeof current.modelSelection?.model === 'string') showDraftModelSelection(current.modelSelection)
     const savedModel = current.displayModel
     restoredDraftModelName.set(savedModel?.account === draftProvider() && savedModel?.model === draftModel()
       && typeof savedModel.name === 'string' && savedModel.name.trim() && savedModel.name.length <= 200 ? savedModel : null)
@@ -10668,7 +10668,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       ...(choice.driverKind === 'codex' && (effort || serviceTier)
         ? { codexTurnOptions: { ...(effort ? { effort } : {}), ...(serviceTier ? { serviceTier } : {}) } }
         : {}),
-      ...(['kiro', 'pi'].includes(choice.driverKind) && effort ? { reasoningEffort: effort } : {}),
+      ...(['kiro', 'pi', 'muse'].includes(choice.driverKind) && effort ? { reasoningEffort: effort } : {}),
       ...(choice.driverKind === 'kiro' && selection.agent ? { kiroAgent: selection.agent } : {}),
     }
   }
@@ -11950,7 +11950,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }
     if ((command === 'composer.effortDown' || command === 'composer.effortUp') && canCompose && promptRef.current?.form && !promptRef.current.form.hidden
       && !threadUndoBlocked() && !editingFollowUp() && (!editable || editable === promptRef.current)) {
-      if (!draftIsCodex() && !draftIsKiro() && !draftIsPi()) return
+      if (!draftIsCodex() && !draftIsKiro() && !draftIsPiOrMuse()) return
       event.preventDefault()
       void stepDraftEffort(command === 'composer.effortUp' ? 1 : -1)
       return
@@ -12531,7 +12531,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
           draftProvider.set(target)
           showDraftModelSelection(selection)
         }
-        appliedModelSelection.set(payload.model && ['codex', 'kiro', 'pi'].includes(payload.driverKind) ? selection : null)
+        appliedModelSelection.set(payload.model && ['codex', 'kiro', 'pi', 'muse'].includes(payload.driverKind) ? selection : null)
       }
       if (payload.type === 'turn.started') {
         sessionError.set('')

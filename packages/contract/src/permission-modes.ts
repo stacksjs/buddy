@@ -19,7 +19,8 @@ export function isPermissionModeAbove(mode: PermissionMode, ceiling?: Permission
 }
 
 export function supportsPermissionMode(driver: DriverKind, mode: PermissionMode): boolean {
-  return mode === 'approval-required' || driver === 'claude' || driver === 'codex'
+  // Muse Code has no mode that accepts only file edits.
+  return mode === 'approval-required' || driver === 'claude' || driver === 'codex' || (driver === 'muse' && mode !== 'auto-accept-edits')
 }
 
 export function effectivePermissionMode(driver: DriverKind, selected?: PermissionMode, ceiling?: PermissionMode): PermissionMode | undefined {

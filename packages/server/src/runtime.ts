@@ -561,7 +561,7 @@ export class ProviderRuntime {
         const path = this.options.composerAttachmentPath?.(file)
         if (!path || !existsSync(path)) throw new Error(`Attachment "${file.name}" is unavailable. Attach it again and resend.`)
         if (file.image && session.driverKind === 'codex') nativeImages.push(path)
-        else if (file.image && session.driverKind === 'kiro') {
+        else if (file.image && (session.driverKind === 'kiro' || session.driverKind === 'muse')) {
           const mimeType = await imageContentType(Bun.file(path))
           if (!mimeType) throw new Error(`Attachment "${file.name}" is unreadable. Attach it again and resend.`)
           acpImages.push({ path, mimeType })
@@ -609,15 +609,17 @@ export class ProviderRuntime {
         ...(turn.replacesTurnId === undefined ? {} : { requireInlineImages: true }),
         ...(nativeHistory ? { historicalContext: nativeHistory, ...(slashCommand ? { deferInlineHistory: true as const } : {}) } : {}),
         ...(readHandoffHistory ? { readHandoffHistory } : {}),
-        ...(driverKind === 'claude' ? {
-          onBackgroundSubagentsSettled: () => this.options.onBackgroundSubagentsSettled?.(sessionId),
-          waitForHostSettlement: () => rootSettled.promise,
+        ...(driverKind === 'claude' || driverKind === 'muse' ? {
           onBackgroundSubagent: async (nativeId: string, event: BackgroundSubagentEvent, retainedQuery?: true) => {
-            // The SDK may report child activity while the root result is still committing.
+            // A provider may report child activity while the root result is still committing.
             if (!await ownsBackground(nativeId, retainedQuery)) return false
             await this.recordSubagentActivity(sessionId, turnId, event, nativeId, retainedQuery)
             return true
           },
+        } : {}),
+        ...(driverKind === 'claude' ? {
+          onBackgroundSubagentsSettled: () => this.options.onBackgroundSubagentsSettled?.(sessionId),
+          waitForHostSettlement: () => rootSettled.promise,
           onNativeSubagentContinuation: async (nativeId: string, taskId: string, events: AsyncIterable<ProviderEvent>, retainedQuery?: true) => {
             if (!await ownsBackground(nativeId, retainedQuery)) return false
             const result = await this.options.engine.dispatchInternal(this.envelope({
