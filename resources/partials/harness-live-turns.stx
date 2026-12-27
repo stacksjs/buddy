@@ -62,6 +62,7 @@
           <span class="tool-dot" aria-hidden="true"></span>
           <span :hidden="!call.parentCallId" class="text-neutral-600 dark:text-neutral-400">Subagent</span>
           <span class="font-mono opacity-70" :text="call.name"></span>
+          <code data-tool-detail hidden :hidden="!call.detail" :title="call.detail" :text="call.detail"></code>
           <span data-tool-failure class="text-neutral-600 dark:text-neutral-300">Failed</span>
           <span data-tool-interrupted class="text-neutral-600 dark:text-neutral-300">Interrupted</span>
         </div>

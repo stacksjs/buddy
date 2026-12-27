@@ -1955,7 +1955,12 @@ html:has(> body > :is([data-pr-workspace], [data-issue-workspace])), body:has(> 
  * have no utility form, so they ship as a preflight.
  */
 const TOOL_DOT = `
-.tool-dot { display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; opacity: 0.35; }
+[data-tool-detail] {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; opacity: .85;
+}
+[data-tool-detail][hidden] { display: none; }
+.tool-dot { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; opacity: 0.35; }
 [data-tool-state="running"] .tool-dot { background: rgb(245 158 11); opacity: 1; animation: tool-pulse 1.1s ease-in-out infinite; }
 [data-tool-state="ok"] .tool-dot { background: rgb(34 197 94); opacity: 0.9; }
 [data-tool-state="failed"] .tool-dot { background: rgb(239 68 68); opacity: 1; }

@@ -53,7 +53,7 @@ function historicalItems(turns: readonly TurnState[], beforeTurn: number, throug
       items.push({ id: `${turn.id}:steer:${index + 1}`, turn: turn.id, role: 'user', text: textWithPromptContext(message.text, message.terminalExcerpts) })
     }
     for (const [index, call] of turn.toolCalls.entries()) {
-      if (call.ok !== null) items.push({ id: `${turn.id}:tool:${index + 1}`, turn: turn.id, role: 'activity', text: `${call.name}: ${call.ok ? 'succeeded' : 'failed'}` })
+      if (call.ok !== null) items.push({ id: `${turn.id}:tool:${index + 1}`, turn: turn.id, role: 'activity', text: `${call.name}${call.detail ? ` (${call.detail})` : ''}: ${call.ok ? 'succeeded' : 'failed'}` })
     }
     if (turn.response) items.push({ id: `${turn.id}:reply`, turn: turn.id, role: 'assistant', text: turn.response, status: turn.status })
   }

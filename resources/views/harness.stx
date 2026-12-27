@@ -12873,7 +12873,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       }
       else if (payload.type === 'tool.call.began') {
         // Deduplicated by id: a replayed frame must not grow a second row.
-        const call = { callId: payload.callId, name: payload.toolName, parentCallId: payload.parentCallId }
+        const call = { callId: payload.callId, name: payload.toolName, detail: payload.detail, parentCallId: payload.parentCallId }
         if (payload.turnId !== initialResponseTurn) {
           updateClientTurn(payload.turnId, turn => turn.tools.some(t => t.callId === call.callId)
             ? turn

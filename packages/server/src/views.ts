@@ -455,6 +455,9 @@ export function viewProps(state: HarnessState, options: {
               toolCalls: turn.toolCalls.map(call => ({
                 callId: call.callId,
                 name: call.name,
+                detailHtml: call.detail ? escapeTranscriptText(call.detail) : '',
+                // An attribute cannot hold the comment that splits braces in text.
+                detailTitle: call.detail ? Bun.escapeHTML(call.detail).replaceAll('{', '&#123;') : '',
                 parentCallId: call.parentCallId,
                 state: call.ok === null ? unresolvedToolState : call.ok ? 'ok' : 'failed',
               })),

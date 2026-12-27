@@ -22,6 +22,7 @@ export function subagentTranscript(session: SessionState, turnId: number, taskId
         && ((turn === latestTurn && turn.status === 'running') || ownsBackground)
       return {
         nameHtml: escapeTranscriptText(call.name),
+        detailHtml: call.detail ? escapeTranscriptText(call.detail) : '',
         status: call.ok === true ? 'Completed' : call.ok === false ? 'Failed' : running ? 'Running' : 'Result unavailable',
       }
     })

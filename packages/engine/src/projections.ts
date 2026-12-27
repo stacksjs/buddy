@@ -122,6 +122,8 @@ export interface ToolCallState {
   /** The provider's own id, which is what pairs a result with its call. */
   callId: string
   name: string
+  /** Its command, file, search, or address. Absent on calls recorded before Harness kept it. */
+  detail?: string
   parentCallId?: string
   /** `null` until the call ends — that is what "still running" looks like. */
   ok: boolean | null
@@ -1175,7 +1177,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       // Ignore a duplicate id rather than showing the same call twice: a
       // reconnect can replay, and the log is the same either way.
       if (t.toolCalls.some(call => call.callId === p.callId)) break
-      t.toolCalls.push({ callId: p.callId, name: p.toolName, ok: null, ...(p.parentCallId ? { parentCallId: p.parentCallId } : {}) })
+      t.toolCalls.push({ callId: p.callId, name: p.toolName, ...(p.detail ? { detail: p.detail } : {}), ok: null, ...(p.parentCallId ? { parentCallId: p.parentCallId } : {}) })
       break
     }
 

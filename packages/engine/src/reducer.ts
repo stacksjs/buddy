@@ -13,6 +13,7 @@ import { claudeIdleCompaction, effectiveClaudeCompaction } from './idle-compacti
 import type { AppendableEvent } from './store'
 import type { HarnessState, SessionState } from './projections'
 import { restoreThreadUndoGroup } from './thread-undo'
+import { toolDetail } from './tool-detail'
 
 export class InvalidCommand extends Error {
   constructor(message: string) {
@@ -1631,7 +1632,10 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
         payload: { type: 'subagent.delta', turnId: command.turnId, parentCallId: command.parentCallId, text: command.text },
       }]
 
-    case 'thread.tool.call.begin':
+    case 'thread.tool.call.begin': {
+      const session = state.sessions.get(command.sessionId)
+      const root = session && (session.worktreePath || session.importedCheckoutPath || state.workspaces.get(session.workspaceId)?.path)
+      const detail = toolDetail(command.toolName, command.args, root)
       return [{
         sessionId: command.sessionId,
         commandId,
@@ -1641,9 +1645,11 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           turnId: command.turnId,
           callId: command.callId,
           toolName: command.toolName,
+          ...(detail ? { detail } : {}),
           ...(command.parentCallId ? { parentCallId: command.parentCallId } : {}),
         },
       }]
+    }
 
     case 'thread.tool.call.end':
       return [{
@@ -1716,6 +1722,8 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       const start = session.checkpoints.find(point => point.turnId === turn.id && point.kind === 'turn-start')
       const end = session.checkpoints.findLast(point => point.turnId === turn.id && point.kind === 'turn-end')
       const reviewRepositories = checkpointReviewRepositories(start, end)
+      // Most agents only report this while they work, so the last report stands.
+      const contextUsage = command.contextUsage ?? (command.contextCompacted ? undefined : turn.liveContextUsage)
       const finalResponse = !turn.compaction && command.finalResponse?.trim() && command.finalResponse !== turn.response ? command.finalResponse : undefined
       return [{
         sessionId: command.sessionId,
@@ -1726,6 +1734,8 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           turnId: command.turnId,
           tokensIn: command.tokensIn,
           tokensOut: command.tokensOut,
+          ...(command.cacheRead ? { cacheRead: command.cacheRead } : {}),
+          ...(command.cacheWrite ? { cacheWrite: command.cacheWrite } : {}),
           cost: command.cost,
           ...(command.providerTurnId ? { providerTurnId: command.providerTurnId } : {}),
           ...(finalResponse ? { finalResponse } : {}),
@@ -1734,9 +1744,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           ...(command.contextCompacted ? {
             contextCompacted: true, ...(command.contextCompaction ? { contextCompaction: command.contextCompaction } : {}),
           } : {}),
-          ...(command.cacheRead ? { cacheRead: command.cacheRead } : {}),
-          ...(command.cacheWrite ? { cacheWrite: command.cacheWrite } : {}),
-          ...(command.contextUsage ? { contextUsage: command.contextUsage } : {}),
+          ...(contextUsage ? { contextUsage } : {}),
           ...(command.handoffDeferredThroughTurnId !== undefined && session.handoff?.pending
             ? { handoffDeferredThroughTurnId: command.handoffDeferredThroughTurnId } : {}),
         },

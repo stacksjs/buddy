@@ -183,7 +183,7 @@ export type EventPayload =
   | { type: 'assistant.delta', turnId: number, text: string }
   | { type: 'subagent.updated', turnId: number, subagent: Subagent }
   | { type: 'subagent.delta', turnId: number, parentCallId: string, text: string }
-  | { type: 'tool.call.began', turnId: number, callId: string, toolName: string, parentCallId?: string }
+  | { type: 'tool.call.began', turnId: number, callId: string, toolName: string, detail?: string, parentCallId?: string }
   | { type: 'tool.call.ended', turnId: number, callId: string, ok: boolean }
   | { type: 'approval.requested', approvalId: number, turnId?: number, requestId: string, toolName: string, detail?: string, choices?: ToolApprovalChoice[], connector?: ConnectorApproval, supportsFeedback?: true }
   | ({ type: 'approval.resolved', approvalId: number, feedback?: string } & ApprovalSelection)
