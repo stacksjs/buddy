@@ -3,7 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
-import { findLocalStacksCli, stacksArgs, stacksRuntimeCommand, stacksRuntimeVersion } from '../src/stacks-cli'
+import {
+  findLocalStacksCli,
+  isMachineCommand,
+  readStacksDaemonState,
+  readStacksGenerationConfig,
+  stacksArgs,
+  stacksHomeDir,
+  stacksRuntimeCommand,
+  stacksRuntimeVersion,
+} from '../src/stacks-cli'
 
 describe('Stacks runtime selection', () => {
   it('forwards the project selector and command flags unchanged', () => {
@@ -46,10 +55,78 @@ describe('Stacks runtime selection', () => {
       // Machine commands and explicit --project / --runtime still use the runtime launcher.
       expect(stacksRuntimeCommand('/bin/bun', ['projects:scan', '~/Code'], { cwd: dir, env: {} })[4])
         .toBe(`@stacksjs/buddy@${stacksRuntimeVersion}`)
+      expect(stacksRuntimeCommand('/bin/bun', ['daemon'], { cwd: dir, env: {} })[4])
+        .toBe(`@stacksjs/buddy@${stacksRuntimeVersion}`)
+      expect(stacksRuntimeCommand('/bin/bun', ['daemon:watch'], { cwd: dir, env: {} })[4])
+        .toBe(`@stacksjs/buddy@${stacksRuntimeVersion}`)
+      expect(stacksRuntimeCommand('/bin/bun', ['admin'], { cwd: dir, env: {} })[4])
+        .toBe(`@stacksjs/buddy@${stacksRuntimeVersion}`)
+      expect(stacksRuntimeCommand('/bin/bun', ['tray'], { cwd: dir, env: {} })[4])
+        .toBe(`@stacksjs/buddy@${stacksRuntimeVersion}`)
       expect(stacksRuntimeCommand('/bin/bun', ['dev', '--project', 'shop'], { cwd: dir, env: {} })[4])
         .toBe(`@stacksjs/buddy@${stacksRuntimeVersion}`)
       expect(stacksRuntimeCommand('/bin/bun', ['--runtime', '0.75.700', 'dev'], { cwd: dir, env: {} })[4])
         .toBe('@stacksjs/buddy@0.75.700')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('classifies machine-level daemon, tray, admin, dashboard, and project commands', () => {
+    expect(isMachineCommand(['daemon'])).toBe(true)
+    expect(isMachineCommand(['daemon:watch'])).toBe(true)
+    expect(isMachineCommand(['daemon:status'])).toBe(true)
+    expect(isMachineCommand(['admin'])).toBe(true)
+    expect(isMachineCommand(['dashboard'])).toBe(true)
+    expect(isMachineCommand(['tray'])).toBe(true)
+    expect(isMachineCommand(['projects'])).toBe(true)
+    expect(isMachineCommand(['dev', '--project=shop'])).toBe(true)
+    expect(isMachineCommand(['dev'])).toBe(false)
+    expect(isMachineCommand(['generate:types'])).toBe(false)
+  })
+
+  it('reads Stacks background generation config and daemon state safely', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'buddy-stacks-state-'))
+    try {
+      expect(readStacksGenerationConfig(dir)).toBeNull()
+      mkdirSync(join(dir, 'config'), { recursive: true })
+      writeFileSync(join(dir, 'config', 'buddy.json'), JSON.stringify({
+        generation: { enabled: true, migrations: false, autoCommit: true },
+      }))
+      expect(readStacksGenerationConfig(dir)).toEqual({
+        enabled: true,
+        tasks: ['imports', 'types'],
+        autoCommit: true,
+        commitApproval: false,
+      })
+
+      writeFileSync(join(dir, 'config', 'buddy.json'), JSON.stringify({ generation: { enabled: false } }))
+      expect(readStacksGenerationConfig(dir)).toBeNull()
+
+      const home = join(dir, 'stacks-home')
+      expect(stacksHomeDir({ STACKS_HOME: home })).toBe(home)
+      expect(readStacksDaemonState({ STACKS_HOME: home })).toBeNull()
+
+      mkdirSync(join(home, 'daemon'), { recursive: true })
+      writeFileSync(join(home, 'daemon', 'state.json'), JSON.stringify({
+        pid: process.pid,
+        protocol: 1,
+        startedAt: '2026-12-26T00:00:00.000Z',
+      }))
+      expect(readStacksDaemonState({ STACKS_HOME: home })).toEqual({
+        pid: process.pid,
+        protocol: 1,
+        startedAt: '2026-12-26T00:00:00.000Z',
+      })
+
+      // A stale PID from a dead process reports null.
+      writeFileSync(join(home, 'daemon', 'state.json'), JSON.stringify({
+        pid: 999_999_999,
+        protocol: 1,
+        startedAt: '2026-12-26T00:00:00.000Z',
+      }))
+      expect(readStacksDaemonState({ STACKS_HOME: home })).toBeNull()
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

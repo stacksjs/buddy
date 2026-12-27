@@ -1,10 +1,47 @@
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 
 // Buddy's machine commands use this tested release. Project commands are
 // handed off by Stacks to the runtime installed in the selected project.
-export const stacksRuntimeVersion = '0.75.636'
+export const stacksRuntimeVersion: string = '0.76.19'
+
+export type StacksGenerationTask = 'imports' | 'migrations' | 'types'
+
+const STACKS_GENERATION_TASKS: readonly StacksGenerationTask[] = ['imports', 'migrations', 'types']
+
+export interface StacksGenerationConfigSummary {
+  enabled: boolean
+  tasks: StacksGenerationTask[]
+  autoCommit: boolean
+  commitApproval: boolean
+}
+
+export interface StacksDaemonState {
+  pid: number
+  protocol: number
+  startedAt: string
+}
+
+export interface StacksGenerationProjectStatus {
+  path: string
+  tasks: StacksGenerationTask[]
+  autoCommit: boolean
+  commitApproval: boolean
+}
+
+export interface StacksDaemonStatus extends StacksDaemonState {
+  dashboards: Array<{ name: string, path: string, url: string, state: string, startedAt: string }>
+  generation?: {
+    watched: number
+    queued: number
+    running: string | null
+    projects?: StacksGenerationProjectStatus[]
+    failures: Array<{ path: string, error: string }>
+    approvals: Array<{ path: string, files: number }>
+  }
+}
 
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/
 
@@ -17,10 +54,19 @@ const LOCAL_STACKS_ENTRIES = [
 ]
 
 /** Commands managed at the machine level rather than a single local checkout. */
-function isMachineCommand(args: string[]): boolean {
+export function isMachineCommand(args: string[]): boolean {
   const first = args[0] ?? ''
-  if (first === 'projects' || first.startsWith('projects:') || first.startsWith('daemon:') || first === 'dashboard')
+  if (
+    first === 'projects'
+    || first.startsWith('projects:')
+    || first === 'daemon'
+    || first.startsWith('daemon:')
+    || first === 'dashboard'
+    || first === 'admin'
+    || first === 'tray'
+  ) {
     return true
+  }
   for (const arg of args) {
     if (arg === '--')
       break
@@ -28,6 +74,107 @@ function isMachineCommand(args: string[]): boolean {
       return true
   }
   return false
+}
+
+/** Resolve the Stacks home directory (`STACKS_HOME` or `~/.stacks`). */
+export function stacksHomeDir(env: Record<string, string | undefined> = process.env): string {
+  const explicit = env.STACKS_HOME?.trim()
+  return explicit ? resolve(explicit) : join(homedir(), '.stacks')
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0)
+    return false
+  try {
+    process.kill(pid, 0)
+    return true
+  }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * Read `config/buddy.json`'s Stacks background-generation policy without
+ * executing project code. Returns `null` when absent or disabled.
+ */
+export function readStacksGenerationConfig(projectRoot: string): StacksGenerationConfigSummary | null {
+  const file = join(projectRoot, 'config', 'buddy.json')
+  if (!isFile(file))
+    return null
+
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
+      generation?: {
+        enabled?: boolean
+        autoCommit?: boolean
+        commitApproval?: boolean
+        imports?: boolean
+        migrations?: boolean
+        types?: boolean
+      }
+    }
+    const generation = parsed?.generation
+    if (generation?.enabled !== true)
+      return null
+
+    const tasks = STACKS_GENERATION_TASKS.filter(task => generation[task] !== false)
+    if (tasks.length === 0)
+      return null
+
+    const commitApproval = generation.commitApproval === true
+    return {
+      enabled: true,
+      tasks,
+      autoCommit: generation.autoCommit === true && !commitApproval,
+      commitApproval,
+    }
+  }
+  catch {
+    return null
+  }
+}
+
+/** Read the active Stacks background daemon state if its process is alive. */
+export function readStacksDaemonState(env: Record<string, string | undefined> = process.env): StacksDaemonState | null {
+  const stateFile = join(stacksHomeDir(env), 'daemon', 'state.json')
+  if (!isFile(stateFile))
+    return null
+
+  try {
+    const parsed = JSON.parse(readFileSync(stateFile, 'utf8')) as Partial<StacksDaemonState>
+    if (typeof parsed.pid !== 'number' || typeof parsed.protocol !== 'number' || typeof parsed.startedAt !== 'string')
+      return null
+    return isProcessAlive(parsed.pid)
+      ? { pid: parsed.pid, protocol: parsed.protocol, startedAt: parsed.startedAt }
+      : null
+  }
+  catch {
+    return null
+  }
+}
+
+/** Query the running Stacks daemon over its Unix socket for live watcher status. */
+export async function fetchStacksDaemonStatus(
+  env: Record<string, string | undefined> = process.env,
+): Promise<StacksDaemonStatus | null> {
+  if (!readStacksDaemonState(env))
+    return null
+
+  const socket = join(stacksHomeDir(env), 'daemon', 'buddy.sock')
+  try {
+    const response = await fetch('http://buddy/status', {
+      unix: socket,
+      method: 'GET',
+      signal: AbortSignal.timeout(2_000),
+    } as RequestInit)
+    if (!response.ok)
+      return null
+    return await response.json() as StacksDaemonStatus
+  }
+  catch {
+    return null
+  }
 }
 
 function isFile(path: string): boolean {
