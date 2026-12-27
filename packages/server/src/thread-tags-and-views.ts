@@ -230,11 +230,14 @@ export class SavedViewStore {
       ...(typeof input.filter.query === 'string' && input.filter.query.trim() ? { query: input.filter.query.trim().slice(0, 120) } : {}),
     }
 
-    this.db.query(`
+    // An id names a row in this profile only.
+    const { changes } = this.db.query(`
       INSERT INTO harness_saved_views (id, profile_id, name, filter_json, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET name = excluded.name, filter_json = excluded.filter_json, updated_at = excluded.updated_at
+      WHERE profile_id = excluded.profile_id
     `).run(id, profileId, name, JSON.stringify(sanitizedFilter), now, now)
+    if (!changes) throw new Error('This saved view belongs to another profile.')
 
     return {
       id,

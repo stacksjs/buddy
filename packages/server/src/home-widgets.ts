@@ -149,7 +149,8 @@ export class HomeWidgetStore {
       : null
     const updatedAt = Date.now()
 
-    this.db.query(`
+    // An id names a row in this profile only.
+    const { changes } = this.db.query(`
       INSERT INTO harness_home_widgets (id, profile_id, session_id, title, elements_json, updated_at)
       VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
@@ -157,7 +158,9 @@ export class HomeWidgetStore {
         title = excluded.title,
         elements_json = excluded.elements_json,
         updated_at = excluded.updated_at
+      WHERE profile_id = excluded.profile_id
     `).run(id, profileId, sessionId, title, JSON.stringify(elements), updatedAt)
+    if (!changes) throw new Error('This widget belongs to another profile.')
 
     return { id, profileId, sessionId, title, elements, updatedAt }
   }
