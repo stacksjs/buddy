@@ -28,7 +28,7 @@ export interface DevicePreferences {
 
 type Reader = Pick<Storage, 'getItem'>
 
-export function settingsFile(host: HostSettings, storage: Reader, look: { appearance: string, diffColors: string }): string {
+export function settingsFile({ hostName: _, ...host }: HostSettings, storage: Reader, look: { appearance: string, diffColors: string }): string {
   const stored = Object.fromEntries(transferredPreferences.flatMap((key) => {
     const value = storage.getItem(key)
     return value === null ? [] : [[key, value]]
@@ -46,9 +46,11 @@ export function readSettingsFile(text: string, current: HostSettings): { host: P
   if (!file || typeof file !== 'object' || file.format !== FORMAT) throw new Error('This is not a Harness settings file.')
   if (file.version !== 1) throw new Error('This settings file is from a newer version of Harness. Update Harness, then try again.')
   const { appearance, diffColors: colors, stored } = file.device ?? {}
+  // A name belongs to one machine, so a file never carries it to another.
+  const { hostName: _, ...host } = acceptedSettings(file.host)
   const values = stored && typeof stored === 'object' ? stored as Record<string, unknown> : {}
   return {
-    host: settingsDelta(current, acceptedSettings(file.host)),
+    host: settingsDelta(current, host),
     device: {
       ...(typeof appearance === 'string' && appearances.includes(appearance) && { appearance }),
       ...(typeof colors === 'string' && diffColors.includes(colors) && { diffColors: colors }),

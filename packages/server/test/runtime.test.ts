@@ -628,6 +628,7 @@ describe('thread permission policy', () => {
         'paired-inherit-mode': { type: 'settings.update', workspaceId, changes: {}, inherit: ['defaultPermissionMode'] },
         'paired-sleep-preference': { type: 'settings.update', changes: { keepAwakeWhileAgentsWork: false } },
         'paired-update-preference': { type: 'settings.update', changes: { enableProviderUpdateChecks: false } },
+        'paired-host-name': { type: 'settings.update', changes: { hostName: 'Renamed' } },
         'paired-restart-preference': { type: 'settings.update', changes: { continueThreadsAfterRestart: false } },
         'paired-project-restart-preference': { type: 'settings.update', workspaceId, changes: { continueThreadsAfterRestart: true } },
         'paired-restart-inherit': { type: 'settings.update', workspaceId, changes: {}, inherit: ['continueThreadsAfterRestart'] },

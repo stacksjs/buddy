@@ -15,6 +15,13 @@ test('moves preferences to another machine and leaves private storage behind', (
   })
 })
 
+test('leaves the name of a host on that host', () => {
+  const file = settingsFile({ ...hostSettings(), hostName: 'Big Box' }, storage({}), look)
+  expect(file).not.toContain('Big Box')
+  const edited = JSON.stringify({ ...JSON.parse(file), host: { hostName: 'Big Box', followUpBehavior: 'steer' } })
+  expect(readSettingsFile(edited, hostSettings()).host).toEqual({ followUpBehavior: 'steer' })
+})
+
 test('keeps what it understands and refuses files that are something else', () => {
   const read = (value: unknown) => readSettingsFile(JSON.stringify(value), hostSettings())
   expect(read({ format: 'harness-settings', version: 1, host: { followUpBehavior: 'shout', keepAwakeWhileAgentsWork: false, later: 1 },

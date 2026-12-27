@@ -85,6 +85,8 @@ export function acceptedClaudeAccountCompaction(value: unknown): ClaudeAccountCo
 }
 
 export interface HostSettings {
+  /** What this host is called on every device. Null uses the machine's own name. */
+  hostName: string | null
   /** The agent a new thread starts with, unless the composer overrides it. */
   defaultDriver: DriverKind
   /** Null keeps the host's legacy approval behavior. */
@@ -116,6 +118,7 @@ const DRIVER_KINDS: readonly DriverKind[] = ['claude', 'codex', 'cursor', 'openc
 const FOLLOW_UP_BEHAVIORS: readonly FollowUpBehavior[] = ['queue', 'steer']
 
 export const defaultHostSettings: Readonly<HostSettings> = Object.freeze({
+  hostName: null,
   defaultDriver: 'claude',
   defaultPermissionMode: null,
   followUpBehavior: 'queue',
@@ -130,6 +133,21 @@ export const defaultHostSettings: Readonly<HostSettings> = Object.freeze({
   snoozePresets: defaultSnoozePresets,
 })
 
+export const MAX_HOST_NAME = 64
+
+/** A usable host name, null for a blank one that returns to the machine's own, or undefined when it cannot be used. */
+export function acceptedHostName(value: unknown): string | null | undefined {
+  if (value === null) return null
+  if (typeof value !== 'string') return undefined
+  const name = value.trim()
+  if (!name) return null
+  return name.length <= MAX_HOST_NAME && !/\p{C}/u.test(name) ? name : undefined
+}
+
+/** Settings that describe the machine, which no project or profile can answer for itself. */
+const MACHINE_SETTINGS = ['hostName', 'keepAwakeWhileAgentsWork', 'enableProviderUpdateChecks'] as const
+type MachineSetting = typeof MACHINE_SETTINGS[number]
+
 /** A fresh, mutable copy of the defaults. */
 export function hostSettings(): HostSettings {
   return { ...defaultHostSettings, snoozePresets: [...defaultSnoozePresets] }
@@ -143,7 +161,7 @@ export function hostSettings(): HostSettings {
  * one project and a later change to the host default leaves that project
  * alone, while every project that pinned nothing follows along.
  */
-export type ProjectSettings = Partial<Omit<HostSettings, 'keepAwakeWhileAgentsWork' | 'enableProviderUpdateChecks'>>
+export type ProjectSettings = Partial<Omit<HostSettings, MachineSetting>>
 
 /**
  * A profile answers in the same shape, and sits between the host and the
@@ -176,7 +194,7 @@ export function acceptedSettingKeys(value: unknown): Array<keyof HostSettings> {
 }
 
 function projectSettingKey(key: keyof HostSettings): key is keyof ProjectSettings {
-  return key !== 'keepAwakeWhileAgentsWork' && key !== 'enableProviderUpdateChecks'
+  return !MACHINE_SETTINGS.includes(key as MachineSetting)
 }
 
 export function acceptedProjectSettingKeys(value: unknown): Array<keyof ProjectSettings> {
@@ -185,8 +203,7 @@ export function acceptedProjectSettingKeys(value: unknown): Array<keyof ProjectS
 
 export function acceptedProjectSettings(value: unknown): ProjectSettings {
   const settings = acceptedSettings(value)
-  delete settings.keepAwakeWhileAgentsWork
-  delete settings.enableProviderUpdateChecks
+  for (const key of MACHINE_SETTINGS) delete settings[key]
   return settings
 }
 
@@ -223,6 +240,8 @@ export function acceptedSettings(changes: unknown): Partial<HostSettings> {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) return {}
   const source = changes as Record<string, unknown>
   const accepted: Partial<HostSettings> = {}
+  const hostName = acceptedHostName(source.hostName)
+  if (hostName !== undefined) accepted.hostName = hostName
   if (DRIVER_KINDS.includes(source.defaultDriver as DriverKind))
     accepted.defaultDriver = source.defaultDriver as DriverKind
   if (source.defaultPermissionMode === null || isPermissionMode(source.defaultPermissionMode))

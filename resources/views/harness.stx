@@ -34,6 +34,8 @@ export const initialPermissionFallback = $props.activeSession?.permissionFallbac
 export const initialPermissionMode = $props.activeSession?.permissionMode || null
 export const modelSelectionDrivers = $props.modelSelectionDrivers || []
 export const hostSettings = $props.hostSettings || { defaultDriver: 'claude', followUpBehavior: 'queue', terminalShell: 'system', claudeIdleCompaction: 'whenReturning', claudeAutoCompactAfter: null, autoSettleAfterDays: 7 }
+export const machineName = $props.environmentLabel || ''
+export const shownHostName = hostSettings.hostName || machineName
 // What the project in view answers for itself, kept apart from the host's own
 // answers above: a row has to show which of the two it is following before it
 // can offer to stop following it.
@@ -229,6 +231,7 @@ defineClientPayload({
   desktopEnvironmentSwitch,
   appUpdate,
   hostSettings,
+  machineName,
   modelSelectionDrivers,
   canChangePermissions,
   sleepInhibitorAvailable,
@@ -2061,7 +2064,7 @@ defineClientPayload({
         <h3 data-workspace-focus-target data-settings-section="access" tabindex="-1">Access</h3>
         <div class="mb-4">
           <p class="font-medium text-[13px]">Current environment</p>
-          <p data-environment-label class="break-words text-neutral-600 text-xs dark:text-neutral-300">{{ environmentLabel }}</p>
+          <p data-environment-label :text="hostLabel()" class="break-words text-neutral-600 text-xs dark:text-neutral-300">{{ shownHostName }}</p>
         </div>
         @if(canManageDevices)
           @if(desktopTailnet)
@@ -2151,7 +2154,17 @@ defineClientPayload({
         <h3 data-workspace-focus-target data-settings-section="environments" tabindex="-1">Environments</h3>
         <div class="mb-6 mt-4">
           <p class="font-medium text-[13px]">Current environment</p>
-          <p class="break-words text-neutral-600 text-xs dark:text-neutral-300">{{ environmentLabel }}</p>
+          <p data-host-name :text="hostLabel()" class="break-words text-neutral-600 text-xs dark:text-neutral-300">{{ shownHostName }}</p>
+          @if(canChangePermissions)
+            <form @submit="renameHost" class="flex flex-wrap gap-2 items-end mt-3">
+              <div class="flex-1 min-w-48">
+                <label for="host-name" class="block font-medium text-[13px]">Host name</label>
+                <input id="host-name" name="hostName" type="text" maxlength="64" autocomplete="off" aria-describedby="host-name-help" placeholder="{{ machineName }}" :value="settings().hostName || ''" class="mt-1 px-3 min-h-11 w-full text-[13px] bg-transparent border border-black/15 rounded-md dark:border-white/20" />
+              </div>
+              <button type="submit" class="px-3 min-h-11 font-medium text-xs hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20">Rename</button>
+              <p id="host-name-help" class="m-0 w-full text-neutral-600 text-xs dark:text-neutral-300">Every device connected to this host shows it. Leave it blank to use the computer's name. A browser that already saved this host keeps the old name until you pair it again.</p>
+            </form>
+          @endif
         </div>
         @if(desktopEnvironmentSwitch)
           <form hidden :hidden="!desktopEnvironmentReady()" @submit="restartWithRemoteEnvironment" class="grid gap-2 mb-6">
@@ -3673,6 +3686,13 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       settingsSaveError.set(error.message || 'Could not save that setting.')
     }
   }
+  const hostLabel = derived(() => settings().hostName || machineName)
+  function renameHost(event) {
+    event.preventDefault()
+    const name = String(new FormData(event.currentTarget).get('hostName') ?? '').trim()
+    void updateSettings({ hostName: name || null })
+  }
+
   function resetRestartContinuation() {
     restartContinuationInput.current?.focus()
     void updateSettings({ continueThreadsAfterRestart: true })

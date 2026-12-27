@@ -5,6 +5,7 @@ import { version } from '../../../package.json'
 
 import { isEnvironmentId } from './direct-environment'
 
+/** The machine's own name, for a host that was not given one. */
 export function environmentLabel(): string {
   return hostname().trim() || 'Harness host'
 }

@@ -11,7 +11,7 @@ export const settingsSections = [
   { id: 'mcp', label: 'MCP servers', icon: 'i-hugeicons-plug-socket', keywords: 'tools connectors integrations model context protocol secrets tokens' },
   { id: 'trackers', label: 'Issue trackers', icon: 'i-hugeicons-task-01', keywords: 'issues linear jira atlassian teams accounts api key tickets' },
   { id: 'access', label: 'Access', icon: 'i-hugeicons-shield-01', keywords: 'devices pairing phone remote https security' },
-  { id: 'environments', label: 'Environments', icon: 'i-hugeicons-computer', keywords: 'ssh remote host server' },
+  { id: 'environments', label: 'Environments', icon: 'i-hugeicons-computer', keywords: 'ssh remote host server rename name' },
   { id: 'archived', label: 'Archive', icon: 'i-hugeicons-archive-02', keywords: 'archived threads history restore' },
   { id: 'maintenance', label: 'Maintenance', icon: 'i-hugeicons-wrench-01', keywords: 'recovery restart background activity keep awake sleep storage updates versions' },
   { id: 'about', label: 'About', icon: 'i-hugeicons-information-circle', keywords: 'version license feedback support diagnostics' },

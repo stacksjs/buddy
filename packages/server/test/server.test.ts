@@ -3288,6 +3288,13 @@ describe('environment identity and device administration', () => {
         serverVersion: expect.any(String), capabilities: { directPairing: true, threadSearch: true },
       })
       expect((await readDescriptor({ ...hostHeaders, origin: 'https://outside.invalid' })).status).toBe(403)
+      const rename = (id: string, hostName: string | null) => remote.engine.dispatch({ id, at: 1, command: { type: 'settings.update', changes: { hostName } } })
+      await rename('host-name', '  Big Box ')
+      expect(await (await readDescriptor(hostHeaders)).json()).toEqual({ ...initial, label: 'Big Box' })
+      await expect(rename('host-name-control', 'Big\nBox')).rejects.toThrow('changes nothing')
+      await expect(rename('host-name-long', 'x'.repeat(65))).rejects.toThrow('changes nothing')
+      await rename('host-name-reset', ' ')
+      expect(await (await readDescriptor(hostHeaders)).json()).toEqual(initial)
       expect((await fetch(base + environmentDescriptorPath, { method: 'POST', headers: hostHeaders })).status).toBe(405)
 
       const mint = (headers?: HeadersInit) => fetch(base + '/pair/new', { method: 'POST', headers })

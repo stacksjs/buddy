@@ -886,7 +886,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     return environment
   }
 
-  const hostEnvironmentLabel = environmentLabel()
+  const machineName = environmentLabel()
+  const hostLabel = () => engine.current.settings.hostName ?? machineName
 
   const nativeUsage = new NativeUsageHistory()
 
@@ -1996,7 +1997,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       }
       if (returnTo && isEnvironmentId(returnState)) {
         returnTo.hash = new URLSearchParams({
-          environmentState: returnState, environment: descriptor.environmentId, label: descriptor.label,
+          environmentState: returnState, environment: descriptor.environmentId, label: hostLabel(),
         }).toString()
       }
     }
@@ -2979,6 +2980,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               throw new Error('Make this change on the Harness host.')
             if (command.type === 'settings.update' && command.changes?.keepAwakeWhileAgentsWork !== undefined)
               throw new Error('Change the sleep preference on the Harness host.')
+            if (command.type === 'settings.update' && command.changes?.hostName !== undefined)
+              throw new Error('Rename this host on the Harness host.')
             if (command.type === 'settings.update' && command.changes?.enableProviderUpdateChecks !== undefined)
               throw new Error('Change provider update checks on the Harness host.')
             if (command.type === 'settings.update' && (command.changes?.continueThreadsAfterRestart !== undefined
@@ -3329,7 +3332,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (request.method !== 'GET')
           return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
         return getEnvironment().then(
-          descriptor => Response.json(descriptor, { headers }),
+          descriptor => Response.json({ ...descriptor, label: hostLabel() }, { headers }),
           () => Response.json({ error: 'environment identity unavailable' }, { status: 503, headers }),
         )
       }
@@ -4763,7 +4766,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           ...browser,
           remoteEnabled: access !== null,
           canManageDevices: manageDevices,
-          environmentLabel: hostEnvironmentLabel,
+          environmentLabel: machineName,
           desktopEnvironmentSwitch: Boolean(options.switchDesktopEnvironment) && manageDevices,
           desktopTailnet: manageDevices ? options.desktopTailnet?.status() : undefined,
           appUpdate: manageDevices && options.appUpdater ? appUpdateView(await options.appUpdater.getStatus()) : undefined,

@@ -38,6 +38,7 @@ Status uses the same words as the parity inventory. `scripts/drive-workspace-too
 | Several Linear workspaces | implemented | Settings, Issue trackers. Keys stay in private files on the host, and each project picks its teams. `scripts/drive-issue-trackers.ts` covers it with stand-in workspaces. | [#39179](https://github.com/pingdotgg/t3code/pull/39179) | `issue-tracker-accounts.ts` |
 | Jira Cloud issues | implemented | Connect a site in Settings, Issue trackers. List, search, read, comment, edit, move, label, assign, and create. Reactions, linked pull requests, and workflow triggers are not covered. `scripts/drive-jira-issues.ts` covers it with a stand-in site, not a real one. | [#38003](https://github.com/pingdotgg/t3code/pull/38003) | `jira-issues.ts`, `jira-document.ts` |
 | GitLab and Forgejo pull requests | partial | List, filter, read, merge, auto-merge, close, reopen, and change drafts beside GitHub, using `glab` and `tea`. Retry failed GitLab jobs. Not covered: inline review, replies, editing labels or reviewers, creating a request, reading job logs, and rebasing a GitLab branch. `scripts/drive-hosted-pull-requests.ts` covers it with stand-in hosts. | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) | `hosted-pull-requests.ts` |
+| Name a host | partial | Rename it in Settings > Environments, on the host itself. Connected pages and new pairings show it. Another browser's saved entry keeps the old name until it pairs again, and there is no command for it. `scripts/drive-environments.ts` covers it. | [#49799](https://github.com/pingdotgg/t3code/pull/49799) | `environment-identity.ts` |
 | Thread tools for agents | partial | Add them in Settings > MCP servers. An agent can list, read, wait for, rename, message, and start threads in its own profile. A message never reaches a thread with more access, and stops after four relays. It can also ask for a secret in a private field, and move its own thread to a new worktree when its turn ends. `scripts/drive-secret-request.ts` and `scripts/drive-worktree-move.ts` cover those. Not covered: a link or several fields in one secret request, scheduled tasks, interrupting, and other hosts. Tests use the MCP SDK client, not a real agent CLI. | v0.1.18, v0.1.19 | `agent-tools.ts` |
 | Sign in to an agent's MCP server from its thread | partial | Codex and Claude Code, on the host's own computer. `scripts/drive-mcp-sign-in.ts` covers it. The Codex sign-in also ran with the real CLI, 0.141.0, against a local server. Claude Code's has only run against a stand-in. | [#39921](https://github.com/pingdotgg/t3code/pull/39921) | `mcp-sign-in.ts` |
 | Voice dictation | partial | The microphone button or `Alt+Shift+M` uses the browser's own speech recognition, and the `allowVoiceDictation` policy turns it off. The desktop app does not offer it yet. T3 Code's own transcription, cleanup, and dictionary remain open. `scripts/drive-dictation.ts` covers it with a stand-in for the speech service. | v0.1.18 | `browser-voice-dictation.ts` |
@@ -67,14 +68,18 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | MCP apps | `mcp-apps.ts` | v0.1.18 |
 | Sign-in for protected dev servers, and preview access policy | `preview-auth.ts`, `preview-policy.ts` | Harness only. T3's [#44008](https://github.com/pingdotgg/t3code/pull/44008) unlocks encrypted files instead. |
 | Browser profiles for previews | `browser-profile-import.ts` | v0.1.19 |
-| Home widgets and the milestone feed | `home-widgets.ts`, `milestones.ts` | v0.1.19 |
-| Projects with several repositories | `subagents-and-multirepo.ts` | [#49751](https://github.com/pingdotgg/t3code/pull/49751) |
+| Home widgets | `home-widgets.ts` | v0.1.19 |
+| Milestone feed | `milestones.ts` | [#40774](https://github.com/pingdotgg/t3code/pull/40774), [#41141](https://github.com/pingdotgg/t3code/pull/41141). T3 sends these events to outside agents that sign in over MCP. Harness has no such sign-in yet, so this needs that first. |
+| Subagents side panel, and Git status across a project's repositories | `subagents-and-multirepo.ts` | [#49751](https://github.com/pingdotgg/t3code/pull/49751), [#35925](https://github.com/pingdotgg/t3code/pull/35925) |
 | Hosted relay | `hosted-relay.ts` | v0.1.18 |
 | Context budget advice | `context-budget.ts` | Harness only. It estimates from text length, and Harness already shows the figures agents report. T3's context budget is a check on its own repository. |
 | Idle compaction planner | `stream-and-compaction.ts` | v0.1.19. It duplicates what Harness already does for Claude. Its text batching was replaced by `text-batches.ts`, which the runtime uses. |
-| Cross-environment search and environment rename | `workspace-parity.ts`, `thread-capabilities.ts` | [#49799](https://github.com/pingdotgg/t3code/pull/49799) |
+| Cross-environment search | `workspace-parity.ts` | v0.1.18 |
+| Short topic labels on question cards | `thread-capabilities.ts` | v0.1.18. Its rename helper is no longer needed, because the host now holds its own name. |
 
 ## Missing
+
+Outside agents over MCP: T3 Code lets an agent in another app sign in, then read, start, and message threads. Harness offers thread tools only to agents it runs itself.
 
 Encrypted ZIP and Office files in previews ([#44008](https://github.com/pingdotgg/t3code/pull/44008)): Harness does not preview these file types yet.
 
