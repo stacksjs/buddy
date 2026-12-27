@@ -40,9 +40,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
-          restore-keys: |
-            node-modules-
+          key: node-modules-exact-${{ hashFiles('**/bun.lock') }}
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile

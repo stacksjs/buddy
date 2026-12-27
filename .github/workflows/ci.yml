@@ -46,13 +46,13 @@ jobs:
       - name: Lockfile Version Guard
         run: bun --config=/dev/null .github/scripts/check-lockfile-version.ts
 
+      # Only for this exact lockfile. Bun leaves another one's nested packages
+      # in place, so a near match runs versions the lockfile does not name.
       - name: Use cached node_modules
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
-          restore-keys: |
-            node-modules-
+          key: node-modules-exact-${{ hashFiles('**/bun.lock') }}
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
@@ -87,9 +87,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
-          restore-keys: |
-            node-modules-
+          key: node-modules-exact-${{ hashFiles('**/bun.lock') }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -132,9 +130,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
-          restore-keys: |
-            node-modules-
+          key: node-modules-exact-${{ hashFiles('**/bun.lock') }}
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
@@ -178,9 +174,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: node-modules-${{ hashFiles('**/bun.lock') }}
-          restore-keys: |
-            node-modules-
+          key: node-modules-exact-${{ hashFiles('**/bun.lock') }}
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
