@@ -1,6 +1,7 @@
 import type { Command } from '../packages/contract/src/index'
 import type { Driver, StartTurnInput } from '../packages/drivers/src/types'
 import type { Browser, Locator, Page } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { strict as assert } from 'node:assert'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -98,7 +99,7 @@ try {
   // Warm renderer imports before the first browser request starts its timer.
   const warm = await renderHarnessView(viewProps(host.engine.current, { sessionId, serverUrl: `ws://127.0.0.1:${host.server.port}/ws` }))
   assert.ok(warm?.includes('data-composer'))
-  browser = await engine.launch({ timeout: 120_000 })
+  browser = await launchBrowser(engine, { timeout: 120_000 })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme, reducedMotion: 'reduce' })
   const page = await context.newPage()
   page.setDefaultTimeout(90_000)

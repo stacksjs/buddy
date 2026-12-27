@@ -6,6 +6,7 @@ import { delimiter, join } from 'node:path'
 import { Database } from 'bun:sqlite'
 
 import type { Browser, Locator } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { chromium, webkit } from 'playwright-core'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
@@ -115,7 +116,7 @@ function readReactionRequest(form: Locator, reaction: string) {
 }
 
 try {
-  browser = await browserKind.launch()
+  browser = await launchBrowser(browserKind)
   for (const [repo, path] of Object.entries(projects))
     await host.engine.dispatch({ id: 'register-' + repo, at: now, command: { type: 'workspace.register', path, trusted: true } })
   await host.engine.dispatch({ id: 'register-atlas-archive', at: now, command: {

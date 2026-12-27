@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { serve } from '../packages/server/src/index'
 
 const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
@@ -22,7 +23,7 @@ db.close()
 const app = await serve({ port: 0, databasePath })
 const origin = 'http://127.0.0.1:' + app.server.port
 try {
-  const browser = await engine.launch()
+  const browser = await launchBrowser(engine)
   try {
     const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
     const from = '/?draft=web_license_0'

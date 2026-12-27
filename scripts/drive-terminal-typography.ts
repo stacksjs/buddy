@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { version } from '../package.json'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
@@ -44,7 +45,7 @@ const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const output = process.env.HARNESS_SCREENSHOT_DIR
 if (output) mkdirSync(output, { recursive: true })
-const browser = await engine.launch()
+const browser = await launchBrowser(engine)
 try {
   const at = 1770000000000
   await server.engine.dispatch({ id: 'typography-project', at, command: { type: 'workspace.register', path: workspacePath, trusted: true } })

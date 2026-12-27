@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import type { Browser, Locator } from 'playwright-core'
 import type { Command } from '../packages/contract/src/index'
 import type { Driver, StartTurnInput } from '../packages/drivers/src/index'
@@ -63,7 +64,7 @@ async function waitFor(check: () => boolean, message: string) {
 try {
   await dispatch('recovery-project', { type: 'workspace.register', path: projectPath, trusted: true })
   await dispatch('recovery-thread', { type: 'session.create', workspaceId, driverKind: 'claude' })
-  browser = await engine.launch({ timeout: 30_000 })
+  browser = await launchBrowser(engine, { timeout: 30_000 })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme, reducedMotion: 'reduce' })
   page.setDefaultNavigationTimeout(60_000)
   await page.clock.setFixedTime(at)

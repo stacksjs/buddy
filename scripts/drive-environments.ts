@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { environmentDescriptorPath } from '@harness/contract'
 import { environmentProbePath } from '../packages/server/src/direct-environment'
 import { serve } from '../packages/server/src/server'
@@ -34,7 +35,7 @@ const alternate = 'http://localhost:' + remote.server.port
 const edge = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => remote.server.fetch(request) })
 const stoppable = 'http://localhost:' + edge.port
 const settings = origin + '/settings/environments'
-const browser = await engine.launch()
+const browser = await launchBrowser(engine)
 try {
   const warmup = await local.server.fetch(new Request(settings))
   assert.ok(warmup.ok)

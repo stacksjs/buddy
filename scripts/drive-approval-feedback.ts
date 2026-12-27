@@ -5,6 +5,7 @@ import { release, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 
@@ -53,7 +54,7 @@ if (destination) mkdirSync(destination, { recursive: true })
 const viewports = [[1440, 900], [1280, 800], [1024, 768], [820, 1180], [390, 844], [360, 800]] as const
 let browser: Awaited<ReturnType<typeof engine.launch>> | undefined
 try {
-  browser = await engine.launch()
+  browser = await launchBrowser(engine)
   const at = 1770000000000
   const workspaceId = derivedId('feedback-workspace')
   const sessionId = derivedId('feedback-session')

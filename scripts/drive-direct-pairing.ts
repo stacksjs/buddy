@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { serve } from '../packages/server/src/server'
 import { environmentDescriptorPath } from '@harness/contract'
 
@@ -21,7 +22,7 @@ const output = process.env.HARNESS_SCREENSHOT_DIR
 if (output) mkdirSync(output, { recursive: true })
 const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
-const browser = await engine.launch()
+const browser = await launchBrowser(engine)
 const host = await serve({ port: 0, remote: true, databasePath, localTokenPath: join(directory, 'local-token') })
 const base = 'http://127.0.0.1:' + host.server.port
 const access = host.access!

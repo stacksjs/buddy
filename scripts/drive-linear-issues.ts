@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 import { fixtureGitHubCli } from '../packages/server/test/fixtures/github-cli'
@@ -409,7 +410,7 @@ const startHost = (port = 0) => serve({ port, databasePath, resolveDriver: kind 
 let host = await startHost()
 const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
-const browser = await engine.launch()
+const browser = await launchBrowser(engine)
 try {
   for (const path of [linearFolder, forgeFolder])
     await host.engine.dispatch({ id: path, at: now, command: { type: 'workspace.register', path, trusted: true } })

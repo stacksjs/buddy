@@ -5,6 +5,7 @@
  *   bun --config=/dev/null scripts/drive-pi.ts
  */
 import type { Locator } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import type { Driver, ProviderEvent } from '../packages/drivers/src/types'
 import type { ServeOptions } from '../packages/server/src/server'
 import { Database } from 'bun:sqlite'
@@ -173,7 +174,7 @@ const at = 1770000000000
 const profile = derivedId('pi-fixture-profile')
 const workspace = derivedId('pi-fixture-workspace')
 const browserName = process.env.HARNESS_BROWSER === 'webkit' ? 'webkit' : 'chromium'
-const browser = await (browserName === 'webkit' ? webkit : chromium).launch()
+const browser = await launchBrowser(browserName === 'webkit' ? webkit : chromium)
 const viewport = { width: 1280, height: 800 }
 const appearances = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const captureDir = process.env.HARNESS_SCREENSHOT_DIR

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 
@@ -43,7 +44,7 @@ const at = 1770000000000
 const maintenance = base + '/settings/maintenance?from=/s/' + sessionId
 const providers = base + '/settings/providers?from=/s/' + sessionId
 try {
-  browser = await engine.launch({ timeout: 30_000 })
+  browser = await launchBrowser(engine, { timeout: 30_000 })
   await host.engine.dispatch({ id: 'version-project', at, command: { type: 'workspace.register', path: projectPath, trusted: true } })
   await host.engine.dispatch({ id: 'version-session', at, command: { type: 'session.create', workspaceId, driverKind: 'codex' } })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' })

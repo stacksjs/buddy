@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import type { ProviderEvent } from '../packages/drivers/src/types'
 import { splitAssistantCitations } from '../packages/contract/src/index'
 import { derivedId } from '../packages/engine/src/index'
@@ -48,7 +49,7 @@ const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const destination = process.env.HARNESS_SCREENSHOT_DIR
 if (destination) mkdirSync(destination, { recursive: true })
-const browser = await engine.launch()
+const browser = await launchBrowser(engine)
 
 try {
   const at = 1770000000000

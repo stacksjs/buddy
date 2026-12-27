@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import type { Driver } from '../packages/drivers/src/types'
 import type { ServeOptions } from '../packages/server/src/server'
 import { KiroDriver } from '../packages/drivers/src/kiro'
@@ -72,9 +73,7 @@ const hostOptions: ServeOptions = {
 }
 let host = await serve({ port: 0, ...hostOptions })
 const browserName = process.env.HARNESS_BROWSER === 'webkit' ? 'webkit' : 'chromium'
-const browser = await (browserName === 'webkit' ? webkit : chromium).launch({
-  executablePath: browserName === 'chromium' ? process.env.PLAYWRIGHT_CHROMIUM : undefined,
-})
+const browser = await launchBrowser(browserName === 'webkit' ? webkit : chromium)
 const captureDirectory = process.env.HARNESS_SCREENSHOT_DIR
 if (captureDirectory) mkdirSync(captureDirectory, { recursive: true })
 try {

@@ -8,6 +8,7 @@ import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 import { fixtureGitHubCli } from '../packages/server/test/fixtures/github-cli'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 
 const directory = mkdtempSync(join(tmpdir(), 'harness-workflow-drive-'))
 const destination = process.env.HARNESS_SCREENSHOT_DIR
@@ -258,7 +259,7 @@ try {
   await wait(paused, 'paused')
   await wait(running, 'running')
 
-  browser = await browserType.launch()
+  browser = await launchBrowser(browserType)
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: appearance, reducedMotion: 'reduce' })
   page.setDefaultTimeout(20_000)
   const errors: string[] = []

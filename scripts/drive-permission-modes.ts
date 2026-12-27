@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 import { renderHarnessView, viewProps } from '../packages/server/src/views'
@@ -52,7 +53,7 @@ const appearance = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light
 const output = process.env.HARNESS_SCREENSHOT_DIR
 if (output) mkdirSync(output, { recursive: true })
 
-const browser = await browserEngine.launch()
+const browser = await launchBrowser(browserEngine)
 try {
   await host.engine.dispatch({ id: 'permission-project', at, command: { type: 'workspace.register', path: projectPath, trusted: true } })
   await host.engine.dispatch({ id: 'permission-existing-thread', at, command: { type: 'session.create', workspaceId, driverKind: 'claude' } })
