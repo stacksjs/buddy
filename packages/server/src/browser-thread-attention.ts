@@ -36,6 +36,8 @@ interface ThreadAttentionOptions {
   inApp: () => boolean
   /** Keep system notifications for threads that failed or need a response. */
   skipFinished?: () => boolean
+  /** The thread is in front in a window of its own. */
+  viewed?: (sessionId: number) => boolean
   show: (notice: { sessionId: number, title: string, label: string }) => void
   clear: (sessionId: number) => void
   open: (sessionId: number) => void
@@ -182,7 +184,7 @@ export function createThreadAttention(options: ThreadAttentionOptions) {
   function deliver(notice: Extract<ThreadAttention, { title: string }>, title: string) {
     // Lock the local deduplication read and write across tabs when the browser supports it.
     const run = async () => {
-      if (events.signal.aborted || live.get(notice.sessionId) !== notice.seq) return
+      if (events.signal.aborted || live.get(notice.sessionId) !== notice.seq || options.viewed?.(notice.sessionId)) return
       if (!hasSound() && (!showsDesktop(notice.kind) || focused())) return
       const key = notice.sessionId + ':' + notice.seq
       const observed = stored<unknown>(localStorage, presentedKey, [])

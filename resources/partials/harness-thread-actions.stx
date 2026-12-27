@@ -42,6 +42,15 @@
         </template>
       </div>
     @endif
+    @if(threadWindow)
+      <button type="button" data-thread-action @click="returnThreadToMain" :aria-keyshortcuts="shortcutKeys('thread.window') || null">
+        <span class="i-hugeicons-arrow-shrink-02" aria-hidden="true"></span>Return to the main window
+      </button>
+    @else
+      <button type="button" data-thread-action hidden :hidden="!threadWindowReady() || !desktopSidebar() || Boolean(threadNavigation().archivedAt)" @click="openThreadInWindow" :aria-keyshortcuts="shortcutKeys('thread.window') || null">
+        <span class="i-hugeicons-arrow-expand-02" aria-hidden="true"></span>Open in its own window
+      </button>
+    @endif
     <a data-thread-action download href="/s/{{ activeSession.id }}/export" @click="closeThreadActions()">
       <span class="i-hugeicons-download-01" aria-hidden="true"></span>Export as Markdown
     </a>

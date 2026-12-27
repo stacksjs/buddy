@@ -83,6 +83,7 @@ export interface ViewProps {
   canInitializeGit: boolean
   workflowsEnabled: boolean
   workflowThreadPane?: boolean
+  threadWindow?: boolean
   settingsSection: SettingsSection | null
   diffColorScheme: DiffColorScheme
   settingsSections: typeof settingsSections
@@ -204,6 +205,8 @@ export function viewProps(state: HarnessState, options: {
   permissionCeiling?: PermissionMode
   workflowsEnabled?: boolean
   workflowThreadPane?: boolean
+  /** One thread in a window of its own, without the sidebar. */
+  threadWindow?: boolean
   workflowOrigin?: { title: string, step: string, href: string } | null
   settingsSection?: SettingsSection
   diffColorScheme?: DiffColorScheme
@@ -322,6 +325,7 @@ export function viewProps(state: HarnessState, options: {
       && !active?.isolate && !active?.worktreePath && !active?.importedCheckoutPath && !active?.navigation?.archivedAt && !existsSync(join(selectedWorkspace.path, '.git'))),
     workflowsEnabled: options.workflowsEnabled === true,
     workflowThreadPane: options.workflowThreadPane === true,
+    threadWindow: Boolean(active && options.threadWindow),
     settingsSection: options.settingsSection ?? null,
     diffColorScheme: options.diffColorScheme ?? 'red-green',
     settingsSections,

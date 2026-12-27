@@ -231,6 +231,13 @@ export const keybindingCommands: readonly KeybindingCommand[] = [
     defaultWhenAvailable: true,
   },
   {
+    id: 'thread.window',
+    label: 'Open thread in its own window',
+    description: 'Show the current thread in a separate window, or return it to the main one.',
+    chord: 'Mod+Alt+O',
+    defaultWhenAvailable: true,
+  },
+  {
     id: 'thread.undo',
     label: 'Undo thread action',
     description: 'Restore the previous thread position while Undo is available.',

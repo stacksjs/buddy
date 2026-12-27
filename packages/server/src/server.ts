@@ -4599,6 +4599,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const viewOptions = {
           sessionId: id,
           missingThread,
+          threadWindow: !settings && Boolean(id) && url.searchParams.get('window') === 'thread',
           // `?profile=` opens the sidebar on a given space. Swiping past the
           // active space's neighbours lands here, so the server renders that
           // space's rows rather than the client rebuilding them.

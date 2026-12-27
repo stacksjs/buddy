@@ -17,6 +17,8 @@ export const activeProfile = $props.activeProfile || (profiles[0] && profiles[0]
 export const restoreProfile = $props.profileFromAddress !== true
 export const activeSession = $props.activeSession || null
 export const workflowThreadPane = $props.workflowThreadPane === true
+// One thread in a window of its own: everything but the sidebar.
+export const threadWindow = $props.threadWindow === true
 export const initialDiffColorScheme = $props.diffColorScheme || 'red-green'
 export const initialSettingsSection = $props.settingsSection || ''
 export const settingsSections = $props.settingsSections || []
@@ -216,6 +218,7 @@ defineClientPayload({
   sinceSeq,
   spaceTints,
   workflowThreadPane,
+  threadWindow,
   initialSettingsSection,
   settingsSections,
   initialDiffColorScheme,
@@ -317,7 +320,7 @@ defineClientPayload({
 @if(codecUrl)
   <link rel="modulepreload" href="{{ codecUrl }}">
 @endif
-<div data-harness-shell data-diff-colors="{{ initialDiffColorScheme }}" :data-diff-colors="diffColorScheme()" ref="workspaceFocusRootBox" @focusin="rememberWorkspaceFocus" @if(workflowThreadPane)data-workflow-thread-pane@endif :data-sidebar-collapsed="sidebarCollapsed()" :data-terminal-keyboard-visible="Boolean(terminalKeyboardViewport())"
+<div data-harness-shell data-diff-colors="{{ initialDiffColorScheme }}" :data-diff-colors="diffColorScheme()" ref="workspaceFocusRootBox" @focusin="rememberWorkspaceFocus" @if(workflowThreadPane)data-workflow-thread-pane@endif @if(threadWindow)data-thread-window data-sidebar-collapsed="true"@endif :data-sidebar-collapsed="threadWindow || sidebarCollapsed()" :data-terminal-keyboard-visible="Boolean(terminalKeyboardViewport())"
   :style="{ height: workspaceKeyboardViewport() ? workspaceKeyboardViewport() + 'px' : '100dvh',
     position: composerKeyboardTop() ? 'relative' : '', top: composerKeyboardTop() ? composerKeyboardTop() + 'px' : '' }"
   class="flex overflow-hidden h-[100dvh] w-full text-neutral-900 dark:text-neutral-100">
@@ -328,7 +331,7 @@ defineClientPayload({
     palette was being written to this wrapper instead of the pane — it reached
     the pane by inheritance and worked by luck.
   --}}
-  @if(!workflowThreadPane)
+  @if(!workflowThreadPane && !threadWindow)
   <aside data-workspace-focus id="harness-sidebar" ref="sidebarBox" tabindex="-1" aria-label="Workspace navigation" class="shrink-0 border-black/5 border-r dark:border-white/5" data-harness-sidebar :data-open="sidebarOpen() ? 'true' : 'false'" :style="'--harness-sidebar-width: ' + sidebarWidth() + 'px'">
     <div data-navigation-chrome>
       <div data-brand-bar class="flex gap-2 items-center h-11 px-3">
@@ -448,9 +451,15 @@ defineClientPayload({
   <main data-workspace-layout data-details-open="true" :data-details-open="workspaceDetailsOpen()" :data-diff-open="diffOpen()" :data-files-open="workspaceFilesOpen()" :data-preview-open="browserPreviewOpen() && !browserPreviewFloating()" @if(!workflowThreadPane) :inert="!desktopSidebar() && sidebarOpen()" @endif class="flex-1 min-w-0">
     @if(!workflowThreadPane)
     <header data-workspace-header class="flex relative items-center shrink-0">
+      @if(threadWindow)
+        <button type="button" data-return-thread @click="returnThreadToMain" aria-label="Return to the main window" title="Return to the main window" :aria-keyshortcuts="shortcutKeys('thread.window') || null" class="harness-icon-button">
+          <span class="inline-block size-4 i-hugeicons-arrow-shrink-02" aria-hidden="true"></span>
+        </button>
+      @else
       <button type="button" data-sidebar-toggle class="harness-icon-button" ref="sidebarToggleBox" @click="toggleSidebar" aria-label="Open navigation" aria-controls="harness-sidebar" aria-expanded="false" :aria-expanded="sidebarOpen() ? 'true' : 'false'" :aria-keyshortcuts="shortcutKeys('sidebar.toggle') || null">
         <span class="inline-block size-4 i-hugeicons-sidebar-left" aria-hidden="true"></span>
       </button>
+      @endif
       <div data-workspace-identity class="min-w-0">
         <div data-workspace-heading class="min-w-0">
           @if(workspaceName)
@@ -629,10 +638,20 @@ defineClientPayload({
     </section>
     @endif
     <div data-workspace-content>
+      @if(activeSession && !workflowThreadPane && !threadWindow)
+        <section data-thread-out hidden :hidden="!threadIsOut()" aria-labelledby="harness-thread-out-title">
+          <span class="inline-block size-6 text-neutral-500 i-hugeicons-arrow-expand-02" aria-hidden="true"></span>
+          <h2 id="harness-thread-out-title" class="font-medium text-[15px]">This thread is in its own window</h2>
+          <div class="flex flex-wrap gap-2 justify-center">
+            <button type="button" @click="openThreadInWindow" class="px-4 min-h-9 text-[13px] border border-black/15 rounded-full dark:border-white/20">Show window</button>
+            <button type="button" @click="bringThreadBack" class="px-4 min-h-9 text-[13px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-full">Bring back here</button>
+          </div>
+        </section>
+      @endif
     @if(activeSession)
       @include('../partials/harness-transcript-find')
     @endif
-    <div data-workspace-lane @if(!activeSession)data-workspace-draft@endif :inert="workspaceActionsOpen()">
+    <div data-workspace-lane @if(!activeSession)data-workspace-draft@endif :inert="workspaceActionsOpen() || threadIsOut()">
     @if(activeSession)
       <nav data-thread-issues aria-label="Linked issues" hidden :hidden="!threadIssues().length">
         <span>Issues</span>
@@ -2338,6 +2357,7 @@ defineClientPayload({
 import { currentSettingsSection, leaveSettings, showSettingsSection } from '../../packages/server/src/browser-settings-location'
 import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/server/src/diff-colors'
 import { searchSettings } from '../../packages/server/src/settings-location'
+import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openThreadWindow, staysInThreadWindow, windowFocused } from '../../packages/server/src/browser-thread-windows'
   // The live island. Everything above this is static HTML; this wires the
   // socket to the one turn that can still change.
   //
@@ -2751,7 +2771,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     return forkableTurns().includes(turnId) && forkStatus() === 'ready' && !threadNavigation().archivedAt
   }
   function navigateFromThread(href) {
-    if (!workflowThreadPane) { navigate(href); return }
+    if (!workflowThreadPane) { goTo(href); return }
     transcriptRef.current?.ownerDocument.defaultView?.parent.location.assign(href)
   }
   async function forkResponse(turnId) {
@@ -3406,7 +3426,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
         else stxAlert(message)
         if (!undoResult.restored) return
       }
-      if (offer.action === 'archived' && undoResult?.sessionId) navigate(`/s/${undoResult.sessionId}`)
+      if (offer.action === 'archived' && undoResult?.sessionId) goTo(`/s/${undoResult.sessionId}`)
       else if (arranged) {
         arrangementStatus.set(undoResult?.restored > 1 ? `${undoResult.restored} thread positions restored.` : 'Thread position restored.')
         threadArrangement.current?.querySelector('[data-arrangement-done]')?.focus()
@@ -3439,8 +3459,10 @@ import { searchSettings } from '../../packages/server/src/settings-location'
         return
       }
       if (action === 'archive' && target === sessionId) {
+        // Archiving closes a window that shows only this thread.
+        if (threadWindow) return
         if (activeScratchSession) startWithoutProject()
-        else navigate(`/?workspace=${activeWorkspaceId}`)
+        else goTo(`/?workspace=${activeWorkspaceId}`)
       }
       else refresh()
     }
@@ -3926,6 +3948,100 @@ import { searchSettings } from '../../packages/server/src/settings-location'
   const hasFolderPicker = state(typeof desktop()?.dialog?.showOpenDialog === 'function')
   if (!workflowThreadPane) nativeDesktop.onReady((craft) => {
     hasFolderPicker.set(typeof craft.dialog?.showOpenDialog === 'function')
+  })
+  // Which threads have a window of their own, as the windows report it.
+  const threadsOut = state([])
+  const threadIsOut = derived(() => threadsOut().includes(sessionId))
+  const threadWindowReady = state(canOpenThreadWindow(desktop()))
+  nativeDesktop.onReady(craft => threadWindowReady.set(canOpenThreadWindow(craft)))
+  function focusThisWindow() {
+    transcriptRef.current?.ownerDocument.defaultView?.focus()
+    void Promise.resolve(desktop()?.window?.focus?.()).catch(() => {})
+  }
+  function closeThisWindow() {
+    if (desktop()?.window?.close) desktop().window.close()
+    else transcriptRef.current?.ownerDocument.defaultView?.close()
+  }
+  const threadWindowHost = workflowThreadPane || threadWindow ? null : createThreadWindowHost({
+    changed(threads) {
+      const returned = threadIsOut() && !threads.includes(sessionId)
+      threadsOut.set(threads)
+      // The draft was edited over there, and this page still holds the old one.
+      if (returned) transcriptRef.current?.ownerDocument.location.reload()
+    },
+    go(href) {
+      focusThisWindow()
+      const section = /^\/settings\/([a-z-]+)$/.exec(href)?.[1]
+      if (section) openSettings(null, section)
+      else openDraftAddress(href)
+    },
+  })
+  const ownThreadWindow = threadWindow ? createThreadWindow({
+    thread: sessionId, focused: windowFocused, focus: focusThisWindow, close: closeThisWindow, menu: runMenuAction,
+  }) : null
+  for (const type of ['focus', 'blur']) {
+    useEventListener(type, () => {
+      if (type === 'focus') threadWindowHost?.focused()
+      ownThreadWindow?.announce()
+    }, { target: window })
+  }
+  useEventListener('pagehide', () => ownThreadWindow?.leave(), { target: window })
+  useEventListener('pageshow', (event) => { if (event.persisted) ownThreadWindow?.announce() }, { target: window })
+  // Craft keeps a closed window's page, so closing never unloads it.
+  useEventListener('craft:window:close', (event) => { if (event.detail?.windowId === 'main') ownThreadWindow?.leave() }, { target: window })
+  onUnmounted(() => {
+    threadWindowHost?.dispose()
+    ownThreadWindow?.dispose()
+  })
+  // This window shows one thread. Everything else opens in the main one, or
+  // takes this window over when the main one is closed.
+  async function openInMainWindow(href) {
+    if (!await ownThreadWindow.openInMain(href)) transcriptRef.current?.ownerDocument.location.assign(href)
+  }
+  function goTo(href) {
+    if (threadWindow && !staysInThreadWindow(href, sessionId, location.origin)) void openInMainWindow(href)
+    else if (threadWindow) navigate('/s/' + sessionId + '?window=thread' + new URL(href, location.origin).hash)
+    else navigate(href)
+  }
+  if (threadWindow) {
+    useEventListener('click', (event) => {
+      const link = event.target?.closest?.('a[href]')
+      if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+        || link.hasAttribute('download') || (link.target && link.target !== '_self') || link.origin !== location.origin
+        || staysInThreadWindow(link.href, sessionId, location.origin)) return
+      event.preventDefault()
+      event.stopPropagation()
+      void openInMainWindow(link.pathname + link.search + link.hash)
+    }, { target: window, capture: true })
+  }
+  async function openThreadInWindow() {
+    if (threadActionsDialog.current?.open) closeThreadActions()
+    if (composerFilesPending() || startPending()) {
+      stxAlert('Wait for the message or its attachments to finish, then open the window.')
+      return
+    }
+    try { await openThreadWindow(sessionId, currentThreadTitle(), desktop()) }
+    catch (error) { stxAlert(error.message || 'Could not open another window.') }
+  }
+  function bringThreadBack() {
+    threadWindowHost?.bringBack(sessionId)
+    // A covered window may be asleep. Raising it wakes it, and it then does as asked.
+    setTimeout(() => { if (threadIsOut()) void openThreadWindow(sessionId, currentThreadTitle(), desktop()).catch(() => {}) }, 700)
+  }
+  async function returnThreadToMain() {
+    if (composerFilesPending() || startPending()) {
+      stxAlert('Wait for the message or its attachments to finish, then return the thread.')
+      return
+    }
+    ownThreadWindow.leave()
+    if (await ownThreadWindow.openInMain('/s/' + sessionId)) closeThisWindow()
+    else navigate('/s/' + sessionId)
+  }
+  effect(() => {
+    if (threadWindow && threadNavigation().archivedAt) {
+      ownThreadWindow.leave()
+      closeThisWindow()
+    }
   })
   const projectDialog = useRef('projectDialogBox')
   const historyImportDialog = useRef('historyImportDialogBox')
@@ -4702,7 +4818,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
   // Sends and moves on. A running turn keeps Mod+Enter for the queue or steer choice.
   function primaryLeaveCommand() {
     if (!sessionId) return 'composer.startBackground'
-    return uiBusy() || workflowThreadPane ? '' : 'composer.sendAndNextThread'
+    return uiBusy() || workflowThreadPane || threadWindow ? '' : 'composer.sendAndNextThread'
   }
 
   function shiftedSendShortcut(id) {
@@ -6933,7 +7049,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     projectHistoryRequest?.abort()
     recentProjectBatch.set(null)
     recentProjectReview.current?.close()
-    if (row?.workspaceId) navigate('/?workspace=' + row.workspaceId)
+    if (row?.workspaceId) goTo('/?workspace=' + row.workspaceId)
     else recentProjectReviewTrigger?.focus()
     recentProjectReviewTrigger = null
   }
@@ -7326,10 +7442,11 @@ import { searchSettings } from '../../packages/server/src/settings-location'
       return
     }
     const id = Number(event.currentTarget.value)
-    if (id) navigate(`/?workspace=${id}`)
+    if (id) goTo(`/?workspace=${id}`)
   }
 
   function openDraftAddress(href) {
+    if (threadWindow) { goTo(href); return }
     stopWorkspaceStatusRequests()
     navigate(href)
   }
@@ -8582,6 +8699,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
   function openSettings(event, section = 'general', updateLocation = true) {
     const dialog = settingsDialogRef.current
     if (!dialog || dialog.open) return
+    if (threadWindow) { goTo('/settings/' + section); return }
     settingsTrigger = event?.currentTarget?.matches?.('[data-account-button]') ? event.currentTarget : null
     workspaceActionsOpen.set(false)
     settingsSelection.set(section)
@@ -8843,7 +8961,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     closeThreadSearch()
     if (result.focusDirection) { moveWorkspaceFocus(result.focusDirection); return }
     await recordThreadOpen(result.id, query)
-    navigate(`/s/${result.id}${result.turnId ? `#turn-${result.turnId}` : ''}`)
+    goTo(`/s/${result.id}${result.turnId ? `#turn-${result.turnId}` : ''}`)
   }
 
   function recordThreadOpen(id, query) {
@@ -8910,7 +9028,8 @@ import { searchSettings } from '../../packages/server/src/settings-location'
   // events, routed below. In a plain browser there is no bridge and the
   // browser's own menus apply.
   effect(() => {
-    if (!craftMenuReady()) return
+    // One menu serves every window, and the main one declares it.
+    if (!craftMenuReady() || threadWindow) return
     const focused = termOpen() && terminalInputFocused()
     const bindings = keybindingTable()?.bindings
     const canOperate = focused && sessionOnline() && !terminalBusy()
@@ -8970,14 +9089,15 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     ] })
   })
 
-  useEventListener('craft:menu:action', (event) => {
-    const id = event.detail?.id
-    if (id === 'settings') openSettings()
-    else if (id === 'new-session') openDraft(visibleProfile())
+  function runMenuAction(id) {
+    if (id === 'settings') { if (threadWindowHost?.viewed()) focusThisWindow(); openSettings() }
+    else if (id === 'new-session') { if (threadWindowHost?.viewed()) focusThisWindow(); openDraft(visibleProfile()) }
+    else if (threadWindowHost?.menu(id)) return
     else if (id === 'toggle-terminal') toggleTerminal()
     else if (id === 'thread.undo' && visibleUndo() && !threadUndoBlocked() && !profileModalOpen()) void undoThreadAction()
     else if (termOpen() && terminalInputFocused()) runTerminalShortcut(id)
-  }, { target: window })
+  }
+  useEventListener('craft:menu:action', event => runMenuAction(event.detail?.id), { target: window })
 
   function requestDeviceRevocation(event) {
     if (deviceRevocationPending()) return
@@ -11935,8 +12055,8 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     if (event.key === 'Enter' && !primary && composerSoftwareKeyboard) return
     const requiresModifier = composerRequiresModifier(event.currentTarget.value)
     const matched = matchedCommand(event, false, true, requiresModifier)
-    // A thread shown inside a workflow has no list to move through, so it just sends.
-    const command = workflowThreadPane && matched === 'composer.sendAndNextThread' ? null : matched
+    // Without a sidebar there is no list to move through, so these just send.
+    const command = (workflowThreadPane || threadWindow) && matched === 'composer.sendAndNextThread' ? null : matched
     if (command === 'composer.sendAndNewThread' || command === 'composer.startBackground' || command === 'composer.sendAndNextThread') {
       event.preventDefault()
       if (!event.repeat) submitComposerPrompt(followUpPreference(), command === 'composer.sendAndNextThread' ? 'next' : 'draft')
@@ -12926,7 +13046,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     }
     if (visibleUndo() && !['Alt', 'Control', 'Meta', 'Shift'].includes(event.key)) threadUndoShortcutClaimed.set(false)
     if (arrangementOpen()) return
-    if (command === 'sidebar.toggle' && !workflowThreadPane && !sidebarShortcutBlocked()) {
+    if (command === 'sidebar.toggle' && !workflowThreadPane && !threadWindow && !sidebarShortcutBlocked()) {
       event.preventDefault()
       if (!event.repeat) toggleSidebar()
       return
@@ -13002,6 +13122,11 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     if (command === 'usage.open' && usageLink.current) {
       event.preventDefault()
       if (!event.repeat) usageLink.current.click()
+      return
+    }
+    if (command === 'thread.window' && sessionId && !workflowThreadPane && threadWindowReady() && !threadNavigation().archivedAt) {
+      event.preventDefault()
+      if (!event.repeat) void (threadWindow ? returnThreadToMain() : openThreadInWindow())
       return
     }
     if (command === 'thread.copyReference' && sessionId && !editable && !event.target?.ownerDocument?.getSelection()?.toString()) {
@@ -13162,11 +13287,12 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     const codec = await import(codecUrl)
     settingsTools = codec
     const { applyFollowUpEvent, approvalOutcomeLabel, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, threadDisplayTitle, createFollowUpActions, createSessionSocket, createThreadSidebar, createTerminalDock, updateTranscriptMarkdown, createQuestionForm, paintQuestionFiles, useTranscriptControl, closeTranscriptMenu, createTranscriptHighlighter, watchWorkspaceChanges, loadWorkspaceReviewOptions, loadRepositoryStatus } = codec
-    const attention = workflowThreadPane ? null : codec.createThreadAttention({
+    const attention = workflowThreadPane || threadWindow ? null : codec.createThreadAttention({
       sessionId,
       mode: threadNotificationMode,
       inApp: inAppThreadNotices,
       skipFinished: skipFinishedNotices,
+      viewed: id => threadWindowHost?.viewed() === id,
       show: notice => threadNotice.set(notice),
       clear: id => { if (threadNotice()?.sessionId === id) threadNotice.set(null) },
       open: id => { if (id !== sessionId) navigate('/s/' + id) },

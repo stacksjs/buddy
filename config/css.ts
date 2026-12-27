@@ -314,6 +314,7 @@ const RESPONSIVE_SHELL = `
 [data-header-actions] { display: flex; gap: 4px; align-items: center; flex: 0 0 auto; }
 [data-workspace-content] { --harness-find-clearance: 56px; display: flex; position: relative; min-height: 0; min-width: 0; }
 @media (pointer: coarse) { [data-workspace-content] { --harness-find-clearance: 68px; } }
+[data-thread-out]:not([hidden]) { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: var(--workspace-bg); }
 [data-workflow-thread-pane] [data-workspace-layout] { grid-template-rows: minmax(0, 1fr); }
 [data-workflow-thread-pane] [data-workspace-lane] { --workspace-gutter: clamp(10px, 3vw, 20px); }
 
