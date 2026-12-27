@@ -37,6 +37,7 @@ import { toolInputQuestions } from './input-questions'
 import { prepareMcpConsent } from './mcp-consent'
 import type { McpConsentResponse } from './mcp-consent'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
+import { endProcess, settledWithin, STOP_TIMEOUT } from './process-exit'
 
 /** JSON-RPC frames, only as much of them as this driver reads. */
 interface Frame {
@@ -355,7 +356,7 @@ class CodexInstance implements ProviderInstance {
       this.approvals.clear()
       this.finishRequests(message)
       this.queue?.finish({ type: 'error', message })
-      child.kill()
+      void endProcess(child)
       void this.closeBroker().catch(() => {})
     }
     child.on('exit', code => onFailure(`codex app-server exited (${code})`))
@@ -1040,11 +1041,14 @@ class CodexInstance implements ProviderInstance {
       if (this.queue && !this.queue.closed) await this.stop()
       return
     }
-    if (!this.child || !this.threadId) return
-    const interrupted = this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId })
+    const queue = this.queue
+    if (!this.child || !this.threadId || !queue) return
+    void this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }, STOP_TIMEOUT)
+    this.cancelApprovals()
     this.cancelInputs()
     this.cancelMcpConsents()
-    await interrupted
+    // `turn/completed` ends the turn. Without it the next message would wait forever.
+    if (!await settledWithin(queue.finished, STOP_TIMEOUT) && this.queue === queue) await this.stop()
   }
 
   async respondApproval(requestId: string, allow: boolean, _reason?: string, choice?: ApprovalSelection): Promise<void> {
@@ -1075,6 +1079,11 @@ class CodexInstance implements ProviderInstance {
     ])) })
   }
 
+  private cancelApprovals(): void {
+    for (const { id, approval } of this.approvals.values()) this.respond(id, approval.cancel)
+    this.approvals.clear()
+  }
+
   private cancelInputs(): void {
     for (const id of this.inputs.values()) this.respond(id, { answers: {} })
     this.inputs.clear()
@@ -1090,8 +1099,7 @@ class CodexInstance implements ProviderInstance {
     this.closeHandoffHistory()
     // Unblock Codex on anything it is still waiting for, so it can exit rather
     // than sit on a pipe we are about to close.
-    for (const { id, approval } of this.approvals.values()) this.respond(id, approval.cancel)
-    this.approvals.clear()
+    this.cancelApprovals()
     this.cancelMcpConsents()
     this.cancelInputs()
     this.queue?.finish()
@@ -1102,7 +1110,7 @@ class CodexInstance implements ProviderInstance {
     this.answerItems.clear()
     this.compaction = undefined
     this.finishRequests('Codex app-server stopped.')
-    child?.kill()
+    if (child) await endProcess(child)
     await this.closeBroker()
   }
 }

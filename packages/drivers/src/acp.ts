@@ -31,6 +31,7 @@ import { createLineReader } from './codex'
 import { EventQueue } from './event-queue'
 import { acpInputForm } from './input-questions'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
+import { endProcess, settledWithin, STOP_TIMEOUT } from './process-exit'
 
 /** JSON-RPC frames, only as much of them as this driver reads. */
 interface Frame {
@@ -236,6 +237,8 @@ function acpApprovalChoices(options: unknown): Array<ToolApprovalChoice> {
 
 /** The code ACP reserves for a session refused because nobody is signed in. */
 const AUTH_REQUIRED = -32000
+/** Kiro reports when a prompt starts and answers a cancellation at once. */
+const KIRO_BOUNDARY_TIMEOUT = 2000
 
 interface PendingPermission {
   rpcId: number | string
@@ -309,7 +312,8 @@ interface AcpPrompt {
   queue: EventQueue
   providerTurnId?: string
   started: boolean
-  cancellation?: {
+  /** `started`: the agent began work, so a cancellation will be seen. `settled`: it answered the prompt. */
+  cancellation: {
     started: PromiseWithResolvers<boolean>
     settled: PromiseWithResolvers<boolean>
   }
@@ -419,12 +423,16 @@ class AcpInstance implements ProviderInstance {
     child.on('exit', (code, signal) => processFailed(`${this.binary} exited (${code ?? signal})`))
     child.stdin.on('error', () => {
       processFailed(`Lost the connection to ${this.binary}.`)
-      child.kill()
+      void endProcess(child)
     })
 
     const initialized = await this.request('initialize', initializeParams(this.behavior.clientCapabilitiesMeta))
-    if (initialized.error)
+    if (initialized.error) {
+      // Kept, this process would be reused by the next message without ever being initialized.
+      if (this.child === child) this.child = null
+      await endProcess(child)
       throw new Error(readableAcpError(initialized.error))
+    }
     if (this.child === child) {
       this.compactionSupported = this.behavior.compaction?.advertised(initialized.result) ?? false
       this.forkSupported = this.behavior.fork?.advertised(initialized.result) ?? false
@@ -463,7 +471,7 @@ class AcpInstance implements ProviderInstance {
   private onServerRequest(frame: Frame): void {
     if (frame.method === 'elicitation/create') {
       const form = acpInputForm(frame.params?.requestedSchema, frame.params?.message)
-      if (!this.queue || this.queue.closed || this.replaying || this.compacting || !form
+      if (!this.queue || this.queue.closed || this.interrupting || this.replaying || this.compacting || !form
         || (frame.params?.mode !== undefined && frame.params.mode !== 'form')
         || (frame.params?.sessionId !== undefined && frame.params.sessionId !== this.sessionId)) {
         this.respond(frame.id!, { action: 'decline' })
@@ -491,7 +499,7 @@ class AcpInstance implements ProviderInstance {
       : offered
     const requestId = String(frame.id)
     const choices = acpApprovalChoices(options)
-    if (!this.queue || this.queue.closed || this.replaying || this.compacting || !choices.length
+    if (!this.queue || this.queue.closed || this.interrupting || this.replaying || this.compacting || !choices.length
       || (frame.params?.sessionId !== undefined && frame.params.sessionId !== this.sessionId)) {
       this.respond(frame.id!, { outcome: { outcome: 'cancelled' } })
       return
@@ -551,7 +559,7 @@ class AcpInstance implements ProviderInstance {
     if (!behavior) return
     if (!prompt.started && behavior.started(update)) {
       prompt.started = true
-      prompt.cancellation?.started.resolve(true)
+      prompt.cancellation.started.resolve(true)
       if (steering) prompt.queue.push({ type: 'steering-ready', ...(this.imagesSupported ? { canReplaceWithImage: true } : {}) })
     }
     const attempt = steering?.attempt
@@ -876,10 +884,10 @@ class AcpInstance implements ProviderInstance {
     const prompt: AcpPrompt = {
       queue,
       started: false,
-      ...(this.behavior.steering?.cancelAfterPromptStarts ? { cancellation: {
+      cancellation: {
         started: Promise.withResolvers<boolean>(),
         settled: Promise.withResolvers<boolean>(),
-      } } : {}),
+      },
       ...(this.steeringSupported ? { steering: { settled: Promise.withResolvers<SteeringOutcome>() } } : {}),
     }
     this.activePrompt = prompt
@@ -889,8 +897,8 @@ class AcpInstance implements ProviderInstance {
     }, {
       onReply: (reply) => {
         if (this.activePrompt === prompt) this.activePrompt = undefined
-        prompt.cancellation?.started.resolve(false)
-        prompt.cancellation?.settled.resolve(true)
+        prompt.cancellation.started.resolve(false)
+        prompt.cancellation.settled.resolve(true)
         const naturalEnd = !reply.error && !reply.transportError && reply.result?.stopReason === 'end_turn'
         prompt.steering?.settled.resolve(naturalEnd ? 'rejected' : 'uncertain')
       },
@@ -911,57 +919,40 @@ class AcpInstance implements ProviderInstance {
   }
 
   async interrupt(): Promise<void> {
-    if (!this.behavior.steering?.cancelAfterPromptStarts) return this.cancelActiveRequest()
     if (this.interrupting) {
       // A newer turn can already be waiting to send after the old cancellation.
       this.stopGeneration++
       return this.interrupting
     }
-    this.interrupting = this.interruptAfterStartup().finally(() => { this.interrupting = undefined })
+    this.interrupting = this.interruptPrompt().finally(() => { this.interrupting = undefined })
     await this.interrupting
   }
 
-  private async interruptAfterStartup(): Promise<void> {
+  /**
+   * Stop the running prompt, and close the process if it does not answer.
+   * The next message starts a process that opens the saved conversation.
+   */
+  private async interruptPrompt(): Promise<void> {
     if (!this.queue || this.queue.closed) return
     const prompt = this.activePrompt
-    if (!prompt?.cancellation) return this.closeProcess()
+    // Startup, configuration, and compaction have no prompt to cancel.
+    if (!prompt) return this.closeProcess()
 
     const { cancellation } = prompt
-    if (!prompt.started) {
-      const started = await this.awaitPromptBoundary(cancellation.started.promise)
+    const waitsForStart = this.behavior.steering?.cancelAfterPromptStarts
+    if (waitsForStart && !prompt.started) {
+      await settledWithin(cancellation.started.promise, KIRO_BOUNDARY_TIMEOUT)
       if (this.activePrompt !== prompt || prompt.queue.closed) return
-      if (!started) return this.closeProcess()
+      if (!prompt.started) return this.closeProcess()
     }
-    await this.cancelActiveRequest()
-    const settled = await this.awaitPromptBoundary(cancellation.settled.promise)
-    if (!settled && this.activePrompt === prompt) await this.closeProcess()
-  }
-
-  private async awaitPromptBoundary(boundary: Promise<boolean>): Promise<boolean> {
-    const elapsed = Promise.withResolvers<boolean>()
-    const timer = setTimeout(() => elapsed.resolve(false), 2000)
-    try {
-      return await Promise.race([boundary, elapsed.promise])
-    }
-    finally {
-      clearTimeout(timer)
-    }
-  }
-
-  private async cancelActiveRequest(): Promise<void> {
-    if (this.compacting || this.configuringModel) {
-      if (this.queue && !this.queue.closed) await this.stop()
-      return
-    }
-    if (!this.sessionId) {
-      if (this.queue && !this.queue.closed) await this.stop()
-      return
-    }
-    if (!this.child) return
     // A notification, not a request: the answer is the running prompt resolving
-    // with `stopReason: 'cancelled'`.
+    // with `stopReason: 'cancelled'`. An agent waiting for an approval cannot
+    // give it until that request is answered too.
     this.notify('session/cancel', { sessionId: this.sessionId })
+    this.cancelPermissions()
     this.cancelInputs()
+    const settled = await settledWithin(cancellation.settled.promise, waitsForStart ? KIRO_BOUNDARY_TIMEOUT : STOP_TIMEOUT)
+    if (!settled && this.activePrompt === prompt) await this.closeProcess()
   }
 
   async respondApproval(requestId: string, allow: boolean, _reason?: string, choice?: ApprovalSelection): Promise<void> {
@@ -985,6 +976,12 @@ class AcpInstance implements ProviderInstance {
       : { action: 'accept', content: request.form.content(answers) })
   }
 
+  private cancelPermissions(): void {
+    for (const permission of this.permissions.values())
+      this.respond(permission.rpcId, { outcome: { outcome: 'cancelled' } })
+    this.permissions.clear()
+  }
+
   private cancelInputs(): void {
     for (const request of this.inputs.values()) this.respond(request.rpcId, { action: 'cancel' })
     this.inputs.clear()
@@ -998,9 +995,7 @@ class AcpInstance implements ProviderInstance {
   private async closeProcess(): Promise<void> {
     // Unblock the agent on anything it is still waiting for, so it can exit
     // rather than sit on a pipe we are about to close.
-    for (const permission of this.permissions.values())
-      this.respond(permission.rpcId, { outcome: { outcome: 'cancelled' } })
-    this.permissions.clear()
+    this.cancelPermissions()
     this.cancelInputs()
     this.queue?.finish()
     const child = this.child
@@ -1017,7 +1012,7 @@ class AcpInstance implements ProviderInstance {
     this.activePrompt = undefined
     for (const resolve of this.pending.values()) resolve({ error: { message: 'The agent stopped.' }, transportError: true })
     this.pending.clear()
-    child?.kill()
+    if (child) await endProcess(child)
   }
 }
 

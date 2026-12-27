@@ -157,7 +157,7 @@ export class MuseInstance implements ProviderInstance {
       await host.start(['sessionMcp'])
     }
     catch (error) {
-      host.close()
+      await host.close()
       if (this.host === host) this.host = undefined
       throw error
     }
@@ -370,7 +370,7 @@ export class MuseInstance implements ProviderInstance {
   private fail(message: string): void {
     const host = this.host
     this.reset({ type: 'error', message })
-    host?.close()
+    void host?.close()
   }
 
   private terminal(turn: MuseTurn, params: any): ProviderEvent {
@@ -628,7 +628,7 @@ export class MuseInstance implements ProviderInstance {
   async stop(): Promise<void> {
     const host = this.host
     this.reset()
-    host?.close()
+    await host?.close()
   }
 }
 
@@ -642,7 +642,7 @@ async function readModels(config: DriverConfig): Promise<ProbeResult['models']> 
   }
   catch {}
   finally {
-    host.close()
+    await host.close()
   }
 }
 

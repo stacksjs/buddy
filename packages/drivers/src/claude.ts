@@ -25,6 +25,7 @@ import { claudeEnvironment } from './account-environment'
 import { claudePermissionFallback } from './claude-permissions'
 import { generateClaudeCommitMessage, generateClaudePullRequestText } from './commit-message'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
+import { settledWithin, STOP_TIMEOUT } from './process-exit'
 import { EventQueue } from './event-queue'
 import { handoffHistoryInput, handoffHistoryTool } from './handoff-history-tool'
 import { toolInputQuestions } from './input-questions'
@@ -772,12 +773,9 @@ export class ClaudeInstance implements ProviderInstance {
     const run = this.running
     queue.finish()
     this.releasePending(queue)
-    try {
-      await run?.interrupt()
-    }
-    catch {
-      // The turn ended between the check and the call. Nothing to stop.
-    }
+    // A rejection means the turn ended between the check and the call. No answer
+    // means the process hangs, and it would keep working out of sight.
+    if (run && !await settledWithin(run.interrupt(), STOP_TIMEOUT)) run.close()
   }
 
   async respondApproval(requestId: string, allow: boolean, reason?: string, choice?: ApprovalSelection): Promise<void> {

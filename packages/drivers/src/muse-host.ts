@@ -15,9 +15,9 @@ import type { DriverConfig } from './types'
 import { spawn } from 'node:child_process'
 import { createLineReader } from './codex'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
+import { endProcess } from './process-exit'
 
 const STARTUP_TIMEOUT = 20_000
-const CLOSE_TIMEOUT = 5000
 const PROTOCOL_VERSION = 1
 
 export interface MuseError {
@@ -145,18 +145,14 @@ export class MuseHost {
   private lose(child: ChildProcessWithoutNullStreams, message: string): void {
     if (this.child !== child) return
     this.release()
-    child.kill()
+    void endProcess(child)
     this.events.onLost?.(message)
   }
 
-  close(): void {
+  async close(): Promise<void> {
     const child = this.child
     if (!child) return
     this.release()
-    const timer = setTimeout(() => child.kill('SIGKILL'), CLOSE_TIMEOUT)
-    timer.unref()
-    child.once('exit', () => clearTimeout(timer))
-    child.stdin.end()
-    child.kill()
+    await endProcess(child)
   }
 }

@@ -17,6 +17,7 @@ export class EventQueue {
   private readonly buffer: ProviderEvent[] = []
   private waiting: Waiter | null = null
   private done = false
+  private readonly ended = Promise.withResolvers<void>()
 
   push(event: ProviderEvent): void {
     if (this.done) return
@@ -34,6 +35,7 @@ export class EventQueue {
     if (this.done) return
     if (event) this.push(event)
     this.done = true
+    this.ended.resolve()
     if (this.waiting) {
       const resolve = this.waiting
       this.waiting = null
@@ -43,6 +45,11 @@ export class EventQueue {
 
   get closed(): boolean {
     return this.done
+  }
+
+  /** Resolves when `finish` is called. */
+  get finished(): Promise<void> {
+    return this.ended.promise
   }
 
   [Symbol.asyncIterator](): AsyncIterator<ProviderEvent> {
