@@ -42,7 +42,7 @@ const host = await serve({ port: 0, databasePath, scratchDirectory: join(dir, 's
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const output = process.env.HARNESS_SCREENSHOT_DIR
 if (output) mkdirSync(output, { recursive: true })
-const engine = process.env.HARNESS_BROWSER_ENGINE === 'webkit' ? webkit : chromium
+const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const browser = await launchBrowser(engine)
 try {
   await host.engine.dispatch({ id: 'project', at: Date.now(), command: { type: 'workspace.register', path: project, trusted: true } })

@@ -85,8 +85,8 @@ try {
   const profileSettings = page.locator('[data-profile-settings]')
   assert.equal(await profileSettings.getByLabel('Profile name').inputValue(), 'Spare')
   await profileSettings.getByLabel('Profile name').fill('Side work')
-  await profileSettings.getByRole('button', { name: 'Rename', exact: true }).click()
-  for (let attempt = 0; attempt < 50 && !profiles().includes('Side work'); attempt++) await Bun.sleep(100)
+  // Renaming draws the page again, with the new name in the sidebar.
+  await Promise.all([page.waitForEvent('load'), profileSettings.getByRole('button', { name: 'Rename', exact: true }).click()])
   assert.equal(profiles().includes('Side work'), true)
   if (output) await page.screenshot({ path: join(output, 'profile-settings.png'), animations: 'disabled' })
   await profileSettings.getByRole('button', { name: 'Delete profile' }).click()

@@ -42,7 +42,7 @@ const host = await serve({
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const output = process.env.HARNESS_SCREENSHOT_DIR
 if (output) mkdirSync(output, { recursive: true })
-const engine = process.env.HARNESS_BROWSER_ENGINE === 'webkit' ? webkit : chromium
+const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const browser = await launchBrowser(engine)
 try {
   const run = (id: string, command: Parameters<typeof host.engine.dispatch>[0]['command']) => host.engine.dispatch({ id, at: Date.now(), command })

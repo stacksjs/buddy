@@ -35,7 +35,7 @@ const first = await openHost('first')
 const second = await openHost('second')
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 try {
-  for (const engine of process.env.HARNESS_BROWSER_ENGINE === 'webkit' ? [webkit] : [chromium]) {
+  for (const engine of process.env.HARNESS_BROWSER === 'webkit' ? [webkit] : [chromium]) {
     const browser = await launchBrowser(engine)
     try {
       const open = async (host: typeof first) => {
