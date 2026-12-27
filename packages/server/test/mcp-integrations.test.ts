@@ -215,13 +215,20 @@ describe('external agent enrollment and scoped tokens', () => {
         }],
       })
 
-      const listUrl = new URL('http://127.0.0.1/api/mcp/connectors?profile=1')
-      const listed = await respondMcpIntegrations(stores, state, new Request(listUrl), listUrl)
-      expect(listed.status).toBe(200)
-      expect(await listed.json()).toMatchObject({
-        profileId: 1,
-        servers: [{ name: 'linear', secretReferences: [{ kind: 'env', raw: '${MISSING_LINEAR_TOKEN_TEST}' }] }],
-      })
+      state.profiles.get(1)!.mcpServers.push({ name: 'files', transport: 'stdio', command: 'npx', args: ['-y', 'my files'], env: { ROOT: '/srv' }, enabled: false })
+      state.workspaces.set(5, { id: 5, profileId: 1, path: '/srv', trusted: true } as never)
+      state.sessions.set(9, { id: 9, workspaceId: 5, mcpServers: { files: true, linear: false } } as never)
+      const listed = async (query: string) => {
+        const url = new URL('http://127.0.0.1/api/mcp/servers?' + query)
+        const response = await respondMcpIntegrations(stores, state, new Request(url), url)
+        return { status: response.status, body: await response.json() as { servers: { name: string, enabled: boolean }[] } }
+      }
+      expect((await listed('profile=1')).body).toEqual({ servers: [
+        { name: 'linear', transport: 'http', enabled: true, target: 'https://mcp.linear.example', keys: ['Authorization'], references: ['${MISSING_LINEAR_TOKEN_TEST}'] },
+        { name: 'files', transport: 'stdio', enabled: false, target: 'npx -y "my files"', keys: ['ROOT'], references: [] },
+      ] })
+      expect((await listed('session=9')).body.servers.map(({ name, enabled }) => [name, enabled])).toEqual([['linear', false], ['files', true]])
+      expect((await listed('session=404')).status).toBe(404)
 
       const checkUrl = new URL('http://127.0.0.1/api/secrets/check?profile=1')
       const checked = await respondMcpIntegrations(stores, state, new Request(checkUrl, { method: 'POST' }), checkUrl)

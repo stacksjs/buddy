@@ -8,6 +8,7 @@ export const settingsSections = [
   { id: 'notifications', label: 'Notifications', icon: 'i-hugeicons-notification-02', keywords: 'alerts sound' },
   { id: 'keybindings', label: 'Keyboard', icon: 'i-hugeicons-keyboard', keywords: 'keyboard shortcuts keybindings hotkeys' },
   { id: 'providers', label: 'Providers', icon: 'i-hugeicons-ai-chip', keywords: 'agents accounts log in login sign in api key usage limits resume continue compact claude codex' },
+  { id: 'mcp', label: 'MCP servers', icon: 'i-hugeicons-plug-socket', keywords: 'tools connectors integrations model context protocol secrets tokens' },
   { id: 'access', label: 'Access', icon: 'i-hugeicons-shield-01', keywords: 'devices pairing phone remote https security' },
   { id: 'environments', label: 'Environments', icon: 'i-hugeicons-computer', keywords: 'ssh remote host server' },
   { id: 'archived', label: 'Archive', icon: 'i-hugeicons-archive-02', keywords: 'archived threads history restore' },

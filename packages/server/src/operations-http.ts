@@ -40,11 +40,10 @@ import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { aggregateProjectRepositories, summarizeSessionSubagents, type ProjectRepoStatusInput } from './subagents-and-multirepo'
 import { cleanDictationTranscript, synthesizeThreadTitle } from './text-helpers'
-import { normalizeQuestionTopic, resolveThreadMcpServers, resolveThreadSkills, ThreadCapabilitiesStore } from './thread-capabilities'
 import { buildThreadExportBundle, renderThreadMarkdown, safeExportFilename, validateImportedThreadBundle } from './thread-export'
 import { applySavedView, SavedViewStore, ThreadTagStore, type SavedViewFilter } from './thread-tags-and-views'
 import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
-import { prepareReadAloudSegments, renderTableAsSvgImage } from './transcript-read-aloud'
+import { renderTableAsSvgImage } from './transcript-read-aloud'
 import { buildTriagePrompt, buildTriageQueue } from './triage'
 import type { UsageLog } from './usage-turns'
 import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
@@ -70,9 +69,7 @@ export const operationRoutes = new Set([
   '/api/threads/bulk',
   '/api/preview/unlock',
   '/api/files/markdown-preview',
-  '/api/transcript/read-aloud',
   '/api/transcript/table-image',
-  '/api/threads/capabilities',
   '/api/jira/issues',
   '/api/forges/gitlab/ci',
   '/api/forges/forgejo/auto-merge',
@@ -114,7 +111,6 @@ export class OperationStores {
   readonly guests: GuestAccessStore
   readonly consent: NativeHistoryConsentStore
   readonly threadGroups: ThreadGroupStore
-  readonly threadCapabilities: ThreadCapabilitiesStore
   readonly reviewGuides: ReviewGuideStore
   readonly threadTags: ThreadTagStore
   readonly savedViews: SavedViewStore
@@ -133,7 +129,6 @@ export class OperationStores {
     this.guests = new GuestAccessStore(this.db)
     this.consent = new NativeHistoryConsentStore(this.db)
     this.threadGroups = new ThreadGroupStore(this.db)
-    this.threadCapabilities = new ThreadCapabilitiesStore(this.db)
     this.reviewGuides = new ReviewGuideStore(this.db)
     this.threadTags = new ThreadTagStore(this.db)
     this.savedViews = new SavedViewStore(this.db)
@@ -510,13 +505,6 @@ export async function respondOperations(
     return json(renderMarkdownFilePreview(body.path, body.content))
   }
 
-  if (url.pathname === '/api/transcript/read-aloud') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const body = await parseJson(request)
-    if (!body || typeof body.markdown !== 'string') return json({ error: 'invalid' }, 400)
-    return json({ segments: prepareReadAloudSegments(body.markdown) })
-  }
-
   if (url.pathname === '/api/transcript/table-image') {
     if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
     const body = await parseJson(request)
@@ -526,36 +514,6 @@ export async function respondOperations(
       aligns: Array.isArray(body.aligns) ? body.aligns as string[] : undefined,
     })
     return json({ mimeType: 'image/svg+xml', svg })
-  }
-
-  if (url.pathname === '/api/threads/capabilities') {
-    const sessionId = Number(url.searchParams.get('session') ?? '0')
-    if (!Number.isSafeInteger(sessionId) || sessionId <= 0 || !state.sessions.has(sessionId)) {
-      return json({ error: 'missing-session' }, 404)
-    }
-    if (request.method === 'GET') {
-      const override = stores.threadCapabilities.get(sessionId)
-      const session = state.sessions.get(sessionId)!
-      const workspace = state.workspaces.get(session.workspaceId)
-      const profile = workspace ? state.profiles.get(workspace.profileId) : undefined
-      const mcpServers = resolveThreadMcpServers(profile?.mcpServers ?? [], override)
-      const availableSkills = url.searchParams.getAll('skill')
-      const skills = resolveThreadSkills(availableSkills, override)
-      return json({ override, mcpServers, skills })
-    }
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
-    const body = await parseJson(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    if (body.action === 'clear') {
-      return json({ cleared: stores.threadCapabilities.clear(sessionId) })
-    }
-    const override = stores.threadCapabilities.set(sessionId, {
-      enabledMcpServers: Array.isArray(body.enabledMcpServers) ? body.enabledMcpServers as string[] : undefined,
-      disabledMcpServers: Array.isArray(body.disabledMcpServers) ? body.disabledMcpServers as string[] : undefined,
-      enabledSkills: Array.isArray(body.enabledSkills) ? body.enabledSkills as string[] : undefined,
-      disabledSkills: Array.isArray(body.disabledSkills) ? body.disabledSkills as string[] : undefined,
-    })
-    return json({ override, topicExample: normalizeQuestionTopic({ topic: typeof body.topic === 'string' ? body.topic : undefined }) })
   }
 
   if (url.pathname === '/api/jira/issues') {

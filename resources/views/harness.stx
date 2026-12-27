@@ -553,14 +553,6 @@ defineClientPayload({
             <span data-workspace-menu-icon :hidden="wideWorkspace()" class="size-4 i-hugeicons-more-horizontal" aria-hidden="true"></span>
           </button>
         @endif
-        @if(activeSession)
-          <button type="button" data-read-aloud-trigger @click="toggleReadAloud" :aria-pressed="readAloudActive() ? 'true' : 'false'" :title="readAloudActive() ? 'Stop reading aloud' : 'Read latest reply aloud'" aria-label="Read latest reply aloud" class="harness-icon-button">
-            <span class="inline-block size-4 i-hugeicons-volume-high" aria-hidden="true"></span>
-          </button>
-          <button type="button" data-thread-capabilities-trigger @click="toggleThreadCapabilitiesPanel" :aria-expanded="threadCapabilitiesOpen() ? 'true' : 'false'" aria-label="Thread MCP servers" title="Thread MCP servers" class="harness-icon-button">
-            <span class="inline-block size-4 i-hugeicons-plug-socket" aria-hidden="true"></span>
-          </button>
-        @endif
         <button type="button" data-feedback-trigger @click="toggleFeedbackPanel" :aria-expanded="feedbackOpen() ? 'true' : 'false'" aria-label="Send feedback" title="Send feedback" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-message-question" aria-hidden="true"></span>
         </button>
@@ -573,30 +565,6 @@ defineClientPayload({
     <div data-compact-thread-undo :hidden="sidebarOpen() || arrangementOpen()">
       @include('../partials/harness-thread-undo')
     </div>
-    <section
-      data-thread-capabilities-panel
-      hidden
-      :hidden="!threadCapabilitiesOpen()"
-      aria-label="Thread MCP servers"
-      class="mx-3 my-2 p-3 grid gap-2 border border-black/10 rounded-xl bg-white dark:bg-neutral-900 dark:border-white/15 text-xs"
-    >
-      <div class="flex gap-2 items-center justify-between">
-        <strong class="font-semibold text-[13px]">Thread MCP servers</strong>
-        <button type="button" @click="toggleThreadCapabilitiesPanel" aria-label="Close thread MCP servers" class="px-2 py-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10">Close</button>
-      </div>
-      <p :if="threadCapabilitiesLoading()" class="text-neutral-600 dark:text-neutral-300">Loading MCP servers...</p>
-      <p :if="!threadCapabilitiesLoading() && !threadMcpServers().length" class="text-neutral-600 dark:text-neutral-300">No MCP servers configured on this profile.</p>
-      <ul :if="!threadCapabilitiesLoading() && threadMcpServers().length" class="grid gap-1.5">
-        <li :for="server in threadMcpServers()" class="flex gap-2 items-center justify-between">
-          <label class="flex gap-2 items-center min-w-0 cursor-pointer">
-            <input type="checkbox" :checked="server.enabled" @change="toggleThreadMcpServer(server.name, $event.target.checked)">
-            <span class="font-medium truncate" :text="server.name"></span>
-            <span class="text-neutral-500 text-[11px]" :text="server.transport"></span>
-          </label>
-        </li>
-      </ul>
-      <span role="status" class="text-neutral-600 dark:text-neutral-300" :if="threadCapabilitiesStatus()" :text="threadCapabilitiesStatus()"></span>
-    </section>
     <section
       data-feedback-panel
       hidden
@@ -2100,6 +2068,7 @@ defineClientPayload({
           <p class="mb-3 text-[12px] opacity-60">Manage paired devices on the Harness host.</p>
         @endif
       </section>
+      @include('../partials/harness-mcp-servers')
       <section :hidden="settingsSelection() !== 'environments'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="environments" tabindex="-1">Environments</h3>
         <div class="mb-6 mt-4">
@@ -2323,73 +2292,23 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const feedbackIncludeDiagnostics = state(true)
   const feedbackSubmitting = state(false)
   const feedbackStatus = state('')
-  const threadCapabilitiesOpen = state(false)
-  const threadCapabilitiesLoading = state(false)
-  const threadCapabilitiesStatus = state('')
-  const threadMcpServers = state([])
-  const readAloudActive = state(false)
 
-  async function toggleThreadCapabilitiesPanel() {
-    const next = !threadCapabilitiesOpen()
-    threadCapabilitiesOpen.set(next)
-    if (!next || typeof activeSessionId !== 'number' || activeSessionId <= 0) return
-    threadCapabilitiesLoading.set(true)
-    threadCapabilitiesStatus.set('')
-    const data = await fetch('/api/threads/capabilities?session=' + activeSessionId, { mode: 'same-origin' })
-      .then(response => response.ok ? response.json() : null)
-      .catch(() => null)
-    threadCapabilitiesLoading.set(false)
-    if (Array.isArray(data?.mcpServers)) {
-      threadMcpServers.set(data.mcpServers)
+  // The browser's own voice reads a saved reply, so nothing is sent anywhere.
+  const readAloudSupported = state(false)
+  const readingReply = state('')
+  let readAloud
+  onMount(() => readAloudSupported.set(typeof speechSynthesis !== 'undefined'))
+  onDestroy(() => readAloud?.stop())
+  async function toggleReadAloud(turnId) {
+    try {
+      readAloud ??= (await import(codecUrl)).createReadAloud({
+        speech: speechSynthesis, utterance: text => new SpeechSynthesisUtterance(text), changed: reply => readingReply.set(reply),
+      })
+      await readAloud.toggle(replyAddress(turnId))
     }
+    catch (error) { stxAlert(error.message) }
   }
-
-  async function toggleThreadMcpServer(name, enabled) {
-    if (typeof activeSessionId !== 'number' || activeSessionId <= 0) return
-    const updated = threadMcpServers().map(server => server.name === name ? { ...server, enabled } : server)
-    threadMcpServers.set(updated)
-    const enabledMcpServers = updated.filter(s => s.enabled).map(s => s.name)
-    const disabledMcpServers = updated.filter(s => !s.enabled).map(s => s.name)
-    const response = await fetch('/api/threads/capabilities?session=' + activeSessionId, {
-      method: 'POST',
-      mode: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enabledMcpServers, disabledMcpServers }),
-    }).catch(() => null)
-    threadCapabilitiesStatus.set(response?.ok ? 'Updated for this thread.' : 'Could not update MCP servers.')
-  }
-
-  async function toggleReadAloud() {
-    const synth = globalThis.speechSynthesis
-    if (readAloudActive()) {
-      synth?.cancel()
-      readAloudActive.set(false)
-      return
-    }
-    const root = workspaceFocusRoot.current
-    const blocks = root ? Array.from(root.querySelectorAll('[data-turn-response], [data-assistant-body]')) : []
-    const latestText = blocks.at(-1)?.textContent?.trim() || ''
-    if (!latestText || !synth || typeof SpeechSynthesisUtterance === 'undefined') return
-    readAloudActive.set(true)
-    const data = await fetch('/api/transcript/read-aloud', {
-      method: 'POST',
-      mode: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ markdown: latestText }),
-    }).then(r => r.ok ? r.json() : null).catch(() => null)
-    const segments = Array.isArray(data?.segments) && data.segments.length
-      ? data.segments
-      : [{ text: latestText.slice(0, 1000) }]
-    synth.cancel()
-    segments.forEach((seg, index) => {
-      const utterance = new SpeechSynthesisUtterance(seg.text)
-      if (index === segments.length - 1) {
-        utterance.onend = () => readAloudActive.set(false)
-        utterance.onerror = () => readAloudActive.set(false)
-      }
-      synth.speak(utterance)
-    })
-  }
+  const replyAddress = turnId => '/s/' + sessionId + '/turns/' + turnId + '/response'
 
   function applyPromptSuggestion(text) {
     if (!text) return
@@ -3204,6 +3123,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     threadActionError.set('')
     threadActionForm.set(form)
     if (form === 'rename') void nextTick(() => threadTitleEdit.current?.select())
+    if (form === 'mcp') void loadThreadMcpServers()
     if (form === 'snooze' || form === 'custom-snooze') void nextTick(positionThreadSnooze)
     if (form === 'snooze' && codecUrl) {
       void import(codecUrl).then(({ threadSnoozeChoices }) => {
@@ -8286,6 +8206,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       loadSavedEnvironments(settingsDialogRef.current?.ownerDocument.defaultView)
     if (settingsSelection() !== 'providers' && codexUsageState() !== 'idle') clearCodexUsage()
     if (settingsSelection() === 'providers') void annotateDriverPickers()
+    if (settingsSelection() === 'mcp') void refreshMcpServers()
     else closeKiroKeyForm()
     if (settingsSelection() === 'threads') {
       snoozePreviewTime.set(new Date())
@@ -8843,6 +8764,97 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
 
   function editProfileName(event) {
     profileNameDraft.set(event.currentTarget.value)
+  }
+
+  // MCP servers. The host reads any secret itself, so only names reach this page.
+  const mcpServers = state([])
+  const mcpLoading = state(false)
+  const mcpBusy = state(false)
+  const mcpError = state('')
+  const mcpFormError = state('')
+  const mcpSecretStatus = state('')
+  const emptyMcpForm = { name: '', transport: 'stdio', target: '', values: '' }
+  const mcpForm = state(emptyMcpForm)
+  const mcpValuesHelp = 'Write ${NAME} for a value set on the host, or op:// for one in 1Password. Harness then keeps the reference, not the secret.'
+  const mcpValuesExample = () => mcpForm().transport === 'stdio' ? 'GITHUB_TOKEN=${GITHUB_TOKEN}' : 'Authorization: Bearer ${API_TOKEN}'
+  const patchMcpForm = (field, value) => mcpForm.set({ ...mcpForm(), [field]: value })
+
+  async function refreshMcpServers() {
+    if (!profileSettingsId) return
+    mcpError.set('')
+    mcpLoading.set(!mcpServers().length)
+    try { mcpServers.set(await (await import(codecUrl)).loadMcpServers({ profile: profileSettingsId })) }
+    catch (error) { mcpError.set(error.message) }
+    finally { mcpLoading.set(false) }
+  }
+
+  async function changeMcpServers(command, report) {
+    mcpBusy.set(true)
+    report('')
+    mcpSecretStatus.set('')
+    try {
+      await sendCommand(command)
+      await refreshMcpServers()
+      return true
+    }
+    catch (error) {
+      report(error.message)
+      return false
+    }
+    finally { mcpBusy.set(false) }
+  }
+
+  async function addMcpServer() {
+    let command
+    try { command = (await import(codecUrl)).mcpAddCommand(mcpForm(), profileSettingsId) }
+    catch (error) {
+      mcpFormError.set(error.message)
+      return
+    }
+    if (await changeMcpServers(command, message => mcpFormError.set(message))) mcpForm.set(emptyMcpForm)
+  }
+
+  async function setMcpServer(server, input) {
+    if (!await changeMcpServers({ type: 'mcp.setEnabled', profileId: profileSettingsId, name: server.name, enabled: input.checked }, message => mcpError.set(message)))
+      input.checked = server.enabled
+  }
+
+  async function removeMcpServer(server) {
+    if (await stxConfirm(`Remove ${server.name}? Agents in this profile lose its tools.`, { confirmText: 'Remove server', cancelText: 'Keep server' }))
+      await changeMcpServers({ type: 'mcp.remove', profileId: profileSettingsId, name: server.name }, message => mcpError.set(message))
+  }
+
+  async function checkMcpServerSecrets() {
+    mcpBusy.set(true)
+    mcpSecretStatus.set('Checking.')
+    try { mcpSecretStatus.set(await (await import(codecUrl)).checkMcpSecrets(profileSettingsId)) }
+    catch (error) { mcpSecretStatus.set(error.message) }
+    finally { mcpBusy.set(false) }
+  }
+
+  // The same servers for one thread, from its menu.
+  const threadMcpServers = state([])
+  const threadMcpStatus = state('')
+  async function loadThreadMcpServers() {
+    threadMcpStatus.set(threadMcpServers().length ? '' : 'Loading MCP servers.')
+    try {
+      threadMcpServers.set(await (await import(codecUrl)).loadMcpServers({ session: sessionId }))
+      threadMcpStatus.set(threadMcpServers().length ? '' : 'This profile has no MCP servers. Add one in Settings.')
+    }
+    catch (error) { threadMcpStatus.set(error.message) }
+  }
+
+  async function setThreadMcpServer(server, input) {
+    const enabled = input.checked
+    try {
+      await sendCommand({ type: 'session.mcp.set', sessionId, name: server.name, enabled })
+      await loadThreadMcpServers()
+      threadMcpStatus.set('The agent gets this with your next message.')
+    }
+    catch (error) {
+      input.checked = server.enabled
+      threadMcpStatus.set(error.message)
+    }
   }
 
   async function changeProfile(command, failure) {

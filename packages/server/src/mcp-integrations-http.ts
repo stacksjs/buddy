@@ -1,18 +1,19 @@
 /**
- * Host-privileged HTTP endpoints for MCP connectors, sandboxed MCP apps,
- * external agent enrollment, and secret reference checks.
+ * Host-privileged HTTP endpoints for a profile's MCP servers, external agent
+ * enrollment, and secret reference checks.
  */
 
 import type { HarnessState } from '@harness/engine'
+import type { McpServerRow } from './browser-mcp-servers'
+import { threadMcpServers } from '@harness/engine'
 import { Database } from 'bun:sqlite'
 import { ExternalAgentStore, validateExternalAgentScopes } from './external-agents'
 import { checkFeaturePolicy, loadEffectivePolicy } from './managed-policy'
 import { resolveForDriver, secretReferencesOf } from './mcp'
-import { McpConnectorAuthStore, prepareMcpAppSurface } from './mcp-apps'
 import { readRepositoryBody } from './repository-commit'
 
 export const mcpIntegrationRoutes = new Set([
-  '/api/mcp/connectors',
+  '/api/mcp/servers',
   '/api/external-agents',
   '/api/secrets/check',
 ])
@@ -21,12 +22,10 @@ const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY
 
 export class McpIntegrationStores {
   private readonly db: Database
-  readonly connectors: McpConnectorAuthStore
   readonly agents: ExternalAgentStore
 
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
-    this.connectors = new McpConnectorAuthStore(this.db)
     this.agents = new ExternalAgentStore(this.db)
   }
 
@@ -43,62 +42,23 @@ export async function respondMcpIntegrations(
   loadPolicy = loadEffectivePolicy,
 ): Promise<Response> {
   const json = (value: unknown, status = 200) => Response.json(value, { status, headers })
-  const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
+  const session = state.sessions.get(Number(url.searchParams.get('session')))
+  if (url.searchParams.has('session') && !session) return json({ error: 'missing-session' }, 404)
+  const profileId = Number(session ? state.workspaces.get(session.workspaceId)?.profileId : url.searchParams.get('profile') ?? state.profiles.keys().next().value)
   const profile = state.profiles.get(profileId)
   if (!profile) return json({ error: 'missing-profile' }, 404)
 
-  if (url.pathname === '/api/mcp/connectors') {
-    if (request.method === 'GET') {
-      const servers = profile.mcpServers.map(server => ({
-        name: server.name,
-        transport: server.transport,
-        enabled: server.enabled,
-        secretReferences: secretReferencesOf(server).map(ref => ({ kind: ref.kind, provider: ref.provider, raw: ref.raw })),
-        auth: stores.connectors.status(profileId, server.name),
-      }))
-      return json({ profileId, servers })
-    }
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
-    const body = await parseJsonBody(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    if (body.action === 'oauth.start') {
-      if (typeof body.serverName !== 'string' || typeof body.authorizationUrl !== 'string'
-        || typeof body.tokenUrl !== 'string' || typeof body.clientId !== 'string' || typeof body.redirectUri !== 'string')
-        return json({ error: 'invalid' }, 400)
-      const scopes = Array.isArray(body.scopes) ? body.scopes.filter((s): s is string => typeof s === 'string') : []
-      try {
-        const started = stores.connectors.beginAuthorization({
-          profileId,
-          serverName: body.serverName,
-          authorizationUrl: body.authorizationUrl,
-          tokenUrl: body.tokenUrl,
-          clientId: body.clientId,
-          redirectUri: body.redirectUri,
-          scopes,
-        })
-        return json(started)
-      }
-      catch (error) {
-        return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-      }
-    }
-    if (body.action === 'oauth.revoke') {
-      if (typeof body.serverName !== 'string') return json({ error: 'invalid' }, 400)
-      const revoked = stores.connectors.revoke(profileId, body.serverName)
-      return json({ serverName: body.serverName, revoked })
-    }
-    if (body.action === 'app.prepare') {
-      if (typeof body.uri !== 'string' || typeof body.mimeType !== 'string') return json({ error: 'invalid' }, 400)
-      const surface = prepareMcpAppSurface({
-        uri: body.uri,
-        mimeType: body.mimeType,
-        title: typeof body.title === 'string' ? body.title : undefined,
-        html: typeof body.html === 'string' ? body.html : undefined,
-        text: typeof body.text === 'string' ? body.text : undefined,
-      }, { allowHtml: body.allowHtml !== false })
-      return json({ surface }, surface.allowed ? 200 : 403)
-    }
-    return json({ error: 'invalid' }, 400)
+  if (url.pathname === '/api/mcp/servers') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const servers = session ? threadMcpServers(state, session) : profile.mcpServers
+    return json({ servers: servers.map((server): McpServerRow => ({
+      name: server.name,
+      transport: server.transport,
+      enabled: server.enabled,
+      target: server.transport === 'stdio' ? [server.command ?? '', ...server.args ?? []].map(quoteWord).join(' ') : server.url ?? '',
+      keys: Object.keys((server.transport === 'stdio' ? server.env : server.headers) ?? {}),
+      references: secretReferencesOf(server).map(ref => ref.raw),
+    })) })
   }
 
   if (url.pathname === '/api/external-agents') {
@@ -140,6 +100,11 @@ export async function respondMcpIntegrations(
   }
 
   return json({ error: 'not-found' }, 404)
+}
+
+/** An argument as it would be typed, so a saved command reads the way it was entered. */
+function quoteWord(word: string): string {
+  return /^[^\s"'\\]+$/u.test(word) ? word : `"${word.replace(/["\\]/gu, '\\$&')}"`
 }
 
 async function parseJsonBody(request: Request): Promise<Record<string, unknown> | null> {

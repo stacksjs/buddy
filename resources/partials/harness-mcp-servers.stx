@@ -1,0 +1,52 @@
+{{-- MCP servers belong to a profile, so a work project's tools and tokens never reach a personal one. --}}
+<section :hidden="settingsSelection() !== 'mcp'" data-settings-pane>
+  <h3 data-workspace-focus-target data-settings-section="mcp" tabindex="-1">MCP servers</h3>
+  <p class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">MCP servers give agents tools such as an issue tracker or a database. Agents in {{ profileSettingsName }} get these from their next message. A thread can turn one off from its menu.</p>
+  <p role="alert" hidden :hidden="!mcpError()" :text="mcpError()" class="mb-2 text-red-700 text-xs dark:text-red-300"></p>
+  <p role="status" hidden :hidden="!mcpLoading()" class="mb-2 text-xs">Loading MCP servers.</p>
+  <p hidden :hidden="mcpLoading() || Boolean(mcpError()) || mcpServers().length > 0" class="mb-3 text-[13px]">This profile has no MCP servers yet.</p>
+  <ul data-mcp-servers aria-label="MCP servers" class="grid gap-2 mb-3 list-none">
+    <template :for="server in mcpServers()" :key="server.name">
+      <li class="flex gap-3 items-start p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+        <input type="checkbox" class="mt-0.5 shrink-0 size-5 accent-neutral-900 dark:accent-neutral-100" :aria-label="'Use ' + server.name" :checked="server.enabled"
+          :disabled="mcpBusy() || !canChangePermissions" @change="setMcpServer(server, $event.currentTarget)">
+        <div class="flex-1 min-w-0">
+          <p class="font-medium text-[13px]" :text="server.name"></p>
+          <p class="break-all font-mono text-[12px] text-neutral-600 dark:text-neutral-300" :text="server.target"></p>
+          <p hidden :hidden="!server.keys.length" class="text-[12px] text-neutral-600 dark:text-neutral-300" :text="(server.transport === 'stdio' ? 'Variables: ' : 'Headers: ') + server.keys.join(', ')"></p>
+          <p hidden :hidden="!server.references.length" class="break-all text-[12px] text-neutral-600 dark:text-neutral-300" :text="'Read on the host: ' + server.references.join(', ')"></p>
+        </div>
+        <button type="button" class="harness-icon-button shrink-0" :aria-label="'Remove ' + server.name" :disabled="mcpBusy() || !canChangePermissions" @click="removeMcpServer(server)">
+          <span class="size-4 i-hugeicons-delete-02" aria-hidden="true"></span>
+        </button>
+      </li>
+    </template>
+  </ul>
+  <div hidden :hidden="!mcpServers().some(server => server.references.length)" class="flex flex-wrap gap-3 items-center mb-4">
+    <button type="button" data-check-mcp-secrets :disabled="mcpBusy() || !canChangePermissions" @click="checkMcpServerSecrets" class="px-3 min-h-11 text-[13px] border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Check secrets</button>
+    <p role="status" class="flex-1 text-xs" :text="mcpSecretStatus()"></p>
+  </div>
+  <form data-mcp-add :hidden="!canChangePermissions" @submit.prevent="addMcpServer" class="grid gap-3 p-3 border border-black/10 rounded-lg dark:border-white/15">
+    <h4 class="font-medium text-[13px]">Add a server</h4>
+    <label class="grid gap-1 text-[13px]" for="mcp-name">Name
+      <input id="mcp-name" required maxlength="64" autocomplete="off" spellcheck="false" :value="mcpForm().name" @input="patchMcpForm('name', $event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-md dark:border-white/15">
+    </label>
+    <label class="grid gap-1 text-[13px]" for="mcp-transport">How agents reach it
+      <select id="mcp-transport" :value="mcpForm().transport" @change="patchMcpForm('transport', $event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-md dark:border-white/15">
+        <option value="stdio">A command on this computer</option>
+        <option value="http">A web address (HTTP)</option>
+        <option value="sse">A web address (SSE)</option>
+      </select>
+    </label>
+    <label class="grid gap-1 text-[13px]" for="mcp-target"><span :text="mcpForm().transport === 'stdio' ? 'Command' : 'Address'"></span>
+      <input id="mcp-target" required maxlength="4096" autocomplete="off" spellcheck="false" :value="mcpForm().target" @input="patchMcpForm('target', $event.currentTarget.value)" :placeholder="mcpForm().transport === 'stdio' ? 'npx -y @modelcontextprotocol/server-github' : 'https://example.com/mcp'" class="px-2 w-full min-h-11 font-mono bg-transparent border border-black/10 rounded-md dark:border-white/15">
+    </label>
+    <label class="grid gap-1 text-[13px]" for="mcp-values"><span :text="mcpForm().transport === 'stdio' ? 'Environment variables, one per line' : 'Headers, one per line'"></span>
+      <textarea id="mcp-values" rows="2" maxlength="8192" autocomplete="off" spellcheck="false" aria-describedby="mcp-values-help" :value="mcpForm().values" @input="patchMcpForm('values', $event.currentTarget.value)" :placeholder="mcpValuesExample()" class="px-2 py-2 w-full font-mono bg-transparent border border-black/10 rounded-md dark:border-white/15"></textarea>
+    </label>
+    <p id="mcp-values-help" class="text-xs text-neutral-600 dark:text-neutral-300" :text="mcpValuesHelp"></p>
+    <p role="alert" hidden :hidden="!mcpFormError()" :text="mcpFormError()" class="text-red-700 text-xs dark:text-red-300"></p>
+    <button type="submit" :disabled="mcpBusy()" class="justify-self-start px-3 min-h-11 text-[13px] font-medium border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Add server</button>
+  </form>
+  <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Add or change MCP servers on the Harness host.</p>
+</section>

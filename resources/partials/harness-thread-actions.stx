@@ -96,6 +96,20 @@
         <input id="thread-title-edit" name="title" ref="threadTitleEditBox" :value="threadTitleDraft()" @input="threadTitleDraft.set($event.target.value)" maxlength="120" required class="px-2 py-1 min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20" />
         <button type="submit" :disabled="threadActionBusy()" class="px-2 py-1 text-sm border border-black/15 rounded-md dark:border-white/20">Rename</button>
       </form>
+      @if(canChangePermissions)
+        <button type="button" data-thread-action data-thread-capabilities-trigger :aria-expanded="threadActionForm() === 'mcp'" aria-controls="thread-mcp-servers" @click="openThreadActionForm('mcp')">
+          <span class="i-hugeicons-plug-socket" aria-hidden="true"></span>MCP servers
+        </button>
+        <div id="thread-mcp-servers" data-thread-capabilities-panel role="group" aria-label="MCP servers for this thread" hidden :hidden="threadActionForm() !== 'mcp'" class="grid gap-1 p-2 text-sm">
+          <template :for="server in threadMcpServers()" :key="server.name">
+            <label class="flex gap-2 items-center min-h-9 min-w-0 cursor-pointer">
+              <input type="checkbox" class="shrink-0 size-4 accent-neutral-900 dark:accent-neutral-100" :checked="server.enabled" @change="setThreadMcpServer(server, $event.currentTarget)">
+              <span class="truncate" :text="server.name"></span>
+            </label>
+          </template>
+          <p role="status" class="text-neutral-600 text-xs dark:text-neutral-300" :hidden="!threadMcpStatus()" :text="threadMcpStatus()"></p>
+        </div>
+      @endif
       <div data-thread-actions-divider class="mt-1 pt-1 border-t border-black/10 dark:border-white/15">
         <button type="button" data-thread-action @click="organizeThread('archive')" :disabled="threadActionBusy() || uiBusy()">
           <span class="i-hugeicons-archive-01" aria-hidden="true"></span>Archive thread

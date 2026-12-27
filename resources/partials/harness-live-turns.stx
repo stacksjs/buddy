@@ -103,6 +103,7 @@
       <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
     </button>
     <button type="button" :data-copy-response="'/s/' + sessionId + '/turns/' + turn.id + '/response'" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!turn.hasResponse || turnRunning(turn.id)" class="harness-response-action">@include('../partials/harness-copy-response')</button>
+    <button type="button" data-read-aloud-trigger @click="toggleReadAloud(turn.id)" hidden :hidden="!readAloudSupported() || !turn.hasResponse || turnRunning(turn.id)" :aria-pressed="readingReply() === replyAddress(turn.id) ? 'true' : 'false'" title="Read this reply aloud" class="harness-response-action"><span class="inline-block size-4" :class="readingReply() === replyAddress(turn.id) ? 'i-hugeicons-stop' : 'i-hugeicons-volume-high'" aria-hidden="true"></span><span :text="readingReply() === replyAddress(turn.id) ? 'Stop reading' : 'Read aloud'">Read aloud</span></button>
       <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
         @click="forkResponse(turn.id)" :disabled="forkingResponseId() !== 0"
         hidden :hidden="!canForkResponse(turn.id)" class="harness-response-action"><span class="inline-block size-4 i-hugeicons-git-branch" aria-hidden="true"></span>

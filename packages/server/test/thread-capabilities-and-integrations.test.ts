@@ -1,9 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
-import { emptyState } from '@harness/engine'
 import {
   cancelForgejoAutoMerge,
   enableForgejoAutoMerge,
@@ -12,49 +8,12 @@ import {
   retryGitLabJob,
 } from '../src/forge-ci-automerge'
 import { extractAdfText, JiraCloudClient, toAdfDocument } from '../src/jira-issues'
-import { OperationStores, respondOperations } from '../src/operations-http'
 import {
   normalizeQuestionTopic,
   renameEnvironmentEverywhere,
-  resolveThreadMcpServers,
-  resolveThreadSkills,
-  ThreadCapabilitiesStore,
 } from '../src/thread-capabilities'
 
-describe('thread capabilities, question topics, and environment rename', () => {
-  test('persists per-thread MCP and skill overrides with disable precedence', () => {
-    const db = new Database(':memory:')
-    const store = new ThreadCapabilitiesStore(db)
-    const saved = store.set(42, {
-      enabledMcpServers: ['github', 'linear'],
-      disabledMcpServers: ['linear'],
-      enabledSkills: ['deploy-check'],
-      disabledSkills: ['noisy-skill'],
-    })
-
-    expect(saved.enabledMcpServers).toEqual(['github'])
-    expect(saved.disabledMcpServers).toEqual(['linear'])
-    expect(store.get(42).enabledSkills).toEqual(['deploy-check'])
-
-    const resolvedMcp = resolveThreadMcpServers([
-      { name: 'github', transport: 'stdio', command: 'gh-mcp', enabled: false },
-      { name: 'linear', transport: 'http', url: 'https://mcp.linear.app', enabled: true },
-      { name: 'postgres', transport: 'stdio', command: 'pg-mcp', enabled: true },
-    ], saved)
-    expect(resolvedMcp.map(s => [s.name, s.enabled])).toEqual([
-      ['github', true],
-      ['linear', false],
-      ['postgres', true],
-    ])
-
-    const resolvedSkills = resolveThreadSkills(['noisy-skill', 'stacks-orm'], saved)
-    expect(resolvedSkills).toEqual(['stacks-orm', 'deploy-check'])
-
-    expect(store.clear(42)).toBe(true)
-    expect(store.get(42).disabledMcpServers).toEqual([])
-    db.close()
-  })
-
+describe('question topics and environment rename', () => {
   test('normalizes concise topic pill labels for structured agent questions', () => {
     expect(normalizeQuestionTopic({ topic: 'Database migration strategy?' })).toBe('Database migration strategy')
     expect(normalizeQuestionTopic({ header: 'Choose deployment target for production staging cluster' })).toBe('Choose deployment target for')
@@ -80,66 +39,6 @@ describe('thread capabilities, question topics, and environment rename', () => {
     expect(result.preservedOverride).toBe(true)
     expect(result.snapshot.bookmarks?.[0]?.environmentName).toBe('QA Cluster')
     expect(() => renameEnvironmentEverywhere(result.snapshot, 'env-1', 'production')).toThrow('already exists')
-  })
-
-  test('exposes /api/threads/capabilities over HTTP', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'harness-cap-http-'))
-    const dbPath = join(dir, 'ops.db')
-    const stores = new OperationStores(dbPath)
-    const state = emptyState()
-    state.profiles.set(1, {
-      id: 1,
-      name: 'Work',
-      icon: '',
-      tint: '',
-      position: 1,
-      workspaceIds: [10],
-      mcpServers: [
-        { name: 'github', transport: 'stdio', command: 'gh', enabled: true },
-        { name: 'sentry', transport: 'http', url: 'https://sentry.io/mcp', enabled: false },
-      ],
-    })
-    state.workspaces.set(10, { id: 10, profileId: 1, path: dir, trusted: true })
-    state.sessions.set(7, {
-      id: 7,
-      workspaceId: 10,
-      driverKind: 'claude',
-      model: 'claude-sonnet-4',
-      providerSessionId: '',
-      state: 'idle',
-      lastSeq: 4,
-      turns: [],
-      checkpoints: [],
-    })
-    try {
-      const postRes = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/threads/capabilities?session=7', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ enabledMcpServers: ['sentry'], disabledMcpServers: ['github'] }),
-        }),
-        new URL('http://127.0.0.1/api/threads/capabilities?session=7'),
-      )
-      expect(postRes.status).toBe(200)
-
-      const getRes = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/threads/capabilities?session=7&skill=stacks-orm'),
-        new URL('http://127.0.0.1/api/threads/capabilities?session=7&skill=stacks-orm'),
-      )
-      const data = await getRes.json() as { mcpServers: Array<{ name: string, enabled: boolean }>, skills: string[] }
-      expect(data.mcpServers.map(m => [m.name, m.enabled])).toEqual([['github', false], ['sentry', true]])
-      expect(data.skills).toEqual(['stacks-orm'])
-    }
-    finally {
-      stores.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })
 

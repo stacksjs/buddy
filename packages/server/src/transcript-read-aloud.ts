@@ -28,7 +28,9 @@ export function prepareReadAloudSegments(markdown: string): SpeechSegment[] {
     // Strip inline code ticks, emphasis markers, and heading hashes.
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[*_~]+/g, '')
+    .replace(/[*~]+/g, '')
+    // An underscore inside a name is part of the name.
+    .replace(/(^|[^\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, '$1')
     .replace(/\s+/g, ' ')
     .trim()
 
