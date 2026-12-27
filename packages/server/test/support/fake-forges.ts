@@ -156,10 +156,13 @@ endpoint="$2"; shift 2; method=GET; data=''
 while [ $# -gt 0 ]; do case "$1" in --method) method="$2"; shift;; --input) data='--data-binary @-';; esac; shift; done
 exec curl -s -i -g -X "$method" $data "${base}/gitlab/$endpoint"
 `)
+  // Linux cannot open a socket by path, and Bun's child stderr is one, so curl must not write to /dev/stderr.
   command('tea', `if [ "$1" = login ]; then echo '[{"name":"fixture","url":"https://forge.example.test","ssh_host":"forge.example.test","default":"true"}]'; exit 0; fi
 method=GET; data=''; url=''
 while [ $# -gt 0 ]; do case "$1" in --method) method="$2"; shift;; --login|--repo) shift;; --data) data='--data-binary @-'; shift;; https://*) url="$1";; esac; shift; done
-exec curl -s -g -D /dev/stderr -X "$method" $data "${base}/forgejo/\${url#https://}"
+headers=$(mktemp) || exit 1
+curl -s -g -D "$headers" -X "$method" $data "${base}/forgejo/\${url#https://}"; code=$?
+cat "$headers" >&2; rm -f "$headers"; exit $code
 `)
   return site
 }
