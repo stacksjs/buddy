@@ -12,7 +12,7 @@ import type { Server, ServerWebSocket } from 'bun'
 import type { Driver, DriverConfig, DriverProbeOptions, ProbeResult } from '@harness/drivers'
 import { createHash } from 'node:crypto'
 import { access as checkAccess, constants, lstat, realpath, stat } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { availableParallelism, homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { ChatGptTransport } from '@harness/drivers'
 import { ChatGptCredentialStore, driverKinds, providerConfigPath, resolveDriver as resolveRegisteredDriver } from '@harness/drivers'
@@ -72,6 +72,7 @@ import { watchPullRequests } from './pull-request-watch'
 import { featureBranchDestination, RepositorySyncError, repositorySyncPreview, syncRepository } from './repository-sync'
 import type { RepositorySyncAction } from './repository-sync'
 import { providerCompatibility } from './provider-compatibility'
+import { limitConcurrency } from './limit-concurrency'
 import { accountThreads, disconnectManagedChatGpt } from './managed-chatgpt'
 import { addSavedProvider, chatGptCredentialDirectory, providerLaunchConfig, removeSavedProvider, renameSavedProvider, sameCodexSessionHome, SavedProviderInstances, setSavedProviderEnabled, turnedOffAccount } from './provider-instances'
 import type { LaunchSleepInhibitor } from './keep-awake'
@@ -653,6 +654,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   type PublicProbe = Pick<ProbeResult, 'status' | 'version' | 'message' | 'models' | 'commands' | 'agents' | 'usage' | 'authentication'>
     & { compatibility?: ReturnType<typeof providerCompatibility> }
   const driverProbes = new Map<string, { at: number, refreshed: boolean, result: Promise<PublicProbe> }>()
+  // Asking about every agent starts dozens of programs. All at once, they slow
+  // each other past the seconds each is given, and a working account looks failed.
+  const probeInTurn = limitConcurrency(Math.max(2, availableParallelism()))
 
   function probeDriver(kind: DriverKind, config: DriverConfig, { includeModels, includeUsage }: DriverProbeOptions, refresh = false, credentialVersion?: string): Promise<PublicProbe> {
     const key = JSON.stringify([kind, config.workspacePath, config.binaryPath, config.home, config.codexSharedHome, includeModels, includeUsage,
@@ -671,7 +675,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       const driver = resolveDriver(kind)
       if (!driver) return { status: 'unavailable' }
       try {
-        const { status, version, message, models, commands, agents, usage, authentication } = await driver.probe(config, { includeModels, includeUsage })
+        const { status, version, message, models, commands, agents, usage, authentication } = await probeInTurn(() => driver.probe(config, { includeModels, includeUsage }))
         // A ready CLI can still be a version that refuses every send, so the
         // rating rides along with the status rather than replacing it.
         const compatibility = providerCompatibility(kind, version)

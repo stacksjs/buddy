@@ -552,7 +552,7 @@ try {
   await page.getByRole('button', { name: 'Save key', exact: true }).click()
   await page.getByText('API key saved.', { exact: true }).waitFor()
   accounts = await catalogue()
-  assert.equal(accounts.find(row => row.id === reviewAccount)?.models[0]?.name, 'Rotated model')
+  assert.equal(accounts.find(row => row.id === reviewAccount)?.models?.[0]?.name, 'Rotated model', JSON.stringify(accounts))
   assert.equal(accounts.find(row => row.id === designAccount)?.models[0]?.name, 'Beta model')
   await page.goto(keyOrigin + '/s/' + reviewSession)
   await draft.fill('Continue with the replaced key.')
