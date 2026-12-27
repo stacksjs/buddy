@@ -1111,9 +1111,9 @@ export class ProviderRuntime {
   /**
    * Snapshot the workspace and record it.
    *
-   * Failures are silent by design: a workspace that is not a repository, or a
-   * repository with no commits, is an ordinary situation and must not stop a
-   * turn from running.
+   * A workspace that is not a repository, or a repository with no commits, is an
+   * ordinary situation and says nothing. When Git fails, the turn still runs,
+   * but the user is told that it cannot be undone.
    */
   private async captureCheckpoint(
     sessionId: number,
@@ -1131,22 +1131,36 @@ export class ProviderRuntime {
     const children = combined || session.worktreePath ? [] : await scanProjectRepositories(workspacePath)
     if (!combined && children.length === 0) {
       const result = await this.takeCheckpoint(workspacePath, message)
+      else if (result.reason === 'git-failed') await this.noticeMissingCheckpoint(sessionId, kind)
       if (result.ref) await this.emit({ type: 'thread.checkpoint.capture', sessionId, turnId, kind, vcsRef: result.ref, tree: result.tree })
       return
     }
 
     const scopes = await this.checkpointScopes(session, workspacePath, children)
+    const failed: string[] = []
     const repositories: RepositoryCheckpoint[] = []
     for (let offset = 0; offset < scopes.length; offset += 4) {
-      const batch = await Promise.all(scopes.slice(offset, offset + 4).map(async ({ key, open, excluded }) => {
+      const batch = await Promise.all(scopes.slice(offset, offset + 4).map(async ({ key, label, open, excluded }) => {
         const path = await open()
         if (!path) return null
+        if (!result || result.reason === 'git-failed') failed.push(label)
         const result = await this.takeCheckpoint(path, message, excluded).catch(() => null)
         return result?.ref ? { key, vcsRef: result.ref, tree: result.tree } : null
       }))
       for (const point of batch) if (point) repositories.push(point)
     }
     const primary = repositories[0]
+    if (failed.length) await this.noticeMissingCheckpoint(sessionId, kind, failed)
+  }
+
+  private async noticeMissingCheckpoint(sessionId: number, kind: 'turn-start' | 'turn-end' | 'manual', repositories?: string[]): Promise<void> {
+    // The end of a turn only bounds its diff. Undo returns to the start.
+    if (kind === 'turn-end') return
+    await this.emit({
+      type: 'thread.notice',
+      sessionId,
+      message: `Git could not save an undo point${repositories ? ` in ${repositories.join(', ')}` : ''}, so changes this turn makes there cannot be undone from Harness.`,
+    })
     if (primary) await this.emit({ type: 'thread.checkpoint.capture', sessionId, turnId, kind, vcsRef: primary.vcsRef, repositories })
   }
 
