@@ -70,6 +70,24 @@ jobs:
         env:
           HARNESS_PI_BINARY: ${{ runner.temp }}/harness-pi/node_modules/.bin/pi
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/pi
+      - run: bun --config=/dev/null scripts/drive-agent-picker.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/agent-picker
+      - run: bun --config=/dev/null scripts/drive-workspace-tools.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/workspace-tools
+      - run: bun --config=/dev/null scripts/drive-diff-comments.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/diff-comments
+      - run: bun --config=/dev/null scripts/drive-file-editor.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/file-editor
+      - run: bun --config=/dev/null scripts/drive-handoff-history.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/handoff-history
+      - run: bun --config=/dev/null scripts/drive-threads.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/threads
       - run: bun --config=/dev/null scripts/drive-kiro.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/kiro
