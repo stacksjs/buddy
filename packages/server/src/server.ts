@@ -17,7 +17,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { ChatGptTransport } from '@harness/drivers'
 import { ChatGptCredentialStore, driverKinds, providerConfigPath, resolveDriver as resolveRegisteredDriver } from '@harness/drivers'
 import type { DoomedWorktree } from './runtime'
-import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isPermissionMode, isPermissionModeAbove, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers } from '@harness/contract'
+import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers } from '@harness/contract'
 import { findDenShell } from './pty'
 import type { EventLogCursor, HarnessState, SessionState } from '@harness/engine'
 import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, workspaceSettings } from '@harness/engine'
@@ -198,6 +198,9 @@ interface SocketData {
 }
 
 type HarnessSocket = ServerWebSocket<SocketData>
+
+/** A thread id or event sequence as clients send them. Zero is the global stream or its start. */
+const isSequence = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 
 /** Frames a client may send. */
 type ClientFrame =
@@ -1699,7 +1702,7 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
   <form data-pair-link-form>
     <label for="pairing-link">Pairing link from the host</label>
     <input id="pairing-link" data-pair-link-input type="url" inputmode="url" autocomplete="off" autocapitalize="none"
-           autocorrect="off" spellcheck="false" maxlength="4096" required>
+          autocorrect="off" spellcheck="false" maxlength="4096" required>
     <button type="submit">Review link</button>
     <p role="alert" class="err" data-pair-link-error hidden></p>
   </form>
@@ -1837,9 +1840,28 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
     })
   }
 
+  /** Unsent bytes a replay may queue before it waits for the client to catch up. */
+  const replayWindow = 1024 * 1024
+  const drains = new Map<HarnessSocket, PromiseWithResolvers<void>>()
+
+  async function roomToSend(socket: HarnessSocket): Promise<void> {
+    if (!sockets.has(socket) || socket.getBufferedAmount() < replayWindow) return
+    const drained = drains.get(socket) ?? Promise.withResolvers<void>()
+    drains.set(socket, drained)
+    await drained.promise
+  }
+
+  function drained(socket: HarnessSocket): void {
+    drains.get(socket)?.resolve()
+    drains.delete(socket)
+  }
+
   function send(socket: HarnessSocket, payload: unknown): void {
     try {
-      socket.sendBinary(encode(payload))
+      // Bun drops a message that does not fit in the send buffer. The client
+      // would move its cursor past the gap and never ask for it, so end the
+      // connection: it reconnects and resumes from the last event it applied.
+      if (socket.sendBinary(encode(payload)) === 0) socket.close(1013, 'The connection fell behind.')
     }
     catch {
       // A send to a socket that closed between the broadcast and here is
@@ -2429,7 +2451,20 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
       })
       return
     }
+    try {
+      await handleFrame(socket, frame)
+    }
+    catch (error) {
+      // Nothing awaits a frame, so an error past this point would end the host
+      // and every agent it runs.
+      console.error(`[socket] could not handle a ${String(frame?.t)} frame:`, error)
+      send(socket, frame?.t === 'term-open'
+        ? { t: 'term-error', message: 'Could not open the terminal. Try again.' }
+        : { t: 'protocol-error', message: 'The host could not handle this request.' })
+    }
+  }
 
+  async function handleFrame(socket: HarnessSocket, frame: ClientFrame): Promise<void> {
     switch (frame?.t) {
       case 'ping':
         send(socket, { t: 'pong' })
@@ -2616,21 +2651,38 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
         return
 
       case 'subscribe': {
-        const { sessionId } = frame
+        const { sessionId, sinceSeq = 0 } = frame
+        if (!isSequence(sessionId) || !isSequence(sinceSeq)) {
+          send(socket, { t: 'protocol-error', message: 'subscribe requires a thread id and an optional event cursor' })
+          return
+        }
         const buffered: HarnessEvent[] = []
         socket.data.catchingUp.set(sessionId, buffered)
         socket.data.subscriptions.add(sessionId)
         // A live event can arrive while the database read is in flight. Keep it
         // behind replay and use the committed cursor to filter duplicates.
-        const missed = await store.read(sessionId, frame.sinceSeq ?? 0)
-        if (socket.data.catchingUp.get(sessionId) !== buffered) return
-        let caughtUpTo = frame.sinceSeq ?? 0
-        const events = buffered.length ? [...missed, ...buffered].sort((a, b) => a.seq - b.seq) : missed
-        for (const event of events) {
-          if (event.seq <= caughtUpTo) continue
-          send(socket, { t: 'event', event })
-          caughtUpTo = event.seq
+        let events: HarnessEvent[]
+        try {
+          events = await store.read(sessionId, sinceSeq)
         }
+        catch (error) {
+          // The client retries a closed connection. It would wait forever for a missing reply.
+          console.error(`[socket] could not read thread ${sessionId}:`, error)
+          socket.close(1011, 'Could not read this thread.')
+          return
+        }
+        let caughtUpTo = sinceSeq
+        // Live events keep arriving while a long replay waits for a slow client.
+        for (; events.length; events = buffered.splice(0).sort((a, b) => a.seq - b.seq)) {
+          for (const event of events) {
+            if (socket.data.catchingUp.get(sessionId) !== buffered) return
+            if (event.seq <= caughtUpTo) continue
+            send(socket, { t: 'event', event })
+            caughtUpTo = event.seq
+            await roomToSend(socket)
+          }
+        }
+        if (socket.data.catchingUp.get(sessionId) !== buffered) return
         socket.data.cursors.set(sessionId, caughtUpTo)
         socket.data.catchingUp.delete(sessionId)
         send(socket, { t: 'subscribed', sessionId, caughtUpTo, ...(sessionId !== 0 && { rewindableTurnIds: rewindableTurnIds(sessionId) }) })
@@ -2677,6 +2729,8 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
           if (command.type === 'device.revoke' && !socket.data.canManageDevices)
             throw new Error('Manage paired devices on the Harness host.')
           if (!socket.data.canUseHostPrivileges) {
+            if (isClientCommand(command.type) && needsHostPrivileges(command.type) && command.type !== 'session.permission.set')
+              throw new Error('Make this change on the Harness host.')
             if (command.type === 'settings.update' && command.changes?.keepAwakeWhileAgentsWork !== undefined)
               throw new Error('Change the sleep preference on the Harness host.')
             if (command.type === 'settings.update' && command.changes?.enableProviderUpdateChecks !== undefined)
@@ -4332,10 +4386,13 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
         sockets.delete(socket)
         attentionSockets.delete(socket)
         resumableAttentionSockets.delete(socket)
+        socket.data.catchingUp.clear()
+        drained(socket)
         terminals.disconnect(socket)
       },
       drain(socket) {
         if (socket.data.previewTunnel) previewTunnels.drain(socket)
+        else drained(socket)
       },
       message(socket, message) {
         if (socket.data.previewTunnel) {

@@ -268,41 +268,49 @@ export type Command = ClientCommand | InternalCommand
 
 export type CommandType = Command['type']
 
-const CLIENT_COMMAND_TYPES: ReadonlySet<string> = new Set<ClientCommand['type']>([
-  'session.create',
-  'session.scratch.create',
-  'session.turn.start',
-  'session.fork',
-  'session.handoff',
-  'session.turn.interrupt',
-  'session.permission.set',
-  'session.turn.steer',
-  'session.queue.add',
-  'session.queue.edit',
-  'session.queue.remove',
-  'session.queue.move',
-  'session.queue.send',
-  'session.approval.respond',
-  'session.input.respond',
-  'session.checkpoint.revert',
-  'session.turn.rewind',
-  'mcp.add',
-  'mcp.remove',
-  'mcp.setEnabled',
-  'session.stop',
-  'session.organize',
-  'settings.update',
-  'profile.create',
-  'profile.update',
-  'profile.claude-compaction.update',
-  'profile.model-favorite.set',
-  'profile.delete',
-  'workspace.add',
-  'workspace.register',
-  'workspace.promote',
-  'workspace.trust',
-  'device.revoke',
-])
+/**
+ * Who may send each client command. `host` needs the machine Harness runs on;
+ * `paired` also accepts a paired phone or browser.
+ *
+ * A record rather than a list so that a new command does not compile until
+ * someone decides. An MCP server is a command the host runs, so adding one is
+ * the same privilege as opening a terminal.
+ */
+const clientCommandAccess: Record<ClientCommand['type'], 'host' | 'paired'> = {
+  'session.create': 'paired',
+  'session.scratch.create': 'paired',
+  'session.turn.start': 'paired',
+  'session.fork': 'paired',
+  'session.handoff': 'paired',
+  'session.turn.interrupt': 'paired',
+  'session.permission.set': 'host',
+  'session.turn.steer': 'paired',
+  'session.queue.add': 'paired',
+  'session.queue.edit': 'paired',
+  'session.queue.remove': 'paired',
+  'session.queue.move': 'paired',
+  'session.queue.send': 'paired',
+  'session.approval.respond': 'paired',
+  'session.input.respond': 'paired',
+  'session.checkpoint.revert': 'paired',
+  'session.turn.rewind': 'paired',
+  'mcp.add': 'host',
+  'mcp.remove': 'host',
+  'mcp.setEnabled': 'host',
+  'session.stop': 'paired',
+  'session.organize': 'paired',
+  'settings.update': 'paired',
+  'profile.create': 'paired',
+  'profile.update': 'paired',
+  'profile.claude-compaction.update': 'host',
+  'profile.model-favorite.set': 'paired',
+  'profile.delete': 'paired',
+  'workspace.add': 'paired',
+  'workspace.register': 'paired',
+  'workspace.promote': 'paired',
+  'workspace.trust': 'paired',
+  'device.revoke': 'host',
+}
 
 export function isClearCommand(text: unknown): boolean {
   return typeof text === 'string' && text.trim().toLowerCase() === '/clear'
@@ -327,8 +335,13 @@ export function isCompactCommand(text: unknown, driverKind?: DriverKind): boolea
  * is client-dispatchable until someone remembers to forbid it, and the failure
  * is silent.
  */
-export function isClientCommand(type: string): boolean {
-  return CLIENT_COMMAND_TYPES.has(type)
+export function isClientCommand(type: string): type is ClientCommand['type'] {
+  return Object.hasOwn(clientCommandAccess, type)
+}
+
+/** Whether a command must come from the Harness host rather than a paired device. */
+export function needsHostPrivileges(type: ClientCommand['type']): boolean {
+  return clientCommandAccess[type] === 'host'
 }
 
 /**
