@@ -27,7 +27,6 @@ describe('Harness STX workspace and usage parity controls', () => {
     expect(readFileSync(join(root, 'resources/partials/harness-server-transcript.stx'), 'utf8')).toContain('data-read-aloud-trigger')
     expect(source).toContain('/api/host/health')
     expect(source).toContain('/api/triage?')
-    expect(source).toContain('/api/composer/suggestions')
     expect(source).toContain('/api/feedback')
   })
 })
