@@ -542,6 +542,9 @@ defineClientPayload({
             <span data-workspace-menu-icon :hidden="wideWorkspace()" class="size-4 i-hugeicons-more-horizontal" aria-hidden="true"></span>
           </button>
         @endif
+        <button type="button" data-feedback-trigger @click="toggleFeedbackPanel" :aria-expanded="feedbackOpen() ? 'true' : 'false'" aria-label="Send feedback" title="Send feedback" class="harness-icon-button">
+          <span class="inline-block size-4 i-hugeicons-message-question" aria-hidden="true"></span>
+        </button>
         <button type="button" data-account-button data-header-settings :title="settingsShortcutTitle()" aria-label="Settings" @click="openSettings" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-settings-02" aria-hidden="true"></span>
         </button>
@@ -551,6 +554,55 @@ defineClientPayload({
     <div data-compact-thread-undo :hidden="sidebarOpen() || arrangementOpen()">
       @include('../partials/harness-thread-undo')
     </div>
+    <section
+      data-feedback-panel
+      hidden
+      :hidden="!feedbackOpen()"
+      aria-label="Send feedback"
+      class="mx-3 my-2 p-3 grid gap-2 border border-black/10 rounded-xl bg-white dark:bg-neutral-900 dark:border-white/15 text-xs"
+    >
+      <div class="flex gap-2 items-center justify-between">
+        <strong class="font-semibold text-[13px]">Send feedback</strong>
+        <button type="button" @click="toggleFeedbackPanel" aria-label="Close feedback" class="px-2 py-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10">Close</button>
+      </div>
+      <div class="flex flex-wrap gap-2 items-center">
+        <label class="flex gap-1.5 items-center">
+          <span>Category</span>
+          <select :value="feedbackCategory()" @change="feedbackCategory.set($event.target.value)" class="px-2 py-1 border border-black/10 rounded-md bg-transparent dark:border-white/15">
+            <option value="bug">Bug</option>
+            <option value="feature">Feature</option>
+            <option value="performance">Performance</option>
+            <option value="provider">Provider</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label class="flex gap-1.5 items-center ml-auto">
+          <input type="checkbox" :checked="feedbackIncludeDiagnostics()" @change="feedbackIncludeDiagnostics.set($event.target.checked)">
+          <span>Include sanitized diagnostics</span>
+        </label>
+      </div>
+      <input
+        type="text"
+        :value="feedbackSummary()"
+        @input="feedbackSummary.set($event.target.value)"
+        placeholder="Short summary..."
+        maxlength="200"
+        class="px-2.5 py-1.5 border border-black/10 rounded-md bg-transparent dark:border-white/15"
+      >
+      <textarea
+        rows="2"
+        :value="feedbackDetails()"
+        @input="feedbackDetails.set($event.target.value)"
+        placeholder="Optional details (secrets and home paths are redacted automatically)"
+        class="px-2.5 py-1.5 border border-black/10 rounded-md bg-transparent dark:border-white/15"
+      ></textarea>
+      <div class="flex gap-2 items-center justify-between">
+        <span role="status" class="text-neutral-600 dark:text-neutral-300" :text="feedbackStatus()"></span>
+        <button type="button" @click="submitFeedbackReport" :disabled="feedbackSubmitting() || !feedbackSummary().trim()" class="px-3 py-1.5 font-medium rounded-md border border-black/15 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/10">
+          Submit
+        </button>
+      </div>
+    </section>
     @endif
     <div data-workspace-content>
     @if(activeSession)
@@ -740,6 +792,21 @@ defineClientPayload({
       @include('../partials/harness-composer-attachments')
       @include('../partials/harness-composer-terminal-excerpts')
       @include('../partials/harness-composer-citations')
+      <div
+        data-composer-suggestions
+        hidden
+        :hidden="!promptSuggestions().length || Boolean(composerText().trim()) || uiState() === 'running'"
+        aria-label="Suggested next prompts"
+        class="flex flex-wrap gap-1.5 px-2 pb-1.5"
+      >
+        <button
+          type="button"
+          :for="suggestion in promptSuggestions()"
+          @click="applyPromptSuggestion(suggestion)"
+          class="px-2.5 py-1 text-[11px] rounded-full border border-black/10 bg-black/[0.03] hover:bg-black/[0.07] dark:border-white/15 dark:bg-white/[0.05] dark:hover:bg-white/[0.1] truncate max-w-full"
+          :text="suggestion"
+        ></button>
+      </div>
       <textarea
         data-prompt data-workspace-focus-target
         @paste="composerFileActions()?.paste($event)"
@@ -2171,6 +2238,57 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const hostHealthSeverity = state('')
   const triageNextHref = state('')
   const triageTooltip = state('Next thread needing attention')
+  const promptSuggestions = state([])
+  const feedbackOpen = state(false)
+  const feedbackCategory = state('bug')
+  const feedbackSummary = state('')
+  const feedbackDetails = state('')
+  const feedbackIncludeDiagnostics = state(true)
+  const feedbackSubmitting = state(false)
+  const feedbackStatus = state('')
+
+  function applyPromptSuggestion(text) {
+    if (!text) return
+    composerText.set(text)
+    if (promptRef.current) {
+      promptRef.current.value = text
+      promptRef.current.focus()
+    }
+    promptSuggestions.set([])
+  }
+
+  function toggleFeedbackPanel() {
+    feedbackOpen.set(!feedbackOpen())
+    if (!feedbackOpen()) feedbackStatus.set('')
+  }
+
+  async function submitFeedbackReport() {
+    const summary = feedbackSummary().trim()
+    if (!summary || feedbackSubmitting()) return
+    feedbackSubmitting.set(true)
+    feedbackStatus.set('Saving report...')
+    const response = await fetch('/api/feedback', {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        category: feedbackCategory(),
+        summary,
+        details: feedbackDetails().trim(),
+        sessionId: typeof activeSessionId === 'number' && activeSessionId > 0 ? activeSessionId : null,
+        includeDiagnostics: feedbackIncludeDiagnostics(),
+      }),
+    }).catch(() => null)
+    feedbackSubmitting.set(false)
+    if (response?.ok) {
+      feedbackSummary.set('')
+      feedbackDetails.set('')
+      feedbackStatus.set('Feedback saved with redacted diagnostics.')
+    }
+    else {
+      feedbackStatus.set('Could not save feedback right now.')
+    }
+  }
   const responseByTurn = new Map()
   const changedResponses = new Set()
   const readyFinalResponses = new Map()
@@ -11470,6 +11588,25 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
         triageTooltip.set('Triage: ' + next.title + ' (' + next.category + ')')
       })
       .catch(() => {})
+    if (typeof activeSessionId === 'number' && activeSessionId > 0) {
+      void fetch('/api/composer/suggestions', {
+        method: 'POST',
+        mode: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          lastTurnAuthor: 'human',
+          lastTurnFailed: uiState() === 'failed',
+          changedFilesCount: 0,
+        }),
+      })
+        .then(response => response.ok ? response.json() : null)
+        .then((data) => {
+          if (Array.isArray(data?.suggestions) && data.suggestions.length) {
+            promptSuggestions.set(data.suggestions.slice(0, 3))
+          }
+        })
+        .catch(() => {})
+    }
   })
 
   function toggleTerminalKeyboardModifier(modifier) {
