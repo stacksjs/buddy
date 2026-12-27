@@ -344,6 +344,9 @@ defineClientPayload({
             <span class="inline-block size-4 i-hugeicons-pencil-edit-02" aria-hidden="true"></span>
           </button>
         </div>
+        <a data-navigation-threads href="/threads?profile={{ activeProfile }}" :href="'/threads?profile=' + visibleProfile()" class="harness-nav-search">
+          <span class="inline-block size-4 i-hugeicons-message-multiple-01" aria-hidden="true"></span>Threads
+        </a>
         @if(projectCloneAllowed)
           <a data-navigation-pr href="/pull-requests?profile={{ activeProfile }}" :href="'/pull-requests?profile=' + visibleProfile()" class="harness-nav-search">
             <span class="inline-block size-4 i-hugeicons-git-pull-request" aria-hidden="true"></span>Pull requests

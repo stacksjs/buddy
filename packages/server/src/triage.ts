@@ -9,7 +9,6 @@
 import type { HarnessState, SessionState } from '@harness/engine'
 import { threadDisplayTitle } from '@harness/contract'
 import { threadShelf } from '@harness/engine'
-import { threadOpenHref } from './thread-workflows'
 
 export type TriageCategory = 'approval' | 'input' | 'failed' | 'running' | 'review-ready' | 'idle'
 
@@ -121,7 +120,7 @@ export function buildTriageQueue(
       category,
       priority,
       summary,
-      href: threadOpenHref(session, { openAtLastMessage: true }),
+      href: `/s/${session.id}${session.turns.length ? `#turn-${session.turns.at(-1)!.id}` : ''}`,
       tags: options.tagsBySession?.get(session.id) ?? [],
       lastSeq: session.lastSeq,
     })

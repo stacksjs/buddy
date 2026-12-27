@@ -24,6 +24,13 @@ export const issueViews: SavedViewsKind = {
   scopeKeys: ['profile', 'state', 'sort', 'q', 'repository', 'involvement', 'assignee', 'label', 'hideRepository', 'hideProject'],
 }
 
+export const threadViews: SavedViewsKind = {
+  path: '/threads',
+  storageKey: 'harness.thread-views.v1',
+  activeKey: 'harness.thread-views.active.v1',
+  scopeKeys: ['profile', 'state', 'q', 'project', 'agent', 'tag', 'group'],
+}
+
 export const SAVED_VIEW_NAME_LIMIT = 80
 const collectionKeys = ['label', 'hideRepository', 'hideProject']
 

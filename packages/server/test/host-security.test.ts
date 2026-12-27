@@ -215,16 +215,13 @@ it('removes secrets from diagnostics but keeps the message readable', () => {
   expect(sanitizeDiagnosticText(plain)).toBe(plain)
 })
 
-it('keeps widgets and saved views inside their profile', () => {
+it('keeps widgets inside their profile', () => {
   const stores = new OperationStores(databasePath)
   try {
     const element = { type: 'text', text: 'Mine' }
     const widget = stores.widgets.upsert(1, { title: 'Mine', elements: [element] })
     expect(() => stores.widgets.upsert(2, { id: widget.id, title: 'Taken', elements: [element] })).toThrow('belongs to another profile')
     expect(stores.widgets.upsert(1, { id: widget.id, title: 'Renamed', elements: [element] }).title).toBe('Renamed')
-    const view = stores.savedViews.save(1, { name: 'Mine', filter: {} })
-    expect(() => stores.savedViews.save(2, { id: view.id, name: 'Taken', filter: {} })).toThrow('belongs to another profile')
-    expect(stores.savedViews.save(1, { id: view.id, name: 'Renamed', filter: {} }).name).toBe('Renamed')
   }
   finally { stores.close() }
 })

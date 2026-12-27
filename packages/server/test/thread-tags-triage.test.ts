@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyState, type SessionState } from '@harness/engine'
 import { OperationStores, respondOperations } from '../src/operations-http'
-import { validateThreadTag } from '../src/thread-tags-and-views'
+import { validateThreadTag } from '../src/thread-tags'
 
 function makeSession(overrides: Partial<SessionState> & { id: number, workspaceId: number }): SessionState {
   return {
@@ -25,8 +25,8 @@ function makeSession(overrides: Partial<SessionState> & { id: number, workspaceI
   }
 }
 
-describe('thread tags, saved views, and interactive triage queue', () => {
-  test('validates single-line tags and serves /api/thread-tags, /api/saved-views, and /api/triage', async () => {
+describe('thread tags and the triage queue', () => {
+  test('validates single-line tags and serves /api/triage', async () => {
     expect(validateThreadTag('  backend  ')).toBe('backend')
     expect(validateThreadTag('bad\nline')).toBeNull()
     expect(validateThreadTag('x'.repeat(65))).toBeNull()
@@ -62,54 +62,7 @@ describe('thread tags, saved views, and interactive triage queue', () => {
     }))
 
     try {
-      // Add tags to session 1
-      const addTag = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/thread-tags?session=1', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action: 'add', tag: 'P0' }),
-        }),
-        new URL('http://127.0.0.1/api/thread-tags?session=1'),
-      )
-      expect(await addTag.json()).toEqual({ sessionId: 1, tags: ['P0'] })
-
-      // Save a custom view filtering by tag P0
-      const saveView = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/saved-views?profile=1', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ name: 'Urgent P0', filter: { tags: ['P0'] } }),
-        }),
-        new URL('http://127.0.0.1/api/saved-views?profile=1'),
-      )
-      expect(saveView.status).toBe(201)
-      const { view } = await saveView.json() as { view: { id: string } }
-
-      // Evaluate saved view
-      const runView = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request(`http://127.0.0.1/api/saved-views?profile=1&view=${encodeURIComponent(view.id)}`),
-        new URL(`http://127.0.0.1/api/saved-views?profile=1&view=${encodeURIComponent(view.id)}`),
-      )
-      expect(await runView.json()).toMatchObject({ sessionIds: [1] })
-
-      // Evaluate built-in Needs Attention view
-      const attention = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/saved-views?profile=1&view=builtin:needs-attention'),
-        new URL('http://127.0.0.1/api/saved-views?profile=1&view=builtin:needs-attention'),
-      )
-      expect(await attention.json()).toMatchObject({ sessionIds: [2, 1] })
+      expect(stores.threadTags.add(1, 'P0')).toEqual(['P0'])
 
       // Triage queue ranks approval above failed above review-ready
       const triage = await respondOperations(

@@ -37,8 +37,7 @@ import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { aggregateProjectRepositories, summarizeSessionSubagents, type ProjectRepoStatusInput } from './subagents-and-multirepo'
 import { cleanDictationTranscript, synthesizeThreadTitle } from './text-helpers'
-import { applySavedView, SavedViewStore, ThreadTagStore, type SavedViewFilter } from './thread-tags-and-views'
-import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
+import { ThreadTagStore } from './thread-tags'
 import { renderTableAsSvgImage } from './transcript-read-aloud'
 import { buildTriagePrompt, buildTriageQueue } from './triage'
 import type { UsageLog } from './usage-turns'
@@ -59,9 +58,6 @@ export const operationRoutes = new Set([
   '/api/composer/suggestions',
   '/api/host/health',
   '/api/usage/consent',
-  '/api/thread-groups',
-  '/api/threads/next',
-  '/api/threads/bulk',
   '/api/preview/unlock',
   '/api/files/markdown-preview',
   '/api/transcript/table-image',
@@ -69,8 +65,6 @@ export const operationRoutes = new Set([
   '/api/forges/gitlab/ci',
   '/api/forges/forgejo/auto-merge',
   '/api/reviews/guide',
-  '/api/thread-tags',
-  '/api/saved-views',
   '/api/triage',
   '/api/usage/wrapped',
   '/api/milestones',
@@ -101,10 +95,8 @@ export class OperationStores {
   private readonly db: Database
   readonly guests: GuestAccessStore
   readonly consent: NativeHistoryConsentStore
-  readonly threadGroups: ThreadGroupStore
   readonly reviewGuides: ReviewGuideStore
   readonly threadTags: ThreadTagStore
-  readonly savedViews: SavedViewStore
   readonly widgets: HomeWidgetStore
   readonly feedback: FeedbackStore
   readonly prWatches: PrWatchStore
@@ -119,10 +111,8 @@ export class OperationStores {
     this.db = new Database(databasePath)
     this.guests = new GuestAccessStore(this.db)
     this.consent = new NativeHistoryConsentStore(this.db)
-    this.threadGroups = new ThreadGroupStore(this.db)
     this.reviewGuides = new ReviewGuideStore(this.db)
     this.threadTags = new ThreadTagStore(this.db)
-    this.savedViews = new SavedViewStore(this.db)
     this.widgets = new HomeWidgetStore(this.db)
     this.feedback = new FeedbackStore(this.db)
     this.prWatches = new PrWatchStore(this.db)
@@ -383,76 +373,6 @@ export async function respondOperations(
     }
   }
 
-  if (url.pathname === '/api/thread-groups') {
-    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
-    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
-    if (request.method === 'GET') return json({ profileId, groups: stores.threadGroups.list(profileId) })
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
-    const body = await parseJson(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    if (body.action === 'create') {
-      if (typeof body.name !== 'string') return json({ error: 'invalid' }, 400)
-      const sessionIds = Array.isArray(body.sessionIds) ? body.sessionIds.filter((n): n is number => typeof n === 'number') : []
-      try {
-        const group = stores.threadGroups.create(profileId, body.name, typeof body.color === 'string' ? body.color : null, sessionIds)
-        return json({ group }, 201)
-      }
-      catch (error) {
-        return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-      }
-    }
-    if (body.action === 'member') {
-      if (typeof body.groupId !== 'string' || typeof body.sessionId !== 'number' || typeof body.included !== 'boolean')
-        return json({ error: 'invalid' }, 400)
-      const group = stores.threadGroups.setMember(profileId, body.groupId, body.sessionId, body.included)
-      return group ? json({ group }) : json({ error: 'missing' }, 404)
-    }
-    if (body.action === 'remove') {
-      if (typeof body.groupId !== 'string') return json({ error: 'invalid' }, 400)
-      const removed = stores.threadGroups.remove(profileId, body.groupId)
-      return json({ groupId: body.groupId, removed }, removed ? 200 : 404)
-    }
-    return json({ error: 'invalid' }, 400)
-  }
-
-  if (url.pathname === '/api/threads/next') {
-    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
-    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
-    const currentId = Number(url.searchParams.get('current') ?? '0')
-    const standalone = url.searchParams.get('standalone') === '1'
-    const openAtLastMessage = url.searchParams.get('anchor') !== 'top'
-    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
-    const next = pickNextActionableThread(state, profileId, currentId)
-    if (!next) return json({ next: null })
-    const session = state.sessions.get(next.sessionId)
-    return json({
-      next: {
-        ...next,
-        href: session ? threadOpenHref(session, { openAtLastMessage, standalone }) : next.href,
-      },
-    })
-  }
-
-  if (url.pathname === '/api/threads/bulk') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
-    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
-    const body = await parseJson(request)
-    if (!body || !Array.isArray(body.sessionIds) || typeof body.action !== 'string') return json({ error: 'invalid' }, 400)
-    try {
-      const plan = planBulkThreadActions(
-        state,
-        profileId,
-        body.sessionIds.filter((id): id is number => typeof id === 'number'),
-        body.action as BulkThreadAction,
-      )
-      return json({ plan })
-    }
-    catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-    }
-  }
-
   if (url.pathname === '/api/preview/unlock') {
     if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
     const body = await parseJson(request)
@@ -623,82 +543,13 @@ export async function respondOperations(
   }
 
 
-  if (url.pathname === '/api/thread-tags') {
-    const sessionId = Number(url.searchParams.get('session') ?? '0')
-    if (!Number.isSafeInteger(sessionId) || sessionId <= 0 || !state.sessions.has(sessionId)) {
-      return json({ error: 'missing-session' }, 404)
-    }
-    if (request.method === 'GET') {
-      return json({ sessionId, tags: stores.threadTags.list(sessionId) })
-    }
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
-    const body = await parseJson(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    try {
-      if (body.action === 'add' && typeof body.tag === 'string') {
-        return json({ sessionId, tags: stores.threadTags.add(sessionId, body.tag) })
-      }
-      if (body.action === 'remove' && typeof body.tag === 'string') {
-        return json({ sessionId, tags: stores.threadTags.remove(sessionId, body.tag) })
-      }
-      if (Array.isArray(body.tags)) {
-        return json({ sessionId, tags: stores.threadTags.set(sessionId, body.tags) })
-      }
-      return json({ error: 'invalid' }, 400)
-    }
-    catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-    }
-  }
-
-  if (url.pathname === '/api/saved-views') {
-    const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
-    if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
-    if (request.method === 'GET') {
-      const views = stores.savedViews.list(profileId)
-      const viewId = url.searchParams.get('view')
-      if (!viewId) return json({ profileId, views })
-      const selected = views.find(v => v.id === viewId)
-      if (!selected) return json({ error: 'missing-view' }, 404)
-      const sessionIds = [...state.sessions.keys()]
-      const tagMap = stores.threadTags.mapForProfile(sessionIds)
-      const groupSessions = selected.filter.groupId
-        ? new Set(stores.threadGroups.list(profileId).find(g => g.id === selected.filter.groupId)?.sessionIds ?? [])
-        : undefined
-      const sessions = applySavedView(state, profileId, selected.filter, tagMap, groupSessions)
-      return json({ profileId, view: selected, sessionIds: sessions.map(s => s.id) })
-    }
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
-    const body = await parseJson(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    try {
-      if (body.action === 'remove' && typeof body.id === 'string') {
-        const removed = stores.savedViews.remove(profileId, body.id)
-        return json({ id: body.id, removed }, removed ? 200 : 404)
-      }
-      if (typeof body.name === 'string') {
-        const filter = (body.filter && typeof body.filter === 'object' ? body.filter : {}) as SavedViewFilter
-        const view = stores.savedViews.save(profileId, {
-          id: typeof body.id === 'string' ? body.id : undefined,
-          name: body.name,
-          filter,
-        })
-        return json({ view }, 201)
-      }
-      return json({ error: 'invalid' }, 400)
-    }
-    catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-    }
-  }
-
   if (url.pathname === '/api/triage') {
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
     const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
     if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
     const includeIdle = url.searchParams.get('includeIdle') === '1'
     const exclude = Number(url.searchParams.get('exclude') ?? '0')
-    const tagMap = stores.threadTags.mapForProfile([...state.sessions.keys()])
+    const tagMap = stores.threadTags.all()
     const queue = buildTriageQueue(state, profileId, {
       tagsBySession: tagMap,
       includeIdle,

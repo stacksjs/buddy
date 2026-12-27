@@ -89,6 +89,7 @@ import { NativeUsageHistory } from './native-usage'
 import { recentSearchThreads, searchThreadMentions, searchThreads, threadSearchPickQuery } from './thread-search'
 import { exportThread, renderThreadMarkdown, safeExportFilename } from './thread-export'
 import { ThreadSearchHistory } from './thread-search-history'
+import { organizeThreads, threadsResult, threadsWorkspace, type ThreadsResult } from './threads-workspace'
 import { ThreadMessageIndex } from './thread-message-index'
 import { respondWorkspaceEditor } from './workspace-editors'
 import { createWorkspaceFileSearch } from './workspace-file-search'
@@ -3527,6 +3528,37 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const root = await workspaceFileRoot(url.searchParams)
         if (!root) return Response.json({ error: 'Workspace files are unavailable.' }, { status: 404, headers })
         return saveWorkspaceFile(root, url, request)
+      }
+
+      if (url.pathname === '/threads') {
+        const headers = { 'cache-control': 'private, no-store', 'content-type': 'text/html; charset=utf-8',
+          'content-security-policy': "frame-ancestors 'none'; form-action 'self'", 'x-frame-options': 'DENY', 'referrer-policy': 'same-origin' }
+        if (request.method !== 'GET' && request.method !== 'POST')
+          return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+        const origin = request.headers.get('origin')
+        const site = request.headers.get('sec-fetch-site')
+        if ((!access && (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')))
+          || (request.method === 'POST' && (site === 'cross-site' || site === 'same-site' || (origin !== null && origin !== url.origin))))
+          return new Response(null, { status: 403, headers })
+        const render = async (result: ThreadsResult | undefined, status = 200) => {
+          const view = threadsWorkspace(engine.current, url.searchParams, operationStores.threadTags)
+          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-threads.stx'),
+            { ...view, result, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+          return new Response(html, { status, headers })
+        }
+        if (request.method === 'GET') return render(threadsResult(url.searchParams))
+        if (request.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded')
+          return new Response(null, { status: 415, headers })
+        const raw = await readRepositoryBody(request, 16_384)
+        if (access && !access.authenticate(request).ok) return new Response(null, { status: 401, headers })
+        const result = raw === null ? null : await organizeThreads(engine.current, Number(url.searchParams.get('profile')),
+          operationStores.threadTags, new URLSearchParams(raw), envelope => engine.dispatch(envelope))
+        if (!result) return new Response('Choose threads and an action, then try again.', { status: 400, headers })
+        if (result.failures.length || !result.changed) return render(result, 422)
+        const target = new URLSearchParams(url.searchParams)
+        target.set('changed', String(result.changed))
+        target.set('did', result.action)
+        return new Response(null, { status: 303, headers: { ...headers, location: '/threads?' + target } })
       }
 
       if (url.pathname === '/threads/open' && request.method === 'POST') {
