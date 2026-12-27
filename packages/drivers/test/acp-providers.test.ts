@@ -103,53 +103,43 @@ rl.on('line', (line) => {
 }
 
 describe('ACP provider conformance and custom ACP registry', () => {
-  it('passes probe, signed-out, missing binary, and tool-call turns for Cursor, Grok, OpenCode, Antigravity, and fx', async () => {
+  const withFixture = async (options: { signedOut?: boolean }, run: (binaryPath: string, workspacePath: string) => Promise<void>) => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-acp-providers-'))
-    try {
-      const readyBin = makeAcpFixture(dir)
-      const signedOutDir = mkdtempSync(join(dir, 'signedout-'))
-      const signedOutBin = makeAcpFixture(signedOutDir, { signedOut: true })
+    try { await run(makeAcpFixture(dir, options), dir) }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  }
 
-      // Signed-out and missing-binary probes report honestly.
-      expect((await CursorDriver.probe({ workspacePath: dir, binaryPath: join(dir, 'no-such-bin') })).status).toBe('unavailable')
-      expect((await CursorDriver.probe({ workspacePath: dir, binaryPath: signedOutBin })).status).toBe('unauthenticated')
-      expect((await GrokDriver.probe({ workspacePath: dir, binaryPath: signedOutBin })).status).toBe('unauthenticated')
-      expect((await AntigravityDriver.probe({ workspacePath: dir, binaryPath: signedOutBin })).status).toBe('unauthenticated')
+  it.each([CursorDriver, GrokDriver, AntigravityDriver])('reports a signed-out $kind', driver =>
+    withFixture({ signedOut: true }, async (binaryPath, workspacePath) => {
+      expect((await driver.probe({ workspacePath, binaryPath })).status).toBe('unauthenticated')
+      expect((await driver.probe({ workspacePath, binaryPath: join(workspacePath, 'no-such-bin') })).status).toBe('unavailable')
+    }))
 
-      // All ACP drivers pass a full tool-call turn through the shared ACP client.
-      for (const driver of [CursorDriver, GrokDriver, OpenCodeDriver, AntigravityDriver, FxDriver]) {
-        expect(resolveDriver(driver.kind)).toBe(driver)
-        const probe = await driver.probe({ workspacePath: dir, binaryPath: readyBin })
-        expect(probe.status).toBe('ready')
-
-        const instance = await driver.create({ workspacePath: dir, binaryPath: readyBin })
-        try {
-          const events = []
-          for await (const ev of instance.startTurn({ text: 'run a tool check' })) {
-            events.push(ev)
-          }
-          expect(events.some(ev => ev.type === 'tool-call-begin')).toBe(true)
-          expect(events.some(ev => ev.type === 'tool-call-end' && ev.ok)).toBe(true)
-          expect(events.some(ev => ev.type === 'assistant-delta' && ev.text.includes('fixture ok'))).toBe(true)
-          expect(events.filter(ev => ev.type === 'turn-complete' || ev.type === 'turn-error')).toHaveLength(1)
-        }
-        finally {
-          await instance.stop()
-        }
+  it.each([CursorDriver, GrokDriver, OpenCodeDriver, AntigravityDriver, FxDriver])('runs a tool-call turn with $kind', driver =>
+    withFixture({}, async (binaryPath, workspacePath) => {
+      expect(resolveDriver(driver.kind)).toBe(driver)
+      expect((await driver.probe({ workspacePath, binaryPath })).status).toBe('ready')
+      const instance = await driver.create({ workspacePath, binaryPath })
+      try {
+        const events = []
+        for await (const event of instance.startTurn({ text: 'run a tool check' })) events.push(event)
+        expect(events.some(event => event.type === 'tool-call-begin')).toBe(true)
+        expect(events.some(event => event.type === 'tool-call-end' && event.ok)).toBe(true)
+        expect(events.some(event => event.type === 'assistant-delta' && event.text.includes('fixture ok'))).toBe(true)
+        expect(events.filter(event => event.type === 'turn-complete' || event.type === 'error')).toHaveLength(1)
       }
+      finally { await instance.stop() }
+    }))
 
-      // Full conformance suite passes against CursorDriver backed by the ACP fixture.
+  it('passes the conformance suite over the shared ACP client', () =>
+    withFixture({}, async (binaryPath, workspacePath) => {
       const report = await runConformance({
         kind: 'cursor',
-        probe: cfg => CursorDriver.probe({ ...cfg, binaryPath: readyBin }),
-        create: cfg => CursorDriver.create({ ...cfg, binaryPath: readyBin }),
-      }, dir)
+        probe: config => CursorDriver.probe({ ...config, binaryPath }),
+        create: config => CursorDriver.create({ ...config, binaryPath }),
+      }, workspacePath)
       expect(report.passed).toBe(true)
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
+    }))
 
   it('starts Antigravity and fx with the arguments and model options their CLIs document', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-acp-launch-'))
