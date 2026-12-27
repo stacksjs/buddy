@@ -482,6 +482,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
     }
 
     case 'profile.create': {
+      if (!command.name.trim()) throw new InvalidCommand('Give the profile a name.')
       const profileId = derivedId(commandId)
       return [{
         sessionId: GLOBAL_SESSION_ID,
@@ -502,6 +503,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
     case 'profile.update': {
       if (!state.profiles.has(command.profileId))
         throw new InvalidCommand(`no such profile: ${command.profileId}`)
+      if (command.name !== undefined && !command.name.trim()) throw new InvalidCommand('Give the profile a name.')
 
       // Only what was actually asked for. Restating unchanged fields would make
       // the log unable to answer "what did this change?".

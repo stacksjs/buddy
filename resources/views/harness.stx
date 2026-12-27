@@ -41,6 +41,9 @@ export const projectSettingsId = $props.projectSettingsId || 0
 // root down at setup.
 export const profileSettings = $props.profileSettings || {}
 export const profileSettingsId = $props.profileSettingsId || 0
+const settingsProfile = profiles.find(profile => profile.id === ($props.profileSettingsId || 0))
+export const profileThreadCount = settingsProfile?.sessions.length || 0
+export const profileProjectCount = settingsProfile?.workspaces.length || 0
 export const profileSettingsName = (profiles.find(profile => profile.id === ($props.profileSettingsId || 0)) || {}).name || ''
 export const draftProject = $props.draftWorkspace || null
 export const draftWithoutProject = $props.draftWithoutProject === true
@@ -224,6 +227,8 @@ defineClientPayload({
   profileSettings,
   profileSettingsId,
   profileSettingsName,
+  profileThreadCount,
+  profileProjectCount,
   projectWorkspaceId,
   projectCloneAllowed,
   profileProjects,
@@ -1309,19 +1314,23 @@ defineClientPayload({
     form the page owns, so it can be styled, cancelled and focused like
     everything else. Opened by the sidebar's spaceAdd event.
   --}}
-  <div data-profile-modal hidden :hidden="!profileModalOpen()" @click.self="closeProfileModal" class="flex fixed inset-0 z-[70] items-center justify-center bg-black/40">
-    <form @submit.prevent="createProfile" class="p-4 w-[320px] bg-white dark:bg-neutral-900 rounded-[10px] shadow-xl">
-      <label class="block mb-2 font-medium text-[13px]" for="profile-name">Name this profile</label>
+  <dialog data-profile-modal ref="profileDialogBox" aria-labelledby="new-profile-title" @click.self="closeProfileModal" @close="profileModalClosed" class="m-auto p-0 max-w-[calc(100vw-2rem)] w-80 text-neutral-900 dark:text-neutral-100 bg-white backdrop:bg-black/40 dark:bg-neutral-900 rounded-[10px] shadow-xl">
+    <form @submit.prevent="createProfile" class="p-4">
+      <h2 id="new-profile-title" class="mb-3 font-semibold text-sm">New profile</h2>
+      <label class="block mb-1 text-[13px]" for="profile-name">Profile name</label>
       <input
         id="profile-name"
         ref="profileNameBox"
         type="text"
         autocomplete="off"
-        class="mb-3 px-3 py-2 w-full text-[13px] bg-white dark:bg-neutral-950 border border-black/10 outline-none rounded-[8px] dark:border-white/10"
+        maxlength="80"
+        required
+        class="mb-3 px-3 py-2 w-full text-[13px] bg-white dark:bg-neutral-950 border border-black/10 rounded-[8px] dark:border-white/15"
       />
+      <p role="alert" hidden :hidden="!newProfileError()" :text="newProfileError()" class="mb-3 text-[12px] text-red-700 dark:text-red-300"></p>
       <div class="flex gap-2 justify-end">
-        <button type="button" @click="closeProfileModal" class="px-3 py-1 text-[12px] border border-black/10 rounded-[6px] dark:border-white/15">Cancel</button>
-        <button type="submit" class="px-3 py-1 text-[12px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-[6px]">Create</button>
+        <button type="button" @click="closeProfileModal" class="px-3 min-h-9 text-[12px] border border-black/10 rounded-[6px] dark:border-white/15">Cancel</button>
+        <button type="submit" :disabled="newProfileBusy()" class="px-3 min-h-9 text-[12px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-[6px]">Create profile</button>
       </div>
     </form>
   </dialog>
@@ -1670,6 +1679,19 @@ defineClientPayload({
       </ul>
       <p data-repository-status role="status" :hidden="!projectRepositoryStatus()" :text="projectRepositoryStatus()" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-300"></p>
       <p data-repository-layout :hidden="!projectRepositoryLayout()" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-300">This project lays its own worktrees out with the command in its t3.json, so a thread here starts from the Harness host.</p>
+      <div data-profile-settings @if(!profileSettingsId)hidden@endif class="mt-6">
+        <h4 class="mb-2 font-medium text-[13px]">Profile</h4>
+        <form @submit.prevent="renameProfile" class="flex flex-wrap gap-2 items-end mb-3">
+          <label for="settings-profile-name" class="flex-1 min-w-0 text-[13px]">Profile name
+            <input id="settings-profile-name" type="text" maxlength="80" required autocomplete="off" :value="profileNameDraft()" @input="editProfileName"
+              class="block mt-1 px-2 w-full min-h-11 text-[13px] bg-transparent border border-black/10 rounded-md dark:border-white/15" />
+          </label>
+          <button type="submit" :disabled="profileBusy() || !profileNameDraft().trim() || profileNameDraft().trim() === profileName()" class="px-3 min-h-11 text-[12px] border border-black/10 rounded-md dark:border-white/15">Rename</button>
+        </form>
+        <button type="button" data-delete-profile @click="deleteProfile" :disabled="profileBusy()" class="px-3 min-h-11 text-[12px] text-red-700 dark:text-red-300 border border-red-500/40 rounded-md">Delete profile</button>
+        <p class="mt-2 text-[12px] text-neutral-600 dark:text-neutral-300">Deleting removes its threads and accounts from Harness. Project folders stay on disk.</p>
+        <p data-profile-error role="alert" hidden :hidden="!profileError()" :text="profileError()" class="mt-2 text-[12px] text-red-700 dark:text-red-300"></p>
+      </div>
       </section>
       <section :hidden="settingsSelection() !== 'threads'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="threads" tabindex="-1">Threads</h3>
@@ -4307,6 +4329,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const sidebarToggleRef = useRef('sidebarToggleBox')
   const promptRef = useRef('promptBox')
   const profileNameRef = useRef('profileNameBox')
+  const profileDialogRef = useRef('profileDialogBox')
   const settingsDriverRef = useRef('settingsDriverBox')
   const settingsDialogRef = useRef('settingsDialogBox')
   const settingsPanel = useRef('settingsPanelBox')
@@ -6240,6 +6263,8 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   // through a small form the page owns, so it can be styled and cancelled
   // like everything else.
   const profileModalOpen = state(false)
+  const newProfileBusy = state(false)
+  const newProfileError = state('')
   const environmentBrowserReady = state(false)
   const desktopEnvironmentReady = state(false)
   const desktopEnvironmentPending = state(false)
@@ -7150,14 +7175,22 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   }, { target: document })
 
   function openProfileModal() {
+    const dialog = profileDialogRef.current
+    if (!dialog || dialog.open) return
+    newProfileError.set('')
     profileModalOpen.set(true)
-    // Focus after the binding has shown the form.
-    void nextTick(() => profileNameRef.current?.focus())
+    dialog.showModal()
+    profileNameRef.current?.focus()
   }
 
   useEventListener('spaceAdd', openProfileModal, { target: document })
 
   function closeProfileModal() {
+    profileDialogRef.current?.close()
+  }
+
+  // Escape closes the dialog without going through the button above.
+  function profileModalClosed() {
     profileModalOpen.set(false)
   }
 
@@ -8691,16 +8724,62 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   async function createProfile() {
     const box = profileNameRef.current
     const name = (box?.value ?? '').trim()
-    if (!name) return
+    if (!name || newProfileBusy()) return
+    newProfileBusy.set(true)
+    newProfileError.set('')
     try {
       await sendCommand({ type: 'profile.create', name })
-      profileModalOpen.set(false)
+      closeProfileModal()
       box.value = ''
       refresh()
     }
     catch (error) {
-      stxAlert(error.message)
+      newProfileError.set('Could not create this profile. ' + error.message)
     }
+    finally { newProfileBusy.set(false) }
+  }
+
+  const profileName = () => profileSettingsName
+  const profileNameDraft = state(profileSettingsName)
+  const profileBusy = state(false)
+  const profileError = state('')
+
+  function editProfileName(event) {
+    profileNameDraft.set(event.currentTarget.value)
+  }
+
+  async function changeProfile(command, failure) {
+    if (profileBusy()) return false
+    profileBusy.set(true)
+    profileError.set('')
+    try {
+      await sendCommand({ ...command, profileId: profileSettingsId })
+      return true
+    }
+    catch (error) {
+      profileError.set(failure + ' ' + error.message)
+      return false
+    }
+    finally { profileBusy.set(false) }
+  }
+
+  async function renameProfile() {
+    const name = profileNameDraft().trim()
+    if (!name || name === profileName()) return
+    if (!await changeProfile({ type: 'profile.update', name }, 'Could not rename this profile.')) return
+    // The sidebar names every profile, and only the server draws it.
+    refresh()
+  }
+
+  async function deleteProfile() {
+    // Says what goes rather than asking "are you sure": the threads are the
+    // part people forget a profile is holding.
+    const threads = profileThreadCount === 1 ? '1 thread' : profileThreadCount + ' threads'
+    const projects = profileProjectCount === 1 ? '1 project' : profileProjectCount + ' projects'
+    const confirmed = await stxConfirm(`Delete ${profileName()}? This removes ${threads} and ${projects} from Harness and cannot be undone. Your project folders stay on disk.`,
+      { confirmText: 'Delete profile', cancelText: 'Keep profile' })
+    if (!confirmed || !await changeProfile({ type: 'profile.delete' }, 'Could not delete this profile.')) return
+    navigate('/')
   }
 
   // Spaces beyond the active one's neighbours render without their rows, so
