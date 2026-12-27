@@ -87,6 +87,8 @@ export { conditionalCompressedJson, contentEtag, matchesConditionalHeaders, matc
 export type { SupportedEncoding } from './http-caching'
 export { EventLoopStallMonitor, SOCKET_HEARTBEAT_FRAME, SOCKET_HEARTBEAT_INTERVAL_MS, SocketHeartbeatController } from './runtime-resilience'
 export type { EventLoopHealthSnapshot, EventLoopStallEntry } from './runtime-resilience'
+export { evaluateIdleCompaction, IDLE_COMPACTION_CACHE_LEAD_MS, IDLE_COMPACTION_MIN_TOKENS, LiveEventCoalescer } from './stream-and-compaction'
+export type { IdleCompactionDecision, LiveEventCoalescerOptions, StreamControlFrame, StreamDeltaChannel, StreamDeltaFrame, StreamFrame } from './stream-and-compaction'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'
