@@ -4193,7 +4193,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           .then(history => usageWorkspace(store, engine.current, url.searchParams, now, history, provider => operationStores.consent.hasConsent(provider, 'usage-history')))
           .then(view => renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-usage.stx'), view))
           .then(html => new Response(html, { headers }))
-          .catch(() => new Response('Could not load usage.', { status: 503, headers }))
+          .catch((error) => {
+            console.error('[usage] could not render the page:', error)
+            return new Response('Could not load usage.', { status: 503, headers })
+          })
       }
 
       if (url.pathname === '/settings/about/diagnostics') {
