@@ -44,6 +44,7 @@ jobs:
   macos-dmg:
     runs-on: macos-15
     needs: release
+    timeout-minutes: 30
 
     steps:
       - name: Checkout Code
@@ -55,11 +56,22 @@ jobs:
           version: '0.11.231'
           install: 'false'
 
+      - name: Verify Release Version
+        run: test "v$(bun -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
       - name: Install Dependencies
-        run: bun install --frozen-lockfile
+        run: bun --config=/dev/null install --frozen-lockfile --linker hoisted
 
-      - name: Check Packaging Prerequisites
-        run: bun --config=/dev/null scripts/package-macos-dmg.ts --check-prereqs
+      # No Apple secrets exist yet, so this app is signed for no one: a Mac asks
+      # the person to allow it on first open. scripts/package-macos.ts names the
+      # variables that sign and notarize it.
+      - name: Build Mac App
+        run: bun --config=/dev/null scripts/package-macos.ts
 
-      - name: Verify Packaging Plan
-        run: bun --config=/dev/null scripts/package-macos-dmg.ts --dry-run
+      - name: Upload Installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release upload "$GITHUB_REF_NAME" --clobber
+          "storage/framework/desktop-dmg/Harness-${GITHUB_REF_NAME#v}.dmg"
+          storage/framework/desktop-dmg/update.json

@@ -130,7 +130,9 @@ storage/framework/cache/
 # kill -9'd run) out of commits.
 .tmp-upgrade/
 /storage/framework/frontend-dist
+/storage/framework/desktop-app/
 /storage/framework/desktop-dist
+/storage/framework/desktop-dmg/
 /storage/framework/mobile/
 
 # Per-package runtime logs created when building a core package in place

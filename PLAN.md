@@ -859,7 +859,7 @@ separate render entry point to time until the shell is a thing the server expose
 | Metric | t3code (Electron) | harness budget |
 |---|---|---|
 | Desktop cold start → interactive | ~1–2s | **< 600ms** (re-baselined 2026-08-17; the WKWebView floor alone is ~450ms — see M4) |
-| Desktop installed size | ~150MB | **< 15MB** |
+| Desktop download (`.dmg`) | ~150MB | **< 80MB** (re-baselined 2026-12-26: the app carries Bun, ~29MB compressed before a line of Harness, so the original 15MB covered only the Craft shell) |
 | Idle RSS, one session open | ~250MB | **< 100MB** (re-baselined 2026-08-17: Bun's runtime floor is ~32MB before a line of harness runs; the server idles at ~81MB) |
 | Session-list first paint, 500 sessions | — | **< 50ms** (SSR shell) |
 | SSR of `/`, 3 profiles seeded | — | **< 270ms**, and **< 400ms** on the shared runners (re-baselined 2026-11-30 from **< 150ms**, which was this metric's share of the 600ms cold start above: a product target, never a measured baseline, and no tree has met it anywhere. The ×2 slack turned it into a 300ms CI ceiling that main's own history crossed on 12 of its last 26 runs, 46%, reading 210-341ms with a 280ms median while nothing in those trees could move the number. Seven local runs of main read 176-233ms. Each gate now sits ~17% above the worst reading of its own sample: the ratio between the two is 1.4 but the spread inside CI alone is 1.6, so one multiplier cannot serve both. What the gate now tests is regression, not attainment; the ~11MB of transient allocation per render in issue #11 is the way back toward 150ms) |
@@ -1191,7 +1191,7 @@ budget from §11 holds.
 
 | Budget | Target | Measured | |
 |---|---|---|---|
-| Installed size | < 15MB | **1.1MB** release binary | ✅ |
+| Craft shell size | < 15MB | **1.1MB** release binary | ✅ |
 | Cold start → interactive | < 600ms (re-baselined from 300 — see below) | **~665ms** median, pre-deferral; the SSR slice has since gone 166→129ms | ❌ pending remeasure |
 
 The size budget is not close — Craft's whole thesis, confirmed.
@@ -1344,15 +1344,15 @@ cost more than probing the running page would have.
 
 ### Still open in M4
 
-**`.dmg` packaging and the Craft updater.** Craft has release workflows and an updater bridge already;
-wiring them for harness is real work, but a signed `.dmg` cannot be verified here without signing
-credentials, and shipping an unverifiable installer is worse than not claiming one. Left deliberately.
+**Signing.** `scripts/package-macos.ts` builds the app and its `.dmg`, and a release uploads both with the
+`update.json` installed copies read. It signs and notarizes only when given a Developer ID and an App Store
+Connect key, and the repository has neither, so Gatekeeper asks before the first launch.
 
 
 ### M4 — Desktop surface *(original scope)*
 Craft window over the server. Native chrome: per-profile titlebar tint, system tray, global
 shortcut, native spaces sidebar (§10.2) mirroring the web one. Craft updater.
-**Exit:** a signed `.dmg` under 15MB that cold-starts under 600ms (§11, re-baselined), both measured in CI.
+**Exit:** a signed `.dmg` under 80MB that cold-starts under 600ms (§11, re-baselined), both measured in CI.
 
 ### M5 — The rest of the drivers *(all five implemented)*
 
