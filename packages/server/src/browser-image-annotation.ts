@@ -109,7 +109,7 @@ export async function createImageAnnotation(canvas: HTMLCanvasElement, file: Fil
   let tool: ImageTool = 'draw'
   let color = IMAGE_MARK_COLORS[0]!.value
   let marks: ImageMark[] = []
-  let history: ImageMark[][] = []
+  const history: ImageMark[][] = []
   let stroke: { pointer: number, mark: ImageMark & { kind: 'draw' | 'arrow' } } | null = null
   let label: { at: ImagePoint, size: number, text: string } | null = null
 
