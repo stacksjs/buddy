@@ -1069,6 +1069,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           restored: command.restored,
           removed: command.removed,
           ...(command.skipped?.length && { skipped: command.skipped }),
+          ...(command.leftOut?.length && { leftOut: command.leftOut }),
         },
       }]
     }

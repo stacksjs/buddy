@@ -12439,7 +12439,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   // plain function wrapper, where `await` only exists behind `async`.
   async function connectLiveSession() {
     const codec = await import(codecUrl)
-    const { applyFollowUpEvent, approvalOutcomeLabel, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, threadDisplayTitle, createFollowUpActions, createSessionSocket, createThreadSidebar, createTerminalDock, updateTranscriptMarkdown, createQuestionForm, paintQuestionFiles, useTranscriptControl, closeTranscriptMenu, createTranscriptHighlighter, watchWorkspaceChanges, loadWorkspaceReviewOptions, loadRepositoryStatus } = codec
+    const { applyFollowUpEvent, approvalOutcomeLabel, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, threadDisplayTitle, createFollowUpActions, createSessionSocket, createThreadSidebar, createTerminalDock, updateTranscriptMarkdown, createQuestionForm, paintQuestionFiles, useTranscriptControl, closeTranscriptMenu, createTranscriptHighlighter, watchWorkspaceChanges, loadWorkspaceReviewOptions, loadRepositoryStatus } = codec
     const attention = workflowThreadPane ? null : codec.createThreadAttention({
       sessionId,
       mode: threadNotificationMode,
@@ -12910,8 +12910,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       }
       else if (payload.type === 'checkpoint.restored' || payload.type === 'checkpoint.restore-failed') {
         revertingId.set(0)
-        rewindNotice.set(payload.type === 'checkpoint.restore-failed' ? payload.message : payload.skipped?.length
-          ? `Rewind finished. No earlier checkpoint for ${payload.skipped.join(', ')}.` : 'Rewind finished.')
+        rewindNotice.set(payload.type === 'checkpoint.restore-failed' ? payload.message : rewindGaps(payload) ?? 'Rewind finished.')
         if (diffOpen()) refreshWorkspaceDiff()
       }
       else if (payload.type === 'turn.rewind-requested') {

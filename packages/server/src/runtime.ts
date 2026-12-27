@@ -17,12 +17,12 @@ import type { Engine, HarnessState, SessionState } from '@harness/engine'
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
-import { compactCommand, effectivePermissionMode, inputResponseValues, providerNames, textWithPromptContext } from '@harness/contract'
+import { compactCommand, effectivePermissionMode, inputResponseValues, providerNames, rewindGaps, textWithPromptContext } from '@harness/contract'
 import { resolveDriver } from '@harness/drivers'
 import { effectiveClaudeCompaction, isolatedRewindScope, providerConversation } from '@harness/engine'
 import { nestedWorktrees, openCombinedRepository, openCombinedWorktree, planCombinedWorktree, releaseCombinedWorktree } from './combined-worktree'
 import type { RepositoryRestoreTarget } from './checkpoint'
-import { capture, restore, restoreRepositories, rewindReference } from './checkpoint'
+import { capture, pruneCheckpoints, restore, restoreRepositories, rewindReference } from './checkpoint'
 import { imageContentType } from './composer-attachments'
 import { brokenRuntimeRefusal, providerCompatibility } from './provider-compatibility'
 import { estimateNativeContext, HandoffCapacityError, handoffHistoryReader, historicalContext } from './handoff'
@@ -97,6 +97,7 @@ function commandId(prefix: string): string {
 
 export class ProviderRuntime {
   private sessions = new Map<number, Running>()
+  private prunedCheckouts = new Set<string>()
   private worktreeCreations = new Map<number, { result: Promise<boolean>, cancel: AbortController }>()
 
   constructor(private options: RuntimeOptions) {}
@@ -1107,7 +1108,7 @@ export class ProviderRuntime {
     const message = `harness checkpoint: session ${sessionId}, turn ${turnId}`
     const children = combined || session.worktreePath ? [] : await scanProjectRepositories(workspacePath)
     if (!combined && children.length === 0) {
-      const result = await capture(workspacePath, message)
+      const result = await this.takeCheckpoint(workspacePath, message)
       if (result.ref) await this.emit({ type: 'thread.checkpoint.capture', sessionId, turnId, kind, vcsRef: result.ref, tree: result.tree })
       return
     }
@@ -1118,13 +1119,22 @@ export class ProviderRuntime {
       const batch = await Promise.all(scopes.slice(offset, offset + 4).map(async ({ key, open, excluded }) => {
         const path = await open()
         if (!path) return null
-        const result = await capture(path, message, excluded).catch(() => null)
+        const result = await this.takeCheckpoint(path, message, excluded).catch(() => null)
         return result?.ref ? { key, vcsRef: result.ref, tree: result.tree } : null
       }))
       for (const point of batch) if (point) repositories.push(point)
     }
     const primary = repositories[0]
     if (primary) await this.emit({ type: 'thread.checkpoint.capture', sessionId, turnId, kind, vcsRef: primary.vcsRef, repositories })
+  }
+
+  /** Take an undo point Git will keep, and drop expired ones the first time a checkout is used. */
+  private async takeCheckpoint(path: string, message: string, excluded?: string[]) {
+    if (!this.prunedCheckouts.has(path)) {
+      this.prunedCheckouts.add(path)
+      void pruneCheckpoints(path).catch(error => console.warn(`[checkpoint] could not prune old undo points in ${path}:`, error))
+    }
+    return capture(path, message, excluded, { retain: true })
   }
 
   private async checkpointScopes(session: SessionState, workspacePath: string,
@@ -1223,7 +1233,7 @@ export class ProviderRuntime {
             return true
           })
           if (resultState.outcome === 'rewound') {
-            message = restoredFiles.ok ? (skipped.length ? `Rewind finished. No earlier checkpoint for ${skipped.join(', ')}.` : undefined)
+            message = restoredFiles.ok ? rewindGaps({ skipped, leftOut: restoredFiles.leftOut })
               : `Conversation rewound. File restore stopped. ${restoredFiles.reason ?? ''}`.trim()
           }
           else if (!restoredFiles.ok && !checkedProvider)
@@ -1311,7 +1321,7 @@ export class ProviderRuntime {
     }
     // Keep the recovery refs until the outcome is durably recorded.
     await this.record({ type: 'thread.checkpoint.restored', sessionId, checkpointId,
-      restored: result.restored, removed: result.removed, ...(skipped.length && { skipped }),
+      restored: result.restored, removed: result.removed, ...(skipped.length && { skipped }), ...(result.leftOut && { leftOut: result.leftOut }),
     })
     await result.cleanup?.()
   }

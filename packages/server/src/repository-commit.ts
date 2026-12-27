@@ -99,7 +99,7 @@ export async function prepareRepositoryCommit(path: string, scope: RepositoryCom
   let staged = Buffer.alloc(0)
   let comparison = ['--cached', ...(base ? [base] : [])]
   if (scope === 'working' && !problem) {
-    const snapshot = await snapshotTree(path, [], undefined, base)
+    const snapshot = await snapshotTree(path, [], base ?? null)
     if (!snapshot) throw new Error('Git could not read the working tree.')
     base = base ?? await emptyTree(path)
     comparison = [base, snapshot]

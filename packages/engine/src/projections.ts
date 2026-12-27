@@ -8,7 +8,7 @@
 
 import type { ApprovalSelection, ClaudeAccountCompaction, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, CombinedWorktreeIntent, ComposerAttachment, ConnectorApproval, ConversationRewindPoint, DriverKind, EventPayload, FollowUpQueue, ForkSource, GitBranchAttempt, ImportedNativeConversation, IssueReference, HarnessEvent, HostSettings, InputQuestion, ModelFavorite, PermissionFallback, PermissionMode, ProfileSettings, ProjectSettings, ProviderCompaction, ProviderContextUsage, ProviderHandoff, PullRequestCheckout, QuestionAttachment, RepositoryCheckpoint, RepositoryPullRequest, Subagent, SubagentReply, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, ToolApprovalChoice, WorktreeIntent, WorktreeSelection } from '@harness/contract'
 
-import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, acceptedProjectSettings, acceptedSettings, applyFollowUpEvent, effectiveSettings, hostSettings, isPermissionMode, pinOrder, sameIssue, samePullRequestIdentity, threadDisplayTitle } from '@harness/contract'
+import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, acceptedProjectSettings, acceptedSettings, applyFollowUpEvent, effectiveSettings, hostSettings, isPermissionMode, pinOrder, rewindGaps, sameIssue, samePullRequestIdentity, threadDisplayTitle } from '@harness/contract'
 import { projectThreadUndo } from './thread-undo'
 import type { ThreadUndoStack } from './thread-undo'
 
@@ -128,8 +128,8 @@ export interface ToolCallState {
 /**
  * A workspace snapshot taken around a turn.
  *
- * `vcsRef` is a dangling commit, so it survives until `git gc` and depends on
- * nothing. A checkpoint whose ref has been collected simply fails to restore,
+ * `vcsRef` is a commit the server keeps for a limited time and that depends on
+ * nothing. A checkpoint past that limit simply fails to restore,
  * which is why the runtime reports rather than assumes.
  */
 export interface CheckpointState {
@@ -1114,7 +1114,8 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       if (p.type === 'checkpoint.restore-failed') session.rewindNotice = p.message
       else {
         if (checkpoint) checkpoint.reverted = true
-        if (p.skipped?.length) session.rewindNotice = `Rewind finished. No earlier checkpoint for ${p.skipped.join(', ')}.`
+        const gaps = rewindGaps(p)
+        if (gaps) session.rewindNotice = gaps
       }
       break
     }

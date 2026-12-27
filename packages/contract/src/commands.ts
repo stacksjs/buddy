@@ -247,7 +247,7 @@ export type InternalCommand =
   | { type: 'thread.git-branch.resolve', sessionId: number, id: string, switched: boolean }
   | { type: 'thread.turn.rewind-provider-confirmed', sessionId: number, operation: string }
   | { type: 'thread.turn.rewind-result', sessionId: number, operation: string, outcome: 'rewound' | 'unchanged' | 'uncertain', message?: string }
-  | { type: 'thread.checkpoint.restored', sessionId: number, checkpointId: number, restored: number, removed: number, skipped?: string[] }
+  | { type: 'thread.checkpoint.restored', sessionId: number, checkpointId: number, restored: number, removed: number, skipped?: string[], leftOut?: string[] }
   | { type: 'thread.checkpoint.restore-failed', sessionId: number, checkpointId: number, message: string }
   | { type: 'thread.checkpoint.capture', sessionId: number, turnId: number, kind: 'turn-start' | 'turn-end' | 'manual', vcsRef: string, tree?: string, repositories?: RepositoryCheckpoint[] }
   | { type: 'thread.session.set', sessionId: number, providerSessionId: string, turnId?: number }

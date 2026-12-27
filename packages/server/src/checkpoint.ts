@@ -9,16 +9,15 @@
  *
  * A **temporary index**, not the stash and not a commit on your branch:
  *
- *     GIT_INDEX_FILE=<temp> git read-tree HEAD
+ *     cp <live index> <temp>                    (read-tree HEAD when it cannot be reused)
  *     GIT_INDEX_FILE=<temp> git add -A
  *     GIT_INDEX_FILE=<temp> git write-tree      -> tree
  *     git commit-tree <tree> -p HEAD            -> commit
  *
  * Nothing about the user's own state moves. Their index is untouched, their
  * branch does not advance, the stash list does not grow, and no file in the
- * working tree changes. The result is a dangling commit reachable by SHA, which
- * `git gc` will eventually collect and which nothing depends on until a revert
- * asks for it.
+ * working tree changes. The result is a commit under `refs/harness/checkpoints`,
+ * where `git gc` leaves it until the retention limit passes.
  *
  * `git add -A` respects `.gitignore`, so `node_modules` and build output stay
  * out. That is also the one thing a checkpoint cannot promise to restore — see
@@ -32,7 +31,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { lstat, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, open, readFile, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { workspaceGitEnvironment } from './git-environment'
@@ -43,8 +42,8 @@ export interface CaptureResult {
   /** The commit holding the snapshot, or null when nothing could be captured. */
   ref: string | null
   tree?: string
-  /** Oversized changing files skipped from the checkpoint to keep turns fast (#50132). */
-  skippedLargeFiles?: string[]
+  /** Oversized changing files the checkpoint left out to keep turns fast (#50132). Undo keeps them as they are. */
+  leftOut?: string[]
   /** Why capture did not happen, for a caller that must explain itself. */
   reason?: 'not-a-repository' | 'no-commits' | 'git-failed'
 }
@@ -55,6 +54,8 @@ export interface RestoreResult {
   restored: number
   /** Files that did not exist at the checkpoint and were removed. */
   removed: number
+  /** Files the checkpoint could not hold, left exactly as they are now. */
+  leftOut?: string[]
   reason?: string
   cleanup?: () => Promise<void>
 }
@@ -100,20 +101,53 @@ export async function withTemporaryIndex<T>(run: (env: { GIT_INDEX_FILE: string 
 }
 
 /**
+ * Fill a temporary index with the state `git add -A` should start from.
+ *
+ * A copy of the live index carries the size and time Git last saw for every
+ * file, so only changed files are read again. `read-tree` carries none, which
+ * makes Git hash the whole repository. Two cases still need it: a caller that
+ * names its own base, and an index with entries Git was told not to compare
+ * with the disk (sparse checkouts, `--assume-unchanged`).
+ */
+async function seedIndex(workspacePath: string, env: { GIT_INDEX_FILE: string }, base?: string | null): Promise<boolean> {
+  if (base === undefined) {
+    const [live, flags] = await Promise.all([
+      git(workspacePath, ['rev-parse', '--path-format=absolute', '--git-path', 'index']),
+      git(workspacePath, ['ls-files', '-v', '-z', '--', ':/']),
+    ])
+    if (live.ok && flags.ok && !/(?:^|\0)[a-zS] /u.test(flags.out)) {
+      const path = live.out.trimEnd()
+      try {
+        const { mtimeMs } = await stat(path)
+        await copyFile(path, env.GIT_INDEX_FILE)
+        // Git re-reads a file changed in the same instant its index was written.
+        // A newer time on the copy would hide that edit, so round it down.
+        const seconds = Math.floor(mtimeMs / 1000)
+        await utimes(env.GIT_INDEX_FILE, seconds, seconds)
+        return true
+      }
+      catch (error) {
+        // A repository can have commits and no index yet.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+  }
+  return (await git(workspacePath, ['read-tree', base === undefined ? 'HEAD' : base ?? '--empty'], env)).ok
+}
+
+/**
  * A tree object for the working tree exactly as it stands.
  *
  * Shared with the diff, which needs the *same* notion of "now" the checkpoint
  * uses. Comparing a checkpoint tree against the live index instead reports a
- * file that is present but untracked as deleted — it is in the tree and not in
+ * file that is present but untracked as deleted: it is in the tree and not in
  * the index, and git has no way to know you still have it.
  *
  * Built in a temporary index, so nothing the user owns moves.
  */
-export async function snapshotTree(workspacePath: string, excluded: string[] = [], sourceIndex?: Uint8Array, base: string | null = 'HEAD'): Promise<string | null> {
+export async function snapshotTree(workspacePath: string, excluded: string[] = [], base?: string | null): Promise<string | null> {
   return withTemporaryIndex(async (env) => {
-    if (sourceIndex) await writeFile(env.GIT_INDEX_FILE!, sourceIndex)
-    else if (!(await git(workspacePath, ['read-tree', base ?? '--empty'], env)).ok) return null
-
+    if (!(await seedIndex(workspacePath, env, base))) return null
     const paths = excluded.length ? ['--', '.', ...excluded.map(path => `:(exclude,literal)${path}`)] : []
     if (!(await git(workspacePath, ['add', '-A', ...paths], env)).ok) return null
     const tree = await git(workspacePath, ['write-tree'], env)
@@ -130,7 +164,7 @@ export async function findOversizedCheckpointFiles(
   maxBytes: number = MAX_CHECKPOINT_FILE_BYTES,
 ): Promise<string[]> {
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) return []
-  const status = await git(workspacePath, ['status', '--porcelain=v1', '-z'])
+  const status = await git(workspacePath, ['status', '--porcelain=v1', '-z', '--untracked-files=all'], { GIT_OPTIONAL_LOCKS: '0' })
   if (!status.ok || !status.out) return []
 
   const entries = status.out.split('\0')
@@ -139,18 +173,57 @@ export async function findOversizedCheckpointFiles(
     const entry = entries[i]
     if (!entry || entry.length < 4) continue
     const code = entry.slice(0, 2)
-    const relPath = entry.slice(3)
+    const path = entry.slice(3)
     if (/[RC]/u.test(code)) i++
-    if (code.includes('D')) continue
     try {
-      const info = await lstat(join(workspacePath, relPath))
-      if (info.isFile() && info.size > maxBytes) {
-        oversized.push(relPath)
-      }
+      const info = await lstat(join(workspacePath, path))
+      if (info.isFile() && info.size > maxBytes) oversized.push(path)
     }
-    catch {}
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
   }
   return oversized
+}
+
+/** Names a file the checkpoint left out, one JSON string per line of the commit message. */
+const leftOutTrailer = 'Harness-Left-Out: '
+
+/**
+ * Files present when a checkpoint was taken that it does not contain.
+ *
+ * Their absence from the tree means "too large to save", not "did not exist",
+ * so undo must leave them alone. The list lives in the commit so that no
+ * restore path can receive a checkpoint without it.
+ */
+export async function checkpointLeftOut(workspacePath: string, ref: string): Promise<string[] | null> {
+  const message = await git(workspacePath, ['show', '-s', '--format=%B', '--end-of-options', ref])
+  if (!message.ok) return null
+  return message.out.split('\n').filter(line => line.startsWith(leftOutTrailer))
+    .map(line => JSON.parse(line.slice(leftOutTrailer.length)) as string)
+}
+
+const checkpointRefs = 'refs/harness/checkpoints'
+/** How long an undo point is kept before Git may collect it. */
+export const checkpointRetentionDays = 90
+
+/** Drop references to undo points past the retention limit. Git collects their objects later. */
+export async function pruneCheckpoints(workspacePath: string, now = Date.now()): Promise<number> {
+  const listed = await git(workspacePath, ['for-each-ref', '--format=%(committerdate:unix) %(refname)', checkpointRefs])
+  if (!listed.ok) return 0
+  const cutoff = now / 1000 - checkpointRetentionDays * 86_400
+  const expired = listed.out.split('\n').filter(Boolean).map(line => line.split(' ') as [string, string])
+    .filter(([at]) => Number(at) < cutoff)
+  if (!expired.length) return 0
+  const deleted = await git(workspacePath, ['update-ref', '--stdin'], undefined, expired.map(([, name]) => `delete ${name}\n`).join(''))
+  return deleted.ok ? expired.length : 0
+}
+
+export interface CaptureOptions {
+  /** Changed files above this size are left out and recorded as such. */
+  maxFileBytes?: number
+  /** Keep a reference to the commit so Git's garbage collection cannot remove it. */
+  retain?: boolean
 }
 
 /**
@@ -164,8 +237,7 @@ export async function capture(
   workspacePath: string,
   message = 'harness checkpoint',
   excluded: string[] = [],
-  sourceIndex?: Uint8Array,
-  maxFileBytes: number = MAX_CHECKPOINT_FILE_BYTES,
+  { maxFileBytes = MAX_CHECKPOINT_FILE_BYTES, retain = false }: CaptureOptions = {},
 ): Promise<CaptureResult> {
   const inside = await git(workspacePath, ['rev-parse', '--is-inside-work-tree', '--show-prefix'])
   if (!inside.ok || inside.out.trimEnd() !== 'true')
@@ -177,23 +249,22 @@ export async function capture(
   // differ from every other checkpoint's.
   if (!head.ok) return { ref: null, reason: 'no-commits' }
 
-  const skippedLargeFiles = await findOversizedCheckpointFiles(workspacePath, maxFileBytes)
-  const mergedExcluded = skippedLargeFiles.length
-    ? [...new Set([...excluded, ...skippedLargeFiles])]
-    : excluded
-
-  const tree = await snapshotTree(workspacePath, mergedExcluded, sourceIndex)
+  const leftOut = (await findOversizedCheckpointFiles(workspacePath, maxFileBytes)).filter(path => withinScope(path, excluded))
+  const tree = await snapshotTree(workspacePath, [...excluded, ...leftOut])
   if (!tree) return { ref: null, reason: 'git-failed' }
+  const body = [message, ...(leftOut.length ? ['', ...leftOut.map(path => leftOutTrailer + JSON.stringify(path))] : [])].join('\n')
   // Checkpoints are internal Git objects. A user identity or signing key is unnecessary.
-  const commit = await git(workspacePath, ['commit-tree', '--no-gpg-sign', tree, '-p', head.out.trim(), '-m', message], {
+  const commit = await git(workspacePath, ['commit-tree', '--no-gpg-sign', tree, '-p', head.out.trim(), '-F', '-'], {
     GIT_AUTHOR_NAME: 'Harness',
     GIT_AUTHOR_EMAIL: 'checkpoint@harness.invalid',
     GIT_COMMITTER_NAME: 'Harness',
     GIT_COMMITTER_EMAIL: 'checkpoint@harness.invalid',
-  })
-  return commit.ok
-    ? { ref: commit.out.trim(), tree, ...(skippedLargeFiles.length ? { skippedLargeFiles } : {}) }
-    : { ref: null, reason: 'git-failed' }
+  }, body)
+  if (!commit.ok) return { ref: null, reason: 'git-failed' }
+  const ref = commit.out.trim()
+  if (retain && !(await git(workspacePath, ['update-ref', `${checkpointRefs}/${ref}`, ref])).ok)
+    return { ref: null, reason: 'git-failed' }
+  return { ref, tree, ...(leftOut.length ? { leftOut } : {}) }
 }
 
 /** Git paths come from NUL-terminated output and are always repository-relative. */
@@ -227,7 +298,9 @@ interface RestorePlan {
   commit: string
   wanted: Set<string>
   removals: string[]
+  /** Paths this restore must not touch: nested repositories and files the checkpoint left out. */
   excluded: string[]
+  leftOut: string[]
 }
 
 function failed(reason: string): RestoreResult {
@@ -238,7 +311,7 @@ function withinScope(path: string, excluded: string[]): boolean {
   return !excluded.some(folder => path === folder || path.startsWith(`${folder}/`))
 }
 
-async function prepareRestore(workspacePath: string, ref: string, excluded: string[] = []): Promise<RestorePlan | RestoreResult> {
+async function prepareRestore(workspacePath: string, ref: string, scopeExcluded: string[] = []): Promise<RestorePlan | RestoreResult> {
   const root = await realpath(workspacePath).catch(() => null)
   const inside = root && await git(root, ['rev-parse', '--is-inside-work-tree', '--show-prefix'])
   if (!root || !inside || !inside.ok || inside.out.trimEnd() !== 'true') return failed('not a git repository')
@@ -246,6 +319,9 @@ async function prepareRestore(workspacePath: string, ref: string, excluded: stri
   const exists = await git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])
   if (!exists.ok) return failed(`unknown checkpoint: ${ref}`)
   const commit = exists.out.trim()
+  const leftOut = await checkpointLeftOut(root, commit)
+  if (!leftOut) return failed('could not read which files the checkpoint left out')
+  const excluded = [...new Set([...scopeExcluded, ...leftOut])]
   const [tree, index] = await Promise.all([
     git(root, ['ls-tree', '-r', '-z', commit]),
     git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']).then(listedFiles),
@@ -280,10 +356,10 @@ async function prepareRestore(workspacePath: string, ref: string, excluded: stri
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return failed('could not inspect a checkpoint file')
     }
   }
-  return { root, commit, wanted, removals, excluded }
+  return { root, commit, wanted, removals, excluded, leftOut }
 }
 
-async function applyRestore({ root, commit, wanted, removals }: RestorePlan): Promise<RestoreResult> {
+async function applyRestore({ root, commit, wanted, removals, leftOut }: RestorePlan): Promise<RestoreResult> {
   if (await realpath(root).catch(() => null) !== root) return failed('the checkout moved before the restore')
   const written = await withTemporaryIndex(async (env) => {
     if (!(await git(root, ['read-tree', commit], env)).ok) return false
@@ -305,7 +381,7 @@ async function applyRestore({ root, commit, wanted, removals }: RestorePlan): Pr
       return { ok: false, restored: wanted.size, removed, reason: 'could not remove files created since the checkpoint' }
     }
   }
-  return { ok: true, restored: wanted.size, removed }
+  return { ok: true, restored: wanted.size, removed, ...(leftOut.length ? { leftOut } : {}) }
 }
 
 /** Restore the working tree using a temporary index. The live index is preserved. */
@@ -382,7 +458,7 @@ async function verifyPreparedCheckout(target: RewindTarget): Promise<void> {
   const indexChanged = target.before ? !index || !index.equals(target.before) : index !== null
   if (lock || indexChanged || !head.ok || head.out.trim() !== target.head)
     throw new Error(`Git staging or the checked-out commit changed in ${target.label}.`)
-  if (await snapshotTree(target.plan.root, target.plan.excluded, target.before ?? undefined) !== target.backupTree)
+  if (await snapshotTree(target.plan.root, target.plan.excluded) !== target.backupTree)
     throw new Error(`Files changed while preparing the rewind in ${target.label}.`)
 }
 
@@ -401,6 +477,7 @@ export async function restoreRepositories(
   const retained = new Set<RewindTarget>()
   let restored = 0
   let removed = 0
+  const leftOut: string[] = []
   let completed = false
   const cleanup = async () => {
     for (const target of planned) {
@@ -423,12 +500,13 @@ export async function restoreRepositories(
       const before = await readIndex(index)
       const after = await withTemporaryIndex(async (env) => {
         if (before) await writeFile(env.GIT_INDEX_FILE!, before)
-        const paths = ['.', ...scope.excluded.map(path => `:(exclude,literal)${path}`)]
+        const paths = ['.', ...plan.excluded.map(path => `:(exclude,literal)${path}`)]
         if (!(await git(plan.root, ['reset', '--quiet', head, '--', ...paths], env)).ok) return null
         return readIndex(env.GIT_INDEX_FILE!)
       })
       if (!after) return failed(`Could not prepare the Git index for ${scope.label}.`)
-      const backup = await capture(plan.root, 'Harness pre-rewind recovery', scope.excluded, before ?? undefined)
+      // This backup must hold every file the rewind can touch, whatever its size.
+      const backup = await capture(plan.root, 'Harness pre-rewind recovery', plan.excluded, { maxFileBytes: Infinity })
       if (!backup.ref || !backup.tree) return failed(`Could not save the current files in ${scope.label}.`)
       const recoveryRef = `${reference}/${position}/files`
       const target: RewindTarget = { plan, label: scope.label, index, head, before, after, backup: backup.ref, backupTree: backup.tree, recoveryRef }
@@ -464,6 +542,7 @@ export async function restoreRepositories(
       if (!result.ok) throw new Error(`Could not restore ${target.label}. ${result.reason ?? ''}`)
       restored += result.restored
       removed += result.removed
+      for (const path of result.leftOut ?? []) leftOut.push(scopes.length > 1 ? `${target.label}: ${path}` : path)
     }
     for (const target of planned) {
       const head = await git(target.plan.root, ['rev-parse', '--verify', 'HEAD'])
@@ -472,7 +551,7 @@ export async function restoreRepositories(
       updatedIndexes.add(target)
     }
     completed = true
-    return { ok: true, restored, removed, cleanup }
+    return { ok: true, restored, removed, ...(leftOut.length ? { leftOut } : {}), cleanup }
   }
   catch (error) {
     for (const target of attempted.toReversed()) {

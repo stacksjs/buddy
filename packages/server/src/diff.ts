@@ -26,7 +26,7 @@
 import { spawn } from 'node:child_process'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { snapshotTree } from './checkpoint'
+import { checkpointLeftOut, snapshotTree } from './checkpoint'
 import { parseWorkspacePatch } from './diff-patch'
 import { workspaceGitEnvironment } from './git-environment'
 import { decodePatch, decodeText } from './legacy-text'
@@ -247,7 +247,9 @@ export async function workspaceDiff(workspacePath: string, baseline?: string, ig
     ? (await git(workspacePath, ['rev-parse', '--verify', '--quiet', `${baseline}^{commit}`])).ok
     : false
   // The other side of a baseline comparison: the working tree as a tree.
-  const now = usable ? await snapshotTree(workspacePath) : null
+  // A file the baseline left out has no earlier version to compare with.
+  const leftOut = usable ? await checkpointLeftOut(workspacePath, baseline!) : null
+  const now = leftOut ? await snapshotTree(workspacePath, leftOut) : null
   const scoped = usable && now !== null
   const scope = scoped ? 'session' as const : 'working-tree' as const
   const range = scoped ? [baseline!, now!] : ['HEAD']

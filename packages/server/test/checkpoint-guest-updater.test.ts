@@ -25,9 +25,9 @@ describe('Checkpoint size guard, guest shared-thread revocation, and retrying mu
       const oversized = await findOversizedCheckpointFiles(dir, 1024)
       expect(oversized).toEqual(['huge.bin'])
 
-      const result = await capture(dir, 'test checkpoint', [], undefined, 1024)
+      const result = await capture(dir, 'test checkpoint', [], { maxFileBytes: 1024 })
       expect(result.ref).toBeTruthy()
-      expect(result.skippedLargeFiles).toEqual(['huge.bin'])
+      expect(result.leftOut).toEqual(['huge.bin'])
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

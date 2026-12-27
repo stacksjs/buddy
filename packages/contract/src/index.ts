@@ -30,7 +30,7 @@ export type {
 export { approvalOutcomeLabel, codexSelectionLabel, compactCommand, isClearCommand, isClientCommand, isCompactCommand, modelSelectionLabel, offeredToolApproval } from './commands'
 export type { CheckoutIntent, CombinedWorktreeIntent, ConversationRewindPoint, EventBase, EventPayload, EventType, ForkSource, GitBranchAttempt, HarnessEvent, ImportedNativeConversation, ImportedThreadHistory, ProviderCompaction, ProviderContextUsage, PullRequestCheckout, RepositoryCheckpoint, RepositoryPullRequest, WorktreeIntent, WorktreeSelection } from './events'
 export type { Subagent, SubagentReply, SubagentStatus, SubagentUpdate } from './subagents'
-export { GLOBAL_SESSION_ID, isGlobalEvent, normalizePullRequestTitle, samePullRequestIdentity } from './events'
+export { GLOBAL_SESSION_ID, isGlobalEvent, normalizePullRequestTitle, rewindGaps, samePullRequestIdentity } from './events'
 export type { InputAnswer, InputOption, InputQuestion, InputResponse } from './input'
 export { inputAnswerLength, inputResponseValues, MAX_INPUT_ANSWER_LENGTH, validInputAnswers } from './input'
 export { MAX_QUESTION_ATTACHMENTS, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_IMAGE_BYTES, MAX_QUESTION_TOTAL_IMAGE_BYTES, questionAllowsAttachments } from './input'

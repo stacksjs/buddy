@@ -56,6 +56,15 @@ export function samePullRequestIdentity(left: PullRequestIdentity, right: PullRe
   return left.number === right.number && left.repository.toLowerCase() === right.repository.toLowerCase()
 }
 
+/** What a finished rewind could not put back, or undefined when it restored everything. */
+export function rewindGaps(result: { skipped?: string[], leftOut?: string[] }): string | undefined {
+  const gaps = [
+    result.skipped?.length && `No earlier checkpoint for ${result.skipped.join(', ')}.`,
+    result.leftOut?.length && `Too large to save, so left as they are now: ${result.leftOut.join(', ')}.`,
+  ].filter(Boolean)
+  return gaps.length ? `Rewind finished. ${gaps.join(' ')}` : undefined
+}
+
 export function normalizePullRequestTitle(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const text = value.replace(/[\r\n\t]+/g, ' ').replaceAll('\0', '').trim()
@@ -176,7 +185,7 @@ export type EventPayload =
   | ({ type: 'approval.resolved', approvalId: number, feedback?: string } & ApprovalSelection)
   | { type: 'input.requested', requestId: string, turnId: number, questions: InputQuestion[] }
   | { type: 'input.resolved', requestId: string, turnId: number, outcome: 'answered' | 'declined' | 'interrupted', attachments?: QuestionAttachment[] }
-  /** `vcsRef` is the dangling commit holding the snapshot; see server/checkpoint.ts. */
+  /** `vcsRef` is the commit holding the snapshot; see server/checkpoint.ts. */
   | { type: 'checkpoint.captured', checkpointId: number, turnId: number, kind: 'turn-start' | 'turn-end' | 'manual', vcsRef: string, tree?: string, repositories?: RepositoryCheckpoint[] }
   /**
    * A revert was accepted, in the same sense `turn.started` means a turn was
@@ -203,7 +212,7 @@ export type EventPayload =
   | { type: 'session.pull-request-title-updated', repository: string, number: number, title: string }
   | { type: 'session.issue-link-changed', issue: IssueReference, linked: boolean }
   | { type: 'session.worktree-restored' }
-  | { type: 'checkpoint.restored', checkpointId: number, restored: number, removed: number, skipped?: string[] }
+  | { type: 'checkpoint.restored', checkpointId: number, restored: number, removed: number, skipped?: string[], leftOut?: string[] }
   | { type: 'checkpoint.restore-failed', checkpointId: number, message: string }
   /** Only the settings that actually changed, for the same reason as below. */
   | { type: 'settings.updated', changes: Partial<HostSettings>, workspaceId?: number, profileId?: number, inherit?: Array<keyof HostSettings> }

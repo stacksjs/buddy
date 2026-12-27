@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { capture, restore, restoreRepositories } from '../src/checkpoint'
+import { capture, checkpointRetentionDays, pruneCheckpoints, restore, restoreRepositories, snapshotTree } from '../src/checkpoint'
 
 /**
  * Reverting destroys work by design, so these tests are mostly about what a
@@ -112,6 +112,123 @@ describe('capturing a checkpoint', () => {
     try {
       spawnSync('git', ['init', '-q'], { cwd: dir })
       expect((await capture(dir)).reason).toBe('no-commits')
+    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('files too large for a checkpoint', () => {
+  const small = { maxFileBytes: 1024 }
+  const big = (fill: string) => fill.repeat(4096)
+
+  it('leaves them alone on undo, tracked or not', async () => {
+    const dir = repo()
+    try {
+      mkdirSync(join(dir, 'data'))
+      writeFileSync(join(dir, 'tracked.txt'), big('mine'))
+      writeFileSync(join(dir, 'data', 'odd "name"\n.bin'), big('new'))
+      const { ref, leftOut } = await capture(dir, 'x', [], small)
+      expect(leftOut).toEqual(['tracked.txt', 'data/odd "name"\n.bin'])
+      writeFileSync(join(dir, 'agent.txt'), 'made later')
+
+      const result = await restore(dir, ref!)
+
+      expect(result).toMatchObject({ ok: true, removed: 1, leftOut })
+      expect(read(dir, 'tracked.txt')).toBe(big('mine'))
+      expect(read(dir, 'data/odd "name"\n.bin')).toBe(big('new'))
+      expect(existsSync(join(dir, 'agent.txt'))).toBe(false)
+    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('still undoes a large file the agent created or changed after the checkpoint', async () => {
+    const dir = repo()
+    try {
+      const { ref } = await capture(dir, 'x', [], small)
+      writeFileSync(join(dir, 'tracked.txt'), big('agent'))
+      writeFileSync(join(dir, 'created.bin'), big('agent'))
+      expect(await restore(dir, ref!)).toMatchObject({ ok: true, removed: 1 })
+      expect(read(dir, 'tracked.txt')).toBe('original\n')
+      expect(existsSync(join(dir, 'created.bin'))).toBe(false)
+    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('keeps them through a coordinated rewind and puts everything back when one fails', async () => {
+    const dir = repo()
+    try {
+      const large = 'x'.repeat(11 * 1024 * 1024)
+      writeFileSync(join(dir, 'mine.bin'), large)
+      const { ref } = await capture(dir)
+      writeFileSync(join(dir, 'tracked.txt'), large)
+      const target = { path: dir, label: 'Project root', ref: ref!, excluded: [] }
+
+      let checks = 0
+      const failed = await restoreRepositories([target], 'fail', () => ++checks < 2)
+      expect(failed.ok).toBe(false)
+      expect(read(dir, 'tracked.txt') === large).toBe(true)
+
+      const result = await restoreRepositories([target], 'pass', () => true, async () => true)
+      expect(result).toMatchObject({ ok: true, leftOut: ['mine.bin'] })
+      expect(read(dir, 'tracked.txt')).toBe('original\n')
+      expect(read(dir, 'mine.bin') === large).toBe(true)
+      await result.cleanup?.()
+    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  }, 60_000)
+})
+
+describe('reusing the live index', () => {
+  it('sees edits that keep the size and time Git recorded', async () => {
+    const dir = repo()
+    try {
+      // Same length, same second as the index write: only a content check can tell.
+      writeFileSync(join(dir, 'tracked.txt'), 'ORIGINAL\n')
+      const tree = await snapshotTree(dir)
+      expect(g(dir, 'show', `${tree}:tracked.txt`)).toBe('ORIGINAL')
+    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('ignores flags that tell Git not to look at the disk', async () => {
+    const dir = repo()
+    try {
+      g(dir, 'update-index', '--assume-unchanged', 'tracked.txt')
+      writeFileSync(join(dir, 'tracked.txt'), 'edited behind the flag\n')
+      expect(g(dir, 'show', `${await snapshotTree(dir)}:tracked.txt`)).toBe('edited behind the flag')
+    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('matches a snapshot built from the last commit', async () => {
+    const dir = repo()
+    try {
+      writeFileSync(join(dir, 'staged.txt'), 'staged')
+      g(dir, 'add', 'staged.txt')
+      writeFileSync(join(dir, 'staged.txt'), 'then edited')
+      rmSync(join(dir, 'tracked.txt'))
+      const index = readFileSync(join(dir, '.git/index'))
+      expect(await snapshotTree(dir)).toBe(await snapshotTree(dir, [], 'HEAD'))
+      expect(readFileSync(join(dir, '.git/index')).equals(index)).toBe(true)
+    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('keeping undo points', () => {
+  it('survives garbage collection until the retention limit', async () => {
+    const dir = repo()
+    try {
+      const loose = (await capture(dir, 'loose')).ref!
+      writeFileSync(join(dir, 'tracked.txt'), 'kept\n')
+      const kept = (await capture(dir, 'kept', [], { retain: true })).ref!
+      g(dir, 'gc', '--prune=now', '--quiet')
+      expect(g(dir, 'cat-file', '-t', loose)).toBe('')
+      expect(g(dir, 'cat-file', '-t', kept)).toBe('commit')
+
+      expect(await pruneCheckpoints(dir)).toBe(0)
+      expect(await pruneCheckpoints(dir, Date.now() + (checkpointRetentionDays + 1) * 86_400_000)).toBe(1)
+      expect(g(dir, 'for-each-ref', 'refs/harness/checkpoints')).toBe('')
     }
     finally { rmSync(dir, { recursive: true, force: true }) }
   })
