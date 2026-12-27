@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  exportSettingsBundle,
-  importSettingsBundle,
   localizedDesktopMenus,
   resolveLocale,
-  resolveScopedPreferences,
 } from '../src/settings-i18n'
 import {
   contextWindowTokensFor,
@@ -15,52 +12,13 @@ import {
   validateUrlElicitation,
 } from '../src/workspace-parity'
 
-describe('scoped settings, localization, and export/import recovery', () => {
+describe('localization', () => {
   it('resolves locales and returns localized desktop menus with fallback to English', () => {
     expect(resolveLocale('de-DE')).toBe('de')
     expect(resolveLocale('zh-Hans-CN')).toBe('zh-CN')
     expect(resolveLocale('unknown-XX')).toBe('en')
     expect(localizedDesktopMenus('ja').settings).toBe('設定')
     expect(localizedDesktopMenus('fr').newThread).toBe('Nouveau fil')
-  })
-
-  it('merges environment, host, profile, and project scopes cleanly', () => {
-    const merged = resolveScopedPreferences({
-      defaults: { appearance: 'system', density: 'comfortable', diffLayout: 'stacked' },
-      host: { defaultDriver: 'claude' },
-      environment: { appearance: 'dark', diffLayout: 'split' },
-      profile: { defaultModel: 'claude-sonnet-4' },
-      project: { density: 'compact' },
-    })
-    expect(merged).toEqual({
-      appearance: 'dark',
-      density: 'compact',
-      diffLayout: 'split',
-      defaultDriver: 'claude',
-      defaultModel: 'claude-sonnet-4',
-    })
-  })
-
-  it('exports allowlisted settings and recovers invalid preferences on import', () => {
-    const exported = exportSettingsBundle(
-      { appearance: 'dark', locale: 'de', activityFilter: 'zen' },
-      { 'prod-box': { diffColorScheme: 'blue-orange' } },
-    )
-    const raw = JSON.stringify({
-      ...exported,
-      preferences: { ...exported.preferences, appearance: 'neon-pink', density: 42 },
-      environmentOverrides: { ...exported.environmentOverrides, 'bad/id': { appearance: 'light' } },
-    })
-    const imported = importSettingsBundle(raw)
-    expect(imported.ok).toBe(true)
-    if (!imported.ok) return
-    expect(imported.bundle.preferences.locale).toBe('de')
-    expect(imported.bundle.preferences.activityFilter).toBe('zen')
-    expect(imported.bundle.preferences.appearance).toBeUndefined()
-    expect(imported.recoveredFields).toContain('preferences.appearance')
-    expect(imported.recoveredFields).toContain('preferences.density')
-    expect(imported.recoveredFields).toContain('environmentOverrides.bad/id')
-    expect(importSettingsBundle('{bad json')).toEqual({ ok: false, error: 'Settings file is not valid JSON.' })
   })
 })
 

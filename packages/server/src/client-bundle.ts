@@ -70,6 +70,7 @@ export { MAX_COMPOSER_ATTACHMENTS, maxSnoozePresets, snoozeUntilWoken } from '@h
 export { watchUsageLimit } from './packages/server/src/browser-usage-limit'
 export { chosenSnoozeTime, createSnoozeEditor, threadSnoozeChoices } from './packages/server/src/browser-thread-snooze'
 export { searchSettings } from './packages/server/src/settings-location'
+export { readSettingsFile, settingsFile } from './packages/server/src/settings-transfer'
 export { currentSettingsSection, showSettingsSection, leaveSettings } from './packages/server/src/browser-settings-location'
 export { ariaKeyshortcuts, chordFromEvent, chordText, craftShortcut, formatChord, formatChordText, matchCommand, parseChord } from './packages/server/src/keybindings'
 export { createWorkspaceFocus } from './packages/server/src/browser-workspace-focus'

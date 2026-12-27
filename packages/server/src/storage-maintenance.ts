@@ -51,7 +51,8 @@ function directorySize(dir: string): number {
   return total
 }
 
-export function inspectStorage(databasePath: string): StorageStats {
+/** Counting rows reads every table, so a page that only shows sizes turns it off. */
+export function inspectStorage(databasePath: string, options: { countRows?: boolean } = {}): StorageStats {
   const databaseBytes = fileSize(databasePath)
   const walBytes = fileSize(databasePath + '-wal')
   const shmBytes = fileSize(databasePath + '-shm')
@@ -59,7 +60,7 @@ export function inspectStorage(databasePath: string): StorageStats {
     + directorySize(databasePath + '.harness-composer-files')
   const tables: Record<string, number> = {}
 
-  if (existsSync(databasePath)) {
+  if (options.countRows !== false && existsSync(databasePath)) {
     const db = new Database(databasePath, { readonly: true })
     try {
       const names = db.query<{ name: string }, []>(
@@ -91,12 +92,13 @@ export function runStorageMaintenance(
   databasePath: string,
   options: { vacuum?: boolean, incrementalVacuumPages?: number, pruneReceiptsOlderThanDays?: number, nowMs?: number } = {},
 ): MaintenanceResult {
-  const before = inspectStorage(databasePath)
+  const before = inspectStorage(databasePath, { countRows: false })
   if (!existsSync(databasePath)) {
     return { beforeBytes: 0, afterBytes: 0, reclaimedBytes: 0, prunedReceipts: 0, vacuumed: false }
   }
 
   const db = new Database(databasePath)
+  db.exec('PRAGMA busy_timeout = 5000')
   let prunedReceipts = 0
   let vacuumed = false
   try {
@@ -124,6 +126,8 @@ export function runStorageMaintenance(
       else {
         db.exec('VACUUM')
       }
+      // The compacted copy is still in the write-ahead log, and stays there while the host has the database open.
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
       vacuumed = true
     }
   }
@@ -131,7 +135,7 @@ export function runStorageMaintenance(
     db.close()
   }
 
-  const after = inspectStorage(databasePath)
+  const after = inspectStorage(databasePath, { countRows: false })
   return {
     beforeBytes: before.totalBytes,
     afterBytes: after.totalBytes,

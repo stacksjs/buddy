@@ -161,6 +161,7 @@ export const projectSettingsName = activeWorkspace?.name || ''
 // which the host computes for a thread even when that thread is scratch.
 export const projectWorkspaceId = activeWorkspace?.id || 0
 export const canExpandDiffContext = Boolean(activeWorkspace?.trusted && !activeScratchSession)
+export const storageAllowed = Boolean($props.canLaunchWorkspaceEditor)
 export const projectCloneAllowed = Boolean($props.canLaunchWorkspaceEditor)
 export const workflowManagementAllowed = Boolean($props.workflowsEnabled)
 export const workspaceEditorAllowed = Boolean(canExpandDiffContext && $props.canLaunchWorkspaceEditor)
@@ -234,6 +235,7 @@ defineClientPayload({
   profileProjectCount,
   projectWorkspaceId,
   projectCloneAllowed,
+  storageAllowed,
   profileProjects,
   activeWorkspaceId,
   workspaceName,
@@ -2206,6 +2208,34 @@ defineClientPayload({
           </div>
           <p :hidden="sleepInhibitorAvailable" class="text-neutral-600 text-xs dark:text-neutral-300">This host has no supported sleep inhibitor.</p>
           <p :hidden="canChangePermissions || !sleepInhibitorAvailable" class="text-neutral-600 text-xs dark:text-neutral-300">Change this preference on the Harness host.</p>
+        </fieldset>
+        @if(canLaunchWorkspaceEditor)
+          <fieldset data-settings-storage class="mt-5 p-0 border-0">
+            <legend class="font-semibold text-[13px]">Storage</legend>
+            <div data-settings-fields class="flex flex-wrap gap-3 items-center justify-between mt-2 p-3">
+              <div class="flex-1 min-w-48">
+                <p class="m-0 font-medium text-sm">Free up space</p>
+                <p role="status" :text="storageStatus()" class="mb-0 mt-1 text-neutral-600 text-xs dark:text-neutral-300"></p>
+              </div>
+              <button type="button" :disabled="storageBusy()" @click="freeStorage" :text="storageBusy() ? 'Working…' : 'Free up space'" class="px-3 min-h-11 font-medium text-xs whitespace-nowrap hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Free up space</button>
+            </div>
+          </fieldset>
+        @endif
+        <fieldset data-settings-transfer class="mt-5 p-0 border-0">
+          <legend class="font-semibold text-[13px]">Move settings</legend>
+          <div data-settings-fields class="flex flex-wrap gap-3 items-center justify-between mt-2 p-3">
+            <div class="flex-1 min-w-48">
+              <p class="m-0 font-medium text-sm">Settings file</p>
+              <p class="mb-0 mt-1 text-neutral-600 text-xs dark:text-neutral-300">Take this device's preferences, shortcuts, and host settings to another machine. Accounts, tokens, and threads stay here.</p>
+              <p role="alert" :hidden="!settingsFileError()" :text="settingsFileError()" class="mb-0 mt-1 text-xs text-red-700 dark:text-red-300"></p>
+              <p role="status" :hidden="!settingsFileStatus()" :text="settingsFileStatus()" class="mb-0 mt-1 text-neutral-600 text-xs dark:text-neutral-300"></p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <a href="#" download="harness-settings.json" @click="prepareSettingsFile" class="inline-flex items-center px-3 min-h-11 font-medium text-xs whitespace-nowrap hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Export</a>
+              <button type="button" @click="settingsFileInput.current?.click()" class="px-3 min-h-11 font-medium text-xs whitespace-nowrap hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Import</button>
+              <input ref="settingsFileInputBox" type="file" accept="application/json,.json" aria-label="Settings file to import" class="hidden" @change="importSettingsFile">
+            </div>
+          </div>
         </fieldset>
       </section>
       <section :hidden="settingsSelection() !== 'about'" data-settings-pane>
@@ -8197,6 +8227,86 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     link.href = '/usage?' + query
   }
 
+  const storageStatus = state('Checking how much space Harness uses…')
+  const storageBusy = state(false)
+  const settingsFileInput = useRef('settingsFileInputBox')
+  const settingsFileError = state('')
+  const settingsFileStatus = state('')
+  // The page's shared functions, so a settings file is ready within the click that asks for it.
+  let settingsTools = null
+
+  function byteSize(bytes) {
+    const unit = bytes >= 1e9 ? [1e9, 'GB'] : bytes >= 1e6 ? [1e6, 'MB'] : [1e3, 'KB']
+    return (bytes / unit[0]).toFixed(bytes >= 1e6 && bytes / unit[0] < 100 ? 1 : 0) + ' ' + unit[1]
+  }
+
+  async function requestStorage(init) {
+    const response = await fetch('/api/storage', init)
+    const body = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(body.error || 'Could not read storage on this host.')
+    return body
+  }
+
+  async function readStorage(before = '') {
+    try {
+      const { storage } = await requestStorage()
+      storageStatus.set(before + 'Harness uses ' + byteSize(storage.totalBytes) + ' on this host, '
+        + byteSize(storage.attachmentsBytes) + ' of it attachments. Threads and attachments are kept.')
+    }
+    catch (error) { storageStatus.set(before + error.message) }
+  }
+
+  async function freeStorage() {
+    if (storageBusy()) return
+    storageBusy.set(true)
+    try {
+      const { result } = await requestStorage({ method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ vacuum: true, pruneReceiptsOlderThanDays: 30 }) })
+      await readStorage(result.reclaimedBytes >= 1000 ? 'Freed ' + byteSize(result.reclaimedBytes) + '. ' : 'Nothing to free. ')
+    }
+    catch (error) { storageStatus.set(error.message) }
+    finally { storageBusy.set(false) }
+  }
+
+  function prepareSettingsFile(event) {
+    const link = event.currentTarget
+    settingsFileError.set('')
+    settingsFileStatus.set('')
+    if (!settingsTools) {
+      event.preventDefault()
+      settingsFileError.set('Settings are still loading. Try again.')
+      return
+    }
+    const text = settingsTools.settingsFile(settings(), link.ownerDocument.defaultView.localStorage,
+      { appearance: appearancePreference(), diffColors: diffColorScheme() })
+    link.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(text)
+  }
+
+  async function importSettingsFile(event) {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (!file) return
+    settingsFileError.set('')
+    settingsFileStatus.set('')
+    try {
+      if (!settingsTools) throw new Error('Settings are still loading. Try again.')
+      const { host, device } = settingsTools.readSettingsFile(file.size > 256_000 ? '' : await file.text(), settings())
+      const changesHost = Object.keys(host).length > 0
+      if (changesHost && canChangePermissions) await sendCommand({ type: 'settings.update', changes: host })
+      for (const [key, value] of Object.entries(device.stored)) input.ownerDocument.defaultView.localStorage.setItem(key, value)
+      if (device.diffColors) writeDiffColorScheme(input.ownerDocument, device.diffColors)
+      if (device.appearance) appearancePreference.set(device.appearance)
+      if (changesHost && !canChangePermissions) {
+        settingsFileStatus.set('Imported this device\'s preferences. Import the file on the Harness host to change its settings too.')
+        return
+      }
+      // The page read these preferences when it opened, so it opens again with the new ones.
+      input.ownerDocument.location.reload()
+    }
+    catch (error) { settingsFileError.set(error.message || 'Could not import these settings.') }
+    finally { input.value = '' }
+  }
+
   function prepareLicenseLink(event) {
     const link = event.currentTarget
     const page = new URL(link.ownerDocument.URL)
@@ -8215,6 +8325,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       loadSavedEnvironments(settingsDialogRef.current?.ownerDocument.defaultView)
     if (settingsSelection() !== 'providers' && codexUsageState() !== 'idle') clearCodexUsage()
     if (settingsSelection() === 'providers') void annotateDriverPickers()
+    if (settingsSelection() === 'maintenance' && storageAllowed && !storageBusy()) void readStorage()
     if (settingsSelection() === 'mcp') void refreshMcpServers()
     else closeKiroKeyForm()
     if (settingsSelection() === 'threads') {
@@ -12792,6 +12903,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   // plain function wrapper, where `await` only exists behind `async`.
   async function connectLiveSession() {
     const codec = await import(codecUrl)
+    settingsTools = codec
     const { applyFollowUpEvent, approvalOutcomeLabel, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, threadDisplayTitle, createFollowUpActions, createSessionSocket, createThreadSidebar, createTerminalDock, updateTranscriptMarkdown, createQuestionForm, paintQuestionFiles, useTranscriptControl, closeTranscriptMenu, createTranscriptHighlighter, watchWorkspaceChanges, loadWorkspaceReviewOptions, loadRepositoryStatus } = codec
     const attention = workflowThreadPane ? null : codec.createThreadAttention({
       sessionId,

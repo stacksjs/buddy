@@ -56,29 +56,6 @@ describe('host-privileged operational HTTP routes', () => {
       expect(revoked.status).toBe(200)
       expect(await revoked.json()).toMatchObject({ id: created.grant.id, revoked: true })
 
-      // Settings export and import with invalid-field recovery
-      const exportUrl = new URL('http://127.0.0.1/api/settings/export')
-      const exported = await respondOperations(stores, state, dbPath, new Request(exportUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ preferences: { appearance: 'dark', locale: 'ja' } }),
-      }), exportUrl)
-      expect(exported.status).toBe(200)
-      const { bundle } = (await exported.json()) as { bundle: Record<string, unknown> }
-
-      const importUrl = new URL('http://127.0.0.1/api/settings/import')
-      const imported = await respondOperations(stores, state, dbPath, new Request(importUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...bundle, preferences: { appearance: 'bogus', locale: 'ja' } }),
-      }), importUrl)
-      expect(imported.status).toBe(200)
-      expect(await imported.json()).toMatchObject({
-        ok: true,
-        bundle: { preferences: { locale: 'ja' } },
-        recoveredFields: ['preferences.appearance'],
-      })
-
       // Custom ACP agent registry routes
       const acpUrl = new URL('http://127.0.0.1/api/acp/agents')
       const registered = await respondOperations(stores, state, dbPath, new Request(acpUrl, {

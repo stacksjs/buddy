@@ -1,9 +1,10 @@
 /**
  * Host-privileged loopback HTTP endpoints for managed policy inspection,
- * SQLite storage maintenance, scoped guest links, and settings export/import.
+ * SQLite storage maintenance, and scoped guest links.
  */
 
 import type { HarnessState } from '@harness/engine'
+import { isTurnActive } from '@harness/engine'
 import { AcpAgentRegistry, type CustomAcpAgentEntry } from '@harness/drivers'
 import { Database } from 'bun:sqlite'
 import { SecretRequestStore, ThreadMetadataMutationStore, validateWorktreeHandoffInput, type ThreadMetadataAction } from './agent-self-mcp'
@@ -33,7 +34,7 @@ import { loadWorkspacePromptTemplates, renderPromptTemplate } from './prompt-tem
 import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
 import { formatToolchainSummary, probeRuntimeToolchain } from './runtime-toolchain'
-import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
+import { localizedDesktopMenus } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { aggregateProjectRepositories, summarizeSessionSubagents, type ProjectRepoStatusInput } from './subagents-and-multirepo'
 import { cleanDictationTranscript, synthesizeThreadTitle } from './text-helpers'
@@ -48,8 +49,6 @@ export const operationRoutes = new Set([
   '/api/policy',
   '/api/storage',
   '/api/guest-links',
-  '/api/settings/export',
-  '/api/settings/import',
   '/api/acp/agents',
   '/api/forges/plan-combined-pr',
   '/api/locale/menus',
@@ -182,11 +181,14 @@ export async function respondOperations(
 
   if (url.pathname === '/api/storage') {
     if (request.method === 'GET') {
-      return json({ storage: inspectStorage(databasePath) })
+      return json({ storage: inspectStorage(databasePath, { countRows: false }) })
     }
     if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
     const body = await parseJson(request)
     if (!body) return json({ error: 'invalid' }, 400)
+    // Compacting holds the database, and with it every reply that is still being written.
+    if ([...state.sessions.values()].some(session => isTurnActive(session.state)))
+      return json({ error: 'Wait for running threads to finish, then try again.' }, 409)
     const vacuum = body.vacuum === true
     const pruneDays = typeof body.pruneReceiptsOlderThanDays === 'number' && Number.isFinite(body.pruneReceiptsOlderThanDays)
       ? Math.floor(body.pruneReceiptsOlderThanDays)
@@ -236,23 +238,6 @@ export async function respondOperations(
       return json({ id: body.id, revoked }, revoked ? 200 : 404)
     }
     return json({ error: 'invalid' }, 400)
-  }
-
-  if (url.pathname === '/api/settings/export') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const body = await parseJson(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    const prefs = (body.preferences ?? {}) as EnvironmentScopedPreferences
-    const overrides = (body.environmentOverrides ?? {}) as Record<string, Partial<EnvironmentScopedPreferences>>
-    return json({ bundle: exportSettingsBundle(prefs, overrides) })
-  }
-
-  if (url.pathname === '/api/settings/import') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const raw = await readRepositoryBody(request, 256_000)
-    if (raw === null) return json({ error: 'invalid' }, 400)
-    const result = importSettingsBundle(raw)
-    return json(result, result.ok ? 200 : 400)
   }
 
   if (url.pathname === '/api/acp/agents') {

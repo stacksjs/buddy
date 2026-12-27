@@ -81,6 +81,23 @@ describe('usage pricing and quota pace', () => {
 })
 
 describe('storage inspection and maintenance', () => {
+  it('gives space back while the host still has the database open', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-storage-open-'))
+    const dbPath = join(dir, 'state.sqlite')
+    const host = new Database(dbPath)
+    try {
+      host.exec('PRAGMA journal_mode = WAL; CREATE TABLE leftovers (body BLOB)')
+      host.query('INSERT INTO leftovers VALUES (zeroblob(3000000))').run()
+      host.exec('DELETE FROM leftovers')
+      expect(runStorageMaintenance(dbPath, { vacuum: true }).reclaimedBytes).toBeGreaterThan(2_900_000)
+      expect(inspectStorage(dbPath, { countRows: false }).totalBytes).toBeLessThan(100_000)
+    }
+    finally {
+      host.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('inspects table counts, prunes old receipts, and runs vacuum', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-storage-'))
     const dbPath = join(dir, 'state.sqlite')
