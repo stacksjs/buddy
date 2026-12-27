@@ -18,6 +18,7 @@ describe('usage workspace', () => {
         type TEXT NOT NULL, payload TEXT, command_id TEXT, at INTEGER,
         created_at TEXT, updated_at TEXT, uuid TEXT
       );
+      CREATE TABLE command_receipts (id INTEGER PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, seqs TEXT, at INTEGER);
     `)
     const store = new SqliteStore(path)
     const now = Date.parse('2026-11-01T10:30:00Z')
