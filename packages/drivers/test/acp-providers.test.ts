@@ -3,7 +3,6 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CursorDriver, GrokDriver, OpenCodeDriver } from '../src/acp'
-import { AcpAgentRegistry } from '../src/acp-registry'
 import { runConformance } from '../src/conformance'
 import { AntigravityDriver, FxDriver } from '../src/extra-providers'
 import { resolveDriver } from '../src/registry'
@@ -209,38 +208,22 @@ for await (const line of console) {
     }
   })
 
-  it('registers, serializes, probes, and runs custom ACP agents', async () => {
+  it('runs the program a custom agent was saved with', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-custom-acp-'))
+    const driver = resolveDriver('acp')!
     try {
-      const bin = makeAcpFixture(dir)
-      const registry = new AcpAgentRegistry()
-      registry.register({
-        id: 'acme-coder',
-        name: 'Acme Coder',
-        binary: bin,
-        args: ['acp'],
-        modelFlag: '--model',
-        authProbeArgs: ['status'],
-        loggedOutPattern: 'not logged in',
-      })
-      const restored = AcpAgentRegistry.fromJSON(registry.toJSON())
-      expect(restored.list()).toHaveLength(1)
-      const driver = restored.resolveDriver('acme-coder')!
-      expect((await driver.probe({ workspacePath: dir })).status).toBe('ready')
-      const instance = await driver.create({ workspacePath: dir, model: 'acme-v1' })
+      const config = { workspacePath: dir, binaryPath: makeAcpFixture(dir), agentArgs: ['acp'] }
+      expect(await driver.probe(config)).toMatchObject({ status: 'ready' })
+      expect(await driver.probe({ workspacePath: dir })).toEqual({ status: 'unavailable', message: 'Add this agent in Providers settings.' })
+      expect(await driver.probe({ workspacePath: dir, binaryPath: join(dir, 'gone') })).toMatchObject({ status: 'unavailable' })
+      expect(() => driver.create({ workspacePath: dir })).toThrow('no longer saved')
+      const instance = await driver.create(config)
       try {
-        const events = []
-        for await (const ev of instance.startTurn({ text: 'hello' })) events.push(ev)
-        expect(events.some(ev => ev.type === 'turn-complete')).toBe(true)
+        const events = await Array.fromAsync(instance.startTurn({ text: 'hello' }))
+        expect(events.at(-1)?.type).toBe('turn-complete')
       }
-      finally {
-        await instance.stop()
-      }
-      expect(restored.remove('acme-coder')).toBe(true)
-      expect(restored.list()).toEqual([])
+      finally { await instance.stop() }
     }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

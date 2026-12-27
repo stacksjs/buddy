@@ -21,7 +21,7 @@ import type { ThreadOrganizationAction } from './thread-navigation'
 import type { IssueReference } from './issue-reference'
 import type { SubagentUpdate } from './subagents'
 
-export type DriverKind = 'claude' | 'codex' | 'cursor' | 'opencode' | 'grok' | 'kiro' | 'pi' | 'copilot' | 'antigravity' | 'muse' | 'fx'
+export type DriverKind = 'claude' | 'codex' | 'cursor' | 'opencode' | 'grok' | 'kiro' | 'pi' | 'copilot' | 'antigravity' | 'muse' | 'fx' | 'acp'
 
 export interface CodexTurnOptions {
   effort?: string

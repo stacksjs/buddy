@@ -133,6 +133,7 @@ export const promptPlaceholder = 'Message the agent…'
 export const activeSessionId = activeSession ? activeSession.id : 0
 export const initialSessionModel = activeSession?.model || ''
 export const initialSessionModelName = activeSession?.modelName || ''
+export const activeAgentName = activeSession?.agentName || ''
 export const initialModelPickerLabelHtml = activeSession?.modelPickerLabelHtml || ''
 export const activeCodex = Boolean(activeSessionId && sessionDriver === 'codex')
 export const initialFork = activeSession?.fork || null
@@ -256,6 +257,7 @@ defineClientPayload({
   sessionDriver,
   sessionProviderInstanceId,
   sessionPullRequest,
+  activeAgentName,
   sessionState,
   sessionTitle,
   providerProfileId,
@@ -1888,6 +1890,8 @@ defineClientPayload({
             <button type="button" :if="account.keyConfigured" :disabled="kiroKeyBusy()" @click="openKiroKeyRemoval(account)" class="px-2 py-1 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"
               :aria-label="'Remove key for ' + account.name">Remove key</button>
           </div>
+          <button type="button" :if="account.kind === 'acp' && account.status !== 'deleted' && canEditProviderAccounts()" :disabled="customAgentBusy()" @click="removeCustomAgent(account)"
+            :aria-label="'Remove ' + account.name" class="mt-1 px-2 py-1 min-h-11 text-red-700 text-xs dark:text-red-300 border border-black/10 rounded-md dark:border-white/15">Remove agent</button>
           {{--
             Disconnecting is stated before it happens, because it reaches
             threads the user is not looking at. The account and its host
@@ -1914,6 +1918,28 @@ defineClientPayload({
         </li>
       </ul>
       @if(providerProfileId)
+      <section :if="canEditProviderAccounts()" data-custom-agents aria-labelledby="custom-agent-heading" class="mt-4 pt-3 border-black/10 border-t dark:border-white/10">
+        <div class="flex flex-wrap gap-2 items-center justify-between">
+          <h3 id="custom-agent-heading" class="font-medium text-[13px]">Custom agents</h3>
+          <button type="button" :hidden="customAgentOpen()" @click="openCustomAgent" class="px-2 py-1 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Add agent</button>
+        </div>
+        <p class="mt-1 text-neutral-600 text-xs dark:text-neutral-300">Run any program that speaks the Agent Client Protocol. Sign in to it with its own command first.</p>
+        <form :if="customAgentOpen()" @submit.prevent="saveCustomAgent" @input="customAgentError.set('')" autocomplete="off" class="grid gap-2 mt-2">
+          <label class="grid gap-1 text-[13px]">
+            Name
+            <input name="agentName" ref="customAgentNameBox" required maxlength="80" :disabled="customAgentBusy()" class="px-2 min-h-11 w-full bg-transparent border border-black/15 rounded-md dark:border-white/20" />
+          </label>
+          <label class="grid gap-1 text-[13px]">
+            Command
+            <input name="agentCommand" required maxlength="4000" placeholder="my-agent acp" spellcheck="false" autocapitalize="none" :disabled="customAgentBusy()" class="px-2 min-h-11 w-full bg-transparent border border-black/15 rounded-md dark:border-white/20 font-mono" />
+          </label>
+          <div class="flex flex-wrap gap-2">
+            <button type="submit" :disabled="customAgentBusy()" class="px-2 py-1 min-h-11 font-medium text-xs border border-black/10 rounded-md dark:border-white/15">Save agent</button>
+            <button type="button" :disabled="customAgentBusy()" @click="closeCustomAgent" class="px-2 py-1 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Cancel</button>
+          </div>
+        </form>
+        <p role="alert" :if="customAgentError()" :text="customAgentError()" class="mt-2 text-red-700 text-xs dark:text-red-300"></p>
+      </section>
       <section :if="canEditProviderAccounts()" data-kiro-key-settings aria-labelledby="kiro-key-heading" class="mt-4 pt-3 border-black/10 border-t dark:border-white/10">
         <div class="flex flex-wrap gap-2 items-center justify-between">
           <h3 id="kiro-key-heading" class="font-medium text-[13px]">Kiro API keys</h3>
@@ -7203,8 +7229,8 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   // Settings. The one setting is device-local — which agent this machine
   // starts sessions with — so it lives in localStorage, not the event log:
   // a preference of this keyboard, not a fact about the project.
-  const KNOWN_DRIVERS = ['claude', 'codex', 'opencode', 'cursor', 'grok', 'kiro', 'pi', 'copilot', 'antigravity', 'muse', 'fx']
-  const DRIVER_LABELS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', grok: 'Grok', kiro: 'Kiro', pi: 'Pi', copilot: 'GitHub Copilot', antigravity: 'Antigravity', muse: 'Muse Code', fx: 'fx' }
+  const KNOWN_DRIVERS = ['claude', 'codex', 'opencode', 'cursor', 'grok', 'kiro', 'pi', 'copilot', 'antigravity', 'muse', 'fx', 'acp']
+  const DRIVER_LABELS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', grok: 'Grok', kiro: 'Kiro', pi: 'Pi', copilot: 'GitHub Copilot', antigravity: 'Antigravity', muse: 'Muse Code', fx: 'fx', acp: 'Custom agent' }
   const providerAccounts = state([])
   const defaultProviders = state([])
   const providerCatalog = state('loading')
@@ -7287,6 +7313,11 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const saved = restoredDraftModelName()
     return saved?.account === draftProvider() && saved?.model === draftModel() ? saved.name : ''
   })
+  const draftAgentName = () => {
+    const kind = draftProvider().split(':')[0]
+    if (kind !== 'acp') return DRIVER_LABELS[kind]
+    return selectedDraftAccount()?.name || (draftProvider() === activeDriverValue() && activeAgentName) || DRIVER_LABELS.acp
+  }
   const draftPickerLabel = derived(() => {
     if (comparingModels()) return draftModelChoices().map(modelBatchTargetName).join(', ')
     const model = selectedDraftModel()
@@ -7294,12 +7325,12 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const effort = draftEffort()
     const speed = model?.speedTiers.find(tier => tier.id === draftSpeed())?.name || (draftSpeed() ? pickerEffortLabel(draftSpeed()) : '')
     const modelId = draftModel()
-    const fallbackName = namedDraftModel() || (modelId === 'default' && (draftIsKiro() || draftHasOwnEffort()) ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : modelId)
+    const fallbackName = namedDraftModel() || (modelId === 'default' && (draftIsKiro() || draftHasOwnEffort()) ? draftAgentName() + ' default' : modelId)
     // An agent's own "Default" says nothing about which agent it belongs to.
-    const modelName = model?.id === 'default' ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : model?.name
+    const modelName = model?.id === 'default' ? draftAgentName() + ' default' : model?.name
     return model ? [modelName, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
       : fallbackName ? [fallbackName, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
-        : selectedDraftAccount()?.name || DRIVER_LABELS[draftProvider().split(':')[0]]
+        : selectedDraftAccount()?.name || draftAgentName()
   })
 
   const permissionTrigger = useRef('permissionTriggerBox')
@@ -7868,7 +7899,8 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
         ? 'Reconnect on host'
         : driverStateLabel(account.status, account.version)
       const provider = managed ? 'ChatGPT plan' : DRIVER_LABELS[account.kind] ?? account.kind
-      const name = `${provider} · ${account.name}`
+      // A custom agent is known by its own name.
+      const name = account.kind === 'acp' ? account.name : `${provider} · ${account.name}`
       // `name` is what the reader sees everywhere, so it carries the
       // provider. `accountName` is what they typed, and what they edit.
       return { ...account, accountName: account.name, name, stateText, label: `${name} · ${stateText}`, value: `${account.kind}:${account.id}` }
@@ -8028,6 +8060,54 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       managedPlanFeedback.set({ id: account.id, error: true, message: error.message || 'Could not disconnect the ChatGPT plan on this host.' })
     }
     finally { managedPlanBusy.set(false) }
+  }
+
+  const customAgentOpen = state(false)
+  const customAgentBusy = state(false)
+  const customAgentError = state('')
+  const customAgentName = useRef('customAgentNameBox')
+
+  function openCustomAgent() {
+    customAgentError.set('')
+    customAgentOpen.set(true)
+    void nextTick(() => customAgentName.current?.focus())
+  }
+
+  function closeCustomAgent() {
+    customAgentError.set('')
+    customAgentOpen.set(false)
+  }
+
+  async function writeCustomAgent(method, query, body) {
+    if (customAgentBusy()) return false
+    customAgentBusy.set(true)
+    customAgentError.set('')
+    try {
+      const response = await fetch('/providers/custom?' + new URLSearchParams({ profile: String(providerProfileId), ...query }), {
+        method, mode: 'same-origin',
+        ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(result?.error || 'Could not save this agent on this host.')
+      await annotateDriverPickers(true)
+      return true
+    }
+    catch (error) {
+      customAgentError.set(error.message)
+      return false
+    }
+    finally { customAgentBusy.set(false) }
+  }
+
+  async function saveCustomAgent(event) {
+    const fields = new FormData(event.currentTarget)
+    if (await writeCustomAgent('POST', {}, { name: fields.get('agentName'), command: fields.get('agentCommand') })) closeCustomAgent()
+  }
+
+  async function removeCustomAgent(account) {
+    const confirmed = await stxConfirm(`Remove ${account.accountName}? Threads that use it keep their history, but need another agent to continue.`,
+      { confirmText: 'Remove agent', cancelText: 'Keep agent' })
+    if (confirmed) await writeCustomAgent('DELETE', { account: String(account.id) })
   }
 
   function openKiroKeyForm(account) {
@@ -8211,7 +8291,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     // the host. This is where the setting actually bites, since it is the
     // agent the composer starts a new thread here with.
     const stored = projectPins().defaultDriver || profilePins().defaultDriver || settings().defaultDriver
-    return KNOWN_DRIVERS.includes(stored) ? stored : 'claude'
+    return stored !== 'acp' && KNOWN_DRIVERS.includes(stored) ? stored : 'claude'
   }
 
   let settingsTrigger = null

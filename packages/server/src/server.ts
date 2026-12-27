@@ -43,6 +43,7 @@ import { issueThreadUpdate, issueWorkspace, loadAzureIssueActivity, renderIssueA
 import { trustedGitHubRepositories } from './github-workspace-repositories'
 import { trustedIssueRepositories } from './issue-repositories'
 import { ComposerAttachments } from './composer-attachments'
+import { splitCommandLine } from './browser-mcp-servers'
 import { buildClientCodec, buildNativeProbe } from './client-bundle'
 import { PreviewBrowser, PreviewBrowserError, previewBrowserDestination } from './preview-browser'
 import { parsePreviewBrowserInput, parsePreviewBrowserSize } from './preview-browser-input'
@@ -71,7 +72,7 @@ import { featureBranchDestination, RepositorySyncError, repositorySyncPreview, s
 import type { RepositorySyncAction } from './repository-sync'
 import { providerCompatibility } from './provider-compatibility'
 import { accountThreads, disconnectManagedChatGpt } from './managed-chatgpt'
-import { chatGptCredentialDirectory, providerLaunchConfig, renameSavedProvider, sameCodexSessionHome, SavedProviderInstances, setSavedProviderEnabled, turnedOffAccount } from './provider-instances'
+import { addSavedProvider, chatGptCredentialDirectory, providerLaunchConfig, removeSavedProvider, renameSavedProvider, sameCodexSessionHome, SavedProviderInstances, setSavedProviderEnabled, turnedOffAccount } from './provider-instances'
 import type { LaunchSleepInhibitor } from './keep-awake'
 import { hostSleepInhibitor, keepAwake } from './keep-awake'
 import { ProviderModelNames } from './provider-model-names'
@@ -794,6 +795,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     return isLoopbackHost(url.hostname)
       && (origin === null || origin === url.origin)
       && (!access || access.authenticate(request).deviceId === 'local')
+  }
+
+  function customAgentName(session: SessionState | undefined): string | undefined {
+    if (session?.driverKind !== 'acp') return
+    const workspace = engine.current.workspaces.get(session.workspaceId)
+    return workspace && savedProviders.name(session.providerInstanceId, workspace.profileId, 'acp')
   }
 
   function canManageDevices(request: Request, url: URL, peer: string): boolean {
@@ -3674,6 +3681,35 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return respondKiroAccounts(request, url, profileId, databasePath, savedProviders, kiroCredentials)
       }
 
+      // Agents someone added by the command that starts them. Host-only: this
+      // names a program for the host to run.
+      if (url.pathname === '/providers/custom') {
+        const site = request.headers.get('sec-fetch-site')
+        const headers = { 'cache-control': 'private, no-store' }
+        if (site === 'cross-site' || site === 'same-site' || !canUseHostPrivileges(request, url)
+          || !isLoopbackHost(srv.requestIP(request)?.address ?? ''))
+          return new Response(null, { status: 403, headers })
+        const profileId = Number(url.searchParams.get('profile'))
+        if (!engine.current.profiles.has(profileId))
+          return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers })
+        if (request.method === 'DELETE') {
+          const accountId = Number(url.searchParams.get('account'))
+          if (!savedProviders.has(accountId, profileId, 'acp') || !removeSavedProvider(databasePath, profileId, accountId))
+            return Response.json({ error: 'That agent is no longer saved in this profile.' }, { status: 404, headers })
+          return Response.json({ account: accountId }, { headers })
+        }
+        if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST, DELETE' } })
+        const body = await readRepositoryInput(request, 8192)
+        try {
+          const [binaryPath, ...agentArgs] = splitCommandLine(typeof body?.command === 'string' ? body.command : '')
+          const account = addSavedProvider(databasePath, profileId, { kind: 'acp', name: typeof body?.name === 'string' ? body.name : '', binaryPath, agentArgs })
+          return Response.json({ account }, { status: 201, headers })
+        }
+        catch (error) {
+          return Response.json({ error: error instanceof Error ? error.message : 'Could not save this agent on this host.' }, { status: 400, headers })
+        }
+      }
+
       // Turning a saved account on or off. A host-only write, like the Kiro
       // keys above: a paired client reads the catalog and sees the state, but
       // which accounts this host may launch stays with the host.
@@ -3795,7 +3831,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return new Response(null, { status: 403, headers: { 'cache-control': 'no-store' } })
 
         const probeOptions = (kind: DriverKind) => ({ includeModels, includeUsage: includeUsage && kind === 'codex' })
-        const drivers = Promise.all(driverKinds().map(async kind => ({
+        const drivers = Promise.all(driverKinds().filter(kind => kind !== 'acp').map(async kind => ({
           kind,
           ...await probeDriver(kind, { workspacePath }, probeOptions(kind), refreshKind === kind),
         })))
@@ -4505,6 +4541,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           sleepInhibitorAvailable: Boolean(launchSleepInhibitor),
           permissionCeiling,
           workflowsEnabled: canLaunchWorkspaceEditor && workflows !== null,
+          agentName: customAgentName(id ? engine.current.sessions.get(id) : undefined),
           workflowOrigin: canLaunchWorkspaceEditor && id && engine.current.sessions.has(id) && workflows
             ? workflows.agentOrigin(engine.current.workspaces.get(engine.current.sessions.get(id)!.workspaceId)?.profileId ?? 0, id)
             : undefined,

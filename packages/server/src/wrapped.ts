@@ -74,6 +74,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   antigravity: 'Antigravity',
   muse: 'Muse Code',
   fx: 'fx',
+  acp: 'Custom agents',
 }
 
 export function normalizeWrappedProviderLabel(driver: string): string {

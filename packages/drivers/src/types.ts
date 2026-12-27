@@ -256,6 +256,8 @@ export interface DriverConfig {
   /** Shared Codex session storage. The native login remains in home. */
   codexSharedHome?: string
   binaryPath?: string
+  /** What a custom agent's program is started with. */
+  agentArgs?: string[]
   model?: string
   reasoningEffort?: string
   claudeAutoCompactAfter?: number

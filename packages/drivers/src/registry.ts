@@ -15,6 +15,7 @@ import { CursorDriver, GrokDriver, OpenCodeDriver } from './acp'
 import { ClaudeDriver } from './claude'
 import { CodexDriver } from './codex'
 import { CopilotDriver } from './copilot'
+import { CustomAgentDriver } from './custom-agent'
 import { AntigravityDriver, FxDriver } from './extra-providers'
 import { KiroDriver } from './kiro'
 import { MuseDriver } from './muse'
@@ -22,6 +23,7 @@ import { probePi } from './pi-discovery'
 import { PiSession } from './pi-session'
 
 export const registry: Record<DriverKind, Driver> = {
+  acp: CustomAgentDriver,
   antigravity: AntigravityDriver,
   claude: ClaudeDriver,
   codex: CodexDriver,

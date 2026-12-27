@@ -16,6 +16,7 @@ export interface ProviderHandoff {
 
 /** How each CLI is named to the user, so one spelling serves every surface. */
 export const providerNames: Record<DriverKind, string> = {
+  acp: 'Custom agent',
   antigravity: 'Antigravity',
   claude: 'Claude Code',
   codex: 'Codex',

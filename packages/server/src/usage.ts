@@ -13,7 +13,7 @@ const periods = [{ value: 1, label: '24 hours' }, { value: 7, label: '7 days' },
   { value: 30, label: '30 days' }, { value: 90, label: '90 days' }] as const
 const metrics = [{ id: 'cost', label: 'Cost' }, { id: 'tokens', label: 'Tokens' }, { id: 'limits', label: 'Limits' }] as const
 const providers = new Map<DriverKind, string>([
-  ['claude', 'Claude Code'], ['codex', 'Codex'], ['cursor', 'Cursor'], ['grok', 'Grok'], ['opencode', 'OpenCode'], ['kiro', 'Kiro'], ['pi', 'Pi'], ['copilot', 'GitHub Copilot'], ['antigravity', 'Antigravity'], ['muse', 'Muse Code'], ['fx', 'fx'],
+  ['claude', 'Claude Code'], ['codex', 'Codex'], ['cursor', 'Cursor'], ['grok', 'Grok'], ['opencode', 'OpenCode'], ['kiro', 'Kiro'], ['pi', 'Pi'], ['copilot', 'GitHub Copilot'], ['antigravity', 'Antigravity'], ['muse', 'Muse Code'], ['fx', 'fx'], ['acp', 'Custom agents'],
 ])
 
 type ProfileOptions = Pick<HarnessState, 'profiles' | 'workspaces' | 'sessions'>

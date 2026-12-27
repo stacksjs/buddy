@@ -558,7 +558,8 @@
               "copilot",
               "antigravity",
               "muse",
-              "fx"
+              "fx",
+              "acp"
             ]
           },
           {
@@ -695,7 +696,8 @@
               "copilot",
               "antigravity",
               "muse",
-              "fx"
+              "fx",
+              "acp"
             ]
           },
           {
@@ -1020,7 +1022,7 @@
       }
     ]
   },
-  "hash": "bab45b9a584caba8889f4579da6e02eb6b58a30fb505c68fc8209b90bee40018",
+  "hash": "d6a51f02bab7cfdef20daef1cb0d0b63c9b0167c0045117ef1a70792cd4e4b79",
   "dialect": "sqlite",
-  "updatedAt": "2026-12-27T02:32:20.496Z"
+  "updatedAt": "2026-12-27T05:46:30.368Z"
 }

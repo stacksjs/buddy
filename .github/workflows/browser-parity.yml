@@ -91,6 +91,9 @@ jobs:
       - run: bun --config=/dev/null scripts/drive-settings-transfer.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/settings-transfer
+      - run: bun --config=/dev/null scripts/drive-custom-agent.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/custom-agent
       - run: bun --config=/dev/null scripts/drive-threads.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/threads

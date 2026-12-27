@@ -111,6 +111,7 @@ export interface HostSettings {
   snoozePresets: readonly SnoozePreset[]
 }
 
+/** Every agent a new thread can start with by name. A custom agent (`acp`) needs a saved account that says what to run. */
 const DRIVER_KINDS: readonly DriverKind[] = ['claude', 'codex', 'cursor', 'opencode', 'grok', 'kiro', 'pi', 'copilot', 'antigravity', 'muse', 'fx']
 const FOLLOW_UP_BEHAVIORS: readonly FollowUpBehavior[] = ['queue', 'steer']
 

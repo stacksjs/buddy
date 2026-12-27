@@ -167,6 +167,8 @@ export function parseFreshDraftId(value?: string | null): string | null {
  */
 export function viewProps(state: HarnessState, options: {
   sessionId?: number
+  /** What the user called the agent this thread runs, when they added it themself. */
+  agentName?: string
   missingThread?: boolean
   /**
    * Profile to open the sidebar on.
@@ -371,6 +373,7 @@ export function viewProps(state: HarnessState, options: {
           // Which agent this session runs — shown in the header and preselected
           // in the composer's picker, so switching has a visible ground truth.
           driverKind: active.driverKind,
+          agentName: options.agentName,
           model: active.model,
           modelName: active.modelName,
           modelPickerLabelHtml: active.modelName ? escapeTranscriptText(modelSelectionLabel({

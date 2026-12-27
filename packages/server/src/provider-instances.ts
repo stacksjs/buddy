@@ -6,7 +6,7 @@ import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-export type SavedProviderLaunch = Pick<DriverConfig, 'binaryPath' | 'home' | 'codexSharedHome'> & { chatGptClientId?: string, kiroCredentialId?: string }
+export type SavedProviderLaunch = Pick<DriverConfig, 'agentArgs' | 'binaryPath' | 'home' | 'codexSharedHome'> & { chatGptClientId?: string, kiroCredentialId?: string }
 
 /** Every refusal that comes from the account being off, rather than gone. */
 export const turnedOffAccount = 'This provider account is turned off. Turn it on in Providers settings, or choose another account.'
@@ -40,6 +40,7 @@ interface ListedProviderRow extends ProviderRow {
 interface ProviderAccountInput {
   kind: DriverKind
   name: string
+  agentArgs?: string[]
   binaryPath?: string
   home?: string
   codexSharedHome?: string
@@ -53,7 +54,7 @@ function resolveAccountPath(path: string, workspacePath?: string): string | unde
 }
 
 function launchConfig(row: ProviderRow, workspacePath?: string): SavedProviderLaunch | null {
-  const { chatGptClientId, codexSharedHome, kiroCredentialId } = providerSettings(row)
+  const { agentArgs, chatGptClientId, codexSharedHome, kiroCredentialId } = providerSettings(row)
   if (typeof chatGptClientId === 'string' && /^oaiapp_[\w-]+$/u.test(chatGptClientId)) return { chatGptClientId }
   const binary = row.binary_path?.trim()
   const home = row.resolved_home?.trim()
@@ -64,6 +65,7 @@ function launchConfig(row: ProviderRow, workspacePath?: string): SavedProviderLa
   if ((binary && !binaryPath) || (home && !resolvedHome) || (shared && !sharedHome)) return null
 
   return {
+    ...(Array.isArray(agentArgs) ? { agentArgs: agentArgs.map(String) } : {}),
     ...(binaryPath ? { binaryPath } : {}),
     ...(resolvedHome ? { home: resolvedHome } : {}),
     ...(sharedHome ? { codexSharedHome: sharedHome } : {}),
@@ -73,6 +75,7 @@ function launchConfig(row: ProviderRow, workspacePath?: string): SavedProviderLa
 
 function providerSettings(row: Pick<ProviderRow, 'config'>): {
   name?: unknown
+  agentArgs?: unknown
   chatGptClientId?: unknown
   codexSharedHome?: unknown
   kiroCredentialId?: unknown
@@ -119,7 +122,7 @@ function accountEnabled(row: Pick<ProviderRow, 'config'>): boolean {
 export async function providerLaunchConfig(
   store: ChatGptCredentialStore,
   launch: SavedProviderLaunch,
-): Promise<Pick<DriverConfig, 'home' | 'binaryPath' | 'codexSharedHome' | 'chatGptPlan'>> {
+): Promise<Pick<DriverConfig, 'agentArgs' | 'home' | 'binaryPath' | 'codexSharedHome' | 'chatGptPlan'>> {
   const { chatGptClientId, ...native } = launch
   delete native.kiroCredentialId
   if (!chatGptClientId) return native
@@ -223,6 +226,10 @@ export function addSavedProvider(
   if (input.kiroCredentialId !== undefined && (input.kind !== 'kiro' || input.home || !kiroCredentialPattern.test(input.kiroCredentialId)))
     throw new Error('Kiro API key accounts require a separate Kiro home.')
 
+  if (input.kind === 'acp' && !input.binaryPath?.trim()) throw new Error('Enter the command that starts this agent.')
+  if (input.agentArgs && (input.kind !== 'acp' || input.agentArgs.some(value => value.includes('\0'))))
+    throw new Error('Only a custom agent takes arguments.')
+
   using db = new Database(databasePath, { readwrite: true })
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
   if (!hasProviderTable(db)) throw new Error('Run ./buddy migrate before adding named provider accounts.')
@@ -244,6 +251,7 @@ export function addSavedProvider(
       if (named.binary_path === binaryPath && named.resolved_home === home
         && providerSettings(named).chatGptClientId === input.chatGptClientId
         && providerSettings(named).kiroCredentialId === input.kiroCredentialId
+        && Bun.deepEquals(providerSettings(named).agentArgs, input.agentArgs)
         && providerSettings(named).codexSharedHome === codexSharedHome) return named.id
       throw new Error('That account name already has different launch settings.')
     }
@@ -254,7 +262,7 @@ export function addSavedProvider(
     const result = db.query<{ id: number }, [number, DriverKind, string, string | null, string | null]>(`
       INSERT INTO provider_instances (profile_id, driver_kind, config, status, binary_path, resolved_home)
       VALUES (?, ?, ?, 'unknown', ?, ?) RETURNING id
-    `).get(profileId, input.kind, JSON.stringify({ name, chatGptClientId: input.chatGptClientId, codexSharedHome, kiroCredentialId: input.kiroCredentialId }), binaryPath, home)
+    `).get(profileId, input.kind, JSON.stringify({ name, agentArgs: input.agentArgs, chatGptClientId: input.chatGptClientId, codexSharedHome, kiroCredentialId: input.kiroCredentialId }), binaryPath, home)
     if (!result) throw new Error('Could not save the provider account.')
     return result.id
   }).immediate()
