@@ -83,10 +83,10 @@
   },
   "dependencies": {
     "@harness/ansi": "workspace:*",
-    "@stacksjs/components": "^0.2.1092",
-    "@stacksjs/stx": "^0.2.1092",
-    "bun-plugin-stx": "^0.2.1092",
-    "stacks": "^0.75.755",
+    "@stacksjs/components": "^0.2.1094",
+    "@stacksjs/stx": "^0.2.1094",
+    "bun-plugin-stx": "^0.2.1094",
+    "stacks": "^0.76.19",
     "ts-qr-codes": "0.1.9"
   },
   "workspaces": [
