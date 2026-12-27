@@ -19,7 +19,7 @@ import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { compactCommand, effectivePermissionMode, inputResponseValues, providerNames, rewindGaps, textWithPromptContext } from '@harness/contract'
 import { resolveDriver } from '@harness/drivers'
-import { effectiveClaudeCompaction, isolatedRewindScope, providerConversation } from '@harness/engine'
+import { CommandRejected, effectiveClaudeCompaction, InvalidCommand, isolatedRewindScope, providerConversation } from '@harness/engine'
 import { nestedWorktrees, openCombinedRepository, openCombinedWorktree, planCombinedWorktree, releaseCombinedWorktree } from './combined-worktree'
 import type { RepositoryRestoreTarget } from './checkpoint'
 import { capture, pruneCheckpoints, restore, restoreRepositories, rewindReference } from './checkpoint'
@@ -177,16 +177,28 @@ export class ProviderRuntime {
     if (result.events.length > 0) this.options.onEvents?.(result.events)
   }
 
-  /** Dispatch a provider-originated command, swallowing rejections. */
-  private async emit(command: CommandEnvelope['command']): Promise<void> {
+  /** Threads with activity the database refused, told once it accepts writes again. */
+  private readonly unsaved = new Set<number>()
+  private stopping = false
+
+  /** Dispatch a provider-originated command. A refusal does not stop the agent. */
+  private async emit(command: CommandEnvelope['command'] & { sessionId: number }): Promise<void> {
+    const { sessionId } = command
     try {
       await this.record(command)
     }
     catch {
       // A reducer that refuses a provider event (a late completion on an
       // interrupted turn, say) is a normal outcome, not a runtime failure.
-      // Tearing down a live agent over it would be worse than ignoring it.
+      // So is one that arrives while the host closes its database.
+      if (error instanceof InvalidCommand || error instanceof CommandRejected || this.stopping) return
+      // Anything else means part of the thread is missing from its history.
+      if (!this.unsaved.has(sessionId)) console.error(`[runtime] could not save ${command.type} for thread ${sessionId}:`, error)
+      this.unsaved.add(sessionId)
+      return
     }
+    if (this.unsaved.delete(sessionId))
+      await this.emit({ type: 'thread.notice', sessionId, message: 'Harness could not save some of this thread. Parts of the agent\'s activity may be missing here. The host log has the cause.' })
   }
 
   private async instanceFor(sessionId: number, driverKind: DriverKind, allowProjectCommands: boolean, restoreMissing = true): Promise<Running | null> {
@@ -1431,6 +1443,7 @@ export interface DoomedWorktree {
 }
 
 /**
+    this.stopping = true
  * The worktrees a profile's sessions are holding.
  *
  * Read *before* the profile is deleted, because afterwards the sessions are

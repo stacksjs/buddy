@@ -2118,6 +2118,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   }
 
   let closing = false
+  /** Work nobody awaits still has to say when it fails. A closing database is expected to refuse. */
+  const reportUnlessClosing = (task: string) => (error: unknown) => {
+    if (!closing) console.error(`[harness] could not ${task}:`, error)
+  }
   const pullRequestCheckouts = new Set<string>()
 
   async function rememberPullRequestTitle(profileId: number, pull: { repository: string, number: number, title: string }, at: number) {
@@ -2350,7 +2354,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
 
     turnExecutions.set(sessionId, execution)
     syncSleepInhibitor()
-    void execution.catch(() => {})
+    void execution.catch(reportUnlessClosing('start a turn'))
   }
 
   function advanceFollowUps(sessionId: number): void {
@@ -2368,7 +2372,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (result.replayed || closing) return
       broadcast(result.events)
       startAcceptedTurn(result.events)
-    }).catch(() => {})
+    }).catch(reportUnlessClosing('send the next queued message'))
   }
 
   /**
