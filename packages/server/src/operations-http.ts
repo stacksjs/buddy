@@ -6,6 +6,7 @@
 import type { HarnessState } from '@harness/engine'
 import { AcpAgentRegistry, type CustomAcpAgentEntry } from '@harness/drivers'
 import { Database } from 'bun:sqlite'
+import { SecretRequestStore, ThreadMetadataMutationStore, validateWorktreeHandoffInput, type ThreadMetadataAction } from './agent-self-mcp'
 import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type NextPromptContext } from './composer-enhancements'
 import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
@@ -19,6 +20,7 @@ import { loadEffectivePolicy } from './managed-policy'
 import { MILESTONE_KINDS, MilestoneHub, type MilestoneKind } from './milestones'
 import { renderNotebookPreview } from './notebook-preview'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
+import { evaluatePrWatchSnapshot, parseUsageLimitReset, PrWatchStore, UsageLimitRecoveryStore, type PrWatchSnapshot, type PrWatchTrigger } from './pr-watch-and-recovery'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
 import { readRepositoryBody } from './repository-commit'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
@@ -68,6 +70,10 @@ export const operationRoutes = new Set([
   '/api/milestones',
   '/api/widgets',
   '/api/feedback',
+  '/api/pr-watch',
+  '/api/usage/recovery',
+  '/api/agent-tools/metadata',
+  '/api/secrets/requests',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -83,6 +89,10 @@ export class OperationStores {
   readonly savedViews: SavedViewStore
   readonly widgets: HomeWidgetStore
   readonly feedback: FeedbackStore
+  readonly prWatches: PrWatchStore
+  readonly usageRecovery: UsageLimitRecoveryStore
+  readonly threadMetadata: ThreadMetadataMutationStore
+  readonly secretRequests = new SecretRequestStore()
   readonly milestones = new MilestoneHub()
   readonly previewAuth = new PreviewAuthVault()
 
@@ -97,6 +107,9 @@ export class OperationStores {
     this.savedViews = new SavedViewStore(this.db)
     this.widgets = new HomeWidgetStore(this.db)
     this.feedback = new FeedbackStore(this.db)
+    this.prWatches = new PrWatchStore(this.db)
+    this.usageRecovery = new UsageLimitRecoveryStore(this.db)
+    this.threadMetadata = new ThreadMetadataMutationStore(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
         id TEXT PRIMARY KEY,
@@ -829,6 +842,134 @@ export async function respondOperations(
         diagnostics,
       })
       return json({ report }, 201)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/pr-watch') {
+    if (request.method === 'GET') {
+      const sessionId = Number(url.searchParams.get('session') ?? '0')
+      return json({ watches: stores.prWatches.list(sessionId > 0 ? sessionId : undefined) })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    try {
+      if (body.action === 'remove' && typeof body.id === 'string') {
+        return json({ removed: stores.prWatches.remove(body.id) })
+      }
+      if (body.action === 'evaluate' && typeof body.id === 'string' && body.snapshot && typeof body.snapshot === 'object') {
+        const rule = stores.prWatches.list().find(w => w.id === body.id)
+        if (!rule) return json({ error: 'missing' }, 404)
+        const decision = evaluatePrWatchSnapshot(rule, body.snapshot as PrWatchSnapshot)
+        if (decision.shouldWake) {
+          stores.prWatches.recordWake(rule.id, decision.digest)
+        }
+        return json({ decision })
+      }
+      if (typeof body.sessionId === 'number' && typeof body.repository === 'string' && typeof body.prNumber === 'number' && Array.isArray(body.triggers)) {
+        const watch = stores.prWatches.upsert({
+          sessionId: body.sessionId,
+          repository: body.repository,
+          prNumber: body.prNumber,
+          triggers: body.triggers as PrWatchTrigger[],
+          enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+        })
+        return json({ watch }, 201)
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/usage/recovery') {
+    if (request.method === 'GET') {
+      return json({ due: stores.usageRecovery.due() })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    try {
+      if (body.action === 'parse' && typeof body.errorText === 'string') {
+        return json({ plan: parseUsageLimitReset(body.errorText, typeof body.retryAfter === 'string' ? body.retryAfter : null) })
+      }
+      if (body.action === 'schedule' && typeof body.sessionId === 'number' && typeof body.driver === 'string' && typeof body.errorText === 'string') {
+        const plan = parseUsageLimitReset(body.errorText, typeof body.retryAfter === 'string' ? body.retryAfter : null)
+        if (!plan.retryable || !plan.resumeAt) return json({ scheduled: false, plan })
+        const record = stores.usageRecovery.schedule(body.sessionId, body.driver, plan.resumeAt, plan.reason)
+        return json({ scheduled: true, plan, record }, 201)
+      }
+      if (body.action === 'cancel' && typeof body.sessionId === 'number') {
+        return json({ canceled: stores.usageRecovery.cancel(body.sessionId) })
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/agent-tools/metadata') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    try {
+      if (body.tool === 'worktree-handoff' && typeof body.branch === 'string') {
+        return json({
+          handoff: validateWorktreeHandoffInput({
+            branch: body.branch,
+            baseRef: typeof body.baseRef === 'string' ? body.baseRef : undefined,
+            startFromOrigin: body.startFromOrigin === true,
+            runSetupScript: body.runSetupScript !== false,
+          }),
+        })
+      }
+      if (typeof body.clientRequestId === 'string' && typeof body.sessionId === 'number'
+        && (body.action === 'rename' || body.action === 'regenerate_title')) {
+        const result = stores.threadMetadata.apply({
+          clientRequestId: body.clientRequestId,
+          sessionId: body.sessionId,
+          action: body.action as ThreadMetadataAction,
+          title: typeof body.title === 'string' ? body.title : undefined,
+          fallbackTitle: typeof body.fallbackTitle === 'string' ? body.fallbackTitle : undefined,
+        })
+        return json({ result })
+      }
+      return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/secrets/requests') {
+    if (request.method === 'GET') {
+      const id = url.searchParams.get('id') ?? ''
+      const descriptor = stores.secretRequests.get(id)
+      return descriptor ? json({ request: descriptor }) : json({ error: 'missing' }, 404)
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body) return json({ error: 'invalid' }, 400)
+    try {
+      if (body.action === 'create' && typeof body.sessionId === 'number' && typeof body.name === 'string') {
+        const created = stores.secretRequests.create({
+          sessionId: body.sessionId,
+          name: body.name,
+          reason: typeof body.reason === 'string' ? body.reason : undefined,
+        })
+        return json({ request: created }, 201)
+      }
+      if (body.action === 'fulfill' && typeof body.id === 'string' && typeof body.value === 'string') {
+        // Never echo back the secret value over HTTP.
+        const updated = stores.secretRequests.fulfill(body.id, body.value)
+        return json({ request: updated })
+      }
+      return json({ error: 'invalid' }, 400)
     }
     catch (error) {
       return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
