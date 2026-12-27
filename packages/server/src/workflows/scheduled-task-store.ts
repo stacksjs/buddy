@@ -24,6 +24,8 @@ type TaskRow = {
   next_at: number | null
   last_fired_at: number | null
   last_session_id: number | null
+  problem: string | null
+  problem_at: number | null
 }
 
 type TaskHookRow = {
@@ -70,6 +72,8 @@ function present(row: TaskRow): ScheduledTask {
     nextAt: row.next_at,
     lastFiredAt: row.last_fired_at,
     lastSessionId: row.last_session_id,
+    problem: row.problem ?? null,
+    problemAt: row.problem_at ?? null,
   }
 }
 
@@ -91,7 +95,8 @@ export class ScheduledTaskStore {
         driver TEXT, model TEXT, worktree TEXT NOT NULL DEFAULT 'default',
         thread_id INTEGER, webhook_secret TEXT, delivery_filter TEXT, coalesce_key TEXT,
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-        next_at INTEGER, last_fired_at INTEGER, last_session_id INTEGER
+        next_at INTEGER, last_fired_at INTEGER, last_session_id INTEGER,
+        problem TEXT, problem_at INTEGER
       );
       CREATE INDEX IF NOT EXISTS harness_scheduled_task_due
         ON harness_scheduled_tasks (next_at) WHERE next_at IS NOT NULL;
@@ -124,6 +129,8 @@ export class ScheduledTaskStore {
       ['webhook_secret', 'TEXT'],
       ['delivery_filter', 'TEXT'],
       ['coalesce_key', 'TEXT'],
+      ['problem', 'TEXT'],
+      ['problem_at', 'INTEGER'],
     ]
     for (const [name, ddl] of additions) {
       if (!existing.has(name))
@@ -201,6 +208,12 @@ export class ScheduledTaskStore {
       'SELECT session_id FROM harness_scheduled_task_deliveries WHERE task_id = ? AND delivery_key = ?',
     ).get(taskId, deliveryKey)
     return { accepted: false, sessionId: existing?.session_id ?? null }
+  }
+
+  /** Give back a delivery that started nothing, so the sender's retry is not taken for a duplicate. */
+  releaseWebhookDelivery(taskId: string, deliveryKey: string) {
+    this.db.query('DELETE FROM harness_scheduled_task_deliveries WHERE task_id = ? AND delivery_key = ? AND session_id IS NULL')
+      .run(taskId, deliveryKey)
   }
 
   recordWebhookSession(taskId: string, deliveryKey: string, sessionId: number) {
@@ -307,6 +320,11 @@ export class ScheduledTaskStore {
 
   /** Record the thread a firing started, so the run can be traced back to the task. */
   recordThread(id: string, sessionId: number) {
-    this.db.query('UPDATE harness_scheduled_tasks SET last_session_id = ? WHERE id = ?').run(sessionId, id)
+    this.db.query('UPDATE harness_scheduled_tasks SET last_session_id = ?, problem = NULL, problem_at = NULL WHERE id = ?').run(sessionId, id)
+  }
+
+  /** Record why a firing started nothing, so the Tasks page can say so. */
+  recordProblem(id: string, problem: string, now: number) {
+    this.db.query('UPDATE harness_scheduled_tasks SET problem = ?, problem_at = ? WHERE id = ?').run(problem, now, id)
   }
 }

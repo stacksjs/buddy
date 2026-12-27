@@ -453,6 +453,7 @@ export function workflowWorkspace(runner: WorkflowRunner, state: HarnessState, p
       worktree: task.worktree,
       nextAt: task.nextAt ?? '', next: task.nextAt ? date.format(new Date(task.nextAt)) : '',
       lastFiredAt: task.lastFiredAt ?? '', lastFired: task.lastFiredAt ? date.format(new Date(task.lastFiredAt)) : '',
+      problem: task.problem ?? '', problemAt: task.problemAt ?? '', problemTime: task.problemAt ? date.format(new Date(task.problemAt)) : '',
       threadHref: taskThreadHref(state, profile, task.lastSessionId),
       editHref: workflowHref(profile, { ...fields, page: 'tasks', ...(task.id === taskForm.id ? {} : { task: task.id }) }),
       editLabel: task.id === taskForm.id ? 'Stop editing' : 'Edit',

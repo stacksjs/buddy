@@ -18,7 +18,7 @@ import { agentWait } from './agent-store'
 import { cleanupStep, loadWorkflowDefinitions, workflowName, workflowSourceHash } from './definitions'
 import { sleepDuration } from './duration'
 import { scheduleKey, schedulePauseKey } from './schedules'
-import { matchesScheduledTaskFilter, readScheduledTaskFields, readScheduledTaskSchedule, scheduledTaskId, shouldFireScheduledTask, verifyScheduledTaskSignature } from './scheduled-tasks'
+import { matchesScheduledTaskFilter, readScheduledTaskFields, readScheduledTaskPayload, readScheduledTaskSchedule, scheduledTaskId, shouldFireScheduledTask, verifyScheduledTaskSignature } from './scheduled-tasks'
 import { signalValidator } from './signal-schema'
 import { questionRequest, signalAddress, validWaitTimeout, waitName } from './signals'
 import { presentRun, WorkflowStore } from './store'
@@ -35,11 +35,12 @@ export type DefinitionSourceResult =
   | { workflow: string, file: string, revision: string, changed: boolean, truncated: boolean, baseline: string, source: string }
 
 /** A task as the app reads it: the times as instants, like every other view here. */
-export type ScheduledTaskView = Omit<ScheduledTask, 'createdAt' | 'updatedAt' | 'nextAt' | 'lastFiredAt' | 'webhookSecret'> & {
+export type ScheduledTaskView = Omit<ScheduledTask, 'createdAt' | 'updatedAt' | 'nextAt' | 'lastFiredAt' | 'problemAt' | 'webhookSecret'> & {
   createdAt: string
   updatedAt: string
   nextAt: string | null
   lastFiredAt: string | null
+  problemAt: string | null
   webhookPath: string | null
   hasWebhookSecret: boolean
 }
@@ -57,6 +58,7 @@ function presentScheduledTask(task: ScheduledTask, webhook: { hookId: string, to
     updatedAt: new Date(task.updatedAt).toISOString(),
     nextAt: iso(task.nextAt),
     lastFiredAt: iso(task.lastFiredAt),
+    problemAt: iso(task.problemAt),
     webhookPath: task.schedule.mode === 'webhook' && webhook ? workflowHookPrefix + webhook.hookId + '/' + webhook.token : null,
     hasWebhookSecret: Boolean(webhookSecret),
   }
@@ -292,7 +294,7 @@ export class WorkflowRunner {
           || !this.state().profiles.has(current.profile)) return { error: 'hook_not_found' as const }
         if (current.webhookSecret && !verifyScheduledTaskSignature(current.webhookSecret, request.body, request.headers))
           return { error: 'invalid_signature' as const }
-        if (!matchesScheduledTaskFilter(current.deliveryFilter, request.headers))
+        if (!matchesScheduledTaskFilter(current.deliveryFilter, request.headers, readScheduledTaskPayload(request.headers, request.body)))
           return { taskId: current.id, filtered: true as const, sessionId: null, replayed: false }
         const deliveryHeaders = ['x-github-delivery', 'x-gitea-delivery', 'x-gitlab-event-uuid', 'linear-delivery', 'webhook-id', 'idempotency-key']
         const coalesceHeader = current.coalesceKey?.toLowerCase()
@@ -303,25 +305,32 @@ export class WorkflowRunner {
           : sentHeader
             ? hashToken('sender:' + sentHeader + ':' + request.headers[sentHeader])
             : hashToken('request:' + crypto.randomUUID())
+        const agents = this.agents
+        if (!agents) return { error: 'launch_failed' as const }
         const claimed = this.store.tasks.claimWebhookDelivery(current.id, deliveryKey, Date.now())
         if (!claimed.accepted)
           return { taskId: current.id, filtered: false as const, sessionId: claimed.sessionId, replayed: true }
-        const agents = this.agents
-        if (!agents) return { taskId: current.id, filtered: false as const, sessionId: null, replayed: false }
         const payloadNote = request.body.trim() ? `\n\nWebhook payload (${request.method}):\n${request.body.slice(0, 16_000)}` : ''
         const brief = current.prompt + payloadNote
-        const launched = await agents.prepare({
-          key: 'scheduled-task-hook/' + current.id + '/' + deliveryKey,
-          profile: current.profile,
-          project: current.project ?? undefined,
-          title: current.title,
-          options: this.scheduledTaskAgentOptions(current, brief),
-          brief,
-          ensureAlive: () => {},
-        })
-        this.store.tasks.recordWebhookSession(current.id, deliveryKey, launched.sessionId)
-        launched.launch()
-        return { taskId: current.id, filtered: false as const, sessionId: launched.sessionId, replayed: false }
+        try {
+          const launched = await agents.prepare({
+            key: 'scheduled-task-hook/' + current.id + '/' + deliveryKey,
+            profile: current.profile,
+            project: current.project ?? undefined,
+            title: current.title,
+            options: this.scheduledTaskAgentOptions(current, brief),
+            brief,
+            ensureAlive: () => {},
+          })
+          this.store.tasks.recordWebhookSession(current.id, deliveryKey, launched.sessionId)
+          launched.launch()
+          return { taskId: current.id, filtered: false as const, sessionId: launched.sessionId, replayed: false }
+        }
+        catch (error) {
+          this.store.tasks.releaseWebhookDelivery(current.id, deliveryKey)
+          this.recordTaskProblem(current, error)
+          return { error: 'launch_failed' as const }
+        }
       }
     }
     const registered = this.webhooks.get(id)
@@ -618,6 +627,14 @@ export class WorkflowRunner {
           this.store.tasks.skip(task, now)
           continue
         }
+        // A run that outlasts its interval would otherwise pile up threads, all
+        // changing the same project.
+        const previous = [task.lastSessionId, task.threadId].some(id => id !== null && this.state().sessions.get(id)?.state === 'running')
+        if (previous) {
+          if (this.store.tasks.skip(task, now))
+            this.store.tasks.recordProblem(task.id, 'Skipped because the previous run was still working.', now)
+          continue
+        }
         if (!this.store.tasks.claim(task, now)) continue
         try {
           const launched = await agents.prepare({
@@ -632,13 +649,19 @@ export class WorkflowRunner {
           this.store.tasks.recordThread(task.id, launched.sessionId)
           launched.launch()
         }
-        catch { console.warn('[workflows] Could not start a scheduled task. It will run at its next time.') }
+        catch (error) { this.recordTaskProblem(task, error) }
       }
     }
     catch { console.warn('[workflows] Could not check the scheduled tasks. Retrying.') }
     finally {
       this.firingTasks = false
     }
+  }
+
+  private recordTaskProblem(task: ScheduledTask, error: unknown) {
+    console.warn(`[workflows] Could not start the scheduled task ${task.id}:`, error)
+    const reason = error instanceof Error && error.message ? error.message : 'The agent could not start.'
+    this.store.tasks.recordProblem(task.id, 'Could not start: ' + reason, Date.now())
   }
 
   private async sweepAgentTurns(now: number) {

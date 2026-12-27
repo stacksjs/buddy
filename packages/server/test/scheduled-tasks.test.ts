@@ -463,3 +463,93 @@ it('passes thread continuation and checkout strategy when firing scheduled tasks
     expect(agents.prepared[0]!.options).toEqual({ brief: 'Check build status again.', thread: { sessionId: 77 } })
   })
 })
+
+const makeDue = (directory: string, id: string) => {
+  const db = new Database(join(directory, 'state.sqlite'))
+  try { db.query('UPDATE harness_scheduled_tasks SET next_at = ? WHERE id = ?').run(Date.now() - 1000, id) }
+  finally { db.close() }
+}
+
+it('says why a firing started nothing, and clears it once one starts', async () => {
+  await withRunner(async (runner, directory, agents) => {
+    const saved = runner.saveScheduledTask(1, { title: 'Sweep', prompt: 'Check the queue.', mode: 'interval', everyMinutes: '60' })
+    if (!('task' in saved)) throw new Error('The task was not saved.')
+    const { id } = saved.task
+    const task = () => runner.listScheduledTasks(1).tasks[0]!
+    const { prepare } = agents.runtime
+    agents.runtime.prepare = async () => { throw new Error('Trust this project first.') }
+    makeDue(directory, id)
+    runner.wake()
+    await settle(() => task().problem !== null)
+    expect(task().problem).toBe('Could not start: Trust this project first.')
+    expect(task().problemAt).not.toBeNull()
+    expect(agents.prepared).toHaveLength(0)
+
+    agents.runtime.prepare = prepare
+    makeDue(directory, id)
+    runner.wake()
+    await settle(() => task().lastSessionId !== null)
+    expect(task()).toMatchObject({ problem: null, problemAt: null, lastSessionId: 100 })
+  })
+})
+
+it('skips a firing while the previous run is still working', async () => {
+  const state = profileState()
+  const directory = mkdtempSync(join(tmpdir(), 'harness-scheduled-tasks-'))
+  const file = join(directory, 'report.ts')
+  writeFileSync(file, definition)
+  const agents = fakeAgents()
+  const runner = await WorkflowRunner.open(file, join(directory, 'state.sqlite'), () => state, agents.runtime)
+  try {
+    const saved = runner.saveScheduledTask(1, { title: 'Sweep', prompt: 'Check the queue.', mode: 'interval', everyMinutes: '60' })
+    if (!('task' in saved)) throw new Error('The task was not saved.')
+    const task = () => runner.listScheduledTasks(1).tasks[0]!
+    makeDue(directory, saved.task.id)
+    runner.wake()
+    await settle(() => task().lastSessionId === 100)
+    const session = { id: 100, state: 'running' }
+    state.sessions.set(100, session as never)
+    makeDue(directory, saved.task.id)
+    runner.wake()
+    await settle(() => task().problem !== null)
+    expect(task().problem).toContain('previous run was still working')
+    expect(Date.parse(task().nextAt!)).toBeGreaterThan(Date.now())
+    expect(agents.prepared).toHaveLength(1)
+
+    session.state = 'idle'
+    makeDue(directory, saved.task.id)
+    runner.wake()
+    await settle(() => task().lastSessionId === 101)
+    expect(task()).toMatchObject({ lastSessionId: 101, problem: null })
+  }
+  finally {
+    await runner.stop()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+it('filters a webhook by its body and accepts a retry after a failed start', async () => {
+  await withRunner(async (runner, _directory, agents) => {
+    const saved = runner.saveScheduledTask(1, { title: 'Triage', prompt: 'Look.', mode: 'webhook', deliveryFilter: 'body.issue.state=open' })
+    if (!('task' in saved)) throw new Error('The task was not saved.')
+    const url = new URL('http://127.0.0.1' + saved.task.webhookPath!)
+    const deliver = (body: string, headers: Record<string, string> = {}) => respondWorkflowWebhook(runner, new Request(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body,
+    }), url, true, true)
+    const open = JSON.stringify({ issue: { state: 'open' } })
+    expect(await (await deliver(JSON.stringify({ issue: { state: 'closed' } }))).json()).toMatchObject({ filtered: true })
+    expect(await (await deliver('not json')).json()).toMatchObject({ filtered: true })
+    expect(await (await deliver(open)).json()).toMatchObject({ filtered: false, sessionId: 100 })
+    expect(await (await deliver(new URLSearchParams({ payload: open }).toString(), { 'content-type': 'application/x-www-form-urlencoded' })).json())
+      .toMatchObject({ filtered: false, sessionId: 101 })
+
+    const { prepare } = agents.runtime
+    agents.runtime.prepare = async () => { throw new Error('No agent.') }
+    const failed = await deliver(open, { 'x-github-delivery': 'one' })
+    expect([failed.status, failed.headers.get('retry-after')]).toEqual([503, '60'])
+    expect(runner.listScheduledTasks(1).tasks[0]!.problem).toBe('Could not start: No agent.')
+    agents.runtime.prepare = prepare
+    expect(await (await deliver(open, { 'x-github-delivery': 'one' })).json()).toMatchObject({ replayed: false, sessionId: 102 })
+    expect(await (await deliver(open, { 'x-github-delivery': 'one' })).json()).toMatchObject({ replayed: true, sessionId: 102 })
+  })
+})

@@ -81,6 +81,7 @@ export async function respondWorkflowWebhook(runner: WorkflowRunner | null, requ
   if ('runId' in delivered) return json(delivered, 202)
   if ('taskId' in delivered) return json(delivered, delivered.filtered ? 200 : 202)
   if (delivered.error === 'invalid_signature') return json(delivered, 401)
+  if (delivered.error === 'launch_failed') return json(delivered, 503, { 'retry-after': '60' })
   if (delivered.error === 'rate_limited') return json(delivered, 429, { 'retry-after': '60' })
   return json(delivered, delivered.error === 'invalid_request' ? 400 : 404)
 }

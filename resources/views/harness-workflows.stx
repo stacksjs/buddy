@@ -384,6 +384,9 @@ if (workflowCanPoll) {
                   <a href="{{ task.threadHref }}" data-workflow-task-thread>Open the thread it started</a>
                 @endif
               </div>
+              @if(task.problem)
+                <p data-workflow-task-problem class="text-red-700 text-sm dark:text-red-300">{{ task.problem }} <time datetime="{{ task.problemAt }}">{{ task.problemTime }}</time></p>
+              @endif
               <div class="flex flex-wrap gap-2 items-center">
                 <a href="{{ task.editHref }}" data-workflow-button data-workflow-task-edit aria-label="{{ task.editAria }}">{{ task.editLabel }}</a>
                 <form action="{{ action }}" method="post" data-workflow-task-enable-form>

@@ -50,6 +50,9 @@ export type ScheduledTask = {
   lastFiredAt: number | null
   /** The thread the last firing started, so a run can be traced back to the task. */
   lastSessionId: number | null
+  /** Why the latest firing started nothing. The next one that starts clears it. */
+  problem: string | null
+  problemAt: number | null
 }
 
 export type ScheduledTaskInput = {
@@ -296,6 +299,15 @@ function readJsonDotPath(root: unknown, segments: string[]): unknown {
     cursor = (cursor as Record<string, unknown>)[segment]
   }
   return cursor
+}
+
+/** The document a webhook sent: JSON, or GitHub's form encoding with the JSON in `payload`. */
+export function readScheduledTaskPayload(headers: Record<string, string>, body: string): unknown {
+  const form = /^application\/x-www-form-urlencoded\b/iu.test(headers['content-type'] ?? '')
+  const text = form ? new URLSearchParams(body).get('payload') : body
+  if (!text) return form ? Object.fromEntries(new URLSearchParams(body)) : undefined
+  try { return JSON.parse(text) }
+  catch { return undefined }
 }
 
 /** Check whether a webhook request matches an optional `header=value`, `body.path=value`, or event-name filter. */
