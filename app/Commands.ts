@@ -36,8 +36,10 @@ export default {
   'doctor': 'Doctor',
   'mcp': 'Mcp',
   'devices': 'Devices',
+  'forward': 'Forward',
   'worktrees': 'Worktrees',
   'workflows': 'Workflows',
   'service': 'Service',
   'usage': 'Usage',
+  'ops': 'Ops',
 } satisfies CommandRegistry
