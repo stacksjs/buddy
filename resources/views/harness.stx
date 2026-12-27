@@ -9287,7 +9287,10 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     // it, not after a round trip.
     paintWindow(id)
     if (!sessionId && String(id) !== String(activeProfile)) {
-      navigate(`/?profile=${encodeURIComponent(id)}`)
+      const address = `/?profile=${encodeURIComponent(id)}`
+      const { pathname } = new URL(useRoute().fullPath, 'http://harness.local')
+      // Settings opened by their own address stay open, for the profile seen last.
+      navigate(pathname.startsWith('/settings/') ? pathname + '?' + new URLSearchParams({ from: address }) : address)
       return
     }
     const panel = document.querySelector(`[data-space][data-space-id="${CSS.escape(id)}"]`)

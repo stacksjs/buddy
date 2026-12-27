@@ -81,6 +81,13 @@ try {
   // A profile can be renamed and, with what it takes along spelled out, deleted.
   const profiles = () => [...server.engine.current.profiles.values()].map(profile => profile.name)
   await server.engine.dispatch({ id: 'spare-profile', at: Date.now(), command: { type: 'profile.create', name: 'Spare' } })
+  // Settings opened by their address stay open, for the profile seen last.
+  await page.goto(`${base}/?profile=${derivedId('spare-profile')}`)
+  await page.waitForFunction(id => localStorage.getItem('harness.profile') === id, String(derivedId('spare-profile')))
+  await page.goto(`${base}/settings/threads`)
+  await page.waitForURL(url => url.searchParams.get('from') === '/?profile=' + derivedId('spare-profile'))
+  await page.getByLabel('Days before auto-settle').waitFor()
+  assert.equal(new URL(page.url()).pathname, '/settings/threads')
   await page.goto(`${base}/settings/projects?from=${encodeURIComponent('/?profile=' + derivedId('spare-profile'))}`)
   const profileSettings = page.locator('[data-profile-settings]')
   assert.equal(await profileSettings.getByLabel('Profile name').inputValue(), 'Spare')
