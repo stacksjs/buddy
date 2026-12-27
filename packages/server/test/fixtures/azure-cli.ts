@@ -15,7 +15,7 @@ export function fixtureAzureCli(bin: string, directory: string) {
   const createResponseFailure = join(directory, 'azure-create-response-lost')
   const createDenied = join(directory, 'azure-create-denied')
   const viewerState = join(directory, 'azure-viewer')
-  writeFileSync(join(bin, 'az'), `#!/usr/bin/env bun
+  writeFileSync(join(bin, 'az'), `#!${process.execPath}
 import { existsSync, readFileSync } from 'node:fs'
 const argv = process.argv.slice(2)
 const opt = flag => argv[argv.indexOf(flag) + 1]

@@ -1,32 +1,44 @@
 /**
  * Run each workspace package's test suite from inside the package.
  *
- * The root `bun test` deliberately confines discovery to `tests/` —
- * bunfig.toml's `[test] root` explains the pantry symlink explosion that
- * forced it — so the suites under `packages/<name>/test` are invisible to it and
- * must be run with the package as the working directory, which is also what
- * gives each one its package-local resolution. Without this, CI green means
- * "the app tests pass" while the engine, server, contract, client and driver
- * suites never ran at all.
+ * Uses the active runtime (`process.execPath`, i.e. `home` under Home or `bun`
+ * under Bun, overridable via `HARNESS_RUNTIME`) so every workspace suite runs
+ * under the same runtime that launched this script.
  */
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import process from 'node:process'
 
+const args = process.argv.slice(2)
+const filterIdx = args.indexOf('--filter')
+const filter = filterIdx >= 0 ? args[filterIdx + 1] : undefined
+const noConfig = args.includes('--no-config')
+const runtime = process.env.HARNESS_RUNTIME || process.execPath
+const runtimeLabel = basename(runtime)
+
 let failed = false
+let passedPackages = 0
+let totalPackages = 0
 
 for (const name of readdirSync('packages').sort()) {
+  if (filter && name !== filter) continue
   const dir = join('packages', name)
   if (!existsSync(join(dir, 'test'))) continue
 
-  console.log(`\n── ${dir}`)
-  const result = spawnSync('bun', ['test'], { cwd: dir, stdio: 'inherit' })
-  if (result.status === 0) continue
+  totalPackages++
+  console.log(`\n-- ${dir} (${runtimeLabel} test)`)
+  const testArgs = noConfig ? ['test', '--no-config'] : ['test']
+  const result = spawnSync(runtime, testArgs, { cwd: dir, stdio: 'inherit' })
+  if (result.status === 0) {
+    passedPackages++
+    continue
+  }
   failed = true
   const reason = result.error?.message ?? (result.signal ? `terminated by ${result.signal}` : `exited with code ${result.status}`)
-  console.error(`${dir}: bun test ${reason}`)
+  console.error(`${dir}: ${runtimeLabel} test ${reason}`)
 }
 
+console.log(`\nPackages: ${passedPackages}/${totalPackages} passed (${runtimeLabel})`)
 process.exit(failed ? 1 : 0)

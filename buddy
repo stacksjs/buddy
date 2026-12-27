@@ -198,13 +198,21 @@ verify_pantry() {
   esac
 }
 
+is_usable_runtime() {
+  [ -n "$1" ] && [ -x "$1" ] && sh -c '"$1" --version >/dev/null 2>&1' sh "$1" 2>/dev/null
+}
+
+is_usable_home() {
+  [ "${HARNESS_RUNTIME:-}" != "bun" ] && is_usable_runtime "$1"
+}
+
 is_usable_bun() {
-  [ -x "$1" ] && sh -c '"$1" --version >/dev/null 2>&1' sh "$1" 2>/dev/null
+  [ "${HARNESS_RUNTIME:-}" != "home" ] && is_usable_runtime "$1"
 }
 
 # Run buddy with the correct PATH and NODE_PATH for pantry resolution.
 run_buddy() {
-  BUN_CMD="$1"
+  RUNTIME_CMD="$1"
   shift
 
   # When the framework SOURCE is vendored here (storage/framework/core) AND the
@@ -220,7 +228,7 @@ run_buddy() {
   # resolve the dist.
   # The probe has to look wherever this project actually installs: pantry-only
   # apps have no node_modules, so a node_modules-only probe reports "no src"
-  # for a vendored checkout and drops the flag — and then every import resolves
+  # for a vendored checkout and drops the flag - and then every import resolves
   # to a ./dist the vendored source has never built.
   CONDITIONS=""
   if [ -d "${ROOT_DIR}/storage/framework/core" ] \
@@ -238,42 +246,37 @@ run_buddy() {
   # for a pantry-installed app, and leaving it off is what makes `buddy` die on
   # `Cannot find module '@stacksjs/env'` from a preload.
   if [ -d "${PANTRY_DIR}" ] && [ -n "$(ls -A "${PANTRY_DIR}" 2>/dev/null)" ]; then
-    exec env PATH="${PANTRY_LOCAL_BIN}:${PATH}:${USER_LOCAL_BIN}" NODE_PATH="${ROOT_DIR}/node_modules:${PANTRY_DIR}${NODE_PATH:+:${NODE_PATH}}" "${BUN_CMD}" ${CONDITIONS} "${BUDDY_ENTRY}" "$@"
+    exec env PATH="${PANTRY_LOCAL_BIN}:${PATH}:${USER_LOCAL_BIN}" NODE_PATH="${ROOT_DIR}/node_modules:${PANTRY_DIR}${NODE_PATH:+:${NODE_PATH}}" "${RUNTIME_CMD}" ${CONDITIONS} "${BUDDY_ENTRY}" "$@"
   fi
-  exec env PATH="${PANTRY_LOCAL_BIN}:${PATH}:${USER_LOCAL_BIN}" "${BUN_CMD}" ${CONDITIONS} "${BUDDY_ENTRY}" "$@"
+  exec env PATH="${PANTRY_LOCAL_BIN}:${PATH}:${USER_LOCAL_BIN}" "${RUNTIME_CMD}" ${CONDITIONS} "${BUDDY_ENTRY}" "$@"
 }
 
-# Fast path: if pantry is already set up, run immediately. We deliberately
-# DO NOT run `pantry install` here — re-installing on every invocation
-# burned ~1s of `buddy --help` startup time (and made shell completion
-# unusable). Once the pantry directory exists and a bun is on PATH, we
-# trust that state until the user explicitly runs `bun install` or
-# `buddy install`. To force a refresh, set STACKS_FORCE_PANTRY=1.
+# Fast path: prefer the Home runtime when installed, then fall back to Bun.
+# Set HARNESS_HOME_BIN=/path/to/home or HARNESS_RUNTIME=home|bun to pin a runtime.
+if [ "${STACKS_FORCE_PANTRY:-}" != "1" ]; then
+  if is_usable_home "${HARNESS_HOME_BIN:-}"; then
+    run_buddy "${HARNESS_HOME_BIN}" "$@"
+  fi
+  if is_usable_home "${PANTRY_LOCAL_BIN}/home"; then
+    run_buddy "${PANTRY_LOCAL_BIN}/home" "$@"
+  fi
+  if command -v home >/dev/null 2>&1 && is_usable_home "$(command -v home)"; then
+    run_buddy "$(command -v home)" "$@"
+  fi
+  if is_usable_home "${USER_LOCAL_BIN}/home"; then
+    run_buddy "${USER_LOCAL_BIN}/home" "$@"
+  fi
+fi
+
 if is_usable_bun "${PANTRY_LOCAL_BIN}/bun" && [ "${STACKS_FORCE_PANTRY:-}" != "1" ]; then
   run_buddy "${PANTRY_LOCAL_BIN}/bun" "$@"
 fi
 
-if [ -d "${PANTRY_DIR}" ] && command -v bun >/dev/null 2>&1 && [ "${STACKS_FORCE_PANTRY:-}" != "1" ]; then
+if [ -d "${PANTRY_DIR}" ] && command -v bun >/dev/null 2>&1 && is_usable_bun "$(command -v bun)" && [ "${STACKS_FORCE_PANTRY:-}" != "1" ]; then
   run_buddy "$(command -v bun)" "$@"
 fi
 
-# A bun on PATH is enough. Pantry exists to PROVIDE a runtime and system
-# dependencies where none are installed; when the machine already has bun, there
-# is nothing for it to do here and bootstrapping one costs a great deal.
-#
-# This used to also require the pantry installer to be absent, which made the
-# check "is this a node_modules app" rather than "can we already run". Any
-# project shipping storage/framework/scripts/ therefore bootstrapped a
-# per-project pantry on first `./buddy` — including on a production box during
-# deploy, where it installed its own PostgreSQL into the release and prepended
-# that bin directory to PATH. Those binaries shadowed the box's working
-# wrappers and could not load libpq, so `db:backup` and `migrate` both died with
-# `error while loading shared libraries: libpq.so.5` on a machine whose psql had
-# been working the whole time.
-#
-# Provisioning system dependencies stays an explicit act: `pantry install`, or
-# `buddy install`.
-if command -v bun >/dev/null 2>&1 && [ "${STACKS_FORCE_PANTRY:-}" != "1" ]; then
+if command -v bun >/dev/null 2>&1 && is_usable_bun "$(command -v bun)" && [ "${STACKS_FORCE_PANTRY:-}" != "1" ]; then
   run_buddy "$(command -v bun)" "$@"
 fi
 
@@ -304,17 +307,25 @@ else
   pantry_bootstrap_failed=1
 fi
 
-# After install, try again
+# After install, try again (prefer Home, then Bun)
+if is_usable_home "${PANTRY_LOCAL_BIN}/home"; then
+  run_buddy "${PANTRY_LOCAL_BIN}/home" "$@"
+fi
+
 if is_usable_bun "${PANTRY_LOCAL_BIN}/bun"; then
   run_buddy "${PANTRY_LOCAL_BIN}/bun" "$@"
 fi
 
-if command -v bun >/dev/null 2>&1; then
+if command -v home >/dev/null 2>&1 && is_usable_home "$(command -v home)"; then
+  run_buddy "$(command -v home)" "$@"
+fi
+
+if command -v bun >/dev/null 2>&1 && is_usable_bun "$(command -v bun)"; then
   if [ "${pantry_bootstrap_failed}" = "1" ]; then
     echo "buddy: pantry bootstrap incomplete; falling back to the bun on PATH." >&2
   fi
   run_buddy "$(command -v bun)" "$@"
 fi
 
-echo "Pantry did not provide a local bun runtime." >&2
+echo "Pantry did not provide a local Home or Bun runtime." >&2
 exit 1

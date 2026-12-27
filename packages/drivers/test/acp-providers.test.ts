@@ -15,7 +15,7 @@ import { resolveDriver } from '../src/registry'
  */
 function makeAcpFixture(dir: string, options: { signedOut?: boolean } = {}): string {
   const scriptPath = join(dir, 'fake-acp-cli.mjs')
-  const code = `#!/usr/bin/env bun
+  const code = `#!${process.execPath}
 const args = process.argv.slice(2)
 if (args.includes('--version')) {
   console.log('fixture-acp 1.2.3')
@@ -170,7 +170,7 @@ describe('ACP provider conformance and custom ACP registry', () => {
     try {
       const log = join(dir, 'calls.jsonl')
       const bin = join(dir, 'recorder.mjs')
-      writeFileSync(bin, `#!/usr/bin/env bun
+      writeFileSync(bin, `#!${process.execPath}
 import { appendFileSync } from 'node:fs'
 const record = value => appendFileSync(${JSON.stringify(log)}, JSON.stringify(value) + '\\n')
 record({ args: process.argv.slice(2) })

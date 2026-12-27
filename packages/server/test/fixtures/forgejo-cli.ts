@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export function fixtureForgejoCli(bin: string) {
-  writeFileSync(join(bin, 'tea'), `#!/usr/bin/env bun
+  writeFileSync(join(bin, 'tea'), `#!${process.execPath}
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 export function fixtureGitLabCli(bin: string) {
   const path = join(bin, 'glab')
-  writeFileSync(path, `#!/usr/bin/env bun
+  writeFileSync(path, `#!${process.execPath}
 import { readFileSync, writeFileSync } from 'node:fs'
 const [command, endpoint, ...flags] = process.argv.slice(2)
 const statePath = ${JSON.stringify(join(bin, 'state.json'))}

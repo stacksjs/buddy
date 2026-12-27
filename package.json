@@ -4,9 +4,12 @@
   "version": "0.0.31",
   "private": true,
   "engines": {
+    "home": ">=0.1.0",
+    "pantry": ">=0.11.0",
     "bun": "1.3.14"
   },
-  "description": "An agent harness control surface — drive Claude Code, Codex, Cursor and friends from a native app.",
+  "packageManager": "pantry@0.11.239",
+  "description": "An agent harness control surface - drive Claude Code, Codex, Cursor and friends from a native app.",
   "author": "Chris Breuer <chris@stacksjs.org>",
   "contributors": [
     "Chris Breuer <chris@stacksjs.org>"
@@ -22,7 +25,9 @@
     "url": "https://github.com/stacksjs/harness/issues"
   },
   "scripts": {
-    "build:reset": "rm -rf node_modules && bun install && ./buddy generate:types && ./buddy lint:fix",
+    "build:reset": "rm -rf node_modules && pantry install && ./buddy generate:types && ./buddy lint:fix",
+    "install:deps": "pantry install",
+    "runtime:info": "./scripts/home-exec.sh --version && pantry --version",
     "buddy": "./buddy",
     "stacks": "./buddy",
     "setup": "./bootstrap",
@@ -56,10 +61,10 @@
     "release:major": "./buddy release --bump major",
     "changelog": "./buddy changelog",
     "generate": "./buddy generate",
-    "typecheck": "bun x --bun tsc --noEmit -p tsconfig.json --pretty false",
-    "typecheck:app": "bun x --bun tsc --noEmit -p tsconfig.json --pretty false",
-    "typecheck:clean": "bunx --bun rimraf storage/framework/.cache/typescript",
-    "types:check": "bun x --bun tsc --noEmit -p tsconfig.json --pretty false",
+    "typecheck": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",
+    "typecheck:app": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",
+    "typecheck:clean": "./scripts/home-exec.sh x rimraf storage/framework/.cache/typescript",
+    "types:check": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",
     "types:fix": "./buddy types:fix",
     "test": "./buddy test",
     "test:ui": "./buddy test:ui",
@@ -71,8 +76,8 @@
     "docs:artifacts:check": "./buddy docs:artifacts:check",
     "docs:links": "./buddy docs:links",
     "docs:links:check": "./buddy docs:links:check",
-    "deps:lockfile:check": "bun .github/scripts/check-lockfile-version.ts",
-    "test:packages": "bun .github/scripts/test-packages.ts",
+    "deps:lockfile:check": "./scripts/home-exec.sh run .github/scripts/check-lockfile-version.ts",
+    "test:packages": "./scripts/home-exec.sh run .github/scripts/test-packages.ts",
     "bud": "./buddy",
     "stx": "./buddy"
   },
@@ -93,10 +98,10 @@
   "git-hooks": {
     "pre-commit": {
       "staged-lint": {
-        "*.{js,ts,stx,json,yaml,yml,md}": "bun x --bun pickier lint --fix"
+        "*.{js,ts,stx,json,yaml,yml,md}": "./scripts/home-exec.sh x pickier lint --fix"
       }
     },
-    "commit-msg": "bun x gitlint --edit \"$1\""
+    "commit-msg": "./scripts/home-exec.sh x gitlint --edit \"$1\""
   },
   "devDependencies": {
     "better-dx": "^0.2.17",

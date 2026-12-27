@@ -74,7 +74,7 @@ export function fixtureGitHubCli(directory: string, repositories: Record<string,
     const { invisibleReply, ...shown } = previous
     if (invisibleReply) writeFileSync(state, JSON.stringify({ ...shown, replies: [...(shown.replies ?? []), invisibleReply] }))
   }
-  writeFileSync(join(bin, 'gh'), `#!/usr/bin/env bun
+  writeFileSync(join(bin, 'gh'), `#!${process.execPath}
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 

@@ -674,7 +674,7 @@ describe('codex account detection', () => {
     const workspacePath = mkdtempSync(join(tmpdir(), 'harness-codex-account-'))
     const binaryPath = join(workspacePath, 'codex-fixture')
     try {
-      writeFileSync(binaryPath, `#!/usr/bin/env bun
+      writeFileSync(binaryPath, `#!${process.execPath}
 import { createInterface } from 'node:readline';
 import { realpathSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
