@@ -1960,6 +1960,7 @@ const TOOL_DOT = `
   overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; opacity: .85;
 }
 [data-tool-detail][hidden] { display: none; }
+[data-sidebar-icon].i-hugeicons-alert-02 { color: var(--workspace-removed-text); opacity: 1; }
 .tool-dot { flex: none; display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: currentColor; opacity: 0.35; }
 [data-tool-state="running"] .tool-dot { background: rgb(245 158 11); opacity: 1; animation: tool-pulse 1.1s ease-in-out infinite; }
 [data-tool-state="ok"] .tool-dot { background: rgb(34 197 94); opacity: 0.9; }

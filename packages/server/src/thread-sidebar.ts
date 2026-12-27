@@ -4,6 +4,15 @@ import { activeThreadOrder, isTurnActive, threadShelf } from '@harness/engine'
 import { basename } from 'node:path'
 import { threadTitle } from './thread-search'
 
+/** What the row says about its thread, in its icon and in words for everyone who cannot see that. */
+function rowStatus(session: SessionState): { icon: string, status: string } {
+  if (session.state === 'awaiting-approval') return { icon: 'i-hugeicons-help-circle', status: 'Waiting for your approval' }
+  if (session.state === 'awaiting-input') return { icon: 'i-hugeicons-help-circle', status: 'Waiting for your answer' }
+  if (session.state === 'running') return { icon: 'i-hugeicons-loading-03', status: 'Working' }
+  if (session.state === 'failed' || session.turns.at(-1)?.status === 'failed') return { icon: 'i-hugeicons-alert-02', status: 'Last turn failed' }
+  return { icon: 'i-hugeicons-message-01', status: '' }
+}
+
 export function threadSidebarLayout(profileId: number, workspaces: WorkspaceState[], sessions: SessionState[]) {
   const activeSections = new Map(workspaces.filter(workspace => !workspace.scratch)
     .map(workspace => [workspace.id, `project-${workspace.id}`]))
@@ -23,8 +32,7 @@ export function threadSidebarLayout(profileId: number, workspaces: WorkspaceStat
     seq: session.lastSeq,
     activeSection: activeSections.get(session.workspaceId) ?? projectless,
     title: threadTitle(session),
-    icon: session.state === 'awaiting-approval' || session.state === 'awaiting-input' ? 'i-hugeicons-help-circle'
-      : session.state === 'running' ? 'i-hugeicons-loading-03' : 'i-hugeicons-message-01',
+    ...rowStatus(session),
     canSettle: !isTurnActive(session.state),
     canActivate: session.state !== 'stopped' && session.state !== 'running',
     canPin: session.state !== 'stopped',

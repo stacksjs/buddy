@@ -4,7 +4,7 @@ import type { threadSidebarLayout } from './thread-sidebar'
 const sectionSelector = '[data-sidebar-section], [data-arrangement-section]'
 const threadRowSelector = '[data-sidebar-row]:has(a[data-sidebar-item][href^="/s/"])'
 const targetRowSelector = `${threadRowSelector}, [data-arrangement-row]`
-const threadIcons = ['i-hugeicons-message-01', 'i-hugeicons-loading-03', 'i-hugeicons-help-circle']
+const threadIcons = ['i-hugeicons-message-01', 'i-hugeicons-loading-03', 'i-hugeicons-help-circle', 'i-hugeicons-alert-02']
 type ThreadLayout = ReturnType<typeof threadSidebarLayout>
 
 interface SidebarDrop {
@@ -300,7 +300,10 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
       const label = link.lastElementChild
       if (label) label.textContent = item.title
     }
-    if (link.title !== item.title) link.title = item.title
+    const title = item.status ? item.title + ' (' + item.status + ')' : item.title
+    if (link.title !== title) link.title = title
+    if (item.status) link.setAttribute('aria-description', item.status)
+    else link.removeAttribute('aria-description')
     const icon = link.querySelector('[data-sidebar-icon]')
     if (icon && item.icon && !icon.classList.contains(item.icon)) {
       icon.classList.remove(...threadIcons)
