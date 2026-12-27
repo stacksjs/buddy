@@ -6,7 +6,8 @@
  * disk, or overloaded) and #44714 (show CPU, memory, and disk in thread details).
  */
 
-import { statfsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { readFileSync, statfsSync } from 'node:fs'
 import { cpus, freemem, loadavg, totalmem } from 'node:os'
 
 export interface HostTelemetrySample {
@@ -15,6 +16,7 @@ export interface HostTelemetrySample {
   load1m: number
   loadRatio: number
   memoryTotalBytes: number
+  /** What a new program could still get, including cache the system would drop for it. */
   memoryFreeBytes: number
   memoryUsedBytes: number
   memoryUsedPct: number
@@ -28,6 +30,8 @@ export type HostWarningKind = 'low-memory' | 'low-disk' | 'cpu-overloaded'
 export interface HostWarning {
   kind: HostWarningKind
   severity: 'warning' | 'critical'
+  /** Short enough for the header. */
+  label: string
   message: string
 }
 
@@ -42,12 +46,48 @@ export interface HostTelemetryThresholds {
 
 const GiB = 1024 * 1024 * 1024
 
+export interface MemoryProbe {
+  platform: string
+  /** macOS: the kernel's own percentage of memory still available. */
+  memoryStatusLevel: () => string
+  /** Linux: `/proc/meminfo`. */
+  meminfo: () => string
+  free: () => number
+}
+
+const hostMemory: MemoryProbe = {
+  platform: process.platform,
+  memoryStatusLevel: () => spawnSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_level'], { encoding: 'utf8', timeout: 1000 }).stdout ?? '',
+  meminfo: () => readFileSync('/proc/meminfo', 'utf8'),
+  free: freemem,
+}
+
+/**
+ * `freemem()` counts the file cache as used. A healthy machine fills its memory
+ * with cache, so that number reads as nearly full all day. Both systems report
+ * what is really available; this asks them.
+ */
+export function availableMemory(totalBytes: number, probe: MemoryProbe = hostMemory): number {
+  try {
+    if (probe.platform === 'darwin') {
+      const level = probe.memoryStatusLevel().trim()
+      if (/^\d+$/.test(level) && Number(level) <= 100) return Math.round(totalBytes * Number(level) / 100)
+    }
+    if (probe.platform === 'linux') {
+      const available = /^MemAvailable:\s+(\d+) kB$/m.exec(probe.meminfo())
+      if (available) return Math.min(totalBytes, Number(available[1]) * 1024)
+    }
+  }
+  catch {}
+  return Math.min(totalBytes, Math.max(0, probe.free()))
+}
+
 export function sampleHostTelemetry(targetPath = process.cwd()): HostTelemetrySample {
   const cpuCount = Math.max(1, cpus().length)
   const [load1m = 0] = loadavg()
   const loadRatio = Number((load1m / cpuCount).toFixed(2))
   const memoryTotalBytes = Math.max(1, totalmem())
-  const memoryFreeBytes = Math.max(0, freemem())
+  const memoryFreeBytes = availableMemory(memoryTotalBytes)
   const memoryUsedBytes = Math.max(0, memoryTotalBytes - memoryFreeBytes)
   const memoryUsedPct = Number(((memoryUsedBytes / memoryTotalBytes) * 100).toFixed(1))
 
@@ -95,6 +135,7 @@ export function evaluateHostWarnings(
     warnings.push({
       kind: 'low-memory',
       severity: 'critical',
+      label: 'Memory low',
       message: `Host memory is critically low (${sample.memoryUsedPct}% used). Pause concurrent builds or threads to avoid freezes.`,
     })
   }
@@ -102,6 +143,7 @@ export function evaluateHostWarnings(
     warnings.push({
       kind: 'low-memory',
       severity: 'warning',
+      label: 'Memory low',
       message: `Host memory usage is high (${sample.memoryUsedPct}% used).`,
     })
   }
@@ -112,6 +154,7 @@ export function evaluateHostWarnings(
       warnings.push({
         kind: 'low-disk',
         severity: 'critical',
+        label: 'Disk almost full',
         message: `Host disk space is critically low (${freeGb} GB free). Clean up build artifacts or worktrees before starting more work.`,
       })
     }
@@ -119,6 +162,7 @@ export function evaluateHostWarnings(
       warnings.push({
         kind: 'low-disk',
         severity: 'warning',
+        label: 'Disk almost full',
         message: `Host disk space is running low (${freeGb} GB free).`,
       })
     }
@@ -128,6 +172,7 @@ export function evaluateHostWarnings(
     warnings.push({
       kind: 'cpu-overloaded',
       severity: 'critical',
+      label: 'CPU busy',
       message: `Host CPU is heavily overloaded (load ${sample.load1m} across ${sample.cpuCount} cores).`,
     })
   }
@@ -135,6 +180,7 @@ export function evaluateHostWarnings(
     warnings.push({
       kind: 'cpu-overloaded',
       severity: 'warning',
+      label: 'CPU busy',
       message: `Host CPU load is elevated (load ${sample.load1m} across ${sample.cpuCount} cores).`,
     })
   }

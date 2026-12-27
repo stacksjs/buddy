@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from '../src/host-telemetry'
+import { availableMemory, evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from '../src/host-telemetry'
 import { OperationStores, respondOperations } from '../src/operations-http'
 
 const GiB = 1024 * 1024 * 1024
@@ -21,6 +21,19 @@ describe('host resource telemetry and overload warnings', () => {
     expect(summary).toContain('CPU ')
     expect(summary).toContain('RAM ')
     expect(summary).toContain('Disk ')
+  })
+
+  it('counts cache the system can drop as available memory', () => {
+    const probe = { platform: 'darwin', memoryStatusLevel: () => '45\n', meminfo: () => '', free: () => 0.2 * GiB }
+    expect(availableMemory(20 * GiB, probe)).toBe(9 * GiB)
+    const meminfo = () => 'MemTotal:       20971520 kB\nMemFree:          204800 kB\nMemAvailable:   10485760 kB\n'
+    expect(availableMemory(20 * GiB, { ...probe, platform: 'linux', meminfo })).toBe(10 * GiB)
+  })
+
+  it('falls back to free memory when the system does not answer', () => {
+    const silent = { platform: 'darwin', memoryStatusLevel: () => '', meminfo: () => { throw new Error('missing') }, free: () => 3 * GiB }
+    expect(availableMemory(20 * GiB, silent)).toBe(3 * GiB)
+    expect(availableMemory(20 * GiB, { ...silent, platform: 'linux' })).toBe(3 * GiB)
   })
 
   it('triggers warning and critical alerts for low memory, low disk, and CPU overload', () => {

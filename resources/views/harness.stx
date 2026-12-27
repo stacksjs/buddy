@@ -491,7 +491,7 @@ defineClientPayload({
           class="hidden sm:inline-flex gap-1 items-center px-2 py-1 text-[11px] font-medium rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
         >
           <span class="inline-block size-3.5 i-hugeicons-alert-02" aria-hidden="true"></span>
-          <span class="truncate max-w-36" :text="hostHealthSummary()"></span>
+          <span :text="hostHealthLabel()"></span>
         </span>
         <a
           data-header-triage
@@ -2269,6 +2269,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const ssrInterrupted = state(initialInterrupted)
   const followingTranscript = state(true)
   const transcriptAnnouncement = state('')
+  const hostHealthLabel = state('')
   const hostHealthSummary = state('')
   const hostHealthSeverity = state('')
   const triageNextHref = state('')
@@ -11653,6 +11654,36 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     if (composerSoftwareKeyboard) event.preventDefault()
   }
 
+  async function readHeaderStatus(path) {
+    try {
+      const response = await fetch(path, { mode: 'same-origin' })
+      return response.ok ? await response.json() : null
+    }
+    catch { return null }
+  }
+
+  // Both change while a thread is only being read, so they are asked for again
+  // rather than kept from page load.
+  async function refreshHeaderStatus() {
+    if (changesVisibility() === 'hidden') return
+    const query = new URLSearchParams()
+    if (Number(activeProfile)) query.set('profile', String(activeProfile))
+    if (Number(activeSessionId)) query.set('exclude', String(activeSessionId))
+    const [health, triage] = await Promise.all([readHeaderStatus('/api/host/health'), readHeaderStatus('/api/triage?' + query)])
+    if (health) {
+      const worst = health.warnings.find(item => item.severity === 'critical') || health.warnings[0]
+      hostHealthSeverity.set(worst?.severity || '')
+      hostHealthLabel.set(worst?.label || '')
+      hostHealthSummary.set(worst ? worst.message + ' ' + health.summary : '')
+    }
+    if (triage) {
+      const next = triage.nextItem
+      triageNextHref.set(next?.href || '')
+      triageTooltip.set(next ? 'Go to ' + next.title + ': ' + next.summary : '')
+    }
+  }
+  useInterval(() => void refreshHeaderStatus(), 60_000)
+
   onMount(() => {
     const owner = (terminalKeyboardInput.current || promptRef.current)?.ownerDocument
     const view = owner?.defaultView?.visualViewport
@@ -11662,26 +11693,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       useEventListener('scroll', fitComposerKeyboardViewport, { target: view })
       fitComposerKeyboardViewport()
     }
-    void fetch('/api/host/health', { mode: 'same-origin' })
-      .then(response => response.ok ? response.json() : null)
-      .then((data) => {
-        if (!data || !Array.isArray(data.warnings) || data.warnings.length === 0) return
-        const hasCritical = data.warnings.some(item => item.severity === 'critical')
-        hostHealthSeverity.set(hasCritical ? 'critical' : 'warning')
-        hostHealthSummary.set(data.summary || data.warnings[0]?.message || 'Host load high')
-      })
-      .catch(() => {})
-    const triageQuery = new URLSearchParams()
-    if (typeof activeSessionId === 'number' && activeSessionId > 0) triageQuery.set('exclude', String(activeSessionId))
-    void fetch('/api/triage?' + triageQuery.toString(), { mode: 'same-origin' })
-      .then(response => response.ok ? response.json() : null)
-      .then((data) => {
-        const next = data?.nextItem
-        if (!next || !next.href || (next.category !== 'approval' && next.category !== 'input' && next.category !== 'failed')) return
-        triageNextHref.set(next.href)
-        triageTooltip.set('Triage: ' + next.title + ' (' + next.category + ')')
-      })
-      .catch(() => {})
+    void refreshHeaderStatus()
     if (typeof activeSessionId === 'number' && activeSessionId > 0) {
       void fetch('/api/composer/suggestions', {
         method: 'POST',
