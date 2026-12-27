@@ -4,14 +4,14 @@ import type { DesktopTailnetState } from '@harness/server/direct-environment'
 import type { CLI } from '@stacksjs/types'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { homedir, release } from 'node:os'
+import { release } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as pause } from 'node:timers/promises'
 import { runningHost } from '@harness/engine'
 import { directOrigin } from '@harness/server/direct-environment'
+import { resolveCraftExecutable } from '@stacksjs/desktop-build'
 import { ExitCode } from '@stacksjs/types'
 import { desktopSshConnection, openDesktopSsh, sshDestination, sshHarnessPort, sshProjectPath } from '../Support/desktop-ssh'
 import { openDesktopSshRoute } from '../Support/desktop-ssh-route'
@@ -34,19 +34,6 @@ import { openDesktopTailnet } from '../Support/tailscale'
  * the profile rail gets native translucency without reimplementing the sidebar
  * natively.
  */
-function resolveCraft(explicit?: string): string | null {
-  const candidates = [
-    explicit,
-    process.env.CRAFT_BIN,
-    join(process.cwd(), 'node_modules/.bin/craft'),
-    // The local Zig checkout, which is where the upstream fixes harness
-    // depends on (§10) actually live until they ship in a release.
-    join(homedir(), 'Documents/Projects/craft/packages/zig/zig-out/bin/craft'),
-    join(homedir(), 'Code/Tools/craft/packages/zig/zig-out/bin/craft'),
-  ].filter((c): c is string => Boolean(c))
-  return candidates.find(c => existsSync(c)) ?? Bun.which('craft')
-}
-
 /** The app's own window, on a host running on this machine. */
 function openLocalWindow(craftBin: string, url: string, dimensions: string[], tray: boolean) {
   return openWindow(craftBin, [
@@ -255,11 +242,13 @@ export default function (cli: CLI) {
         console.error('Use --local to start a host with --remote or --tray.')
         process.exit(ExitCode.FatalError)
       }
-      const craftBin = resolveCraft(options.craft || undefined)
-
-      if (!craftBin) {
-        console.error('Could not find the craft binary.')
-        console.error('Build it with `cd ~/Code/Tools/craft/packages/zig && zig build`, or set CRAFT_BIN.')
+      let craftBin: string
+      try {
+        // CRAFT_BIN wins over the installed Craft, for a build of your own.
+        craftBin = resolveCraftExecutable(options.craft || undefined)
+      }
+      catch (error) {
+        console.error(error instanceof Error ? error.message : String(error))
         process.exit(ExitCode.FatalError)
       }
 
