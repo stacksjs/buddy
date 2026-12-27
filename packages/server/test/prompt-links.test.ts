@@ -11,7 +11,7 @@ describe('linked prompts', () => {
   })
 
   it('rejects empty, hidden-only, unreadable, and oversized prompts', () => {
-    for (const params of [
+    for (const params of <Record<string, string>[]>[
       { prompt: '  ' }, { prompt: '\u200b\u200D' }, { prompt: 'x'.repeat(8001) },
       { prompt: 'test', repo: 'https://elsewhere.invalid/a/b' },
       { prompt: 'test', pr: 'a/b/0' },

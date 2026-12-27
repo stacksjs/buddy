@@ -15,6 +15,12 @@ function makeSession(overrides: Partial<SessionState> & { id: number, workspaceI
     lastSeq: 10,
     turns: [],
     checkpoints: [],
+    followUps: { entries: [], held: false },
+    pendingApprovals: [],
+    pendingInputs: [],
+    isolate: false,
+    worktreePath: '',
+    branch: '',
     ...overrides,
   }
 }

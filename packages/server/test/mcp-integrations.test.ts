@@ -223,7 +223,7 @@ describe('external agent enrollment and scoped tokens', () => {
         const response = await respondMcpIntegrations(stores, state, new Request(url), url)
         return { status: response.status, body: await response.json() as { servers: { name: string, enabled: boolean }[] } }
       }
-      expect((await listed('profile=1')).body).toEqual({ servers: [
+      expect((await listed('profile=1')).body).toEqual<unknown>({ servers: [
         { name: 'linear', transport: 'http', enabled: true, target: 'https://mcp.linear.example', keys: ['Authorization'], references: ['${MISSING_LINEAR_TOKEN_TEST}'] },
         { name: 'files', transport: 'stdio', enabled: false, target: 'npx -y "my files"', keys: ['ROOT'], references: [] },
       ] })

@@ -48,7 +48,7 @@ export class TestClient {
   }
 
   static async connect(url: string, token?: string): Promise<TestClient> {
-    const socket = token ? new WebSocket(url, { headers: { authorization: `Bearer ${token}` } }) : new WebSocket(url)
+    const socket = token ? new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as never) : new WebSocket(url)
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve()
       socket.onerror = () => reject(new Error('connect failed'))

@@ -45,8 +45,9 @@ export function recordHostPreview(source: HTMLCanvasElement) {
 type PreviewRecordingFrame = ImageBitmap | HTMLCanvasElement
 
 function recordPreviewFrames(host: Document, readFrame: () => PreviewRecordingFrame | Promise<PreviewRecordingFrame>) {
-  const mime = recordingMime()
-  if (!mime) throw new Error('This client does not support preview recording.')
+  const supported = recordingMime()
+  if (!supported) throw new Error('This client does not support preview recording.')
+  const mime: string = supported
   const result = Promise.withResolvers<File>()
   const canvas = host.createElement('canvas')
   const context = canvas.getContext('2d')
@@ -100,7 +101,7 @@ function recordPreviewFrames(host: Document, readFrame: () => PreviewRecordingFr
     encoder.addEventListener('stop', () => {
       stopTracks()
       if (endingError) return
-      const type = encoder.mimeType.split(';')[0] || mime.split(';')[0]
+      const type = (encoder.mimeType || mime).replace(/;.*/su, '')
       const file = new File(chunks, type === 'video/mp4' ? 'browser-preview.mp4' : 'browser-preview.webm', { type })
       if (file.size) result.resolve(file)
       else result.reject(new Error('The preview did not produce a recording.'))

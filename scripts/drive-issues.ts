@@ -98,6 +98,7 @@ const startHost = (port = 0) => serve({ port, databasePath, resolveDriver: kind 
         yield { type: 'assistant-delta', text: 'Fixture issue draft received.' }
         yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 }
       },
+      async respondApproval() {},
       async interrupt() {},
       async stop() {},
     }
@@ -1858,7 +1859,7 @@ try {
       'issue:73': [{ content: '+1', user: { id: 18, login: 'different-viewer' } }, { content: 'eyes', user: null }],
       'comment:702': [],
     }
-    if (!current.forgejo.comments.some(row => row.id === 801)) {
+    if (!current.forgejo.comments.some((row: any) => row.id === 801)) {
       current.forgejo.comments.push({ id: 801, body: 'Another issue', issue_url: forgejoBase + '/api/v1/repos/' + forgejoRepository + '/issues/74' })
     }
   })

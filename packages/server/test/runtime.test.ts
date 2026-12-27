@@ -63,7 +63,7 @@ async function serve(options: ServeOptions): Promise<HarnessServer> {
   // Let the OS choose the first listener. Keep that address on restart so
   // clients with the original endpoint exercise the real reconnect path.
   const host = await serveHarness({ ...options, port: options.port || port })
-  port = host.server.port
+  port = host.server.port!
   return host
 }
 
@@ -104,7 +104,7 @@ class Client {
       ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...(origin ? { origin } : {}),
     }
-    const socket = new WebSocket(url, { headers })
+    const socket = new WebSocket(url, { headers } as never)
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve()
       socket.onerror = () => reject(new Error('connect failed'))
@@ -897,7 +897,7 @@ describe('composer attachments', () => {
       const queue = {
         type: 'session.queue.add', sessionId, text: '',
         uploads: { scope: sessionScope, draft, ids: [second.id] },
-      } as const
+      } satisfies Command
       expect(await send('queue-files', queue)).toMatchObject({ t: 'dispatched', replayed: false })
       expect(await send('queue-files', queue)).toMatchObject({ t: 'dispatched', replayed: true })
       expect((await fetch(`${root}/${second.id}?${params(sessionScope)}`, { method: 'DELETE' })).status).toBe(409)
@@ -1209,7 +1209,7 @@ describe('Claude idle compaction', () => {
         expect(await client.waitFor('turn.completed', 3000, event => event.turnId === (shouldCompact ? 3 : 2))).toBeTruthy()
         send('idle-return', command)
         expect(await client.waitForDispatch('idle-return')).toMatchObject({ t: 'dispatched' })
-        expect(order).toEqual([
+        expect(order).toEqual<unknown>([
           ['Seed context', undefined],
           ...(shouldCompact ? [['/compact', 'claude-context']] : []),
           [command.text, 'claude-context'],
@@ -2083,12 +2083,12 @@ describe('a turn drives the provider', () => {
     const byKind = new Map<string, { status: string, message?: string, version?: string }>(
       catalog.drivers.map((entry: { kind: string }) => [entry.kind, entry]),
     )
-    expect(byKind.get('claude')).toEqual({ kind: 'claude', status: 'unauthenticated', message: 'Run `claude auth login` on this machine.' })
-    expect(byKind.get('codex')).toEqual({ kind: 'codex', status: 'unavailable', message: 'codex is not installed' })
+    expect(byKind.get('claude')).toEqual<unknown>({ kind: 'claude', status: 'unauthenticated', message: 'Run `claude auth login` on this machine.' })
+    expect(byKind.get('codex')).toEqual<unknown>({ kind: 'codex', status: 'unavailable', message: 'codex is not installed' })
     expect(byKind.get('opencode')?.message).toContain('within 25 seconds')
 
     // A ready driver has nothing to explain, so the row stays quiet.
-    expect(byKind.get('cursor')).toEqual({ kind: 'cursor', status: 'ready', version: '1.2.3' })
+    expect(byKind.get('cursor')).toEqual<unknown>({ kind: 'cursor', status: 'ready', version: '1.2.3' })
   })
 
   it('rates the installed provider version in the catalog', async () => {
@@ -2113,7 +2113,7 @@ describe('a turn drives the provider', () => {
     // Ready and unusable at once: the version that advertised a catalog it
     // then refused. The rating is what the row has to say.
     expect(byKind.get('codex')?.status).toBe('ready')
-    expect(byKind.get('codex')?.compatibility).toEqual({
+    expect(byKind.get('codex')?.compatibility).toEqual<unknown>({
       status: 'broken',
       message: 'This version of the CLI does not work with Harness. Use 0.172.0.',
       recommendedVersion: '0.172.0',
@@ -2122,8 +2122,8 @@ describe('a turn drives the provider', () => {
 
     // The same version number on a driver the table says nothing about, and a
     // prerelease of the supported line, are both left unrated.
-    expect(byKind.get('claude')).toEqual({ kind: 'claude', status: 'ready', version: '0.141.0' })
-    expect(byKind.get('opencode')).toEqual({ kind: 'opencode', status: 'ready', version: '0.171.0-alpha.13.2' })
+    expect(byKind.get('claude')).toEqual<unknown>({ kind: 'claude', status: 'ready', version: '0.141.0' })
+    expect(byKind.get('opencode')).toEqual<unknown>({ kind: 'opencode', status: 'ready', version: '0.171.0-alpha.13.2' })
   })
 
   it('refuses to launch a version that cannot run a turn, and sends once it is updated', async () => {
@@ -3288,7 +3288,7 @@ describe('a session can have a checkout of its own', () => {
         setup = await (await fetch(`${base}/project-setup`)).json()
       }
       expect(setup).toMatchObject({ status: 'completed', exitCode: 0, resumeKey: running.resumeKey })
-      expect(launches).toEqual([harness.engine.current.sessions.get(sessionId)?.worktreePath])
+      expect(launches).toEqual<unknown>([harness.engine.current.sessions.get(sessionId)?.worktreePath])
       turn('setup-second-turn')
       expect(await client.waitFor('turn.completed', 8000, payload => payload.turnId === 2)).toBeTruthy()
       expect(readFileSync(started, 'utf8')).toBe('started\n')
@@ -3611,7 +3611,7 @@ describe('a session can have a checkout of its own', () => {
       expect(await host.waitFor('turn.completed', 8000)).toBeTruthy()
       const ready = harness.engine.current.sessions.get(sessionId)?.combinedWorktree
       expect(ready?.checkouts).toHaveLength(1)
-      expect(opened).toEqual([ready?.path])
+      expect(opened).toEqual<unknown>([ready?.path])
       expect(readFileSync(log, 'utf8')).toBe('created\n')
       {
         using db = new Database(databasePath, { readonly: true })
@@ -4183,7 +4183,7 @@ done
             yield { type: 'assistant-delta', text: 'Updated both repositories.' }
             yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 }
           },
-          async interrupt() {}, async stop() {},
+          async respondApproval() {}, async interrupt() {}, async stop() {},
         }
       },
     }
@@ -4245,7 +4245,7 @@ describe('conversation rewind', () => {
             yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0, providerTurnId: `native-${started.length}` }
           },
           async rewind(input) {
-            checks.push(input.verifyOnly)
+            checks.push(input.verifyOnly === true)
             expect(input).toMatchObject({ providerSessionId: 'native-thread', beforeTurnId: 'native-2', newestTurnId: 'native-3', retainedTurnId: 'native-1' })
             return { outcome: 'rewound' }
           },
@@ -4439,7 +4439,7 @@ describe('conversation and file rewind', () => {
               yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0, providerTurnId: `native-${turns}` }
             },
             async rewind(input) {
-              checks.push(input.verifyOnly)
+              checks.push(input.verifyOnly === true)
               expect(input).toMatchObject({ providerSessionId: 'native-worktree-thread', beforeTurnId: 'native-2', newestTurnId: 'native-3', retainedTurnId: 'native-1' })
               if (scenario === 'new-edit') writeFileSync(join(workspacePath, keys.at(-1)!, 'shared.txt'), 'New local edit while Codex was rewinding.\n')
               if (scenario === 'provider-refuses') return { outcome: 'unchanged', message: 'Provider declined the rewind.' }
@@ -5669,7 +5669,7 @@ describe('approvals round-trip through the socket', () => {
       gate.resolve()
       expect(await first.waitFor('turn.completed')).toBeTruthy()
       expect(await second.waitFor('turn.completed')).toBeTruthy()
-      expect(delivered).toEqual([allowed ? allow : deny])
+      expect(delivered).toEqual<unknown>([allowed ? allow : deny])
       expect(approvals).toEqual([{ requestId: 'req_race', allow: allowed }])
       expect(first.payloads('approval.resolved')).toHaveLength(1)
       expect(second.payloads('approval.resolved')).toHaveLength(1)

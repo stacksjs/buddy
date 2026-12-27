@@ -48,6 +48,7 @@ const startHost = (port = 0) => serve({ port, databasePath, resolveDriver: kind 
       yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 } as const
     },
     async stop() {},
+    async respondApproval() {},
     async interrupt() {},
   } },
 }) })

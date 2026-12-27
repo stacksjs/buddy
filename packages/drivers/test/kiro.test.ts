@@ -117,7 +117,7 @@ it.each([
   try {
     const { ready, completed } = heldSteeringTurn(instance)
     await ready
-    expect(await instance.steer!('Prefer the simpler result.')).toBe(expected)
+    expect(await instance.steer!('Prefer the simpler result.')).toBe<unknown>(expected)
     expect((await completed).at(-1)?.type).toBe(steering === 'lost' ? 'error' : 'turn-complete')
   }
   finally {

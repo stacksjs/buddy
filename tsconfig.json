@@ -30,18 +30,19 @@
     "noUnusedLocals": false,
 
     /* Performance - worth keeping `skipLibCheck` on */
-    "incremental": true,
     "skipLibCheck": true
   },
   // `include` is not merged on extends — this list restates the framework's
-  // (with its paths re-rooted here) and adds the app's own `types/`, which
-  // the inherited list cannot see. Keep both in step.
+  // (with its paths re-rooted here) and adds the app's own `types/` and the
+  // Harness packages, which the inherited list cannot see. Keep both in step.
+  // Tests and scripts have their own config: tsconfig.tests.json.
   "include": [
     "types/**/*.d.ts",
     "storage/framework/types/**/*.d.ts",
     "app/**/*.ts",
     "config/**/*.ts",
     "resources/**/*.ts",
-    "routes/**/*.ts"
+    "routes/**/*.ts",
+    "packages/*/src/**/*.ts"
   ]
 }

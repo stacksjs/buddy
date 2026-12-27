@@ -60,10 +60,10 @@ test('closes a host session acknowledged after the preview pane has closed', asy
   const controller = new AbortController()
   const creation = Promise.withResolvers<Response>()
   const requests: string[] = []
-  const mocked = spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+  const mocked = spyOn(globalThis, 'fetch').mockImplementation(((input: RequestInfo | URL, init?: RequestInit) => {
     requests.push(init?.method + ' ' + input)
     return init?.method === 'POST' ? creation.promise : Promise.resolve(new Response(null, { status: 204 }))
-  })
+  }) as typeof fetch)
   try {
     const { canvas } = canvasFixture()
     const pending = followHostPreview(canvas, 420, address, controller.signal, () => {})
@@ -78,13 +78,13 @@ test('closes a host session acknowledged after the preview pane has closed', asy
 test('releases the host session when navigation starts with a frame request in flight', async () => {
   const requested = Promise.withResolvers<void>()
   const requests: string[] = []
-  const mocked = spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+  const mocked = spyOn(globalThis, 'fetch').mockImplementation(((input: RequestInfo | URL, init?: RequestInit) => {
     requests.push((init?.method || 'GET') + ' ' + input)
     if (init?.method === 'POST') return Promise.resolve(Response.json({ id }, { status: 201 }))
     if (init?.method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }))
     requested.resolve()
     return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true }))
-  })
+  }) as typeof fetch)
   try {
     const { canvas, page } = canvasFixture()
     const pending = followHostPreview(canvas, 420, address, new AbortController().signal, () => {})
@@ -115,7 +115,7 @@ test('ends queued input when interaction stops while keeping the preview open', 
   const receivedInput = Promise.withResolvers<void>()
   const registered = Promise.withResolvers<SendPreviewInput>()
   const inputs: string[] = []
-  const mocked = spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+  const mocked = spyOn(globalThis, 'fetch').mockImplementation((async (_input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') return Response.json({ id }, { status: 201 })
     if (init?.method === 'DELETE') return new Response(null, { status: 204 })
     if (init?.method === 'PATCH') {
@@ -125,7 +125,7 @@ test('ends queued input when interaction stops while keeping the preview open', 
       return new Response(null, { status: 204 })
     }
     return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true }))
-  })
+  }) as typeof fetch)
   try {
     const { canvas } = canvasFixture()
     const pending = followHostPreview(canvas, 420, address, playback.signal, () => {}, registered.resolve)

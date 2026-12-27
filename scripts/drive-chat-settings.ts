@@ -80,6 +80,7 @@ const host = await serve({
         async respondApproval() { approval.resolve() },
         async respondInput() { question.resolve() },
         async steer(text) { steered.push(text); return 'delivered' },
+        async interrupt() {},
         async stop() {
           tools.resolve()
           approval.resolve()

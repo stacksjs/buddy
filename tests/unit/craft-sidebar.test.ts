@@ -14,7 +14,7 @@ interface TestCraftBridge {
   _sidebarSelectHandler?: (event: CraftSidebarSelectEvent) => void
 }
 
-const runtime = globalThis as typeof globalThis & {
+const runtime = globalThis as unknown as {
   craft?: TestCraftBridge
   __craftNativeSidebar?: boolean
   location?: { search?: string }

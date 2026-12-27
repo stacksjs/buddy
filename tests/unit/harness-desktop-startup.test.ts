@@ -18,7 +18,7 @@ test('the desktop startup preference stores only a normalized host address', asy
       saveDesktopStartup(path, { kind: 'direct', origin: 'http://host-b.example:9191' }),
     ])
     const startup = await readDesktopStartup(path)
-    expect(['http://host-a.example:8181', 'http://host-b.example:9191']).toContain(startup?.kind === 'direct' && startup.origin)
+    expect(['http://host-a.example:8181', 'http://host-b.example:9191']).toContain(startup?.kind === 'direct' ? startup.origin : '')
     expect(await readdir(root)).toEqual(['desktop-startup'])
     const ssh = { kind: 'ssh', host: 'user@research-box', port: 8181, project: '/srv/harness' } as const
     await saveDesktopStartup(path, ssh)

@@ -61,7 +61,7 @@
     "release:major": "./buddy release --bump major",
     "changelog": "./buddy changelog",
     "generate": "./buddy generate",
-    "typecheck": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",
+    "typecheck": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false && ./scripts/home-exec.sh tsc --noEmit -p tsconfig.tests.json --pretty false",
     "typecheck:app": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",
     "typecheck:clean": "./scripts/home-exec.sh x rimraf storage/framework/.cache/typescript",
     "types:check": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",

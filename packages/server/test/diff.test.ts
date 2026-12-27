@@ -39,7 +39,7 @@ it('attaches review conversations to the matching side and preserves unanchored 
   ].join('\n')
   const conversation = (id: string, side: 'before' | 'after', line: number, outdated = false): ReviewConversation => ({
     id, anchor: id, path: 'report.txt', side, line, outdated, location: '', isResolved: false,
-    viewerCanResolve: true, viewerCanUnresolve: false, viewerCanReply: true, replyIntent: id, comments: [], nextComments: null, previousComments: null,
+    viewerCanResolve: true, viewerCanUnresolve: false, viewerCanReply: true, replyIntent: crypto.randomUUID(), comments: [], nextComments: null, previousComments: null,
   })
   const sections = placeReviewConversations(patch, [
     conversation('added', 'after', 1),
@@ -76,7 +76,7 @@ it('marks whitespace-only replacement pairs while preserving review anchors and 
   const comment: ReviewConversation = {
     id: 'reviewed', anchor: 'thread-reviewed', path: 'fixture.txt', side: 'after', line: 3, outdated: false,
     location: '', isResolved: false, viewerCanResolve: false, viewerCanUnresolve: false, viewerCanReply: false,
-    replyIntent: '', comments: [], nextComments: null, previousComments: null,
+    replyIntent: crypto.randomUUID(), comments: [], nextComments: null, previousComments: null,
   }
   const sections = placeReviewConversations(patch, [comment])
   const rows = sections.flatMap(section => section.rows)

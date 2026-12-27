@@ -18,7 +18,7 @@ describe('dashboard model query input', () => {
   it('rejects an invalid model slug before deriving a table name', async () => {
     const response = await ModelShowAction.handle({
       getParam: () => '1',
-    }) as Response
+    } as never) as Response
 
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({

@@ -192,7 +192,7 @@ it('answers the task endpoints and keeps a save apart from a pause and a removal
     // What to do is said, not inferred: a body with no action is refused rather
     // than taken for a save.
     expect((await post({ title: 'x', prompt: 'y', mode: 'webhook' })).status).toBe(400)
-    expect((await post({ action: 'save', ...save, mode: 'nope' })).status).toBe(400)
+    expect((await post({ ...save, mode: 'nope' })).status).toBe(400)
     expect((await post({ action: 'enable', id: task.task.id, enabled: false })).status).toBe(200)
     expect(runner.listScheduledTasks(1).tasks[0]).toMatchObject({ enabled: false })
     expect((await post({ action: 'enable', id: crypto.randomUUID(), enabled: false })).status).toBe(404)
@@ -211,7 +211,7 @@ it('answers the task endpoints and keeps a save apart from a pause and a removal
 it('fires a due task into a thread carrying its prompt, and only once', async () => {
   await withRunner(async (runner, directory, agents) => {
     const saved = runner.saveScheduledTask(1, {
-      action: 'save', title: 'Hourly sweep', prompt: 'Check the queue.', mode: 'interval', everyMinutes: '60',
+      title: 'Hourly sweep', prompt: 'Check the queue.', mode: 'interval', everyMinutes: '60',
     })
     const id = 'task' in saved ? saved.task.id : ''
     const missed = runner.saveScheduledTask(1, { ...save, title: 'Missed triage' })
@@ -256,7 +256,7 @@ it('fires a due task into a thread carrying its prompt, and only once', async ()
 
     // A paused task is passed over even when its time has come.
     const paused = runner.saveScheduledTask(1, {
-      action: 'save', title: 'Paused sweep', prompt: 'Check nothing.', mode: 'interval', everyMinutes: '60',
+      title: 'Paused sweep', prompt: 'Check nothing.', mode: 'interval', everyMinutes: '60',
     })
     const pausedId = 'task' in paused ? paused.task.id : ''
     const second = new Database(join(directory, 'state.sqlite'))

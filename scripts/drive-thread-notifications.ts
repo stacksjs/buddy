@@ -139,7 +139,7 @@ try {
   let watching = Promise.withResolvers<void>()
   const heardSound = Promise.withResolvers<void>()
   const messages: Array<{ body: string, title: string, tag: string }> = []
-  await page.exposeFunction('recordThreadNotification', notification => { messages.push(notification) })
+  await page.exposeFunction('recordThreadNotification', (notification: any) => { messages.push(notification) })
   await page.exposeFunction('recordThreadSound', () => heardSound.resolve())
   await page.addInitScript(() => {
     Object.defineProperty(Document.prototype, 'hasFocus', {
@@ -362,7 +362,7 @@ try {
   const mobileErrors: string[] = []
   mobile.on('pageerror', error => mobileErrors.push(error.message))
   await mobile.addInitScript(() => {
-    const fixture = window as Window & { craft?: unknown, installFixtureCraft?: () => void }
+    const fixture = window as unknown as { craft?: unknown, installFixtureCraft?: () => void }
     fixture.installFixtureCraft = () => {
       fixture.craft = {
         platform: 'ios',

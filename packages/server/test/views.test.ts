@@ -52,13 +52,19 @@ function session(overrides: Partial<SessionState> = {}): SessionState {
     lastSeq: 3,
     turns: [turn()],
     checkpoints: [],
+    followUps: { entries: [], held: false },
+    pendingApprovals: [],
+    pendingInputs: [],
+    isolate: false,
+    worktreePath: '',
+    branch: '',
     ...overrides,
   }
 }
 
 /** Likewise for profiles, whose icon/tint/position arrived the same way. */
 function profile(overrides: Partial<ProfileState> = {}): ProfileState {
-  return { id: 1, name: 'Personal', icon: '', tint: '', position: 0, workspaceIds: [10, 11], ...overrides }
+  return { id: 1, name: 'Personal', icon: '', tint: '', position: 0, workspaceIds: [10, 11], mcpServers: [], ...overrides }
 }
 
 function stateWith(): HarnessState {
@@ -502,12 +508,13 @@ describe('viewProps — shaping the read model for the page', () => {
 
   it('renders the host settings and the keyboard defaults the page needs', () => {
     const state = stateWith()
-    state.settings = { defaultDriver: 'codex', followUpBehavior: 'steer' }
+    state.settings = { ...state.settings, defaultDriver: 'codex', followUpBehavior: 'steer' }
     const props = viewProps(state, { serverUrl: 'ws://x/ws' })
 
     // Rendered, not read from the browser store: the page must paint this
     // host's answer rather than one client's and then correct itself.
-    expect(props.hostSettings).toEqual({ defaultDriver: 'codex', followUpBehavior: 'steer' })
+    expect(props.hostSettings).toEqual(state.settings)
+    expect(props.hostSettings).toMatchObject({ defaultDriver: 'codex', followUpBehavior: 'steer' })
     // A copy, so a later render cannot be served a settings object the page
     // mutated.
     expect(props.hostSettings).not.toBe(state.settings)
@@ -633,7 +640,7 @@ describe('tool calls reach the page', () => {
     const state = stateWith()
     state.sessions.get(100)!.turns = [turn({ toolCalls: calls })]
     const props = viewProps(state, { sessionId: 100, serverUrl: 'ws://x/ws' })
-    return (props.activeSession as { turns: Array<{ toolCalls: Array<{ state: string, name: string }> }> }).turns[0].toolCalls
+    return (props.activeSession as unknown as { turns: Array<{ toolCalls: Array<{ state: string, name: string }> }> }).turns[0].toolCalls
   }
 
   it('renders three states, not two', () => {
@@ -666,7 +673,7 @@ describe('the revert control', () => {
       checkpoints: checkpoints.map(c => ({ ...c, vcsRef: 'abc123', reverted: false })),
     }))
     const props = viewProps(state, { sessionId: 100, serverUrl: 'ws://x/ws' })
-    return (props.activeSession as { turns: Array<{ id: number, checkpointId: number }> }).turns
+    return (props.activeSession as unknown as { turns: Array<{ id: number, checkpointId: number }> }).turns
   }
 
   it('offers a turn the snapshot taken before it ran', () => {

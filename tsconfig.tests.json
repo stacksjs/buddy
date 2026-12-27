@@ -1,0 +1,15 @@
+{
+  // Tests and scripts are as strict as the app, except that an index into a
+  // fixture is not checked for being empty: a wrong one fails the test anyway.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": false
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "storage/framework/types/**/*.d.ts",
+    "packages/*/test/**/*.ts",
+    "tests/**/*.ts",
+    "scripts/**/*.ts"
+  ]
+}

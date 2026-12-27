@@ -38,6 +38,8 @@ const host = await serve({ port: 0, databasePath, resolveDriver: () => ({
         yield { type: 'assistant-delta', text: answer }
         yield { type: 'turn-complete', finalResponse: answer, tokensIn: 1, tokensOut: 1, costMicros: 0 }
       },
+      async respondApproval() {},
+      async interrupt() {},
       async stop() { gate.resolve() },
     }
   },

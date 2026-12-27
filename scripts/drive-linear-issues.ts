@@ -402,6 +402,7 @@ const startHost = (port = 0) => serve({ port, databasePath, resolveDriver: kind 
       yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 } as const
     },
     async stop() {},
+    async respondApproval() {},
     async interrupt() {},
   } },
 }) })
@@ -727,7 +728,7 @@ try {
   await page.getByRole('link', { name: 'Edit description' }).click()
   assert.equal(await textField.inputValue(), '')
   assert.equal(issue.description, null)
-  assert.equal(textWrites.at(-1)?.description, '')
+  assert.equal((textWrites.at(-1) as Record<string, string> | undefined)?.description, '')
   await textEditor.getByRole('link', { name: 'Cancel' }).click()
 
   const statusMenu = page.locator('[data-issue-status-menu]')

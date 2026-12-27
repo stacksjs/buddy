@@ -55,7 +55,7 @@ afterEach(() => {
 
 describe('composer attachments while the host is away', () => {
   it('holds a file the host could not be reached for, and keeps its bytes', async () => {
-    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch
+    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch
     const { actions, files, sources } = harness()
 
     actions.add([attachment()])
@@ -70,7 +70,7 @@ describe('composer attachments while the host is away', () => {
   })
 
   it('uploads what was waiting once the host answers, and lets go of the bytes', async () => {
-    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch
+    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch
     const { actions, files, sources } = harness()
     actions.add([attachment()])
     await settle()
@@ -95,7 +95,7 @@ describe('composer attachments while the host is away', () => {
       async get({ scope, draft }, key) { return saved.get(`${scope}/${draft}/${key}`) },
       async remove({ scope, draft }, key) { saved.delete(`${scope}/${draft}/${key}`) },
     }
-    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch
+    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch
     const draft = harness({ cache })
     draft.actions.add([attachment()])
     await settle()
@@ -103,7 +103,7 @@ describe('composer attachments while the host is away', () => {
 
     const reloaded = harness({ cache, initial: structuredClone(draft.files()) })
     expect(reloaded.sources.size).toBe(0)
-    globalThis.fetch = (() => Promise.resolve(Response.json({ error: 'Retry the upload.' }, { status: 503 }))) as typeof fetch
+    globalThis.fetch = (() => Promise.resolve(Response.json({ error: 'Retry the upload.' }, { status: 503 }))) as unknown as typeof fetch
     await reloaded.actions.retryPending()
     expect(reloaded.files()[0]).toMatchObject({ status: 'failed', durable: true })
     expect(saved.size).toBe(1)
@@ -119,7 +119,7 @@ describe('composer attachments while the host is away', () => {
   })
 
   it('leaves a refusal alone, because retrying it would get the same answer', async () => {
-    globalThis.fetch = (() => Promise.resolve(Response.json({ error: 'That file type is not accepted.' }, { status: 415 }))) as typeof fetch
+    globalThis.fetch = (() => Promise.resolve(Response.json({ error: 'That file type is not accepted.' }, { status: 415 }))) as unknown as typeof fetch
     const { actions, files } = harness()
     actions.add([attachment('clip.bin')])
     await settle()
@@ -162,7 +162,7 @@ describe('composer attachments while the host is away', () => {
   })
 
   it('does nothing while composer input is blocked', async () => {
-    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch
+    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch
     const { actions, files } = harness({ inputBlocked: () => true })
 
     actions.add([attachment()])

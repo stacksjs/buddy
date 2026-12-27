@@ -73,6 +73,7 @@ try {
           yield { type: 'assistant-delta', text: 'Fixture reviewed the connected issue.' }
           yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 }
         },
+        async respondApproval() {},
         async interrupt() {},
         async stop() {},
       }

@@ -42,7 +42,7 @@ describe('dashboard API authentication', () => {
         user: { id: 1, name: 'Test Operator', email: 'operator@example.test' },
       })
     })
-    globalThis.fetch = fetchMock as typeof fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
 
     const result = await useAuth().register({
       name: 'Test Operator',
@@ -67,7 +67,7 @@ describe('dashboard API authentication', () => {
     const fetchMock = mock(async (_input: RequestInfo | URL, _init?: RequestInit) => {
       return Response.json({ ok: true })
     })
-    globalThis.fetch = fetchMock as typeof fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
 
     await dashboardApi('/api/dashboard/test', {
       method: 'POST',
@@ -89,7 +89,7 @@ describe('dashboard API authentication', () => {
     formData.append('path', 'images')
     formData.append('files', new File(['image'], 'photo.jpg', { type: 'image/jpeg' }))
     const fetchMock = mock(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ uploaded: [] }))
-    globalThis.fetch = fetchMock as typeof fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
 
     await dashboardApi('/api/dashboard/files/uploads', {
       method: 'POST',
@@ -105,10 +105,10 @@ describe('dashboard API authentication', () => {
   })
 
   it('keeps failed logins unauthenticated and returns the server message', async () => {
-    const fetchMock = mock(async () => {
+    const fetchMock = mock(async (_input: RequestInfo | URL, _init?: RequestInit) => {
       return Response.json({ message: 'Invalid credentials' }, { status: 422 })
     })
-    globalThis.fetch = fetchMock as typeof fetch
+    globalThis.fetch = fetchMock as unknown as typeof fetch
 
     const result = await useAuth().login({
       email: 'operator@example.test',
@@ -118,7 +118,7 @@ describe('dashboard API authentication', () => {
     expect(result).toEqual({ message: 'Invalid credentials' })
     expect(useAuth().getToken()).toBe('')
     const [path, options] = fetchMock.mock.calls[0]
-    expect(path).toBe('/login')
+    expect(path).toBe<unknown>('/login')
     expect(options?.credentials).toBe('same-origin')
     expect(options?.headers).toMatchObject({
       'Content-Type': 'application/json',

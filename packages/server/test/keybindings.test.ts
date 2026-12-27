@@ -421,7 +421,7 @@ describe('the override store', () => {
     const storage = fakeStorage()
     const store = createKeybindingStore(storage)
     const result = store.save('transcript.find', 'Mod+K')
-    expect(result).toEqual({ ok: false, reason: 'conflict', command: keybindingCommands.find(c => c.id === 'thread.search') })
+    expect(result).toEqual<unknown>({ ok: false, reason: 'conflict', command: keybindingCommands.find(c => c.id === 'thread.search') })
     expect(storage.value).toBeNull()
     expect(store.read().bindings['transcript.find']).toBe('Mod+F')
   })

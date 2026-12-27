@@ -269,7 +269,7 @@ async function verifyPi(): Promise<void> {
   {
     using db = new Database(dbPath)
     db.query('INSERT INTO provider_instances (id, profile_id, driver_kind, binary_path, resolved_home, config) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(1, profile, 'pi', binary, home, JSON.stringify({ name: 'Work' }))
+      .run(1, profile, 'pi', binary ?? null, home, JSON.stringify({ name: 'Work' }))
   }
   if (process.env.HARNESS_PI_SCENARIO === 'restart') {
     await verifyRestartContinuation()
@@ -576,7 +576,7 @@ async function verifyPi(): Promise<void> {
   await sendForkPrompt('child continuation')
   const childRequest = forkPrompts.find(request => request.prompt === 'child continuation')
   assert.ok(childRequest?.history.includes('Pi saved retained source response.'))
-  assert.ok(!childRequest.history.includes('later parent response'))
+  assert.ok(!childRequest?.history.includes('later parent response'))
   assert.equal(childRecord().providerSessionId, childFile)
 
   const grandchild = await forkReply('retained source response', child)
@@ -586,12 +586,12 @@ async function verifyPi(): Promise<void> {
   await sendForkPrompt('grandchild continuation')
   const grandchildRequest = forkPrompts.find(request => request.prompt === 'grandchild continuation')
   assert.ok(grandchildRequest?.history.includes('Pi saved retained source response.'))
-  assert.ok(!grandchildRequest.history.includes('Pi fork fixture: child continuation.'))
+  assert.ok(!grandchildRequest?.history.includes('Pi fork fixture: child continuation.'))
   await openThread(original)
   await sendForkPrompt('parent continuation')
   const parentRequest = forkPrompts.find(request => request.prompt === 'parent continuation')
   assert.ok(parentRequest?.history.includes('Pi saved later parent response.'))
-  assert.ok(!parentRequest.history.includes('child continuation'))
+  assert.ok(!parentRequest?.history.includes('child continuation'))
   assert.equal(record().providerSessionId, sourceFile)
 
   const shared = derivedId('pi-native-shared-fork-source')
@@ -623,7 +623,7 @@ export default function (pi) {
   {
     using db = new Database(dbPath)
     db.query('INSERT INTO provider_instances (id, profile_id, driver_kind, binary_path, resolved_home, config) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(2, profile, 'pi', binary, alternateHome, JSON.stringify({ name: 'Alternate & team' }))
+      .run(2, profile, 'pi', binary ?? null, alternateHome, JSON.stringify({ name: 'Alternate & team' }))
   }
   await page.setViewportSize(viewport)
   await openThread(shared)
@@ -656,7 +656,7 @@ export default function (pi) {
       && (document.scrollingElement?.scrollWidth ?? 0) <= innerWidth
   }), true)
   await shot('pi-handoff-large-text-360x800')
-  await largerText.evaluate(style => style.remove())
+  await largerText.evaluate(style => (style as Element).remove())
   host.stop()
   {
     using db = new Database(dbPath)
@@ -672,14 +672,14 @@ export default function (pi) {
   await sendForkPrompt('continue after native command')
   const handoff = forkPrompts.find(request => request.prompt === 'continue after native command')
   assert.ok(handoff?.input.includes('Pi saved same folder response.'))
-  assert.ok(!handoff.input.includes(slashCommand))
+  assert.ok(!handoff?.input.includes(slashCommand))
   const continuedFile = host.engine.current.sessions.get(shared)?.providerSessionId
   assert.ok(continuedFile?.startsWith(alternateHome + '/'))
   assert.equal(host.engine.current.sessions.get(shared)?.providerInstanceId, 2)
   await sendForkPrompt('continue without a second import')
   const followUp = forkPrompts.find(request => request.prompt === 'continue without a second import')
   assert.ok(followUp?.history.includes('Pi saved same folder response.'))
-  assert.ok(!followUp.input.includes('Saved conversation history.'))
+  assert.ok(!followUp?.input.includes('Saved conversation history.'))
   assert.equal(host.engine.current.sessions.get(shared)?.providerSessionId, continuedFile)
   await sizes('pi-handoff-after-restart', page.getByText('Pi saved continue after native command.', { exact: true }))
 

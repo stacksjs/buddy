@@ -142,7 +142,7 @@ it.each([true, false])('applies only Claude’s suggested tool rules when eligib
     const events = instance.startTurn({ text: 'Read a sample file' })[Symbol.asyncIterator]()
     const event = (await events.next()).value
     if (event?.type !== 'approval-request') throw new Error('The SDK did not request an approval.')
-    const scoped = event.choices?.find(choice => choice.scope === 'session')
+    const scoped = event.choices?.find((choice: any) => choice.scope === 'session')
     expect(Boolean(scoped)).toBe(eligible)
     if (scoped) expect(scoped.detail).toBe('Read(sample.txt)')
     await instance.respondApproval(event.requestId, true, undefined, scoped

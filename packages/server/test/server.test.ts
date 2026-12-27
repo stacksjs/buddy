@@ -1,6 +1,6 @@
 import type { CommandEnvelope } from '@harness/contract'
 import type { ProviderEvent, StartTurnInput } from '@harness/drivers'
-import type { HarnessServer } from '../src/server'
+import type { HarnessServer, ServeOptions } from '../src/server'
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -79,7 +79,7 @@ beforeEach(async () => {
   const dbPath = join(dir, 'test.sqlite')
   prepareDatabase(dbPath)
   harness = await serve({ port: 0, databasePath: dbPath })
-  port = harness.server.port
+  port = harness.server.port!
 })
 
 afterEach(() => {
@@ -784,7 +784,7 @@ describe('workflow agent steps', () => {
   function fixtures(answer: (prompt: string, number: number) => string | 'hold' | 'fail') {
     const launched: string[] = []
     const interrupted: string[] = []
-    const resolveDriver: NonNullable<Parameters<typeof serve>[0]['resolveDriver']> = kind => kind === 'codex' ? {
+    const resolveDriver: NonNullable<ServeOptions['resolveDriver']> = kind => kind === 'codex' ? {
       kind,
       async probe() { return { status: 'ready' } },
       async create() {
@@ -818,7 +818,7 @@ describe('workflow agent steps', () => {
   async function restart(file: string, resolveDriver: ReturnType<typeof fixtures>['resolveDriver']) {
     harness.stop()
     harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite'), workflowDirectory: file, resolveDriver })
-    port = harness.server.port
+    port = harness.server.port!
   }
 
   async function setup(source: string, resolveDriver: ReturnType<typeof fixtures>['resolveDriver']) {
@@ -867,7 +867,7 @@ describe('workflow agent steps', () => {
     `, fake.resolveDriver)
     const id = await start('report', 'report')
     const ready = await until(id, view => view.questions.length === 1 && view.run.status === 'waiting')
-    const analysis = ready.steps.find(step => step.kind === 'agent')
+    const analysis = ready.steps.find((step: any) => step.kind === 'agent')
     expect(analysis).toMatchObject({ name: 'Inspect fixture', status: 'completed', attempts: 2, turnId: 2, result: { ok: true } })
     const thread = analysis.sessionId
     expect(fake.launched).toHaveLength(2)
@@ -878,12 +878,12 @@ describe('workflow agent steps', () => {
     expect((await post('signal', { runId: id, wait: 'Review output', value: { choice: 'Yes' } })).ok).toBe(true)
     const done = await until(id, view => view.run.status === 'completed')
     expect(done.run.result).toEqual({ analysis: { ok: true }, report: 'Prepared the report.', decision: 'Yes' })
-    expect(done.steps.find(step => step.name === 'Write report')).toMatchObject({ kind: 'agent', sessionId: thread, turnId: 3, attempts: 1 })
+    expect(done.steps.find((step: any) => step.name === 'Write report')).toMatchObject({ kind: 'agent', sessionId: thread, turnId: 3, attempts: 1 })
     expect(fake.launched).toHaveLength(3)
     expect(harness.engine.current.sessions.size).toBe(1)
     const browserView = await fetch(address('view') + '&run=' + id + '&transcript=' + thread + '&transcript=999999').then(response => response.json())
     const source = '/workflows/thread?profile=' + profile + '&run=' + id + '&session=' + thread
-    expect(browserView.detail.steps.find(step => step.name === 'Write report')).toMatchObject({
+    expect(browserView.detail.steps.find((step: any) => step.name === 'Write report')).toMatchObject({
       agentHref: '/s/' + thread + '#turn-3',
       agent: { id: thread, label: 'Write report', href: '/s/' + thread + '#turn-3', source },
     })
@@ -979,7 +979,7 @@ describe('durable workflow signals', () => {
   async function restart(file: string) {
     harness.stop()
     harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite'), workflowDirectory: file })
-    port = harness.server.port
+    port = harness.server.port!
   }
 
   async function setup(source: string) {
@@ -1027,10 +1027,10 @@ describe('durable workflow signals', () => {
     expect(await questions(other)).toEqual([])
     expect(await questions()).toHaveLength(6)
     const id = ids[0]!
-    const before = (await questions()).find(item => item.runId === id)
+    const before = (await questions()).find((item: any) => item.runId === id)
     expect(before).toMatchObject({ name: 'approval', request: { title: 'Review the changes?', choices: ['Confirm', 'Hold'], data: { count: 2 } } })
     await restart(file)
-    expect((await questions()).find(item => item.runId === id)).toEqual(before)
+    expect((await questions()).find((item: any) => item.runId === id)).toEqual(before)
     expect((await post('signal', { runId: id, wait: 'approval', value: { choice: 'Confirm' } }, other)).status).toBe(404)
     expect((await post('signal', { runId: id, wait: 'approval', value: { choice: 'Unknown' } })).status).toBe(400)
     expect((await post('signal', { runId: id, wait: 'approval', value: { choice: 'Hold', reason: 4 } })).status).toBe(400)
@@ -1040,13 +1040,13 @@ describe('durable workflow signals', () => {
     expect((await Promise.all(replies.map(response => response.json()))).map(reply => reply.replayed).sort()).toEqual([false, true])
     const done = await status(id, 'completed')
     expect(done.run.result).toEqual(signal.value)
-    expect(done.steps.find(step => step.kind === 'ask')).toMatchObject({ name: 'approval', status: 'completed', result: signal.value, attempts: 1 })
-    expect(done.steps.find(step => step.name === 'Prepare').attempts).toBe(1)
+    expect(done.steps.find((step: any) => step.kind === 'ask')).toMatchObject({ name: 'approval', status: 'completed', result: signal.value, attempts: 1 })
+    expect(done.steps.find((step: any) => step.name === 'Prepare').attempts).toBe(1)
     expect(readFileSync(activity, 'utf8')).toBe('prepared\n'.repeat(6))
     expect((await post('signal', { ...signal, value: { choice: 'Hold' } })).status).toBe(409)
     expect((await post('signal', { ...signal, key: 'after-closed' })).status).toBe(202)
     expect((await post('cancel', { id: ids[1] })).status).toBe(200)
-    expect((await details(ids[1]!)).steps.find(step => step.kind === 'ask').status).toBe('failed')
+    expect((await details(ids[1]!)).steps.find((step: any) => step.kind === 'ask').status).toBe('failed')
     expect(await questions()).toHaveLength(4)
   }, 20_000)
 
@@ -1087,7 +1087,7 @@ describe('durable workflow signals', () => {
 
       const c = await start('review', 'c')
       const waiting = await status(c, 'waiting')
-      expect(waiting.steps.find(step => step.name === 'Parallel work')).toMatchObject({ status: 'completed', result: 10, attempts: 1 })
+      expect(waiting.steps.find((step: any) => step.name === 'Parallel work')).toMatchObject({ status: 'completed', result: 10, attempts: 1 })
       expect(waiting.questions[0].deadline).toBe('2026-11-28T12:01:00.000Z')
       now += 60_000
       await restart(file)
@@ -1095,8 +1095,8 @@ describe('durable workflow signals', () => {
       expect((await post('signal', { runId: c, wait: 'secondary', value: { ready: true }, key: 'external' })).status).toBe(200)
       const done = await status(c, 'completed')
       expect(done.run.result).toEqual({ answer: 'expired', signal: { ready: true }, work: 10 })
-      expect(done.steps.find(step => step.kind === 'ask')).toMatchObject({ status: 'completed', detail: 'Timed out.' })
-      expect(done.steps.find(step => step.name === 'Parallel work').attempts).toBe(1)
+      expect(done.steps.find((step: any) => step.kind === 'ask')).toMatchObject({ status: 'completed', detail: 'Timed out.' })
+      expect(done.steps.find((step: any) => step.name === 'Parallel work').attempts).toBe(1)
       expect(await questions()).toEqual([])
 
       expect((await post('signal', { ...first, key: 'expires', value: 'stale' })).status).toBe(202)
@@ -1206,7 +1206,7 @@ describe('durable workflow signals', () => {
     const parent = await start('parent', 'parent')
     const waiting = await status(parent, 'waiting')
     expect(waiting.run.detail).toBe('review')
-    const invocation = waiting.steps.find(step => step.name === 'review')
+    const invocation = waiting.steps.find((step: any) => step.name === 'review')
     expect(invocation).toMatchObject({ kind: 'invoke', attempts: 1, status: 'running' })
     const child = invocation.childRunId as string
     await status(child, 'waiting')
@@ -1225,7 +1225,7 @@ describe('durable workflow signals', () => {
       expect.objectContaining({ name: 'review', attempts: 1, status: 'completed', childRunId: child }),
     ])
     const list = await fetch(endpoint('')).then(response => response.json())
-    expect(list.runs.filter(run => run.parentRunId === parent).map(run => run.runId)).toEqual([child])
+    expect(list.runs.filter((run: any) => run.parentRunId === parent).map((run: any) => run.runId)).toEqual([child])
   })
 
   it('reports terminal child outcomes and cancels descendants atomically', async () => {
@@ -1250,9 +1250,9 @@ describe('durable workflow signals', () => {
       const done = await status(root, 'completed')
       expect(done.run.result).toEqual({ outcome: 'completed', value: { outcome, reason } })
     }
-    expect((await list()).some(run => run.status === 'skipped')).toBe(false)
+    expect((await list()).some((run: any) => run.status === 'skipped')).toBe(false)
     const inclusive = await fetch(endpoint('') + '&skipped=1').then(response => response.json())
-    expect(inclusive.runs.find(run => run.status === 'skipped')?.detail).toBe('Outside this workflow')
+    expect(inclusive.runs.find((run: any) => run.status === 'skipped')?.detail).toBe('Outside this workflow')
     const descendants = async (root: string) => {
       const waiting = await status(root, 'waiting')
       const child = waiting.steps[0].childRunId as string
@@ -1271,7 +1271,7 @@ describe('durable workflow signals', () => {
     expect((await post('cancel', { id: middle, reason: 'Skip that branch' })).status).toBe(200)
     expect((await status(surviving, 'completed')).run.result).toEqual({ outcome: 'cancelled', reason: 'Skip that branch' })
     expect((await details(inner)).run.status).toBe('cancelled')
-    expect((await list()).filter(run => run.parentRunId === surviving).map(run => run.runId)).toEqual([middle])
+    expect((await list()).filter((run: any) => run.parentRunId === surviving).map((run: any) => run.runId)).toEqual([middle])
   })
 
   it('leaves its parent waiting while a child is paused and resumes the same invocation', async () => {
@@ -1303,7 +1303,7 @@ describe('durable workflow signals', () => {
     const duplicate = await status(await start('collision', 'duplicate-name'), 'paused')
     expect(duplicate.run.detail).toBe('Each workflow invocation needs a unique name in this run.')
     const runs = (await fetch(endpoint('')).then(response => response.json())).runs
-    expect(runs.filter(run => run.parentRunId === duplicate.run.runId)).toEqual([])
+    expect(runs.filter((run: any) => run.parentRunId === duplicate.run.runId)).toEqual([])
   })
 
   it('retries cleanup without running the workflow body again and records each terminal outcome', async () => {
@@ -1337,11 +1337,11 @@ describe('durable workflow signals', () => {
       }
       const id = await prepare('complete')
       const deadline = performance.now() + 3000
-      while (performance.now() < deadline && !(await details(id)).steps.some(step => step.name === 'onEnd' && step.status === 'failed'))
+      while (performance.now() < deadline && !(await details(id)).steps.some((step: any) => step.name === 'onEnd' && step.status === 'failed'))
         await Bun.sleep(25)
       const retry = await details(id)
       expect(retry.run.status).toBe('running')
-      expect(retry.steps.find(step => step.name === 'onEnd')).toMatchObject({ kind: 'cleanup', status: 'failed', attempts: 1,
+      expect(retry.steps.find((step: any) => step.name === 'onEnd')).toMatchObject({ kind: 'cleanup', status: 'failed', attempts: 1,
         retryAt: '2026-11-28T12:00:02.000Z',
       })
       writeFileSync(gate, '')
@@ -1349,12 +1349,12 @@ describe('durable workflow signals', () => {
       await restart(file)
       const done = await status(id, 'completed')
       expect(done.run.result).toBe(9)
-      expect(done.steps.find(step => step.name === 'onEnd')).toMatchObject({ status: 'completed', attempts: 2 })
-      expect(done.steps.find(step => step.name === 'Prepare').attempts).toBe(1)
+      expect(done.steps.find((step: any) => step.name === 'onEnd')).toMatchObject({ status: 'completed', attempts: 2 })
+      expect(done.steps.find((step: any) => step.name === 'Prepare').attempts).toBe(1)
       for (const [input, outcome, reason] of [['stop', 'stopped', 'Finished early'], ['skip', 'skipped', 'Outside scope']]) {
         const ended = await status(await prepare(input), outcome!)
         expect(ended.run.detail).toBe(reason!)
-        expect(ended.steps.find(step => step.name === 'onEnd')).toMatchObject({ status: 'completed', attempts: 1 })
+        expect(ended.steps.find((step: any) => step.name === 'onEnd')).toMatchObject({ status: 'completed', attempts: 1 })
       }
       expect(readFileSync(log, 'utf8')).toBe('body:complete\nend:complete:completed:\nend:complete:completed:\nbody:stop\nend:stop:stopped:Finished early\nbody:skip\nend:skip:skipped:Outside scope\n')
     }
@@ -1388,15 +1388,15 @@ describe('durable workflow signals', () => {
       `)
       const id = await start('cleanup', 'cancel')
       const active = await status(id, 'running')
-      expect(active.steps.find(step => step.name === 'Active work')?.status).toBe('running')
+      expect(active.steps.find((step: any) => step.name === 'Active work')?.status).toBe('running')
       expect((await post('cancel', { id, reason: 'Superseded' })).status).toBe(200)
       await Bun.sleep(25)
-      expect((await details(id)).steps.find(step => step.name === 'onEnd')?.attempts).toBe(0)
+      expect((await details(id)).steps.find((step: any) => step.name === 'onEnd')?.attempts).toBe(0)
       writeFileSync(release, '')
       const deadline = performance.now() + 3000
-      while (performance.now() < deadline && !(await details(id)).steps.some(step => step.name === 'onEnd' && step.status === 'failed'))
+      while (performance.now() < deadline && !(await details(id)).steps.some((step: any) => step.name === 'onEnd' && step.status === 'failed'))
         await Bun.sleep(25)
-      expect((await details(id)).steps.find(step => step.name === 'onEnd')).toMatchObject({ status: 'failed', attempts: 1,
+      expect((await details(id)).steps.find((step: any) => step.name === 'onEnd')).toMatchObject({ status: 'failed', attempts: 1,
         retryAt: '2026-11-28T12:05:00.000Z',
       })
       expect(readFileSync(log, 'utf8')).toBe('drained\ncancelled:Superseded\n')
@@ -1405,11 +1405,11 @@ describe('durable workflow signals', () => {
       now += 2 * 86_400_000
       await restart(file)
       const restored = performance.now() + 4500
-      while (performance.now() < restored && !(await details(id)).steps.some(step => step.name === 'onEnd' && step.status === 'completed'))
+      while (performance.now() < restored && !(await details(id)).steps.some((step: any) => step.name === 'onEnd' && step.status === 'completed'))
         await Bun.sleep(25)
       const done = await details(id)
       expect(done.run).toMatchObject({ status: 'cancelled', detail: 'Superseded' })
-      expect(done.steps.find(step => step.name === 'onEnd')).toMatchObject({ status: 'completed', attempts: 2, retryAt: null })
+      expect(done.steps.find((step: any) => step.name === 'onEnd')).toMatchObject({ status: 'completed', attempts: 2, retryAt: null })
       expect(readFileSync(log, 'utf8')).toBe('drained\ncancelled:Superseded\ncancelled:Superseded\n')
     }
     finally { clock.mockRestore() }
@@ -1439,11 +1439,11 @@ describe('durable workflow signals', () => {
       for (const [index, delay] of [2000, 4000, 8000, 0].entries()) {
         const deadline = performance.now() + 3000
         while (performance.now() < deadline) {
-          const cleanup = (await details(id)).steps.find(step => step.kind === 'cleanup')
+          const cleanup = (await details(id)).steps.find((step: any) => step.kind === 'cleanup')
           if (cleanup?.status === 'failed' && cleanup.attempts === index + 1) break
           await Bun.sleep(25)
         }
-        const cleanup = (await details(id)).steps.find(step => step.kind === 'cleanup')
+        const cleanup = (await details(id)).steps.find((step: any) => step.kind === 'cleanup')
         expect(cleanup?.attempts).toBe(index + 1)
         expect(cleanup?.retryAt).toBe(delay ? new Date(now + delay).toISOString() : null)
         if (delay) {
@@ -1457,7 +1457,7 @@ describe('durable workflow signals', () => {
       expect((await post('resume', { id })).status).toBe(200)
       const done = await status(id, 'completed')
       expect(done.run.result).toBe(8)
-      expect(done.steps.find(step => step.kind === 'cleanup')).toMatchObject({ status: 'completed', attempts: 5 })
+      expect(done.steps.find((step: any) => step.kind === 'cleanup')).toMatchObject({ status: 'completed', attempts: 5 })
       expect(readFileSync(body, 'utf8')).toBe('once')
     }
     finally { clock.mockRestore() }
@@ -1491,7 +1491,7 @@ describe('durable workflow signals', () => {
       await restart(changed)
       const paused = await status(id, 'paused')
       expect(paused.run.detail).toContain('Restore its original definition')
-      expect(paused.steps.find(step => step.kind === 'cleanup')?.attempts).toBe(1)
+      expect(paused.steps.find((step: any) => step.kind === 'cleanup')?.attempts).toBe(1)
       expect((await post('resume', { id })).status).toBe(409)
       await restart(original)
       expect((await post('resume', { id })).status).toBe(200)
@@ -1540,7 +1540,7 @@ describe('durable workflow signals', () => {
         const deadline = performance.now() + 6000
         while (performance.now() < deadline) {
           const view = await details(id)
-          if (view.steps.find(step => step.kind === 'cleanup')?.status === status) return view
+          if (view.steps.find((step: any) => step.kind === 'cleanup')?.status === status) return view
           await Bun.sleep(30)
         }
         throw new Error('Cleanup did not reach ' + status)
@@ -1553,7 +1553,7 @@ describe('durable workflow signals', () => {
       const done = await readAttempt('completed')
       expect(done.run.status).toBe('cancelled')
       expect(done.references).toEqual(failed.references)
-      expect(done.steps.find(step => step.kind === 'cleanup')?.attempts).toBe(2)
+      expect(done.steps.find((step: any) => step.kind === 'cleanup')?.attempts).toBe(2)
       expect(JSON.parse(readFileSync(cli.state, 'utf8')).issueCreate.writes).toHaveLength(1)
     }
     finally {
@@ -1582,7 +1582,7 @@ describe('automatic workflow recovery', () => {
   async function restart(file: string) {
     harness.stop()
     harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite'), workflowDirectory: file })
-    port = harness.server.port
+    port = harness.server.port!
   }
 
   async function start(workflow: string, key: string) {
@@ -1626,29 +1626,29 @@ describe('automatic workflow recovery', () => {
       const waiting = await until(id, view => view.run.status === 'waiting')
       const earlyAt = now + 1_000
       const lateAt = now + 5_000
-      expect(waiting.steps.find(step => step.name === 'Now')).toMatchObject({ kind: 'sleep', status: 'completed', detail: null })
-      expect(waiting.steps.find(step => step.name === 'Early')).toMatchObject({ kind: 'sleep', status: 'running', wakesAt: new Date(earlyAt).toISOString() })
-      expect(waiting.steps.find(step => step.name === 'Late')).toMatchObject({ kind: 'sleep', status: 'running', wakesAt: new Date(lateAt).toISOString() })
+      expect(waiting.steps.find((step: any) => step.name === 'Now')).toMatchObject({ kind: 'sleep', status: 'completed', detail: null })
+      expect(waiting.steps.find((step: any) => step.name === 'Early')).toMatchObject({ kind: 'sleep', status: 'running', wakesAt: new Date(earlyAt).toISOString() })
+      expect(waiting.steps.find((step: any) => step.name === 'Late')).toMatchObject({ kind: 'sleep', status: 'running', wakesAt: new Date(lateAt).toISOString() })
       const signal = (wait: string) => post('signal', { runId: id, wait, value: 'ready' })
       expect((await signal('Late')).status).toBe(409)
       expect((await signal('\n' + 'sleep:Late')).status).toBe(400)
       expect((await signal('Answer')).status).toBe(200)
-      await until(id, view => view.run.status === 'waiting' && view.steps.find(step => step.name === 'Answer')?.status === 'completed')
+      await until(id, view => view.run.status === 'waiting' && view.steps.find((step: any) => step.name === 'Answer')?.status === 'completed')
       now = earlyAt - 1
       await restart(file)
       const beforeWake = await read(id)
-      expect(beforeWake.steps.find(step => step.name === 'Early')).toMatchObject({ kind: 'sleep', status: 'running', wakesAt: new Date(earlyAt).toISOString() })
+      expect(beforeWake.steps.find((step: any) => step.name === 'Early')).toMatchObject({ kind: 'sleep', status: 'running', wakesAt: new Date(earlyAt).toISOString() })
       expect(readFileSync(log, 'utf8')).toBe('prepared')
       now++
       await start('tick', 'early-clock')
-      const firstWake = await until(id, view => view.run.status === 'waiting' && view.steps.some(step => step.name === 'After early'))
-      expect(firstWake.steps.find(step => step.name === 'Early')).toMatchObject({ status: 'completed', detail: null, endedAt: new Date(earlyAt).toISOString() })
-      expect(firstWake.steps.find(step => step.name === 'Late')?.status).toBe('running')
+      const firstWake = await until(id, view => view.run.status === 'waiting' && view.steps.some((step: any) => step.name === 'After early'))
+      expect(firstWake.steps.find((step: any) => step.name === 'Early')).toMatchObject({ status: 'completed', detail: null, endedAt: new Date(earlyAt).toISOString() })
+      expect(firstWake.steps.find((step: any) => step.name === 'Late')?.status).toBe('running')
       now = lateAt
       await start('tick', 'late-clock')
       const done = await until(id, view => view.run.status === 'completed')
       expect(done.run).toMatchObject({ result: { received: 'ready' }, pauses: 0 })
-      expect(done.steps.find(step => step.name === 'Late')).toMatchObject({ status: 'completed', detail: null, endedAt: new Date(lateAt).toISOString() })
+      expect(done.steps.find((step: any) => step.name === 'Late')).toMatchObject({ status: 'completed', detail: null, endedAt: new Date(lateAt).toISOString() })
       expect(readFileSync(log, 'utf8')).toBe('prepared-early')
     }
     finally { clock.mockRestore() }
@@ -1900,14 +1900,14 @@ describe('automatic workflow recovery', () => {
       await until(id, view => view.run.status === 'waiting' && view.steps.length === 3)
       const signal = (wait: string, value: unknown) => post('signal', { runId: id, wait, value })
       expect((await signal('answer', 'yes')).ok).toBe(true)
-      const pending = await until(id, view => view.run.status === 'waiting' && view.steps.some(step => step.name === 'answer' && step.status === 'completed'))
-      expect(pending.steps.find(step => step.name === 'Probe')?.attempts).toBe(1)
+      const pending = await until(id, view => view.run.status === 'waiting' && view.steps.some((step: any) => step.name === 'answer' && step.status === 'completed'))
+      expect(pending.steps.find((step: any) => step.name === 'Probe')?.attempts).toBe(1)
       now += 2000
       await start('tick', 'due')
-      const stored = await until(id, view => view.run.status === 'waiting' && view.steps.some(step => step.name === 'finish'))
-      expect(stored.steps.find(step => step.name === 'Default')).toMatchObject({ status: 'completed', attempts: 1,
+      const stored = await until(id, view => view.run.status === 'waiting' && view.steps.some((step: any) => step.name === 'finish'))
+      expect(stored.steps.find((step: any) => step.name === 'Default')).toMatchObject({ status: 'completed', attempts: 1,
         result: { outcome: 'failed', reason: 'Default stopped.' } })
-      expect(stored.steps.find(step => step.name === 'Probe')).toMatchObject({ status: 'completed', attempts: 2, retryAt: null,
+      expect(stored.steps.find((step: any) => step.name === 'Probe')).toMatchObject({ status: 'completed', attempts: 2, retryAt: null,
         result: { outcome: 'failed', reason: 'Probe unavailable.' }, detail: 'Probe unavailable.' })
       await restart(file)
       expect((await signal('finish', true)).ok).toBe(true)
@@ -1917,7 +1917,7 @@ describe('automatic workflow recovery', () => {
         second: { outcome: 'failed', reason: 'Probe unavailable.' },
         answer: 'yes', successful: { outcome: 'done', value: 7 },
       } })
-      expect(done.steps.find(step => step.name === 'Fallback')).toMatchObject({ attempts: 2, status: 'completed' })
+      expect(done.steps.find((step: any) => step.name === 'Fallback')).toMatchObject({ attempts: 2, status: 'completed' })
       expect(readFileSync(log, 'utf8')).toBe('probeprobe')
     }
     finally { clock.mockRestore() }
@@ -1965,7 +1965,7 @@ describe('automatic workflow recovery', () => {
       expect((await post('resume', { id })).status).toBe(200)
       const done = await until(id, view => view.run.status === 'completed')
       expect(done.run).toMatchObject({ pauses: 0, resumesAt: null, result: 23 })
-      expect(done.steps.map(step => step.attempts)).toEqual([1, 5])
+      expect(done.steps.map((step: any) => step.attempts)).toEqual([1, 5])
       expect(readFileSync(log, 'utf8')).toBe('once')
     }
     finally { clock.mockRestore() }
@@ -1996,7 +1996,7 @@ describe('automatic workflow recovery', () => {
       await start('tick', 'progress')
       const progressed = await until(id, view => view.run.status === 'paused' && view.steps.length === 2)
       expect(progressed.run).toMatchObject({ pauses: 1, resumesAt: new Date(now + 2500).toISOString() })
-      expect(progressed.steps.map(step => step.attempts)).toEqual([2, 1])
+      expect(progressed.steps.map((step: any) => step.attempts)).toEqual([2, 1])
       expect((await post('cancel', { id })).status).toBe(200)
       now += 60_000
       await start('tick', 'after-cancel')
@@ -2027,7 +2027,7 @@ describe('automatic workflow recovery', () => {
       const file = await setup(source)
       const id = await start('cleanup', 'cleanup')
       for (const [index, delay] of [2000, 4000, 8000].entries()) {
-        await until(id, view => view.steps.some(step => step.kind === 'cleanup' && step.status === 'failed' && step.attempts === index + 1))
+        await until(id, view => view.steps.some((step: any) => step.kind === 'cleanup' && step.status === 'failed' && step.attempts === index + 1))
         now += delay
         await start('tick', 'cleanup-' + index)
       }
@@ -2041,12 +2041,12 @@ describe('automatic workflow recovery', () => {
       await restart(changed)
       const unavailable = await read(id)
       expect(unavailable.run).toMatchObject({ status: 'paused', definitionUnavailable: true, resumesAt: null })
-      expect(unavailable.steps.find(step => step.kind === 'cleanup')?.attempts).toBe(4)
+      expect(unavailable.steps.find((step: any) => step.kind === 'cleanup')?.attempts).toBe(4)
       expect((await post('resume', { id })).status).toBe(409)
       await restart(file)
       const done = await until(id, view => view.run.status === 'completed')
       expect(done.run).toMatchObject({ pauses: 0, result: 17 })
-      expect(done.steps.find(step => step.kind === 'cleanup')).toMatchObject({ status: 'completed', attempts: 5 })
+      expect(done.steps.find((step: any) => step.kind === 'cleanup')).toMatchObject({ status: 'completed', attempts: 5 })
       expect(readFileSync(body, 'utf8')).toBe('once')
     }
     finally { clock.mockRestore() }
@@ -2083,13 +2083,13 @@ describe('automatic workflow recovery', () => {
       let readBack = await read(id)
       expect(readBack.run.resumesAt).toBe(original.run.resumesAt)
       expect(readBack.run.status).toBe('paused')
-      expect(readBack.steps.find(step => step.name === 'Check').attempts).toBe(1)
-      expect(readBack.steps.find(step => step.name === 'data')).toMatchObject({ status: 'completed', attempts: 1, result: 'kept' })
+      expect(readBack.steps.find((step: any) => step.name === 'Check').attempts).toBe(1)
+      expect(readBack.steps.find((step: any) => step.name === 'data')).toMatchObject({ status: 'completed', attempts: 1, result: 'kept' })
       now += 1000
       await start('tick', 'time')
       readBack = await until(id, view => view.run.status === 'completed')
       expect(readBack.run.result).toEqual({ signal: 'kept', value: 17 })
-      expect(readBack.steps.find(step => step.name === 'Check').attempts).toBe(2)
+      expect(readBack.steps.find((step: any) => step.name === 'Check').attempts).toBe(2)
       const invalid = await until(await start('invalid', 'invalid'), view => view.run.status === 'paused')
       expect(invalid.run.detail).toContain('positive timeout')
     }
@@ -2294,7 +2294,7 @@ describe('workflow webhooks', () => {
     harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite'), resolveDriver: () => null,
       remote, localTokenPath: join(dir, 'host-token'), workflowDirectory: file, workflowWebhooks,
     })
-    port = harness.server.port
+    port = harness.server.port!
   }
   async function seed() {
     await harness.engine.dispatch({ id: 'hooks-profile', at: 1, command: { type: 'profile.create', name: 'Hook target' } })
@@ -3379,7 +3379,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('forwar
     if (fixtureAlias !== undefined) {
       const alias = sshDestination(fixtureAlias)
       if (!alias) throw new Error('HARNESS_TEST_PREVIEW_SSH_ALIAS must name the local OpenSSH fixture.')
-      ssh = await openDesktopSsh(alias, remote.server.port, AbortSignal.timeout(15_000))
+      ssh = await openDesktopSsh(alias, remote.server.port!, AbortSignal.timeout(15_000))
     }
     desktop.setTunnel(ssh?.origin ?? origin)
   }
@@ -3433,7 +3433,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('forwar
     expect((await fetch(endpoint(sessionId, port), { headers: { cookie: `harness_token=${paired}` } })).status).toBe(403)
     expect((await fetch(endpoint(sessionId, port), { headers: { ...headers, origin: 'https://outside.invalid' } })).status).toBe(403)
     expect((await fetch(endpoint(siblingId, port), { headers })).status).toBe(404)
-    expect((await fetch(endpoint(sessionId, external.port), { headers })).status).toBe(404)
+    expect((await fetch(endpoint(sessionId, external.port!), { headers })).status).toBe(404)
     const desktopUrl = `${desktop.origin}/__harness/preview-forwards?session=${sessionId}`
     const desktopHeaders = { 'x-harness-desktop-preview': '1', cookie: `harness_token=${paired}`, origin: desktop.origin }
     const managed = (method: string) => fetch(desktopUrl + '&port=' + port, { method, headers: desktopHeaders })
@@ -4261,7 +4261,7 @@ describe('harness serve — HTTP', () => {
     using db = new Database(databasePath)
     db.query("UPDATE harness_repository_publications SET receipt = json_remove(receipt, '$.commit') WHERE id = ?").run(id)
     harness = await serve({ port: 0, databasePath })
-    port = harness.server.port
+    port = harness.server.port!
     expect(await open('push')).toMatchObject({ head: local, remote: 'publish', publication: id })
     expect(await open(action)).toMatchObject({ pendingPublication: { id, commit: local } })
     rmSync(hook)
@@ -4328,9 +4328,9 @@ describe('harness serve — HTTP', () => {
     const databasePath = join(dir, 'test.sqlite')
     const patches: string[] = []
     let rejectGeneration = true
-    const resolveDriver: NonNullable<Parameters<typeof serve>[0]['resolveDriver']> = kind => ({
+    const resolveDriver: NonNullable<ServeOptions['resolveDriver']> = kind => ({
       kind, async probe() { return { status: 'ready' } }, async create() { throw new Error('Unused provider session') },
-      async generatePullRequestText(_config, input) {
+      async generatePullRequestText(_config: any, input: any) {
         patches.push(input.patch)
         expect(input.base).toBe('main')
         expect(input.head).toBe('review/export')
@@ -4340,7 +4340,7 @@ describe('harness serve — HTTP', () => {
     })
     harness.stop()
     harness = await serve({ port: 0, databasePath, resolveDriver })
-    port = harness.server.port
+    port = harness.server.port!
     const previousPath = process.env.PATH
     process.env.PATH = cli.bin + delimiter + previousPath
     try {
@@ -4403,7 +4403,7 @@ describe('harness serve — HTTP', () => {
 
       harness.stop()
       harness = await serve({ port: 0, databasePath, resolveDriver })
-      port = harness.server.port
+      port = harness.server.port!
       expect((await get('diff/status')).status.pendingPullRequest).toBe(id)
       setActor('different-fixture-user')
       expect((await get(retry)).error).toContain('account changed')
@@ -5329,7 +5329,7 @@ describe('harness serve — HTTP', () => {
     const restart = async () => {
       harness.stop()
       harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite') })
-      port = harness.server.port
+      port = harness.server.port!
     }
     const pending = await begin('Pending branch')
     await expect(harness.engine.dispatch({ id: 'in-flight-turn', at: 6, command: {
@@ -5389,7 +5389,7 @@ describe('harness serve — HTTP', () => {
         return { subject: 'Generated commit', body: 'Generated body', branch: 'feature/suggested-name' }
       },
     } : null })
-    port = harness.server.port
+    port = harness.server.port!
     const workspace = derivedId('generate-commit-workspace')
     const thread = derivedId('generate-commit-thread')
     await harness.engine.dispatch({ id: 'generate-commit-workspace', at: 1, command: { type: 'workspace.register', path: project, trusted: true } })
@@ -5731,7 +5731,7 @@ describe('harness serve — HTTP', () => {
       })
       expect(nativeViewed.status).toBe(303)
       const afterViewed = new URL(nativeViewed.headers.get('location')!, host)
-      expect(afterViewed.searchParams.get('reviewLine')).toBe(lineAnchor)
+      expect(afterViewed.searchParams.get('reviewLine')).toBe<unknown>(lineAnchor)
       expect(afterViewed.searchParams.get('reviewBase')).toBe(base)
       const restoredRange = await fetch(afterViewed).then(response => response.text())
       expect(restoredRange.match(/data-selected>/gu)).toHaveLength(3)
@@ -6079,7 +6079,7 @@ describe('harness serve — HTTP', () => {
       expect(ready.status).toBe(303)
       const readyLocation = new URL(ready.headers.get('location')!, replyHost)
       expect(readyLocation.searchParams.get('tab')).toBe('code')
-      expect(readyLocation.searchParams.get('reviewLine')).toBe(lineAnchor)
+      expect(readyLocation.searchParams.get('reviewLine')).toBe<unknown>(lineAnchor)
       expect(readyLocation.searchParams.get('sort')).toBe('oldest')
       expect(await fetch(readyLocation).then(response => response.text())).toContain('Pull request is ready for review.')
       expect((await changeLifecycle(draftForm, 'ready', { intent: crypto.randomUUID() })).status).toBe(409)
@@ -7003,7 +7003,7 @@ describe('harness serve — broadcast and resume', () => {
 
     harness.stop()
     harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite') })
-    port = harness.server.port
+    port = harness.server.port!
     const third = await TestClient.connect(url())
     third.send({ t: 'watch-thread-attention', enabled: true, resume: baseline.cursor })
     expect((await third.until('thread-attention-batch')).notices)
@@ -7110,7 +7110,7 @@ describe('harness serve — durability', () => {
     const dbPath = join(dir, 'test.sqlite')
     harness.stop()
     harness = await serve({ port: 0, databasePath: dbPath })
-    port = harness.server.port
+    port = harness.server.port!
 
     // Hydrated from the log, not from anything held in memory.
     expect(harness.engine.current.profiles.size).toBe(1)
@@ -7128,7 +7128,7 @@ describe('harness serve — durability', () => {
     const dbPath = join(dir, 'test.sqlite')
     harness.stop()
     harness = await serve({ port: 0, databasePath: dbPath })
-    port = harness.server.port
+    port = harness.server.port!
 
     // The client reconnects and resends what it never saw acked.
     const resumed = await TestClient.connect(url())
@@ -7446,7 +7446,7 @@ describe('terminals over the socket', () => {
       harness.stop()
       client.close()
       harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite') })
-      port = harness.server.port
+      port = harness.server.port!
       client = await TestClient.connect(url())
       await client.until('ready')
     }
@@ -7555,7 +7555,7 @@ describe('terminals over the socket', () => {
       harness.stop()
       client.close()
       harness = await serve({ port: 0, databasePath: join(dir, 'test.sqlite') })
-      port = harness.server.port
+      port = harness.server.port!
       client = await TestClient.connect(url())
       await client.until('ready')
       client.send({ ...open, resumeOnly: true })

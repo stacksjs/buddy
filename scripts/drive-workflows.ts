@@ -395,7 +395,7 @@ try {
   let scheduledId
   while (!scheduledId && performance.now() < deadline) {
     const data = await fetch(base + '/workflows?' + query()).then(response => response.json())
-    scheduledId = data.runs.find(run => run.schedule?.id === 'draft-check' && run.status === 'completed')?.runId
+    scheduledId = data.runs.find((run: any) => run.schedule?.id === 'draft-check' && run.status === 'completed')?.runId
     if (!scheduledId) await Bun.sleep(100)
   }
   assert.ok(scheduledId, 'Scheduled workflow completed')
@@ -430,7 +430,7 @@ try {
   let trackerRun
   while (!trackerRun && performance.now() < trackerExpiry) {
     const data = await fetch(base + '/workflows?' + query()).then(response => response.json())
-    trackerRun = data.runs.find(run => run.tracker?.id === 'draft-issues' && run.status === 'completed')?.runId
+    trackerRun = data.runs.find((run: any) => run.tracker?.id === 'draft-issues' && run.status === 'completed')?.runId
     if (!trackerRun) await Bun.sleep(100)
   }
   assert.ok(trackerRun, 'Issue trigger completed')
@@ -556,7 +556,7 @@ try {
   fixtureTime += 1000
   const parent = await start('publish-draft', 'parent-draft', 'Publish draft')
   const parentState = await wait(parent, 'waiting')
-  const childId = parentState.steps.find(step => step.kind === 'invoke').childRunId
+  const childId = parentState.steps.find((step: any) => step.kind === 'invoke').childRunId
   await wait(childId, 'waiting')
   const parentUrl = base + '/workflows?' + query({ view: 'workspace', run: parent })
   const card = page.locator('[data-workflow-child-card]:visible')
@@ -612,8 +612,8 @@ try {
   await capture('invocation-skipped')
   fixtureTime += 1000
   const parallel = await start('publish-draft', 'parallel-review', 'Parallel review')
-  const siblings = (await wait(parallel, 'waiting')).steps.filter(step => step.kind === 'invoke')
-  await Promise.all(siblings.map(step => wait(step.childRunId, 'waiting')))
+  const siblings = (await wait(parallel, 'waiting')).steps.filter((step: any) => step.kind === 'invoke')
+  await Promise.all(siblings.map((step: any) => wait(step.childRunId, 'waiting')))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(base + '/workflows?' + query({ view: 'workspace', run: parallel }))
   const draftA = page.locator('[data-workflow-child-pick]').filter({ hasText: 'Review draft A' })
@@ -637,7 +637,7 @@ try {
     const deadline = performance.now() + 5000
     while (performance.now() < deadline) {
       const detail = await fetch(base + '/workflows/run?' + query({ id: cleanupId })).then(response => response.json())
-      const step = detail.steps.find(item => item.kind === 'cleanup')
+      const step = detail.steps.find((item: any) => item.kind === 'cleanup')
       if (step?.status === 'failed' && step.attempts === attempts) return step
       await Bun.sleep(30)
     }
@@ -717,7 +717,7 @@ try {
   await page.getByLabel('Workflow result').filter({ hasText: '"recovered": true' }).waitFor()
   await pausePanel.waitFor({ state: 'hidden' })
   assert.equal(readFileSync(autoWork, 'utf8'), 'prepared\n')
-  assert.deepEqual(recovered.steps.map(entry => entry.attempts), [1, 2])
+  assert.deepEqual(recovered.steps.map((entry: any) => entry.attempts), [1, 2])
   await capture('resume-completed')
 
   fixtureTime += 1000
@@ -737,7 +737,7 @@ try {
   }
   fixtureTime = Date.parse(waitingStep.steps[1].retryAt)
   const handled = await wait(retryId, 'completed')
-  assert.deepEqual(handled.steps.map(entry => entry.attempts), [1, 2])
+  assert.deepEqual(handled.steps.map((entry: any) => entry.attempts), [1, 2])
   assert.equal(handled.run.pauses, 0)
   await page.getByRole('link', { name: 'Refresh runs', exact: true }).click()
   await page.getByLabel('Workflow result').filter({ hasText: 'Continue with the existing draft' }).waitFor()
@@ -868,7 +868,7 @@ try {
     const pollLifecycle = await page.evaluate(async (exit) => {
       const signalForPoll = Promise.withResolvers<AbortSignal>()
       const originalFetch = window.fetch
-      window.fetch = (input, init) => {
+      window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
         if (typeof input === 'string' && input.startsWith('/workflows/view?') && init?.signal) {
           const signal = init.signal
           signalForPoll.resolve(signal)
@@ -877,7 +877,7 @@ try {
           })
         }
         return originalFetch(input, init)
-      }
+      }) as typeof fetch
       try {
         document.querySelector<HTMLAnchorElement>('[aria-label="Refresh runs"]')!.click()
         const signal = await Promise.race([signalForPoll.promise, new Promise<null>(resolve => setTimeout(() => resolve(null), 2000))])

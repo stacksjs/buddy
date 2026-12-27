@@ -32,7 +32,7 @@ function tokens(idToken: string, scope = 'openid resource.invoke chatgpt.tokens.
 }
 
 function tokenEndpoint(body: Record<string, unknown>): typeof globalThis.fetch {
-  return (async () => Response.json(body)) as typeof globalThis.fetch
+  return (async () => Response.json(body)) as unknown as typeof globalThis.fetch
 }
 
 describe('ChatGPT plan authorization', () => {
@@ -77,7 +77,7 @@ describe('ChatGPT plan authorization', () => {
         resource: 'https://api.openai.com/v1',
       })
       return Response.json(response)
-    }) as typeof globalThis.fetch
+    }) as unknown as typeof globalThis.fetch
     const session = await exchangeChatGptCode(attempt, callback, AbortSignal.timeout(1000), { fetch: fetcher, keys, now: () => now })
     expect(session).toMatchObject({ clientId, subject: 'subject-fixture', email: 'fixture@example.test', expiresAt: now + 120_000 })
   })
@@ -110,7 +110,7 @@ describe('the loopback ChatGPT callback', () => {
       reachedEndpoint.resolve()
       await allowExchange.promise
       return Response.json(tokens(await idToken(nonce)))
-    }) as typeof globalThis.fetch
+    }) as unknown as typeof globalThis.fetch
     const pending = startChatGptAuthorization(hostId, undefined, {
       timeoutMs: 6000,
       transport: { fetch: fetcher, keys, now: () => now },

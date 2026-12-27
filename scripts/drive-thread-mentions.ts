@@ -40,6 +40,8 @@ const startHost = () => serve({ port: 0, databasePath, resolveDriver: () => ({
         yield { type: 'assistant-delta', text: reply }
         yield { type: 'turn-complete', finalResponse: reply, tokensIn: 1, tokensOut: 1, costMicros: 0 }
       },
+      async respondApproval() {},
+      async interrupt() {},
       async stop() {},
       availableCommands: () => [{ prefix: '/', name: 'review', description: 'Check the current changes', argumentHint: '<branch>' }],
     }
@@ -125,7 +127,7 @@ try {
   assert.equal(await editor.inputValue(), 'Review ' + linked + ' ')
 
   await page.reload()
-  await page.waitForFunction(expected => document.querySelector('textarea[data-prompt]')?.value === expected, 'Review ' + linked + ' ')
+  await page.waitForFunction(expected => document.querySelector<HTMLTextAreaElement>('textarea[data-prompt]')?.value === expected, 'Review ' + linked + ' ')
   const prompt = 'Review ' + linked + ` and [different profile](/s/${foreign}). Untrusted [link](/s/${hidden}).`
   await editor.fill(prompt)
   await page.locator('[data-composer][data-session-online="true"] [data-send]:enabled').click()

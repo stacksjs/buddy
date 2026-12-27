@@ -56,12 +56,12 @@ it('rolls back the cursor if a run insert fails and advances exactly once after 
       BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`)
     expect(() => first.scanSchedule(key, definition, schedule, start + 60_000)).toThrow('simulated write failure')
     expect(second.scheduleDue(key)).toBe(start + 60_000)
-    expect(second.list(1)).toHaveLength(0)
+    expect(second.list(1, false)).toHaveLength(0)
     fault.exec('DROP TRIGGER fail_scheduled_insert')
     second.scanSchedule(key, definition, schedule, start + 300_000)
     first.scanSchedule(key, definition, schedule, start + 300_000)
     expect(first.scheduleDue(key)).toBe(start + 360_000)
-    expect(first.list(1)).toMatchObject([{ name: 'report', payload: '{"scheduledAt":"2026-11-28T12:01:00.000Z"}' }])
+    expect(first.list(1, false)).toMatchObject([{ name: 'report', payload: '{"scheduledAt":"2026-11-28T12:01:00.000Z"}' }])
   }
   finally {
     fault.close()

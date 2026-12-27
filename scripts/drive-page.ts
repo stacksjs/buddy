@@ -15,7 +15,7 @@
  */
 import type { Locator } from 'playwright-core'
 import type { HostSettings } from '../packages/contract/src/index'
-import type { ConversationRewindInput, Driver, ForkInput, ProviderEvent, ProviderInstance, StartTurnInput } from '../packages/drivers/src/types'
+import type { ConversationRewindInput, Driver, DriverProbeOptions, ForkInput, ProviderEvent, ProviderInstance, StartTurnInput } from '../packages/drivers/src/types'
 import { fixtureGitRepository, fixturePullRequest, serveFixtureGit } from '../packages/server/test/fixtures/git-http'
 import { fixtureGitHubCli } from '../packages/server/test/fixtures/github-cli'
 import { execFileSync, execSync } from 'node:child_process'
@@ -33,8 +33,8 @@ import { PREVIEW_RECORDING_MIME_TYPES } from '../packages/server/src/browser-pre
 import { settingsSections } from '../packages/server/src/settings-location'
 
 const checks: Array<[string, boolean]> = []
-function check(name: string, ok: boolean): void {
-  checks.push([name, ok])
+function check(name: string, ok: boolean | undefined): void {
+  checks.push([name, ok === true])
   console.log(`${ok ? '✓' : '✗'} ${name}`)
 }
 
@@ -520,7 +520,7 @@ let fixtureCodexLaunchOptions: { effort?: string, serviceTier?: string } | undef
 const codexDriver: Driver = {
   ...driver,
   kind: 'codex',
-  async probe(config, { includeModels } = {}) {
+  async probe(config, { includeModels }: DriverProbeOptions = {}) {
     // Installed, signed in, advertising a model, and unable to run a turn:
     // the version Harness refuses rather than letting it fail at send time.
     if (config.home?.endsWith('/old-cli-home')) {
@@ -544,7 +544,7 @@ const codexDriver: Driver = {
         id, name: homeModel ? 'Fixture Fast' : 'Fixture Default', isDefault: true,
         reasoningEfforts: ['medium', 'high'], defaultReasoningEffort: 'medium',
         speedTiers: [{ id: 'fast', name: 'Fast' }],
-      }, ...(homeModel ? [{ id: 'fixture-balanced', name: 'Fixture Balanced', reasoningEfforts: ['low', 'medium'], defaultReasoningEffort: 'medium', speedTiers: [] }] : [])] } : {}),
+      }, ...(homeModel ? [{ id: 'fixture-balanced', name: 'Fixture Balanced', isDefault: false, reasoningEfforts: ['low', 'medium'], defaultReasoningEffort: 'medium', speedTiers: [] }] : [])] } : {}),
     }
   },
   async create(config) {
@@ -1455,7 +1455,7 @@ await page.keyboard.press('Enter')
 const termOk = await page.waitForFunction(() => (document.querySelector('[data-terminal]')?.textContent ?? '').includes('d-44'), undefined, { timeout: 10000 }).then(() => true).catch(() => false)
 if (!termOk) {
   console.log('terminal state:', await page.evaluate(() => {
-    const panel = document.querySelector('[data-terminal]')
+    const panel = document.querySelector<HTMLElement>('[data-terminal]')
     return JSON.stringify({ hidden: panel?.hidden, text: (panel?.textContent ?? '').slice(0, 80), active: document.activeElement?.tagName })
   }))
 }
@@ -4289,7 +4289,7 @@ function activeFindResultIsVisible(): Promise<boolean> {
     const bar = document.querySelector('[data-transcript-find]')?.getBoundingClientRect()
     const transcript = document.querySelector('[data-transcript]')?.getBoundingClientRect()
     const ranges = CSS.highlights?.get('harness-find-current')
-    const active = ranges && [...ranges][0]?.getBoundingClientRect()
+    const active = ranges && ([...ranges][0] as Range | undefined)?.getBoundingClientRect()
       || document.querySelector('[data-find-current]')?.getBoundingClientRect()
     if (!bar || !transcript || !active || !active.width || !active.height) return false
     const inTranscript = active.top >= transcript.top && active.bottom <= transcript.bottom
@@ -4512,7 +4512,7 @@ await capture('active-codex-model-desktop')
 await draftDialog.getByRole('button', { name: 'Done' }).click()
 await page.locator('[data-prompt]').fill('Send with the balanced model.')
 await page.reload()
-await page.waitForFunction(() => document.querySelector('[data-prompt]')?.value === 'Send with the balanced model.')
+await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value === 'Send with the balanced model.')
 check('an unsent model choice reloads alongside the draft', (await activePicker.innerText()).includes('Fixture Balanced · Low'))
 await page.locator('[data-send]').click()
 await page.locator('[data-model-change]').filter({ hasText: 'Fixture Balanced · Low' }).waitFor()
@@ -4856,7 +4856,7 @@ await settingsDialog.getByText('Advanced', { exact: true }).click()
 const idleSetting = settingsDialog.locator('[data-host-compaction-settings]').getByLabel('Compact idle threads')
 check('the host defaults to compacting idle Claude threads on return', await idleSetting.inputValue() === 'whenReturning')
 await idleSetting.selectOption('off')
-await page.waitForFunction(() => document.querySelector('#settings-claude-idle-compaction')?.value === 'off')
+await page.waitForFunction(() => document.querySelector<HTMLSelectElement>('#settings-claude-idle-compaction')?.value === 'off')
 await capture('idle-compaction-settings-phone')
 const autoCompactWindow = settingsDialog.locator('[data-host-compaction-settings]').getByRole('spinbutton', { name: 'Auto-compact after' })
 check('Claude starts with its own automatic compaction window', await autoCompactWindow.inputValue() === '')
@@ -6765,7 +6765,7 @@ await addedSnooze.getByLabel('Time').fill('16:15')
 await addedSnooze.getByLabel('Time').press('Tab')
 await snoozeObserver.waitForFunction(() => {
   return [...document.querySelectorAll('[data-snooze-row]')].some(row =>
-    row.querySelector('select')?.value === 'friday' && row.querySelector('input[type="time"]')?.value === '16:15')
+    row.querySelector('select')?.value === 'friday' && row.querySelector<HTMLInputElement>('input[type="time"]')?.value === '16:15')
 })
 await snoozeWhen.focus()
 await snoozeWhen.selectOption('after')
@@ -7552,7 +7552,7 @@ await savedLink('Saved draft two').waitFor()
 await savedLink('Saved scratch draft').waitFor()
 await savedDraftPage.waitForLoadState('networkidle')
 const primaryModifier = await savedDraftPage.evaluate(() =>
-  /mac|iphone|ipad/i.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent) ? 'Meta' : 'Control')
+  /mac|iphone|ipad/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || navigator.userAgent) ? 'Meta' : 'Control')
 // Screenshots exercise the held hint through the same events after the simulated
 // menu is ready. Shortcut navigation below still uses Playwright keyboard input.
 const setFixtureModifier = (down: boolean) => savedDraftPage.evaluate(({ down, key }) => {

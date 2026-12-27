@@ -92,7 +92,7 @@ it('disconnects a client that falls behind so it can resume', async () => {
     await Bun.sleep(500)
     // Reading again drains what was queued, ending in the close frame.
     let tail = Buffer.alloc(0)
-    socket.on('data', (data) => { tail = Buffer.concat([tail, data]).subarray(-64) })
+    socket.on('data', (data) => { tail = Buffer.concat([tail, data as Buffer]).subarray(-64) })
     socket.resume()
     await ended
     expect(tail.toString('latin1')).toContain('The connection fell behind.')
