@@ -105,8 +105,8 @@
   },
   "devDependencies": {
     "better-dx": "^0.2.17",
-    "craft-native": "0.0.555",
-    "pickier": "0.1.50",
+    "craft-native": "0.0.614",
+    "pickier": "^0.4.6",
     "playwright-core": "^1.62.1"
   }
 }

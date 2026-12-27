@@ -36,7 +36,7 @@ const nativeTools = {
   },
   craft: {
     name: 'Craft', surface: 'Desktop launcher', repo: 'craft-native/craft', tag: 'v',
-    versions: { '0.0.499': 'craft.txt', '0.0.553': 'craft.txt', '0.0.605': 'craft.txt' },
+    versions: { '0.0.499': 'craft.txt', '0.0.553': 'craft.txt', '0.0.605': 'craft.txt', '0.0.614': 'craft.txt' },
   },
   den: {
     name: 'Den', surface: 'Optional workspace shell', repo: 'den-shell/den', tag: 'v',
