@@ -9048,24 +9048,25 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     if (!response.ok || !result) throw new Error(result?.error || 'Could not reach Harness.')
     return result
   }
+  function failAppUpdate(error) {
+    appUpdateState.set({ ...appUpdateState(), action: 'check', label: 'Check for updates', busy: false, failed: true, sentence: error.message || 'Could not update Harness.' })
+  }
+  let appUpdatePoll
+  function showAppUpdate(next) {
+    appUpdateState.set(next)
+    if (next.busy) appUpdatePoll = useTimeout(() => void readAppUpdate().then(showAppUpdate, failAppUpdate), 1000)
+  }
+  onDestroy(() => appUpdatePoll?.stop())
   async function continueAppUpdate() {
-    const { action, sentence } = appUpdateState()
-    if (!action || appUpdateState().busy) return
+    const { action, sentence, busy } = appUpdateState()
+    if (!action || busy) return
     appUpdateState.set({ ...appUpdateState(), busy: true, failed: false, sentence: action === 'relaunch' ? 'Restarting Harness…' : sentence })
     try {
-      let next = await readAppUpdate({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) })
+      const next = await readAppUpdate({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) })
       // A restart ends this page, so there is nothing further to ask.
-      if (action === 'relaunch') return
-      appUpdateState.set(next)
-      while (next.busy) {
-        await sleep(1000)
-        next = await readAppUpdate()
-        appUpdateState.set(next)
-      }
+      if (action !== 'relaunch') showAppUpdate(next)
     }
-    catch (error) {
-      appUpdateState.set({ ...appUpdateState(), action: 'check', label: 'Check for updates', busy: false, failed: true, sentence: error.message || 'Could not update Harness.' })
-    }
+    catch (error) { failAppUpdate(error) }
   }
 
   async function changeDesktopTailnet(event) {

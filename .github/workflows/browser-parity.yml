@@ -51,6 +51,9 @@ jobs:
       - run: bun --config=/dev/null scripts/drive-direct-pairing.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/direct-pairing
+      - run: bun --config=/dev/null scripts/drive-app-update.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/app-update
       - run: bun --config=/dev/null scripts/drive-environments.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/environments
