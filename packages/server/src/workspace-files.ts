@@ -1,12 +1,15 @@
 import type { FileHandle } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { open, opendir, realpath, stat } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { open, opendir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
-import { basename, extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { terminalLinkUrl } from '@harness/ansi'
 import { decodeText } from './legacy-text'
+import { readRepositoryInput } from './repository-commit'
+import { MAX_DOCUMENT_BYTES, renderWorkspaceDocument, rendersAsDocument } from './workspace-file-rendering'
 
 const PREVIEW_BYTES = 256 * 1024
 const PREVIEW_LINES = 5000
@@ -26,6 +29,10 @@ export interface WorkspaceFilePreview {
   kind: 'text' | 'html' | 'pdf' | 'image' | 'binary'
   text?: string
   truncated?: boolean
+  /** The file can also be shown as a formatted page. */
+  rendered?: boolean
+  /** Names these exact bytes. Present when the file can be edited here. */
+  version?: string
 }
 
 export interface WorkspaceTerminalTarget {
@@ -154,19 +161,99 @@ async function readFilePreview(file: FileHandle, path: string, size: number): Pr
     const lines = decoded.split(/\r?\n/u)
     const truncated = size > PREVIEW_BYTES || lines.length > PREVIEW_LINES
     const html = ['.html', '.htm'].includes(extname(path).toLowerCase())
-    return { media: null, preview: { path, size, kind: html ? 'html' : 'text', text: lines.slice(0, PREVIEW_LINES).join('\n'), truncated } }
+    const rendered = html ? !truncated : rendersAsDocument(path) && size <= MAX_DOCUMENT_BYTES
+    const version = !truncated && editableText(bytes) ? versionOf(bytes) : undefined
+    return { media: null, preview: { path, size, kind: html ? 'html' : 'text', text: lines.slice(0, PREVIEW_LINES).join('\n'), truncated,
+      ...(rendered && { rendered }), ...(version && { version }) } }
   }
   catch {
-    return { media: null, preview: { path, size, kind: 'binary' } }
+    const rendered = rendersAsDocument(path) && size <= MAX_DOCUMENT_BYTES
+    return { media: null, preview: { path, size, kind: 'binary', ...(rendered && { rendered }) } }
   }
 }
 
+const versionOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
+
+/** The line ending every line uses, or null for a mixture that editing would rewrite. */
+function lineEnding(text: string): '\n' | '\r\n' | null {
+  const windows = text.split('\r\n').length - 1
+  if (!windows) return '\n'
+  return windows === text.split('\n').length - 1 ? '\r\n' : null
+}
+
+/** The exact text of a file that can be edited without changing what the user did not touch. */
+function editableText(bytes: Uint8Array): { text: string, ending: string } | null {
+  if (bytes.length > PREVIEW_BYTES || bytes.includes(0)) return null
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    const ending = lineEnding(text)
+    return ending && text.split('\n').length <= PREVIEW_LINES ? { text, ending } : null
+  }
+  catch { return null }
+}
+
+/** Replace a file's text if it still holds what the editor was opened with. */
+export async function saveWorkspaceFile(workspace: string, url: URL, request: Request): Promise<Response> {
+  const failure = (error: string, status: number, details = {}) => Response.json({ error, ...details }, { status, headers })
+  const path = url.searchParams.get('path') ?? ''
+  const root = await realpath(workspace).catch(() => null)
+  const target = root && path && path.length <= 4096 ? await resolveWorkspaceEntry(root, path) : null
+  if (!root || !target) return unavailable()
+  // JSON can escape each character of the text into six.
+  const input = await readRepositoryInput(request, PREVIEW_BYTES * 6 + 1024)
+  if (typeof input?.text !== 'string' || typeof input.version !== 'string') return failure('Check the file and try again.', 400)
+  const read = async () => {
+    const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const info = await file.stat()
+      return info.isFile() && info.size <= PREVIEW_BYTES ? { mode: info.mode, bytes: await file.readFile() } : null
+    }
+    finally { await file.close() }
+  }
+  const current = await read().catch(() => null)
+  const original = current && editableText(current.bytes)
+  if (!original) return failure('This file can no longer be edited here.', 409)
+  const conflict = () => failure('This file changed since you opened it.', 409, { conflict: true })
+  if (versionOf(current.bytes) !== input.version) return conflict()
+
+  const mark = original.text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const next = Buffer.from(mark + input.text.replace(/\r\n?/gu, '\n').replaceAll('\n', original.ending))
+  if (!editableText(next)) return failure('This is too long to save here. Open the file in an editor instead.', 413)
+  // Write beside the file and swap, so nothing reads or keeps half a file.
+  const pending = join(dirname(target), `.${basename(target)}.harness-${randomUUID()}`)
+  try {
+    const file = await open(pending, 'wx', current.mode & 0o777)
+    try {
+      await file.chmod(current.mode & 0o777)
+      await file.writeFile(next)
+      await file.sync()
+    }
+    finally { await file.close() }
+    const latest = await read().catch(() => null)
+    if (await resolveWorkspaceEntry(root, path) !== target || !latest || versionOf(latest.bytes) !== input.version) return conflict()
+    await rename(pending, target)
+  }
+  catch { return failure('Could not save this file.', 503) }
+  finally { await rm(pending, { force: true }) }
+  return Response.json({ version: versionOf(next), size: next.length }, { headers })
+}
+
+const documentHeaders = {
+  ...headers, 'content-type': 'text/html; charset=utf-8',
+  'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+  'referrer-policy': 'no-referrer',
+}
+
+/** A page Harness wrote. Its copy buttons need the app around them, and its links have nowhere to open. */
+function documentResponse(html: string): Response {
+  return new HTMLRewriter()
+    .on('.transcript-code-bar, .transcript-table-actions', { element: (element) => { element.remove() } })
+    .on('a', { element: (element) => { element.removeAttribute('href') } })
+    .transform(new Response(html, { headers: documentHeaders }))
+}
+
 function htmlResponse(text: string): Response {
-  const source = new Response(text, { headers: {
-    ...headers, 'content-type': 'text/html; charset=utf-8',
-    'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
-    'referrer-policy': 'no-referrer',
-  } })
+  const source = new Response(text, { headers: documentHeaders })
   return new HTMLRewriter()
     .on('script, iframe, object, embed, meta, base, link', { element: (element) => { element.remove() } })
     .on('a, area', { element: (element) => { element.removeAttribute('href'); element.removeAttribute('ping') } })
@@ -204,7 +291,12 @@ export async function respondWorkspaceFile(workspace: string, url: URL, request:
     const download = url.pathname === '/workspace-files/download'
     const { media, preview } = download ? { media: null, preview: null } : await readFilePreview(file, path, info.size)
     if (url.pathname === '/workspace-files/preview') return Response.json(preview, { headers })
-    if (preview?.kind === 'html' && !preview.truncated) return htmlResponse(preview.text ?? '')
+    if (preview?.rendered) {
+      if (preview.kind === 'html') return htmlResponse(preview.text ?? '')
+      const bytes = await file.readFile()
+      try { return documentResponse(renderWorkspaceDocument(path, bytes, decodeText(bytes))) }
+      catch { return documentResponse('<!doctype html><meta charset="utf-8"><style>:root { color-scheme: light dark; background: Canvas; color: CanvasText; font: 14px system-ui; }</style><p>This file could not be opened. Download it to read it in another app.</p>') }
+    }
     if (!download && !media) return unavailable(415)
     const name = basename(path)
     const fallbackFilename = name.replace(/[^\x20-\x7E]|["\\]/gu, '_')

@@ -1679,11 +1679,21 @@ html:has(> body > :is([data-pr-workspace], [data-issue-workspace])), body:has(> 
 [data-workspace-file-options] button:hover, [data-workspace-file-options] button[aria-pressed="true"] { background: var(--workspace-hover); }
 [data-workspace-file-toolbar], [data-workspace-file-options]:not([hidden]) { display: flex; align-items: center; gap: 4px; padding: 5px 8px; }
 [data-workspace-file-options]:not([hidden]) { justify-content: space-between; flex-wrap: wrap; }
+[data-workspace-file-editing]:not([hidden]) { justify-content: flex-start; }
 [data-workspace-file-options] :is(input, button) {
   border: 1px solid var(--workspace-line); border-radius: 5px; padding: 3px 6px;
   font-size: 12px; min-height: 28px; background-color: transparent;
 }
 [data-workspace-file-options] input { width: 5em; }
+[data-workspace-file-options] button:disabled { opacity: .6; }
+[data-workspace-file-conflict]:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-block-end: 1px solid var(--workspace-line); }
+[data-workspace-file-conflict] p { flex-basis: 100%; margin: 0; }
+[data-workspace-file-conflict] button { border: 1px solid var(--workspace-line); border-radius: 5px; padding: 3px 6px; min-height: 28px; }
+[data-workspace-file-text]:not([hidden]) {
+  flex: 1; min-height: 0; width: 100%; padding: 8px; border: 0; border-radius: 0; resize: none; background: transparent; color: inherit;
+  font: 12px/19px ui-monospace, monospace; tab-size: 4; white-space: pre; overflow: auto;
+}
+[data-workspace-file-text]:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 [data-workspace-source]:not([hidden]) { flex: 1; overflow: auto; }
 [data-workspace-source-inner] { position: relative; display: flex; width: max-content; min-width: 100%; }
 [data-workspace-source-inner] pre {
@@ -1703,8 +1713,10 @@ html:has(> body > :is([data-pr-workspace], [data-issue-workspace])), body:has(> 
 [data-workspace-file-image] { display: grid; place-items: start center; overflow: auto; padding: 12px; }
 [data-workspace-file-image] img { max-width: 100%; height: auto; }
 [data-workspace-file-notice] { border-block-start: 1px solid var(--workspace-line); }
-@media (pointer: coarse) {
-  [data-files] :is(.harness-icon-button, [data-workspace-file-row]), [data-workspace-file-options] :is(input, button) { min-height: 44px; }
+@media (pointer: coarse), (max-width: 47.999rem) {
+  [data-files] :is(.harness-icon-button, [data-workspace-file-row]), :is([data-workspace-file-options], [data-workspace-file-conflict]) :is(input, button) { min-height: 44px; }
+  /* Smaller text makes a phone zoom into the field. */
+  [data-workspace-file-text]:not([hidden]), [data-diff-comment] textarea { font-size: 16px; }
 }
 [data-project-dialog]::backdrop, [data-project-clone-dialog]::backdrop, [data-settings-modal]::backdrop,
 [data-thread-search]::backdrop, [data-prompt-stash]::backdrop, [data-sent-image-dialog]::backdrop { background: rgb(0 0 0 / 45%); }

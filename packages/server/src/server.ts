@@ -92,7 +92,7 @@ import { ThreadSearchHistory } from './thread-search-history'
 import { ThreadMessageIndex } from './thread-message-index'
 import { respondWorkspaceEditor } from './workspace-editors'
 import { createWorkspaceFileSearch } from './workspace-file-search'
-import { respondWorkspaceFile } from './workspace-files'
+import { respondWorkspaceFile, saveWorkspaceFile } from './workspace-files'
 import { threadSidebarLayout } from './thread-sidebar'
 import type { ThreadAttention, ThreadAttentionBatch } from './thread-attention'
 import { recoverThreadAttention, threadAttention, threadAttentionEventTypes } from './thread-attention'
@@ -3515,6 +3515,18 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             .then(results => Response.json({ results }, { headers }))
           : respondWorkspaceFile(root, url, request)
         return response.catch(() => Response.json({ error: 'Could not read workspace files.' }, { status: 503, headers }))
+      }
+
+      if (request.method === 'PUT' && url.pathname === '/workspace-files/content') {
+        const headers = { 'cache-control': 'private, no-store' }
+        const origin = request.headers.get('origin')
+        const site = request.headers.get('sec-fetch-site')
+        if (site === 'cross-site' || site === 'same-site' || (origin !== null && origin !== url.origin)
+          || (!access && (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? ''))))
+          return new Response(null, { status: 403, headers })
+        const root = await workspaceFileRoot(url.searchParams)
+        if (!root) return Response.json({ error: 'Workspace files are unavailable.' }, { status: 404, headers })
+        return saveWorkspaceFile(root, url, request)
       }
 
       if (url.pathname === '/threads/open' && request.method === 'POST') {

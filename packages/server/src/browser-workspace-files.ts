@@ -21,6 +21,41 @@ export interface WorkspaceFilesState {
   preview: ViewFile | null
   previewBusy: boolean
   previewError: string
+  draft: WorkspaceFileDraft | null
+  saving: boolean
+  saveError: string
+  /** The file on disk is not the version the draft was typed over. */
+  conflict: boolean
+}
+
+/** Text typed over a file and not saved yet, with the version it was typed over. */
+export interface WorkspaceFileDraft {
+  text: string
+  version: string
+}
+
+/** Unsaved text for each file, kept for this tab so that no navigation loses it. */
+function fileDrafts(scope: Scope) {
+  const key = (path: string) => `harness.file-draft:${new URLSearchParams({ ...scope, path })}`
+  // A full or disabled store still keeps the text while this page is open.
+  const unstored = new Map<string, WorkspaceFileDraft>()
+  return {
+    read(path: string): WorkspaceFileDraft | null {
+      try {
+        const draft = unstored.get(path) ?? JSON.parse(sessionStorage.getItem(key(path)) ?? 'null')
+        return typeof draft?.text === 'string' && typeof draft.version === 'string' ? draft : null
+      }
+      catch { return null }
+    },
+    write(path: string, draft: WorkspaceFileDraft | null): void {
+      unstored.delete(path)
+      try {
+        if (draft) sessionStorage.setItem(key(path), JSON.stringify(draft))
+        else sessionStorage.removeItem(key(path))
+      }
+      catch { if (draft) unstored.set(path, draft) }
+    },
+  }
 }
 
 export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFilesState) => void) {
@@ -32,7 +67,9 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
   let searchDelay: ReturnType<typeof setTimeout> | undefined
   let current: WorkspaceFilesState = {
     root: '', rows: [], query: '', folder: '', treeBusy: false, treeError: '', selected: '', preview: null, previewBusy: false, previewError: '',
+    draft: null, saving: false, saveError: '', conflict: false,
   }
+  const drafts = fileDrafts(scope)
 
   function set(patch: Partial<WorkspaceFilesState>): void {
     current = { ...current, ...patch }
@@ -135,22 +172,84 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
     fileRequest?.abort()
     const controller = new AbortController()
     fileRequest = controller
-    set({ selected: path, preview: null, previewBusy: true, previewError: '' })
+    set({ selected: path, preview: null, previewBusy: true, previewError: '', draft: null, saving: false, saveError: '', conflict: false })
     try {
       const file = await request<WorkspaceFilePreview>('preview', { path }, controller.signal)
       if (controller.signal.aborted) return
-      const lines = file.text === undefined ? 0 : file.text.split('\n').length
-      const numbers = Array.from({ length: lines }, (_, index) => index + 1).join('\n')
-      set({ previewBusy: false, preview: { ...file, lines, numbers, content: endpoint('content', { path }), download: endpoint('download', { path }) } })
+      const draft = drafts.read(path)
+      set({ previewBusy: false, preview: shown(file), draft, conflict: Boolean(draft && draft.version !== file.version) })
     }
     catch {
       if (!controller.signal.aborted) set({ previewBusy: false, previewError: 'Could not open this file.' })
     }
   }
 
+  function shown(file: WorkspaceFilePreview) {
+    const { path, version } = file
+    const lines = file.text === undefined ? 0 : file.text.split('\n').length
+    const numbers = Array.from({ length: lines }, (_, index) => index + 1).join('\n')
+    // The version makes a formatted page reload after a save.
+    return { ...file, lines, numbers, content: endpoint('content', { path, ...(version && { version }) }), download: endpoint('download', { path }) }
+  }
+
+  function edit(): void {
+    const preview = current.preview
+    if (!preview?.version || current.draft) return
+    set({ draft: { text: preview.text ?? '', version: preview.version }, saveError: '', conflict: false })
+  }
+
+  function change(text: string): void {
+    if (!current.draft) return
+    const draft = { ...current.draft, text }
+    drafts.write(current.selected, draft)
+    set({ draft, saveError: '' })
+  }
+
+  function discard(): void {
+    drafts.write(current.selected, null)
+    const reload = current.conflict
+    set({ draft: null, saveError: '', conflict: false })
+    if (reload && current.selected) void openFile(current.selected)
+  }
+
+  /** Save the text. `replace` also replaces a version of the file it was not typed over. */
+  async function save(replace = false): Promise<boolean> {
+    const path = current.selected
+    const draft = current.draft
+    if (!draft || current.saving) return false
+    set({ saving: true, saveError: '' })
+    const here = () => current.selected === path && current.draft !== null
+    try {
+      const signal = AbortSignal.timeout(20_000)
+      const version = replace ? (await request<WorkspaceFilePreview>('preview', { path }, signal)).version : draft.version
+      const response = await fetch(endpoint('content', { path }), {
+        method: 'PUT', mode: 'same-origin', headers: { 'content-type': 'application/json' }, signal,
+        body: JSON.stringify({ text: draft.text, version: version ?? draft.version }),
+      })
+      const result = await response.json().catch(() => null) as { version?: string, size?: number, error?: string, conflict?: boolean } | null
+      if (!response.ok || !result?.version) {
+        if (here()) set({ saving: false, conflict: Boolean(result?.conflict), saveError: result?.conflict ? '' : result?.error || 'Could not save this file.' })
+        return false
+      }
+      // Text typed while the save ran stays, over the version just written.
+      const newer = here() ? current.draft! : drafts.read(path)
+      const rest = newer && newer.text !== draft.text ? { text: newer.text, version: result.version } : null
+      drafts.write(path, rest)
+      if (here()) {
+        const preview = shown({ ...current.preview!, text: draft.text, size: result.size ?? current.preview!.size, version: result.version })
+        set({ saving: false, draft: rest, conflict: false, preview })
+      }
+      return true
+    }
+    catch {
+      if (here()) set({ saving: false, saveError: 'Could not reach Harness to save this file. Your text is kept here.' })
+      return false
+    }
+  }
+
   function back(): void {
     fileRequest?.abort()
-    set({ selected: '', preview: null, previewBusy: false, previewError: '' })
+    set({ selected: '', preview: null, previewBusy: false, previewError: '', draft: null, saving: false, saveError: '', conflict: false })
   }
 
   function openFolder(path: string): void {
@@ -185,7 +284,7 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
   return { open: () => folders.has(current.folder) ? undefined : loadFolder(current.folder), openFolder, toggleFolder,
     resolveTerminalTarget: (path: string, signal: AbortSignal, cwd?: string) =>
       request<WorkspaceTerminalTarget>('terminal-target', cwd ? { path, cwd } : { path }, signal),
-    loadMore: (path: string) => loadFolder(path, true), search, openFile, back, refresh, dispose }
+    loadMore: (path: string) => loadFolder(path, true), search, openFile, edit, change, discard, save, back, refresh, dispose }
 }
 
 export function workspaceFileLocation(element: Element | null | undefined): { path: string, line: number, column: number } | null {

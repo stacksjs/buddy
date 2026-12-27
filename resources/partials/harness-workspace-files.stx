@@ -60,8 +60,20 @@
           <span class="size-4 i-hugeicons-download-01" aria-hidden="true"></span>
         </a>
       </div>
-      <div data-workspace-file-options hidden :hidden="!workspaceFilePreview()?.lines">
-        <div class="flex gap-1 items-center" hidden :hidden="workspaceFilePreview()?.kind !== 'html' || workspaceFilePreview()?.truncated" aria-label="HTML preview mode" role="group">
+      <div data-workspace-file-options data-workspace-file-editing hidden :hidden="!workspaceFileDraft()">
+        <button type="button" :disabled="workspaceFileState()?.saving" @click="saveWorkspaceFile()" :text="workspaceFileState()?.saving ? 'Saving…' : 'Save'"></button>
+        <button type="button" :disabled="workspaceFileState()?.saving" @click="discardWorkspaceFileEdit" :text="workspaceFileDraft()?.text === workspaceFilePreview()?.text ? 'Cancel' : 'Discard'"></button>
+        <span class="text-xs opacity-70" hidden :hidden="workspaceFileDraft()?.text === workspaceFilePreview()?.text">Unsaved changes</span>
+      </div>
+      <div role="alert" data-workspace-file-conflict class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.conflict">
+        <p>This file changed since you started editing it.</p>
+        <button type="button" :disabled="workspaceFileState()?.saving" @click="saveWorkspaceFile(true)">Save mine anyway</button>
+        <button type="button" :disabled="workspaceFileState()?.saving" @click="discardWorkspaceFileEdit">Discard mine and reload</button>
+      </div>
+      <p role="alert" class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.saveError" :text="workspaceFileState()?.saveError || ''"></p>
+      <div data-workspace-file-options hidden :hidden="!workspaceFilePreview()?.lines || Boolean(workspaceFileDraft())">
+        <button type="button" hidden :hidden="!workspaceFilePreview()?.version" @click="editWorkspaceFile">Edit</button>
+        <div class="flex gap-1 items-center" hidden :hidden="!workspaceFilePreview()?.rendered" aria-label="File view" role="group">
           <button type="button" :aria-pressed="workspaceFileMode() === 'rendered'" @click="workspaceFileMode.set('rendered')">Preview</button>
           <button type="button" :aria-pressed="workspaceFileMode() === 'source'" @click="workspaceFileMode.set('source')">Source</button>
         </div>
@@ -75,14 +87,16 @@
       <p role="status" class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.previewBusy">Loading preview…</p>
       <p role="status" class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.previewError" :text="workspaceFileState()?.previewError || ''"></p>
       <p class="px-3 py-1 text-xs opacity-70" hidden :hidden="!workspaceFilePreview()?.truncated">Showing the start of this file. Download it to read the rest.</p>
-      <div data-workspace-source ref="workspaceFileSourceBox" aria-label="File source" role="region" tabindex="0" hidden :hidden="!workspaceFilePreview()?.lines || workspaceFileMode() !== 'source'" :data-view-line="workspaceFileLine()" :data-view-column="workspaceFileColumn()" :style="{ '--workspace-file-line': workspaceFileLine() }">
+      <div data-workspace-source ref="workspaceFileSourceBox" aria-label="File source" role="region" tabindex="0" hidden :hidden="!workspaceFilePreview()?.lines || workspaceFileMode() !== 'source' || Boolean(workspaceFileDraft())" :data-view-line="workspaceFileLine()" :data-view-column="workspaceFileColumn()" :style="{ '--workspace-file-line': workspaceFileLine() }">
         <div data-workspace-source-inner>
           <pre data-workspace-source-numbers aria-hidden="true" :text="workspaceFilePreview()?.numbers || ''"></pre>
           <pre data-workspace-source-text :text="workspaceFilePreview()?.text || ''"></pre>
         </div>
       </div>
-      <template :if="workspaceFilePreview()?.kind === 'html' && workspaceFileMode() === 'rendered'">
-        <iframe data-workspace-file-frame :src="workspaceFilePreview()?.content" title="HTML file preview" sandbox referrerpolicy="no-referrer"></iframe>
+      <textarea ref="workspaceFileEditorBox" data-workspace-file-text aria-label="File text" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"
+        hidden :hidden="!workspaceFileDraft()" :value="workspaceFileDraft()?.text ?? ''" @input="typeWorkspaceFile" @keydown="workspaceFileEditorKey"></textarea>
+      <template :if="workspaceFilePreview()?.rendered && workspaceFileMode() === 'rendered' && !workspaceFileDraft()">
+        <iframe data-workspace-file-frame :src="workspaceFilePreview()?.content" title="File preview" sandbox referrerpolicy="no-referrer"></iframe>
       </template>
       <template :if="workspaceFilePreview()?.kind === 'pdf'">
         <a :href="workspaceFilePreview()?.content" target="_blank" rel="noopener" class="mx-3 my-2 text-xs underline">Open PDF in a new tab</a>
@@ -91,7 +105,7 @@
       <template :if="workspaceFilePreview()?.kind === 'image'">
         <div data-workspace-file-image><img :src="workspaceFilePreview()?.content" :alt="workspaceFileSelected().split('/').pop()"></div>
       </template>
-      <p class="px-3 py-2 text-xs opacity-70" hidden :hidden="workspaceFilePreview()?.kind !== 'binary'">Download this file to view it.</p>
+      <p class="px-3 py-2 text-xs opacity-70" hidden :hidden="workspaceFilePreview()?.kind !== 'binary' || workspaceFilePreview()?.rendered">Download this file to view it.</p>
     </div>
   </div>
   <p role="status" data-workspace-file-notice class="px-3 py-1 text-xs" hidden :hidden="!workspaceFileNotice()" :text="workspaceFileNotice()"></p>

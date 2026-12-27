@@ -12,7 +12,6 @@ import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type
 import { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from './composer-image-annotate'
 import { evaluateContextBudget } from './context-budget'
 import { loadCustomFrontend, resolveCustomFrontendAsset } from './custom-frontend'
-import { parseEpubDocument } from './epub-reader'
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
 import { cancelForgejoAutoMerge, enableForgejoAutoMerge, listGitLabPipelineJobs, retryFailedGitLabPipelineJobs, retryGitLabJob, type ForgejoMergeMethod } from './forge-ci-automerge'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
@@ -26,7 +25,6 @@ import { LinearAccountStore } from './linear-accounts'
 import { loadEffectivePolicy } from './managed-policy'
 import { detectMcpAuthWarning } from './mcp-warning-auth'
 import { MILESTONE_KINDS, MilestoneHub, type MilestoneKind } from './milestones'
-import { renderNotebookPreview } from './notebook-preview'
 import { discoverLocalDevPorts } from './port-scanner'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
 import { evaluatePrWatchSnapshot, PrWatchStore, type PrWatchSnapshot, type PrWatchTrigger } from './pr-watch-and-recovery'
@@ -71,7 +69,6 @@ export const operationRoutes = new Set([
   '/api/forges/gitlab/ci',
   '/api/forges/forgejo/auto-merge',
   '/api/reviews/guide',
-  '/api/files/notebook-preview',
   '/api/thread-tags',
   '/api/saved-views',
   '/api/triage',
@@ -84,7 +81,6 @@ export const operationRoutes = new Set([
   '/api/secrets/requests',
   '/api/composer/annotate-image',
   '/api/frontend/custom',
-  '/api/files/epub-preview',
   '/api/linear/accounts',
   '/api/mcp/auth-warning',
   '/api/preview/browser-profiles',
@@ -626,12 +622,6 @@ export async function respondOperations(
     return json({ guide }, 201)
   }
 
-  if (url.pathname === '/api/files/notebook-preview') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const body = await parseJson(request)
-    if (!body || typeof body.content !== 'string') return json({ error: 'invalid' }, 400)
-    return json(renderNotebookPreview(body.content))
-  }
 
   if (url.pathname === '/api/thread-tags') {
     const sessionId = Number(url.searchParams.get('session') ?? '0')
@@ -973,19 +963,6 @@ export async function respondOperations(
     }
   }
 
-  if (url.pathname === '/api/files/epub-preview') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const body = await parseJson(request)
-    if (!body || typeof body.base64 !== 'string') return json({ error: 'invalid' }, 400)
-    try {
-      const bytes = Buffer.from(body.base64, 'base64')
-      const epub = parseEpubDocument(bytes)
-      return json({ epub })
-    }
-    catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-    }
-  }
 
   if (url.pathname === '/api/linear/accounts') {
     const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)

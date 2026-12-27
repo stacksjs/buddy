@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { emptyState } from '@harness/engine'
 import { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from '../src/composer-image-annotate'
 import { loadCustomFrontend, resolveCustomFrontendAsset } from '../src/custom-frontend'
+import { renderWorkspaceDocument } from '../src/workspace-file-rendering'
 import { isEpubFilePath, normalizeArchiveEntryPath, parseEpubDocument, readZipEntries } from '../src/epub-reader'
 import { OperationStores, respondOperations } from '../src/operations-http'
 
@@ -113,33 +114,13 @@ describe('Composer image annotation, custom frontend loader, and EPUB reader', (
 
     const doc = parseEpubDocument(epubBuf)
     expect(doc.title).toBe('Design Patterns')
+    const page = renderWorkspaceDocument('books/book.epub', epubBuf, null)
+    expect(page).toContain('<h1>Design Patterns</h1>')
+    expect(page).toContain('<h2>Chapter One</h2><p>First sentence. Second sentence.')
     expect(doc.creator).toBe('Ada')
     expect(doc.chapters.length).toBe(1)
     expect(doc.chapters[0]?.title).toBe('Chapter One')
     expect(doc.chapters[0]?.captions).toEqual(['System overview', 'Architecture diagram'])
     expect(doc.chapters[0]?.narrationSegments.length).toBeGreaterThan(0)
-
-    const dir = mkdtempSync(join(tmpdir(), 'harness-epub-http-'))
-    const dbPath = join(dir, 'ops.db')
-    const stores = new OperationStores(dbPath)
-    try {
-      const res = await respondOperations(
-        stores,
-        emptyState(),
-        dbPath,
-        new Request('http://127.0.0.1/api/files/epub-preview', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ base64: epubBuf.toString('base64') }),
-        }),
-        new URL('http://127.0.0.1/api/files/epub-preview'),
-      )
-      expect(res.status).toBe(200)
-      expect(await res.json()).toMatchObject({ epub: { title: 'Design Patterns', chapterCount: 1 } })
-    }
-    finally {
-      stores.close()
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })

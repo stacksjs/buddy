@@ -3266,7 +3266,7 @@ await filesPane.locator('[data-file-path="fixture context/new-report.html"]').wa
 check('refresh updates the running search after a new file is written',
   await filesPane.locator('[data-file-path="fixture context/report.html"]').isVisible())
 await filesPane.locator('[data-file-path="fixture context/report.html"]').click()
-await filesPane.frameLocator('iframe[title="HTML file preview"]').getByText('Workspace report').waitFor()
+await filesPane.frameLocator('iframe[title="File preview"]').getByText('Workspace report').waitFor()
 await capture('workspace-file-html-phone', projectAttachmentDraft)
 await filesPane.getByRole('button', { name: 'Source', exact: true }).click()
 await sourceView.waitFor()

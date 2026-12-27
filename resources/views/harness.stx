@@ -4263,13 +4263,15 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const workspaceFilePreview = derived(() => workspaceFileState()?.preview)
   const workspaceFileSelected = derived(() => workspaceFileState()?.selected || '')
   const workspaceFileMode = state('source')
+  const workspaceFileDraft = derived(() => workspaceFileState()?.draft ?? null)
+  const workspaceFileEditor = useRef('workspaceFileEditorBox')
   const workspaceFileLine = state(0)
   const workspaceFileColumn = state(0)
   const workspaceFileJump = state('')
   const workspaceFileNotice = state('')
   const workspaceFileSelection = state(null)
   // A line opened from a link or the line box can be quoted without a mouse.
-  const workspaceQuoteLines = derived(() => workspaceFilePreview()?.lines
+  const workspaceQuoteLines = derived(() => workspaceFilePreview()?.lines && !workspaceFileDraft()
     ? workspaceFileSelection() ?? (workspaceFileLine() ? { start: workspaceFileLine(), end: workspaceFileLine() } : null)
     : null)
   const workspaceQuoteLabel = derived(() => {
@@ -9978,8 +9980,46 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     await request
     const preview = workspaceFilePreview()
     if (preview?.path !== path) return
+    if (workspaceFileState().draft) return
     if (line && preview.lines) showWorkspaceFileLine(line, column)
-    else if (preview.kind === 'html' && !preview.truncated) workspaceFileMode.set('rendered')
+    else if (preview.rendered) workspaceFileMode.set('rendered')
+  }
+
+  function editWorkspaceFile() {
+    const line = workspaceFileLine()
+    workspaceFileMode.set('source')
+    workspaceFileNotice.set('')
+    workspaceFilesController?.edit()
+    void nextTick(() => {
+      const box = workspaceFileEditor.current
+      if (!box) return
+      box.focus({ preventScroll: true })
+      const at = box.value.split('\n').slice(0, Math.max(0, line - 1)).join('\n').length
+      box.setSelectionRange(line > 1 ? at + 1 : 0, line > 1 ? at + 1 : 0)
+    })
+  }
+
+  function typeWorkspaceFile(event) { workspaceFilesController?.change(event.target.value) }
+
+  async function saveWorkspaceFile(replace = false) {
+    workspaceFileNotice.set('')
+    if (!await workspaceFilesController?.save(replace)) return
+    workspaceFileNotice.set('Saved.')
+    if (!workspaceFileDraft()) void nextTick(() => workspaceFileHeading.current?.focus({ preventScroll: true }))
+  }
+
+  async function discardWorkspaceFileEdit() {
+    const changed = workspaceFileDraft()?.text !== workspaceFilePreview()?.text
+    if (changed && !await stxConfirm(`Discard your changes to ${workspaceFileSelected().split('/').pop()}?`, { confirmText: 'Discard changes', cancelText: 'Keep editing' })) return
+    workspaceFilesController?.discard()
+    workspaceFileNotice.set('')
+    void nextTick(() => workspaceFileHeading.current?.focus({ preventScroll: true }))
+  }
+
+  function workspaceFileEditorKey(event) {
+    if (event.key.toLowerCase() !== 's' || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return
+    event.preventDefault()
+    void saveWorkspaceFile()
   }
 
   function backWorkspaceFiles() {
