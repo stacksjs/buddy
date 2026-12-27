@@ -208,6 +208,12 @@ export const keybindingCommands: readonly KeybindingCommand[] = [
     chord: 'Mod+S',
   },
   {
+    id: 'composer.dictation',
+    label: 'Dictate a message',
+    description: 'Start or stop speaking into the message, where the browser can recognize speech.',
+    chord: 'Alt+Shift+M',
+  },
+  {
     id: 'composer.startBackground',
     label: 'Start thread in background',
     description: 'Send a new thread and stay in the new-thread composer.',

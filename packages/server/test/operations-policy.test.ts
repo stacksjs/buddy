@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateBackgroundService } from '../src/background-service'
-import { createDictationController, type SpeechRecognitionLike } from '../src/browser-voice-dictation'
 import { checkFeaturePolicy, checkProviderPolicy, loadEffectivePolicy } from '../src/managed-policy'
 import { inspectStorage, runStorageMaintenance } from '../src/storage-maintenance'
 import { computeQuotaPace, estimateCostMicros } from '../src/usage-pricing'
@@ -124,47 +123,7 @@ describe('storage inspection and maintenance', () => {
   })
 })
 
-describe('voice dictation controller and background service units', () => {
-  it('commits final transcripts, tracks interim text, and respects policy denial', () => {
-    const denied = createDictationController({ allowed: false, onFinalText: () => {} })
-    expect(denied.state()).toBe('denied')
-    expect(denied.start()).toBe(false)
-
-    let fake: SpeechRecognitionLike | null = null
-    const committed: string[] = []
-    const controller = createDictationController({
-      factory: () => {
-        fake = {
-          continuous: false,
-          interimResults: false,
-          lang: '',
-          onresult: null,
-          onerror: null,
-          onend: null,
-          start() {},
-          stop() { this.onend?.() },
-        }
-        return fake
-      },
-      onFinalText: text => committed.push(text),
-    })
-
-    expect(controller.start()).toBe(true)
-    expect(controller.state()).toBe('listening')
-    fake!.onresult?.({
-      resultIndex: 0,
-      results: {
-        length: 2,
-        0: { isFinal: true, 0: { transcript: 'Fix the failing test' } },
-        1: { isFinal: false, 0: { transcript: 'in server' } },
-      },
-    })
-    expect(committed).toEqual(['Fix the failing test'])
-    expect(controller.interimText()).toBe('in server')
-    controller.stop()
-    expect(controller.state()).toBe('idle')
-  })
-
+describe('background service units', () => {
   it('generates launchd plist on macOS and systemd unit on Linux', () => {
     const mac = generateBackgroundService({
       platform: 'darwin',

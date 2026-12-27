@@ -1,12 +1,10 @@
 /**
- * Browser composer voice dictation state machine.
+ * Dictation into the message, with the browser's own speech recognition.
  *
- * Uses the platform Web Speech API when available and allowed by host policy.
- * Handles interim and final recognition segments cleanly without clobbering
- * existing composer text or cursor position.
+ * Where the words land follows T3 Code's composer dictation (MIT).
  */
 
-export type DictationState = 'idle' | 'listening' | 'unsupported' | 'denied' | 'error'
+export type DictationState = 'idle' | 'listening'
 
 export interface SpeechRecognitionLike {
   continuous: boolean
@@ -19,6 +17,7 @@ export interface SpeechRecognitionLike {
   onend: (() => void) | null
   start: () => void
   stop: () => void
+  abort: () => void
 }
 
 export interface SpeechRecognitionEventLike {
@@ -31,125 +30,129 @@ export interface SpeechRecognitionEventLike {
 
 export interface DictationController {
   state: () => DictationState
-  interimText: () => string
-  errorMessage: () => string
-  start: () => boolean
+  toggle: () => void
+  /** Stop listening. The browser may still deliver the last words. */
   stop: () => void
-  toggle: () => boolean
+  /** Stop now and keep the words heard so far, for sending while speaking. */
+  finish: () => void
+  /** Stop now and drop words that are not in the message yet. */
+  cancel: () => void
+}
+
+export interface DictationUpdate {
+  state: DictationState
+  /** Words heard but not settled yet. */
+  interim: string
+  error: string
+}
+
+const problems: Record<string, string> = {
+  'not-allowed': 'Allow microphone access for this page to dictate.',
+  'service-not-allowed': 'Speech recognition is turned off in this browser.',
+  'audio-capture': 'No microphone was found.',
+  'network': 'The browser could not reach its speech service.',
+  'language-not-supported': 'This browser cannot recognize speech in your language.',
+}
+
+/** The browser's speech recognition, or null where a page cannot use it. */
+export function browserSpeechRecognition(scope: typeof globalThis): (() => SpeechRecognitionLike) | null {
+  const { SpeechRecognition, webkitSpeechRecognition } = scope as typeof globalThis & Record<string, (new () => SpeechRecognitionLike) | undefined>
+  const Recognition = SpeechRecognition ?? webkitSpeechRecognition
+  return Recognition && scope.isSecureContext ? () => new Recognition() : null
 }
 
 export function createDictationController(options: {
-  factory?: (() => SpeechRecognitionLike) | null
-  allowed?: boolean
+  factory: () => SpeechRecognitionLike
   lang?: string
-  onFinalText: (text: string) => void
-  onStateChange?: (state: DictationState, detail: { interim: string, error: string }) => void
+  onText: (text: string) => void
+  changed: (update: DictationUpdate) => void
 }): DictationController {
-  let current: DictationState = options.allowed === false
-    ? 'denied'
-    : options.factory
-      ? 'idle'
-      : 'unsupported'
+  let current: SpeechRecognitionLike | null = null
   let interim = ''
-  let error = options.allowed === false
-    ? 'Voice dictation is disabled by policy.'
-    : !options.factory
-        ? 'Voice dictation is unavailable in this browser.'
-        : ''
-  let recognition: SpeechRecognitionLike | null = null
+  const notify = (error = '') => options.changed({ state: current ? 'listening' : 'idle', interim, error })
 
-  const notify = () => options.onStateChange?.(current, { interim, error })
-
-  const stop = () => {
-    if (recognition) {
-      try { recognition.stop() }
-      catch {}
-      recognition = null
-    }
-    interim = ''
-    if (current === 'listening') {
-      current = 'idle'
-      notify()
-    }
+  function silence(recognition: SpeechRecognitionLike): void {
+    recognition.onresult = recognition.onerror = recognition.onend = null
+    try { recognition.abort() }
+    catch {}
   }
 
-  const start = (): boolean => {
-    if (options.allowed === false) {
-      current = 'denied'
-      error = 'Voice dictation is disabled by policy.'
-      notify()
-      return false
-    }
-    if (!options.factory) {
-      current = 'unsupported'
-      error = 'Voice dictation is unavailable in this browser.'
-      notify()
-      return false
-    }
-    if (current === 'listening') return true
-    try {
-      const instance = options.factory()
-      instance.continuous = true
-      instance.interimResults = true
-      instance.lang = options.lang ?? 'en-US'
-      instance.onresult = (event) => {
-        let nextInterim = ''
-        const finals: string[] = []
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const item = event.results[i]
-          const transcript = item?.[0]?.transcript ?? ''
-          if (item?.isFinal) finals.push(transcript.trim())
-          else nextInterim += transcript
-        }
-        interim = nextInterim.trim()
-        const committed = finals.filter(Boolean).join(' ')
-        if (committed) options.onFinalText(committed)
-        notify()
-      }
-      instance.onerror = (ev) => {
-        const code = ev.error
-        recognition = null
-        interim = ''
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          current = 'denied'
-          error = 'Microphone permission was denied.'
-        }
-        else {
-          current = 'error'
-          error = `Voice dictation stopped (${code || 'unknown error'}).`
-        }
-        notify()
-      }
-      instance.onend = () => {
-        recognition = null
-        interim = ''
-        if (current === 'listening') {
-          current = 'idle'
-          notify()
-        }
-      }
-      recognition = instance
-      error = ''
-      current = 'listening'
-      instance.start()
-      notify()
-      return true
-    }
+  function start(): void {
+    let recognition: SpeechRecognitionLike
+    try { recognition = options.factory() }
     catch {
-      recognition = null
-      current = 'error'
-      error = 'Could not start voice dictation.'
-      notify()
-      return false
+      notify('Could not start dictation.')
+      return
     }
+    recognition.continuous = true
+    recognition.interimResults = true
+    if (options.lang) recognition.lang = options.lang
+    recognition.onresult = (event) => {
+      let unsettled = ''
+      for (let index = event.resultIndex; index < event.results.length; index++) {
+        const { isFinal, 0: { transcript } } = event.results[index]!
+        if (!isFinal) unsettled += transcript
+        else if (transcript.trim()) options.onText(transcript.trim())
+      }
+      interim = unsettled.trim()
+      notify()
+    }
+    const ended = (error = '') => {
+      if (current !== recognition) return
+      current = null
+      interim = ''
+      notify(error)
+    }
+    // Silence and a stop are ordinary ends.
+    recognition.onerror = ({ error }) => ended(error === 'no-speech' || error === 'aborted' ? '' : problems[error] ?? 'Dictation stopped. Try again.')
+    recognition.onend = () => ended()
+    current = recognition
+    interim = ''
+    try { recognition.start() }
+    catch {
+      ended('Could not start dictation.')
+      return
+    }
+    notify()
+  }
+
+  function stop(): void {
+    try { current?.stop() }
+    catch { cancel() }
+  }
+
+  function cancel(): void {
+    if (!current) return
+    silence(current)
+    current = null
+    interim = ''
+    notify()
   }
 
   return {
-    state: () => current,
-    interimText: () => interim,
-    errorMessage: () => error,
-    start,
+    state: () => current ? 'listening' : 'idle',
+    toggle: () => current ? stop() : start(),
     stop,
-    toggle: () => current === 'listening' ? (stop(), false) : start(),
+    finish() {
+      if (interim) options.onText(interim)
+      cancel()
+    },
+    cancel,
   }
+}
+
+const joinsBefore = /[\s([{"'\u201C\u2018\u3000-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]$/u
+const joinsAfter = /^[\s)\]},.;:?!'"\u201D\u2019\u3000-\u9FFF\uFF00-\uFFEF]/u
+
+/**
+ * The edit that puts dictated words into a draft: over a selection, or at the
+ * cursor, with a space where words would touch. A fully selected draft stays.
+ */
+export function dictationEdit(draft: string, start: number, end: number, words: string): { start: number, end: number, text: string } {
+  if (start === 0 && end === draft.length) start = end
+  const before = draft.slice(0, start)
+  const after = draft.slice(end)
+  const lead = before && !joinsBefore.test(before) && !joinsAfter.test(words) ? ' ' : ''
+  const trail = after && !joinsAfter.test(after) ? ' ' : ''
+  return { start, end, text: lead + words + trail }
 }

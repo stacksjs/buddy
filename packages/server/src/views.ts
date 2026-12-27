@@ -84,6 +84,7 @@ export interface ViewProps {
   workflowsEnabled: boolean
   workflowThreadPane?: boolean
   threadWindow?: boolean
+  dictationAllowed?: boolean
   settingsSection: SettingsSection | null
   diffColorScheme: DiffColorScheme
   settingsSections: typeof settingsSections
@@ -207,6 +208,7 @@ export function viewProps(state: HarnessState, options: {
   workflowThreadPane?: boolean
   /** One thread in a window of its own, without the sidebar. */
   threadWindow?: boolean
+  dictationAllowed?: boolean
   workflowOrigin?: { title: string, step: string, href: string } | null
   settingsSection?: SettingsSection
   diffColorScheme?: DiffColorScheme
@@ -326,6 +328,7 @@ export function viewProps(state: HarnessState, options: {
     workflowsEnabled: options.workflowsEnabled === true,
     workflowThreadPane: options.workflowThreadPane === true,
     threadWindow: Boolean(active && options.threadWindow),
+    dictationAllowed: options.dictationAllowed !== false,
     settingsSection: options.settingsSection ?? null,
     diffColorScheme: options.diffColorScheme ?? 'red-green',
     settingsSections,

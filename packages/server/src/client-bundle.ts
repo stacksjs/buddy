@@ -64,6 +64,7 @@ export { createPromptStash, newComposerDraftId, PROMPT_STASH_KEY } from './packa
 export { IMAGE_MARK_COLORS, createImageAnnotation } from './packages/server/src/browser-image-annotation'
 export { secretNameProblem, splitPastedSecrets, uniqueSecretName } from './packages/server/src/pasted-secrets'
 export { mentionedSecrets, secretMention } from '@harness/contract'
+export { browserSpeechRecognition, createDictationController, dictationEdit } from './packages/server/src/browser-voice-dictation'
 export { composerFileStatus, createComposerFileActions, releaseComposerUploads, restoreRewoundAttachments } from './packages/server/src/browser-composer-files'
 export { discardComposerDraft, expireComposerDraft, persistDraftUndo, restoreComposerDraft, wasComposerDraftDiscarded, watchSidebarDrafts } from './packages/server/src/browser-composer-drafts'
 export { loadRepositoryStatus, loadWorkspaceDiffContext, loadWorkspaceReviewOptions, observeTurnFiles, watchWorkspaceChanges } from './packages/server/src/browser-workspace-changes'

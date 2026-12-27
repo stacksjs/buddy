@@ -323,6 +323,11 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     if (!decision.allowed) throw new Error(decision.reason)
   }
   /** Why this host may not run a provider, read fresh so a new policy applies to the next launch. */
+  function dictationAllowed(): boolean {
+    try { return checkFeaturePolicy(loadPolicy(), 'allowVoiceDictation').allowed }
+    catch { return false }
+  }
+
   function providerRefusal(kind: DriverKind): string | undefined {
     try {
       const decision = checkProviderPolicy(loadPolicy(), kind)
@@ -4616,6 +4621,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           sessionId: id,
           missingThread,
           threadWindow: !settings && Boolean(id) && url.searchParams.get('window') === 'thread',
+          dictationAllowed: dictationAllowed(),
           // `?profile=` opens the sidebar on a given space. Swiping past the
           // active space's neighbours lands here, so the server renders that
           // space's rows rather than the client rebuilding them.

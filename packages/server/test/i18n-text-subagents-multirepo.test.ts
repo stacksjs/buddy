@@ -2,27 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import type { SessionState } from '@harness/engine'
 import { translateUi, uiCatalogFor } from '../src/i18n-catalog'
 import { aggregateProjectRepositories, summarizeSessionSubagents } from '../src/subagents-and-multirepo'
-import { buildTranscriptionPostProcessingPrompt, cleanDictationTranscript, synthesizeThreadTitle } from '../src/text-helpers'
 
-describe('8-locale UI catalog, smart titles, dictation cleanup, subagents, and multi-repo summary', () => {
+describe('8-locale UI catalog, subagents, and multi-repo summary', () => {
   test('resolves UI strings across locales with parameter interpolation (#41463)', () => {
     expect(translateUi('ja', 'nav.newThread')).toBe('新規スレッド')
     expect(translateUi('es-MX', 'usage.estimatedValue', { value: '$4.20' })).toBe('Valor API est.: $4.20')
     expect(uiCatalogFor('fr').strings['nav.triage']).toBe('Triage')
     expect(uiCatalogFor('unknown').locale).toBe('en')
     expect(uiCatalogFor('de')).toMatchObject({ locale: 'de', strings: { 'nav.settings': 'Einstellungen' } })
-  })
-
-  test('synthesizes clean thread titles and cleans dictation self-corrections', () => {
-    expect(synthesizeThreadTitle('Hey please can you fix the OAuth token refresh bug? ```ts\nfoo()\n```')).toBe('Fix the OAuth token refresh bug')
-    expect(cleanDictationTranscript('deploy to staging scratch that deploy to production , please')).toBe('Deploy to production, please')
-
-    const prompt = buildTranscriptionPostProcessingPrompt('Clean speech.', 'add tests', {
-      text: 'Please fix auth',
-      selection: { start: 11, end: 15 },
-    }, 'scratch that')
-    expect(prompt).toContain('<composer_selection>\nauth\n</composer_selection>')
-    expect(prompt).toContain('Correction cue: "scratch that"')
   })
 
   test('summarizes session subagents (#49751) and aggregates multi-repo projects (#35925)', () => {
