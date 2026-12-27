@@ -21,6 +21,13 @@ Status uses the same words as the parity inventory. `scripts/drive-workspace-too
 | Quiet notifications for finished turns | implemented | Failures and requests still alert. | [#61466](https://github.com/pingdotgg/t3code/pull/61466) | [`c8b1b38a`](https://github.com/stacksjs/harness/commit/c8b1b38a) |
 | Search archived threads | implemented | Filters titles in Settings > Archived threads. | [#55246](https://github.com/pingdotgg/t3code/pull/55246) | [`6cbad510`](https://github.com/stacksjs/harness/commit/6cbad510) |
 | Reasoning effort shortcuts | implemented | Ctrl+Shift+comma lowers it and Ctrl+Shift+period raises it. | [#55478](https://github.com/pingdotgg/t3code/pull/55478) | [`650c8e8f`](https://github.com/stacksjs/harness/commit/650c8e8f) |
+| Host CPU, memory, disk telemetry and overload warnings | partial | `sampleHostTelemetry` and `evaluateHostWarnings` served at `GET /api/host/health` with unit and HTTP tests. Thread details UI badge remains open. | [#44713](https://github.com/pingdotgg/t3code/pull/44713), [#44714](https://github.com/pingdotgg/t3code/pull/44714) | [`2f43f50b`](https://github.com/stacksjs/harness/commit/2f43f50b) |
+| Usage CLI and native history/sign-in consent gate | partial | `./buddy harness:usage` CLI command plus SQLite `NativeHistoryConsentStore` at `GET/POST /api/usage/consent`. In-app consent modal remains open. | [#13920](https://github.com/pingdotgg/t3code/pull/13920), [#43948](https://github.com/pingdotgg/t3code/pull/43948) | [`3347d8e4`](https://github.com/stacksjs/harness/commit/3347d8e4) |
+| Secret message injection, bounded folder attach, voice audio validation, and next-prompt suggestions | partial | Server modules and host endpoints (`/api/composer/secrets`, `/api/composer/attach-folder`, `/api/composer/suggestions`) with redaction, traversal bounds, and human-turn gating. Browser composer UI controls remain open. | [#60929](https://github.com/pingdotgg/t3code/pull/60929), [#33261](https://github.com/pingdotgg/t3code/pull/33261), [#55091](https://github.com/pingdotgg/t3code/pull/55091), [#55495](https://github.com/pingdotgg/t3code/pull/55495), [#57956](https://github.com/pingdotgg/t3code/pull/57956) | [`b29286e4`](https://github.com/stacksjs/harness/commit/b29286e4) |
+| Cross-project thread groups, send-and-next, last-message anchor, standalone window URLs, and bulk thread actions | partial | SQLite `ThreadGroupStore`, `pickNextActionableThread`, `threadOpenHref`, and `planBulkThreadActions` served at `/api/thread-groups`, `/api/threads/next`, and `/api/threads/bulk`. Sidebar and mobile UI wiring remain open. | [#51000](https://github.com/pingdotgg/t3code/pull/51000), [#49032](https://github.com/pingdotgg/t3code/pull/49032), [#54974](https://github.com/pingdotgg/t3code/pull/54974), [#49694](https://github.com/pingdotgg/t3code/pull/49694), [#49756](https://github.com/pingdotgg/t3code/pull/49756) | [`c1fff73b`](https://github.com/stacksjs/harness/commit/c1fff73b) |
+| Read Aloud, table SVG export, duplicate preview tabs, Markdown preview, and password-protected preview unlock | partial | `duplicatePreviewTab`, `prepareReadAloudSegments`, `renderTableAsSvgImage`, `renderMarkdownFilePreview`, and `PreviewAuthVault` wired at `/api/preview/unlock`, `/api/files/markdown-preview`, `/api/transcript/read-aloud`, and `/api/transcript/table-image`. Browser toolbar controls remain open. | [#35910](https://github.com/pingdotgg/t3code/pull/35910), [#43435](https://github.com/pingdotgg/t3code/pull/43435), [#29681](https://github.com/pingdotgg/t3code/pull/29681), [#30027](https://github.com/pingdotgg/t3code/pull/30027), [#44008](https://github.com/pingdotgg/t3code/pull/44008) | [`45b2bc3e`](https://github.com/stacksjs/harness/commit/45b2bc3e) |
+| Per-thread MCP/skills selection, Jira Cloud client, GitLab CI jobs read/retry, Forgejo auto-merge, question topic pills, and environment rename | partial | `ThreadCapabilitiesStore`, `JiraCloudClient`, GitLab CI jobs/retry, Forgejo auto-merge, `normalizeQuestionTopic`, and `renameEnvironmentEverywhere` wired at `/api/threads/capabilities`, `/api/jira/issues`, `/api/forges/gitlab/ci`, and `/api/forges/forgejo/auto-merge`. Browser UI drawers remain open. | [#45175](https://github.com/pingdotgg/t3code/pull/45175), [#38003](https://github.com/pingdotgg/t3code/pull/38003), [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773), [#53322](https://github.com/pingdotgg/t3code/pull/53322), [#49799](https://github.com/pingdotgg/t3code/pull/49799) | [`9403d88d`](https://github.com/stacksjs/harness/commit/9403d88d) |
+| v0.1.19 nightly fixes: F# diff test classification, GitHub/Bitbucket non-root clone URLs, webhook filter dot validation, macOS Option+Shift glyph mapping, and terminal history memory trimming | implemented | Unit tests in `packages/server/test/t3-v0119-fixes.test.ts` plus existing diff, keybinding, and scheduled task suites. | [#66158](https://github.com/pingdotgg/t3code/pull/66158), [#66157](https://github.com/pingdotgg/t3code/pull/66157), [#66227](https://github.com/pingdotgg/t3code/pull/66227), [#61565](https://github.com/pingdotgg/t3code/pull/61565), [#61567](https://github.com/pingdotgg/t3code/pull/61567), [#66162](https://github.com/pingdotgg/t3code/pull/66162) | [`10777a45`](https://github.com/stacksjs/harness/commit/10777a45) |
 
 Scheduled tasks landed separately in [#69](https://github.com/stacksjs/harness/pull/69).
 
@@ -28,38 +35,14 @@ Scheduled tasks landed separately in [#69](https://github.com/stacksjs/harness/p
 
 A search of the Harness source found no implementation of these.
 
-### Threads and navigation
-
-- Group related threads across projects ([#51000](https://github.com/pingdotgg/t3code/pull/51000))
-- Open a thread in its own desktop window ([#49694](https://github.com/pingdotgg/t3code/pull/49694))
-- Send and go to the next thread ([#49032](https://github.com/pingdotgg/t3code/pull/49032))
-- Open threads at your last message ([#54974](https://github.com/pingdotgg/t3code/pull/54974))
-- Select several threads for bulk actions on mobile ([#49756](https://github.com/pingdotgg/t3code/pull/49756))
-
 ### Composer and transcript
 
-- Add a secret to a message ([#60929](https://github.com/pingdotgg/t3code/pull/60929))
 - Draw on an image before sending ([#44657](https://github.com/pingdotgg/t3code/pull/44657))
-- Attach a folder ([#33261](https://github.com/pingdotgg/t3code/pull/33261))
-- Send voice recordings to models that hear them ([#55091](https://github.com/pingdotgg/t3code/pull/55091))
-- Read replies aloud ([#35910](https://github.com/pingdotgg/t3code/pull/35910))
-- Copy a table as an image ([#43435](https://github.com/pingdotgg/t3code/pull/43435))
-- Suggest the next prompt ([#55495](https://github.com/pingdotgg/t3code/pull/55495))
 
 ### Workspace and host
 
-- Warn when the machine is short on memory or disk, or overloaded ([#44713](https://github.com/pingdotgg/t3code/pull/44713))
-- Show CPU, memory, and disk in thread details ([#44714](https://github.com/pingdotgg/t3code/pull/44714))
-- Choose MCP servers and skills per thread ([#45175](https://github.com/pingdotgg/t3code/pull/45175))
 - Load a custom frontend ([#51214](https://github.com/pingdotgg/t3code/pull/51214))
-- Duplicate browser tabs ([#29681](https://github.com/pingdotgg/t3code/pull/29681))
 - Read EPUB files with captions and narration ([#44015](https://github.com/pingdotgg/t3code/pull/44015))
-
-### Integrations
-
-- Jira Cloud issues ([#38003](https://github.com/pingdotgg/t3code/pull/38003))
-- Usage commands in the CLI ([#13920](https://github.com/pingdotgg/t3code/pull/13920))
-- Ask before reading an agent's usage history and sign-in ([#43948](https://github.com/pingdotgg/t3code/pull/43948))
 
 ## Needs an audit
 
@@ -68,11 +51,5 @@ Harness has related code. Compare the behavior before starting work.
 - Localize the interface ([#41463](https://github.com/pingdotgg/t3code/pull/41463))
 - Several repositories in one project ([#35925](https://github.com/pingdotgg/t3code/pull/35925))
 - Several Linear accounts and teams ([#39179](https://github.com/pingdotgg/t3code/pull/39179))
-- Read and retry GitLab CI jobs ([#45027](https://github.com/pingdotgg/t3code/pull/45027))
-- Forgejo auto-merge once checks pass ([#38773](https://github.com/pingdotgg/t3code/pull/38773))
 - Sign in to an agent's MCP server from its warning ([#39921](https://github.com/pingdotgg/t3code/pull/39921))
-- Rename an environment everywhere ([#49799](https://github.com/pingdotgg/t3code/pull/49799))
-- Rendered Markdown preview from the file tree ([#30027](https://github.com/pingdotgg/t3code/pull/30027))
-- Unlock password-protected previews ([#44008](https://github.com/pingdotgg/t3code/pull/44008))
 - Subagents panel ([#49751](https://github.com/pingdotgg/t3code/pull/49751))
-- Topic labels on agent questions ([#53322](https://github.com/pingdotgg/t3code/pull/53322))
