@@ -3273,6 +3273,45 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     threadActionsTrigger.current?.focus()
   }
 
+  const sharedLinks = state([])
+  const shareBusy = state(false)
+  const shareStatus = state('')
+  const shareHours = useRef('shareHoursBox')
+
+  function sharedLinkLabel(link) {
+    const time = value => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    return `Works until ${time(link.expiresAt)}. ${link.lastOpenedAt ? `Last opened ${time(link.lastOpenedAt)}.` : 'Not opened yet.'}`
+  }
+
+  async function requestSharedLinks(query = '', init) {
+    if (shareBusy()) return
+    shareBusy.set(true)
+    shareStatus.set('')
+    try {
+      const response = await fetch(`/s/${sessionId}/shared-links${query}`, { cache: 'no-store', ...init })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(result.error || 'Could not change shared links on this host.')
+      sharedLinks.set(result.links)
+      return result
+    }
+    catch (error) { shareStatus.set(error.message) }
+    finally { shareBusy.set(false) }
+  }
+
+  async function shareThread(event) {
+    const target = event.currentTarget
+    const result = await requestSharedLinks('', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ hours: Number(shareHours.current?.value) }) })
+    if (!result) return
+    const { hostname } = new URL(result.address)
+    const local = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
+    shareStatus.set(local ? 'Link created. It only opens on this computer until Harness has an address others can reach. See Access in Settings.' : 'Link created. Anyone with it can read this thread.')
+    void shareLink(target, result.address, 'Shared link copied.')
+  }
+
+  function stopSharing(link) {
+    void requestSharedLinks('?link=' + link.id, { method: 'DELETE' })
+  }
+
   function openThreadActionForm(form) {
     if (threadActionForm() === form) {
       threadActionForm.set('')
@@ -3282,6 +3321,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     threadActionForm.set(form)
     if (form === 'rename') void nextTick(() => threadTitleEdit.current?.select())
     if (form === 'mcp') void loadThreadMcpServers()
+    if (form === 'share') void requestSharedLinks()
     if (form === 'snooze' || form === 'custom-snooze') void nextTick(positionThreadSnooze)
     if (form === 'snooze' && codecUrl) {
       void import(codecUrl).then(({ threadSnoozeChoices }) => {

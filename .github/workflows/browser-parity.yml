@@ -94,6 +94,9 @@ jobs:
       - run: bun --config=/dev/null scripts/drive-custom-agent.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/custom-agent
+      - run: bun --config=/dev/null scripts/drive-shared-thread.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/shared-thread
       - run: bun --config=/dev/null scripts/drive-composer-images.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/composer-images

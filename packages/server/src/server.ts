@@ -89,6 +89,7 @@ import { renderSubagentAnswers, subagentTranscript } from './subagent-transcript
 import type { HistoryProvider, NativeUsageFeed } from './native-usage'
 import { NativeUsageHistory } from './native-usage'
 import { recentSearchThreads, searchThreadMentions, searchThreads, threadSearchPickQuery } from './thread-search'
+import { renderSharedMessages, SHARED_THREAD_HOURS, SHARED_THREAD_PATH, sharedThreadView } from './shared-threads'
 import { exportThread, renderThreadMarkdown, safeExportFilename } from './thread-export'
 import { ThreadSearchHistory } from './thread-search-history'
 import { organizeThreads, threadsResult, threadsWorkspace, type ThreadsResult } from './threads-workspace'
@@ -3053,6 +3054,28 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         })
       }
 
+      // Generated utility classes, which the shared page below needs too.
+      if (request.method === 'GET' && url.pathname.startsWith(`${ASSET_PREFIX}/css.`)) {
+        const stylesheet = respondStxAsset(url.pathname)
+        if (stylesheet) return stylesheet
+      }
+
+      // The one page that opens without signing in. Its token names a thread
+      // and is good for nothing else.
+      const sharedThread = SHARED_THREAD_PATH.exec(url.pathname)
+      if (sharedThread) {
+        const headers: Record<string, string> = { 'cache-control': 'private, no-store', 'content-type': 'text/html; charset=utf-8', 'x-frame-options': 'DENY',
+          'content-security-policy': "connect-src 'none'; form-action 'none'; frame-ancestors 'none'", 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' }
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+        const session = engine.current.sessions.get(operationStores.sharedThreads.open(sharedThread[1]!) ?? 0)
+        const thread = session ? sharedThreadView(session) : null
+        srv.timeout(request, 30)
+        return renderHarnessTemplate(join(appRoot, 'resources/views/harness-shared-thread.stx'), { thread })
+          .then(html => new Response(session ? renderSharedMessages(html, session) : html,
+            { status: session ? 200 : 404, headers: thread?.working ? { ...headers, refresh: '10' } : headers }))
+          .catch(() => new Response('Could not load this thread.', { status: 503, headers }))
+      }
+
       // Commit a document on this origin before entering the workspace so
       // Strict cookies are available even after a cross-site navigation.
       const returningEnvironment = url.pathname === environmentReturnPath
@@ -3203,6 +3226,26 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return new Response(turn.response, { headers: {
           'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
         } })
+      }
+
+      const sharedLinks = /^\/s\/([1-9]\d*)\/shared-links$/u.exec(url.pathname)
+      if (sharedLinks) {
+        const headers = { 'cache-control': 'private, no-store' }
+        if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? '')) return new Response(null, { status: 403, headers })
+        const sessionId = Number(sharedLinks[1])
+        if (!engine.current.sessions.has(sessionId)) return new Response(null, { status: 404, headers })
+        const { sharedThreads } = operationStores
+        if (request.method === 'GET') return Response.json({ links: sharedThreads.list(sessionId) }, { headers })
+        if (request.method === 'DELETE') {
+          sharedThreads.end(sessionId, Number(url.searchParams.get('link')))
+          return Response.json({ links: sharedThreads.list(sessionId) }, { headers })
+        }
+        if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'DELETE, GET, POST' } })
+        const body = await readRepositoryInput(request, 1024)
+        const hours = Number(body?.hours)
+        if (!SHARED_THREAD_HOURS.includes(hours)) return Response.json({ error: 'Choose how long the link should work.' }, { status: 400, headers })
+        const { token } = sharedThreads.create(sessionId, hours)
+        return Response.json({ address: new URL('/shared/' + token, tunnel?.url ?? options.desktopTailnet?.status().origin ?? url.origin).href, links: sharedThreads.list(sessionId) }, { status: 201, headers })
       }
 
       const exportRoute = /^\/s\/([1-9]\d*)\/export$/u.exec(url.pathname)

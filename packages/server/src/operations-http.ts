@@ -12,6 +12,7 @@ import { conditionalCompressedJson } from './http-caching'
 import { PullRequestWatchStore } from './pull-request-watch'
 import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
+import { SharedThreadStore } from './shared-threads'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { ThreadTagStore } from './thread-tags'
 import { buildTriagePrompt, buildTriageQueue } from './triage'
@@ -32,6 +33,7 @@ const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY
 
 export class OperationStores {
   private readonly db: Database
+  readonly sharedThreads: SharedThreadStore
   readonly consent: NativeHistoryConsentStore
   readonly threadTags: ThreadTagStore
   readonly feedback: FeedbackStore
@@ -40,6 +42,7 @@ export class OperationStores {
 
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
+    this.sharedThreads = new SharedThreadStore(this.db)
     this.consent = new NativeHistoryConsentStore(this.db)
     this.threadTags = new ThreadTagStore(this.db)
     this.feedback = new FeedbackStore(this.db)

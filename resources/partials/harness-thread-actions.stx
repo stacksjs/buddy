@@ -19,6 +19,29 @@
     <button type="button" data-thread-action @click="copyThreadLink" :aria-keyshortcuts="shortcutKeys('thread.copyReference')">
       <span class="i-hugeicons-link-01" aria-hidden="true"></span>Copy thread link
     </button>
+    @if(canManageDevices)
+      <button type="button" data-thread-action :aria-expanded="threadActionForm() === 'share'" aria-controls="thread-share" @click="openThreadActionForm('share')">
+        <span class="i-hugeicons-share-08" aria-hidden="true"></span>Share a read-only link
+      </button>
+      <div id="thread-share" data-thread-share role="group" aria-label="Share a read-only link" hidden :hidden="threadActionForm() !== 'share'" class="grid gap-2 p-2 text-sm">
+        <p class="text-neutral-600 text-xs dark:text-neutral-300">Anyone with the link can read every message in this thread, including new ones. They cannot reply or open anything else.</p>
+        <div class="flex gap-2 items-center">
+          <select ref="shareHoursBox" aria-label="How long the link works" class="flex-1 px-2 min-h-9 min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20">
+            <option value="1">For 1 hour</option>
+            <option value="24" selected>For 1 day</option>
+            <option value="168">For 7 days</option>
+          </select>
+          <button type="button" @click="shareThread" :disabled="shareBusy()" class="px-2 min-h-9 text-sm hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-md dark:border-white/20 disabled:opacity-50">Create link</button>
+        </div>
+        <p role="status" class="text-neutral-600 text-xs dark:text-neutral-300" :hidden="!shareStatus()" :text="shareStatus()"></p>
+        <template :for="link in sharedLinks()" :key="link.id">
+          <div class="flex gap-2 items-center justify-between">
+            <span class="min-w-0 text-xs" :text="sharedLinkLabel(link)"></span>
+            <button type="button" @click="stopSharing(link)" :disabled="shareBusy()" :aria-label="'Turn off link. ' + sharedLinkLabel(link)" class="px-2 whitespace-nowrap min-h-9 text-sm hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-md dark:border-white/20 disabled:opacity-50">Turn off</button>
+          </div>
+        </template>
+      </div>
+    @endif
     <a data-thread-action download href="/s/{{ activeSession.id }}/export" @click="closeThreadActions()">
       <span class="i-hugeicons-download-01" aria-hidden="true"></span>Export as Markdown
     </a>
