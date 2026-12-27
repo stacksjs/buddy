@@ -87,7 +87,7 @@
     "@stacksjs/components": "^0.2.1094",
     "@stacksjs/stx": "^0.2.1094",
     "bun-plugin-stx": "^0.2.1094",
-    "stacks": "^0.76.19",
+    "stacks": "^0.76.20",
     "ts-qr-codes": "0.1.9"
   },
   "workspaces": [
