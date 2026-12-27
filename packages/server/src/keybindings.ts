@@ -34,7 +34,8 @@ export interface KeybindingCommand {
   description: string
   /** Default chord, in the same text form stored overrides use. */
   chord: string
-  scope?: 'terminal' | 'composer' | 'global' | 'model-picker'
+  /** The two narrower composer scopes let a new draft and an existing thread share a chord. */
+  scope?: 'terminal' | 'composer' | 'composer-draft' | 'composer-thread' | 'global' | 'model-picker'
   appleChord?: string
   craftChord?: string
   desktopDefault?: boolean
@@ -51,6 +52,9 @@ export interface KeybindingContext extends KeybindingPlatform {
   terminalFocus?: boolean
   composerFocus?: boolean
   composerRequiresModifier?: boolean
+  /** The composer belongs to an existing thread, not a new draft. */
+  composerThread?: boolean
+  turnRunning?: boolean
   modelPickerOpen?: boolean
 }
 
@@ -208,7 +212,7 @@ export const keybindingCommands: readonly KeybindingCommand[] = [
     label: 'Start thread in background',
     description: 'Send a new thread and stay in the new-thread composer.',
     chord: 'Mod+Enter',
-    scope: 'composer',
+    scope: 'composer-draft',
   },
   {
     id: 'composer.sendAndNewThread',
@@ -216,6 +220,15 @@ export const keybindingCommands: readonly KeybindingCommand[] = [
     description: 'Send the message and open an empty draft in the same project.',
     chord: 'Mod+Alt+Enter',
     scope: 'composer',
+  },
+  {
+    // From T3 Code pull request #49032 (MIT). See T3CODE-LICENSE.md.
+    id: 'composer.sendAndNextThread',
+    label: 'Send and go to the next thread',
+    description: 'Send from an idle thread and open the next one in the sidebar, or a new draft after the last.',
+    chord: 'Mod+Enter',
+    scope: 'composer-thread',
+    defaultWhenAvailable: true,
   },
   {
     id: 'thread.undo',
@@ -287,8 +300,10 @@ const byId = new Map(keybindingCommands.map(command => [command.id, command]))
 const availableDefaults = keybindingCommands.filter(command => command.defaultWhenAvailable)
 
 function keybindingScopes(command: KeybindingCommand): readonly string[] {
-  if (command.scope === 'global') return ['workspace', 'terminal', 'composer']
-  if (!command.scope) return ['workspace', 'composer']
+  const composer = ['composer-draft', 'composer-thread']
+  if (command.scope === 'global') return ['workspace', 'terminal', ...composer]
+  if (command.scope === 'composer') return composer
+  if (!command.scope) return ['workspace', ...composer]
   return [command.scope]
 }
 
@@ -634,6 +649,11 @@ export function chordFromEvent(event: KeyboardEvent): Chord | null {
   return chord
 }
 
+/** Commands that move to Mod+Shift+Enter while Mod+Enter is the plain send key. */
+export function shiftsWithSend(id: string): boolean {
+  return id === 'composer.startBackground' || id === 'composer.sendAndNextThread'
+}
+
 /**
  * The command an event triggers, or null.
  *
@@ -645,14 +665,18 @@ export function matchCommand(bindings: Keybindings, event: KeyboardEvent, contex
   if (event.isComposing || event.keyCode === 229) return null
   const pressed = chordFromEvent(event)
   if (!pressed) return null
-  let shiftedBackground = false
+  let shifted: string | null = null
   for (const command of keybindingCommands) {
     if ((command.scope === 'model-picker') !== Boolean(context.modelPickerOpen)) continue
     if (command.scope !== 'global' && (command.scope === 'terminal') !== Boolean(context.terminalFocus)) continue
-    if (command.scope === 'composer' && !context.composerFocus) continue
+    if (command.scope?.startsWith('composer') && !context.composerFocus) continue
+    if (command.scope === 'composer-draft' && context.composerThread) continue
+    if (command.scope === 'composer-thread' && !context.composerThread) continue
+    // A running turn keeps this chord for the opposite of the queue or steer default.
+    if (command.id === 'composer.sendAndNextThread' && context.turnRunning) continue
     const binding = bindings[command.id] ?? defaultChord(command, context)
-    const movedBackground = command.id === 'composer.startBackground' && context.composerRequiresModifier && binding === 'Mod+Enter'
-    const chord = parseChord(movedBackground ? 'Mod+Shift+Enter' : binding)
+    const moved = shiftsWithSend(command.id) && context.composerRequiresModifier && binding === 'Mod+Enter'
+    const chord = parseChord(moved ? 'Mod+Shift+Enter' : binding)
     if (!chord || chord.key !== pressed.key) continue
     if (chord.alt !== pressed.alt || chord.shift !== pressed.shift) continue
     if (command.scope === 'terminal' && context.apple) {
@@ -664,8 +688,8 @@ export function matchCommand(bindings: Keybindings, event: KeyboardEvent, contex
     if (!chord.mod && !chord.ctrl && (event.metaKey || event.ctrlKey)) continue
     if (chord.mod && !pressed.mod) continue
     // An explicitly configured chord wins over the contextual default.
-    if (movedBackground) shiftedBackground = true
+    if (moved) shifted = command.id
     else return command.id
   }
-  return shiftedBackground ? 'composer.startBackground' : null
+  return shifted
 }

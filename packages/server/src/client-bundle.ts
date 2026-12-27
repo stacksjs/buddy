@@ -58,7 +58,7 @@ export { createSessionSocket } from './packages/server/src/browser-session-socke
 export { stageThreadFileDrop, takeThreadFileDrop } from './packages/server/src/browser-thread-file-drop'
 export { createThreadSidebar } from './packages/server/src/browser-thread-sidebar'
 export { createRouteThreadAttention, createThreadAttention } from './packages/server/src/browser-thread-attention'
-export { createSidebarJumpHints, sidebarShortcutTarget } from './packages/server/src/browser-sidebar-shortcuts'
+export { createSidebarJumpHints, planNextThread, sidebarShortcutTarget } from './packages/server/src/browser-sidebar-shortcuts'
 export { suggestNextPrompts } from './packages/server/src/prompt-suggestions'
 export { createPromptStash, newComposerDraftId, PROMPT_STASH_KEY } from './packages/server/src/browser-prompt-stash'
 export { IMAGE_MARK_COLORS, createImageAnnotation } from './packages/server/src/browser-image-annotation'

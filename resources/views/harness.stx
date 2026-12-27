@@ -4681,33 +4681,39 @@ import { searchSettings } from '../../packages/server/src/settings-location'
 
   function composerShortcuts() {
     if (approvalFeedbackTarget()) return ''
-    const sendAndNew = shortcutKeys('composer.sendAndNewThread')
-    if (sessionId) return sendAndNew
-    const shifted = shiftedBackgroundShortcut()
-    const background = shifted ? keyboard.ariaKeyshortcuts(shifted) : shortcutKeys('composer.startBackground')
-    return [background, sendAndNew].filter(Boolean).join(' ')
+    const id = primaryLeaveCommand()
+    const shifted = shiftedSendShortcut(id)
+    const primary = !id ? '' : shifted ? keyboard.ariaKeyshortcuts(shifted) : shortcutKeys(id)
+    return [primary, shortcutKeys('composer.sendAndNewThread')].filter(Boolean).join(' ')
   }
 
   function composerShortcutTitle() {
     if (sessionConnecting()) return 'Connecting to the thread'
     if (approvalFeedbackTarget()) return 'Decline the request and send feedback'
     if (sendLabel() === 'Stop and send') return 'Stop the current response and send the image to this conversation'
-    const shifted = shiftedBackgroundShortcut()
-    const chord = shifted ? keyboard.formatChordText('Mod+Shift+Enter', appleKeyboard)
-      : chordLabel(sessionId ? 'composer.sendAndNewThread' : 'composer.startBackground')
-    if (!chord) return null
-    return sessionId ? `Send and open a new draft with ${chord}` : `Start in background with ${chord}`
+    const id = primaryLeaveCommand()
+    const chord = !id ? '' : shiftedSendShortcut(id) ? keyboard.formatChordText('Mod+Shift+Enter', appleKeyboard) : chordLabel(id)
+    if (!sessionId) return chord ? `Start in background with ${chord}` : null
+    const draftChord = chordLabel('composer.sendAndNewThread')
+    const choices = [chord && `go to the next thread with ${chord}`, draftChord && `open a new draft with ${draftChord}`].filter(Boolean)
+    return choices.length ? `Send and ${choices.join(', or ')}` : null
   }
 
-  function shiftedBackgroundShortcut() {
-    return !sessionId && keyboard && keybindingTable()?.bindings['composer.startBackground'] === 'Mod+Enter'
+  // Sends and moves on. A running turn keeps Mod+Enter for the queue or steer choice.
+  function primaryLeaveCommand() {
+    if (!sessionId) return 'composer.startBackground'
+    return uiBusy() || workflowThreadPane ? '' : 'composer.sendAndNextThread'
+  }
+
+  function shiftedSendShortcut(id) {
+    return id && keyboard && keybindingTable()?.bindings[id] === 'Mod+Enter'
       && composerRequiresModifier(composerText()) ? keyboard.parseChord('Mod+Shift+Enter') : null
   }
 
   function matchedCommand(event, terminalFocus = false, composerFocus = false, requiresModifier = false) {
     const table = keybindingTable()
     return keyboard && table ? keyboard.matchCommand(table.bindings, event, {
-      terminalFocus, composerFocus, composerRequiresModifier: requiresModifier, apple: appleKeyboard, craft: craftMenuReady(), modelPickerOpen: draftPickerOpen(),
+      terminalFocus, composerFocus, composerRequiresModifier: requiresModifier, composerThread: Boolean(sessionId), turnRunning: uiBusy(), apple: appleKeyboard, craft: craftMenuReady(), modelPickerOpen: draftPickerOpen(),
     }) : null
   }
 
@@ -11660,16 +11666,20 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     return { repositories: draftRepositoryKeys(), baseBranch: draftBaseBranch().trim() }
   }
 
-  function submitComposerPrompt(mode, background) {
-    if (!sessionConnecting()) void sendPrompt(mode, background)
+  function submitComposerPrompt(mode, leave) {
+    if (!sessionConnecting()) void sendPrompt(mode, leave)
   }
 
-  async function sendPrompt(mode = followUpPreference(), background = false) {
+  // `leave` says where to go once the host has the message: 'draft' for a new
+  // draft (or, from a draft, staying in it), 'next' for the next thread.
+  async function sendPrompt(mode = followUpPreference(), leave = '') {
+    const nextThread = leave === 'next' && sidebarRef.current
+      ? keyboard?.planNextThread(sidebarRef.current, String(activeProfile), sessionId) : null
     const box = promptRef.current
     const raw = box?.value ?? ''
     const plainText = raw.trim()
     const text = citedComposerText(plainText)
-    const deferUploads = composerFilesPending() && !background && canQueueOfflineAttachments()
+    const deferUploads = composerFilesPending() && !leave && canQueueOfflineAttachments()
     if (!hasComposerMessage() || startPending() || (composerFilesPending() && !deferUploads) || conversationRewind()) return
     const files = editingFollowUp() ? [] : composerFiles()
     const terminalExcerpts = composerTerminalExcerpts()
@@ -11710,8 +11720,8 @@ import { searchSettings } from '../../packages/server/src/settings-location'
       return
     }
     if (handoffBlocked()) return
-    if (sessionId && background && !editing && !sessionOnline()) {
-      stxAlert('Reconnect to send and open a new draft.')
+    if (sessionId && leave && !editing && !sessionOnline()) {
+      stxAlert(leave === 'next' ? 'Reconnect to send and go to the next thread.' : 'Reconnect to send and open a new draft.')
       return
     }
     if (editing) {
@@ -11737,8 +11747,13 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     const attachmentInput = { ...(uploads ? { uploads } : {}), ...(terminalExcerpts.length ? { terminalExcerpts } : {}) }
     if (draft) composerDraft.set({ ...draft, commandId })
 
-    function openFreshDraft() {
+    function leaveThread() {
       if (!box.isConnected || promptRef.current !== box || box.value || composerFiles().length || composerTerminalExcerpts().length) return
+      const next = nextThread?.()
+      if (next) {
+        openDraftAddress(next)
+        return
+      }
       const target = activeScratchSession ? `profile=${providerProfileId || 0}&project=none` : `workspace=${activeWorkspaceId}`
       openNewDraft(target)
     }
@@ -11751,7 +11766,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
         sharedPromptNotice.set('')
         composerDraft.set(null)
         if (!sessionId) draftPermissionChoice.set('')
-        if (background && sessionId) openFreshDraft()
+        if (leave && sessionId) leaveThread()
       }
       else {
         if (uploads && composerDraft()?.upload?.draft === uploads.draft) setComposerFiles([], draft.upload)
@@ -11834,10 +11849,10 @@ import { searchSettings } from '../../packages/server/src/settings-location'
         const transcript = transcriptRef.current
         if (transcript) transcript.scrollTop = transcript.scrollHeight
       })
-      if (background) {
+      if (leave) {
         startPending.set(true)
         try {
-          if (await accepted) openFreshDraft()
+          if (await accepted) leaveThread()
         }
         finally { startPending.set(false) }
       }
@@ -11883,7 +11898,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
         // switching between opening the thread and staying in this composer.
         await sendCommand({ type: 'session.turn.start', sessionId: nextSession, text, ...attachmentInput }, commandId + '_first')
         finishSend()
-        if (background) {
+        if (leave) {
           modelBatchNotice.set([])
           startedBackgroundThread.set(nextSession)
           startPending.set(false)
@@ -11920,10 +11935,11 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     if (event.key === 'Enter' && !primary && composerSoftwareKeyboard) return
     const requiresModifier = composerRequiresModifier(event.currentTarget.value)
     const matched = matchedCommand(event, false, true, requiresModifier)
-    const command = sessionId && matched === 'composer.startBackground' ? null : matched
-    if (command === 'composer.sendAndNewThread' || (!sessionId && command === 'composer.startBackground')) {
+    // A thread shown inside a workflow has no list to move through, so it just sends.
+    const command = workflowThreadPane && matched === 'composer.sendAndNextThread' ? null : matched
+    if (command === 'composer.sendAndNewThread' || command === 'composer.startBackground' || command === 'composer.sendAndNextThread') {
       event.preventDefault()
-      if (!event.repeat) submitComposerPrompt(followUpPreference(), true)
+      if (!event.repeat) submitComposerPrompt(followUpPreference(), command === 'composer.sendAndNextThread' ? 'next' : 'draft')
       return
     }
     if (!command && event.key === 'Enter' && !event.altKey && primary && !editingFollowUp()) {

@@ -49,9 +49,14 @@ describe('the keyboard registry', () => {
       expect(chord, command.id).not.toBeNull()
       // Canonical, so a stored override of the default compares equal to it.
       expect(chordText(chord!)).toBe(command.chord)
-      const claim = command.scope === 'model-picker' ? `model:${command.chord}` : command.chord
-      expect(seen.has(claim), `${command.id} duplicates ${command.chord}`).toBe(false)
-      seen.add(claim)
+      // A new draft and an existing thread are never open in one composer, so each may use the chord.
+      const places = command.scope === 'model-picker' ? ['model']
+        : command.scope === 'composer-draft' || command.scope === 'composer-thread' ? [command.scope] : ['composer-draft', 'composer-thread']
+      for (const place of places) {
+        const claim = `${place}:${command.chord}`
+        expect(seen.has(claim), `${command.id} duplicates ${command.chord}`).toBe(false)
+        seen.add(claim)
+      }
     }
   })
 
@@ -139,6 +144,25 @@ describe('the keyboard registry', () => {
     expect(matchCommand(rebound, sendAndOpen, { composerFocus: true })).toBeNull()
     expect(matchCommand(rebound, press({ key: 'Enter', meta: true, shift: true }), { composerFocus: true })).toBe('composer.sendAndNewThread')
     expect(matchCommand(rebound, enter, { composerFocus: true })).toBe('composer.startBackground')
+  })
+
+  it('goes to the next thread only from an idle thread', () => {
+    const enter = press({ key: 'Enter', ctrl: true })
+    const shifted = press({ key: 'Enter', ctrl: true, shift: true })
+    const idle = { composerFocus: true, composerThread: true }
+    expect(matchCommand(defaultKeybindings(), enter, idle)).toBe('composer.sendAndNextThread')
+    expect(matchCommand(defaultKeybindings(), enter, { ...idle, turnRunning: true })).toBeNull()
+    expect(matchCommand(defaultKeybindings(), enter, { composerThread: true })).toBeNull()
+    expect(matchCommand(defaultKeybindings(), press({ key: 'Enter', ctrl: true, alt: true }), idle)).toBe('composer.sendAndNewThread')
+    expect(matchCommand(defaultKeybindings(), enter, { ...idle, composerRequiresModifier: true })).toBeNull()
+    expect(matchCommand(defaultKeybindings(), shifted, { ...idle, composerRequiresModifier: true })).toBe('composer.sendAndNextThread')
+  })
+
+  it('leaves a chord saved before send-and-next existed with its owner', () => {
+    const saved = resolveKeybindings({ 'composer.startBackground': 'Mod+Shift+B', 'composer.sendAndNewThread': 'Mod+Enter' })
+    expect(saved.rejected).toEqual([])
+    expect(saved.bindings['composer.sendAndNewThread']).toBe('Mod+Enter')
+    expect(saved.bindings['composer.sendAndNextThread']).toBe('')
   })
 
   it('gives modifier-required drafts a separate background shortcut', () => {
@@ -233,7 +257,7 @@ describe('stored overrides', () => {
     expect(piled.bindings['transcript.find']).toBe('Mod+F')
     expect(piled.overrides).toEqual({})
     expect(piled.rejected.map(entry => entry.id).sort()).toEqual(['thread.search', 'transcript.find'])
-    const assigned = Object.values(piled.bindings).filter(Boolean)
+    const assigned = keybindingCommands.filter(command => command.scope !== 'composer-draft').map(command => piled.bindings[command.id]).filter(Boolean)
     expect(new Set(assigned).size).toBe(assigned.length)
   })
 

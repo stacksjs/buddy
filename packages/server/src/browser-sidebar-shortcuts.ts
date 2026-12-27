@@ -29,6 +29,26 @@ export function sidebarShortcutTarget(root: HTMLElement, profile: string, sessio
   return index < 0 ? null : links[index + direction]?.getAttribute('href') ?? null
 }
 
+/**
+ * Where to go after sending from a thread, decided before the send: starting a
+ * turn moves its row. Settled and snoozed threads are skipped, and the list does
+ * not wrap, so the end of it answers null.
+ *
+ * Adapted from T3 Code pull request #49032 (MIT). See T3CODE-LICENSE.md.
+ */
+export function planNextThread(root: HTMLElement, profile: string, sessionId: number): () => string | null {
+  const panel = sidebarPanel(root, profile)
+  const links = Array.from(panel?.querySelectorAll<HTMLAnchorElement>(threadSelector) ?? [])
+  const index = links.findIndex(link => link.getAttribute('href') === `/s/${sessionId}`)
+  const open = (href: string): boolean => {
+    const section = panel?.querySelector(`${threadSelector}[href="${href}"]`)?.closest<HTMLElement>('[data-sidebar-section]')
+    return Boolean(section && section.dataset.expanded !== 'false' && !/^(?:settled|snoozed)-/.test(section.dataset.sectionId ?? ''))
+  }
+  const following = index < 0 ? [] : links.slice(index + 1).map(link => link.getAttribute('href') as string).filter(open)
+  // Another window can settle or delete a candidate while the send is pending.
+  return () => following.find(open) ?? null
+}
+
 export function createSidebarJumpHints(
   root: HTMLElement,
   getContext: () => { profile: string, bindings?: Keybindings, apple: boolean, blocked: boolean },
