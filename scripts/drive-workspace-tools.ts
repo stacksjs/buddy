@@ -147,7 +147,8 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 })
   await field.press('Escape')
   assert.equal(await find.isVisible(), false)
-  assert.ok(await terminal.evaluate(element => element === document.activeElement))
+  // Focus goes back once the search has left the page.
+  await page.waitForFunction(() => document.activeElement?.matches('[data-terminal-host]'))
   assert.equal(await page.evaluate(() => CSS.highlights.has('harness-terminal-find-result')), false)
 
   // Recent threads. Browsers keep Control+Tab, so this one is a saved shortcut.
