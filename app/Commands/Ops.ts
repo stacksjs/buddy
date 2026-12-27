@@ -4,9 +4,12 @@ import process from 'node:process'
 import {
   buildTriagePrompt,
   buildTriageQueue,
+  discoverLocalDevPorts,
   evaluateHostWarnings,
   formatHostTelemetrySummary,
   inspectStorage,
+  loadWorkspacePromptTemplates,
+  renderPromptTemplate,
   runStorageMaintenance,
   sampleHostTelemetry,
 } from '@harness/server'
@@ -111,6 +114,57 @@ export default function (cli: CLI) {
         console.log(`Triage queue (profile ${profileId}):`)
         for (const item of queue.items) {
           console.log(`  #${String(item.sessionId).padEnd(5)} [${item.category.padEnd(12)}] ${item.title} - ${item.summary}`)
+        }
+      }
+      process.exit(ExitCode.Success)
+    })
+
+  cli
+    .command('harness:ports', 'Discover localhost dev-server ports for quick previewing')
+    .option('--all', 'Include non-HTTP services such as Postgres or Redis', { default: false })
+    .option('--json', 'Output machine-readable JSON', { default: false })
+    .action(async (options: { all: boolean, json: boolean }) => {
+      const ports = discoverLocalDevPorts({ httpOnly: !options.all })
+      if (options.json) {
+        console.log(JSON.stringify({ ports }, null, 2))
+      }
+      else if (ports.length === 0) {
+        console.log('No listening localhost dev servers detected.')
+      }
+      else {
+        console.log('Listening localhost servers:')
+        for (const p of ports) {
+          console.log(`  :${String(p.port).padEnd(6)} ${p.url.padEnd(28)} ${p.label}`)
+        }
+      }
+      process.exit(ExitCode.Success)
+    })
+
+  cli
+    .command('harness:prompts', 'List or render built-in and workspace prompt templates')
+    .option('--workspace [dir]', 'Workspace directory containing .harness/prompts/*.md', { default: '.' })
+    .option('--render [id]', 'Render a template by ID using default values')
+    .option('--json', 'Output machine-readable JSON', { default: false })
+    .action(async (options: { workspace: string, render?: string, json: boolean }) => {
+      const templates = loadWorkspacePromptTemplates(resolve(options.workspace))
+      if (options.render) {
+        const template = templates.find(t => t.id === options.render)
+        if (!template) {
+          console.error(`Prompt template not found: ${options.render}`)
+          process.exit(ExitCode.FatalError)
+        }
+        const rendered = renderPromptTemplate(template)
+        if (options.json) console.log(JSON.stringify({ rendered }, null, 2))
+        else console.log(rendered.text)
+        process.exit(ExitCode.Success)
+      }
+      if (options.json) {
+        console.log(JSON.stringify({ templates }, null, 2))
+      }
+      else {
+        console.log(`Prompt templates (${templates.length}):`)
+        for (const tpl of templates) {
+          console.log(`  ${tpl.shortcut.padEnd(18)} [${tpl.source.padEnd(9)}] ${tpl.title} - ${tpl.description}`)
         }
       }
       process.exit(ExitCode.Success)
