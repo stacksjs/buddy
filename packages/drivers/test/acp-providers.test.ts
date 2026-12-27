@@ -78,7 +78,15 @@ rl.on('line', (line) => {
       }, 3000)
       return
     }
-    if (/tool/i.test(promptText)) {
+    if (/late/i.test(promptText)) {
+      const update = fields => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-fixture-1', update: fields } })
+      update({ sessionUpdate: 'tool_call', toolCallId: 'late', title: 'bash', kind: 'execute', status: 'pending', rawInput: {} })
+      update({ sessionUpdate: 'tool_call', toolCallId: 'never', title: 'edit', status: 'pending' })
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'late', status: 'in_progress', rawInput: { command: 'bun test' } })
+      update({ sessionUpdate: 'usage_update', used: 9000, size: 200000 })
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'late', status: 'completed' })
+    }
+    else if (/tool/i.test(promptText)) {
       send({
         jsonrpc: '2.0',
         method: 'session/update',
@@ -127,6 +135,22 @@ describe('ACP provider conformance and custom ACP registry', () => {
         expect(events.some(event => event.type === 'tool-call-end' && event.ok)).toBe(true)
         expect(events.some(event => event.type === 'assistant-delta' && event.text.includes('fixture ok'))).toBe(true)
         expect(events.filter(event => event.type === 'turn-complete' || event.type === 'error')).toHaveLength(1)
+      }
+      finally { await instance.stop() }
+    }))
+
+  it('shows a call once its arguments arrive, and how full the context is', () =>
+    withFixture({}, async (binaryPath, workspacePath) => {
+      const instance = await OpenCodeDriver.create({ workspacePath, binaryPath })
+      try {
+        const events = []
+        for await (const event of instance.startTurn({ text: 'late arguments' })) events.push(event)
+        expect(events.filter(event => event.type.startsWith('tool-call') || event.type === 'context-usage')).toEqual([
+          { type: 'tool-call-begin', callId: 'late', toolName: 'bash', args: { command: 'bun test' } },
+          { type: 'context-usage', usage: { usedTokens: 9000, maxTokens: 200_000 } },
+          { type: 'tool-call-end', callId: 'late', ok: true },
+          { type: 'tool-call-begin', callId: 'never', toolName: 'edit', args: {} },
+        ])
       }
       finally { await instance.stop() }
     }))

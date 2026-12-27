@@ -126,6 +126,12 @@ export function translateUpdate(update: any): ProviderEvent[] {
       return []
     }
 
+    case 'usage_update': {
+      const usedTokens = tokenCount(update.used)
+      const maxTokens = tokenCount(update.size)
+      return usedTokens ? [{ type: 'context-usage', usage: { usedTokens, ...(maxTokens ? { maxTokens } : {}) } }] : []
+    }
+
     default:
       // agent_thought_chunk, user_message_chunk, plan, available_commands_update,
       // current_mode_update — agent-internal, or text the transcript already has.
@@ -308,6 +314,7 @@ interface AcpSessionBehavior {
 
 interface AcpUpdate {
   sessionUpdate?: string
+  rawInput?: unknown
   toolCallId?: string
   status?: string
   _meta?: unknown
@@ -356,6 +363,8 @@ class AcpInstance implements ProviderInstance {
   private nextId = 0
   private readonly pending = new Map<number | string, (frame: Frame) => void>()
   private readonly permissions = new Map<string, PendingPermission>()
+  /** Announced tool calls whose arguments have not arrived. */
+  private readonly unreadCalls = new Map<string, AcpUpdate>()
   private readonly inputs = new Map<string, { rpcId: number | string, form: NonNullable<ReturnType<typeof acpInputForm>> }>()
   private sessionId: string | null = null
   private sessionConfigured = false
@@ -540,6 +549,10 @@ class AcpInstance implements ProviderInstance {
       }
     }
 
+    if (toolCall?.toolCallId && this.unreadCalls.has(String(toolCall.toolCallId))) {
+      for (const event of this.settledToolCall({ status: 'in_progress', ...toolCall, sessionUpdate: 'tool_call_update' }).flatMap(translateUpdate))
+        this.queue.push(event)
+    }
     this.permissions.set(requestId, { rpcId: frame.id!, choices })
     this.queue.push({
       type: 'approval-request',
@@ -568,13 +581,32 @@ class AcpInstance implements ProviderInstance {
       prompt.providerTurnId ??= this.behavior.fork?.turnId(update)
       this.updatePrompt(prompt, update)
     }
-    for (const event of translateUpdate(update)) {
+    for (const event of this.settledToolCall(update).flatMap(translateUpdate)) {
       if (event.type === 'assistant-delta' && prompt?.steering?.filter) {
         const text = prompt.steering.filter.append(event.text)
         if (text) this.queue?.push({ ...event, text })
       }
       else this.queue?.push(event)
     }
+  }
+
+  /**
+   * An agent can announce a call while the model is still writing its
+   * arguments. A call is shown once, so it waits until it says what it runs.
+   */
+  private settledToolCall(update: AcpUpdate | undefined): Array<AcpUpdate | undefined> {
+    const id = String(update?.toolCallId)
+    const announced = this.unreadCalls.get(id)
+    if (update?.sessionUpdate !== 'tool_call' && !(update?.sessionUpdate === 'tool_call_update' && announced)) return [update]
+    const stated = Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined && value !== null))
+    const call: AcpUpdate = { ...announced, ...stated, sessionUpdate: 'tool_call' }
+    const input = call.rawInput
+    if (call.status === 'pending' && (!input || (typeof input === 'object' && !Object.keys(input).length))) {
+      this.unreadCalls.set(id, call)
+      return []
+    }
+    this.unreadCalls.delete(id)
+    return [call]
   }
 
   private updatePrompt(prompt: AcpPrompt, update: AcpUpdate): void {
@@ -935,6 +967,7 @@ class AcpInstance implements ProviderInstance {
       ...(this.steeringSupported ? { steering: { settled: Promise.withResolvers<SteeringOutcome>() } } : {}),
     }
     this.activePrompt = prompt
+    this.unreadCalls.clear()
     const done = await this.request('session/prompt', {
       sessionId: this.sessionId,
       prompt: [...(text || !images.length ? [{ type: 'text', text }] : []), ...images],
@@ -947,6 +980,11 @@ class AcpInstance implements ProviderInstance {
         prompt.steering?.settled.resolve(naturalEnd ? 'rejected' : 'uncertain')
       },
     })
+    // A call the agent announced and never described still belongs in the transcript.
+    if (this.queue === queue) {
+      for (const call of this.unreadCalls.values()) translateUpdate(call).forEach(event => queue.push(event))
+      this.unreadCalls.clear()
+    }
     const trailing = prompt.steering?.filter?.finish()
     if (trailing) queue.push({ type: 'assistant-delta', text: trailing })
     this.cancelInputs()
