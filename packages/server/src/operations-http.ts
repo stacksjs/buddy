@@ -28,7 +28,7 @@ import { detectMcpAuthWarning } from './mcp-warning-auth'
 import { MILESTONE_KINDS, MilestoneHub, type MilestoneKind } from './milestones'
 import { renderNotebookPreview } from './notebook-preview'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
-import { evaluatePrWatchSnapshot, parseUsageLimitReset, PrWatchStore, UsageLimitRecoveryStore, type PrWatchSnapshot, type PrWatchTrigger } from './pr-watch-and-recovery'
+import { evaluatePrWatchSnapshot, PrWatchStore, type PrWatchSnapshot, type PrWatchTrigger } from './pr-watch-and-recovery'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
 import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
@@ -83,7 +83,6 @@ export const operationRoutes = new Set([
   '/api/widgets',
   '/api/feedback',
   '/api/pr-watch',
-  '/api/usage/recovery',
   '/api/agent-tools/metadata',
   '/api/secrets/requests',
   '/api/composer/annotate-image',
@@ -112,7 +111,6 @@ export class OperationStores {
   readonly widgets: HomeWidgetStore
   readonly feedback: FeedbackStore
   readonly prWatches: PrWatchStore
-  readonly usageRecovery: UsageLimitRecoveryStore
   readonly threadMetadata: ThreadMetadataMutationStore
   readonly linearAccounts: LinearAccountStore
   readonly secretRequests = new SecretRequestStore()
@@ -132,7 +130,6 @@ export class OperationStores {
     this.widgets = new HomeWidgetStore(this.db)
     this.feedback = new FeedbackStore(this.db)
     this.prWatches = new PrWatchStore(this.db)
-    this.usageRecovery = new UsageLimitRecoveryStore(this.db)
     this.threadMetadata = new ThreadMetadataMutationStore(this.db)
     this.linearAccounts = new LinearAccountStore(this.db)
     this.db.exec(`
@@ -917,33 +914,6 @@ export async function respondOperations(
           enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
         })
         return json({ watch }, 201)
-      }
-      return json({ error: 'invalid' }, 400)
-    }
-    catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-    }
-  }
-
-  if (url.pathname === '/api/usage/recovery') {
-    if (request.method === 'GET') {
-      return json({ due: stores.usageRecovery.due() })
-    }
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
-    const body = await parseJson(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    try {
-      if (body.action === 'parse' && typeof body.errorText === 'string') {
-        return json({ plan: parseUsageLimitReset(body.errorText, typeof body.retryAfter === 'string' ? body.retryAfter : null) })
-      }
-      if (body.action === 'schedule' && typeof body.sessionId === 'number' && typeof body.driver === 'string' && typeof body.errorText === 'string') {
-        const plan = parseUsageLimitReset(body.errorText, typeof body.retryAfter === 'string' ? body.retryAfter : null)
-        if (!plan.retryable || !plan.resumeAt) return json({ scheduled: false, plan })
-        const record = stores.usageRecovery.schedule(body.sessionId, body.driver, plan.resumeAt, plan.reason)
-        return json({ scheduled: true, plan, record }, 201)
-      }
-      if (body.action === 'cancel' && typeof body.sessionId === 'number') {
-        return json({ canceled: stores.usageRecovery.cancel(body.sessionId) })
       }
       return json({ error: 'invalid' }, 400)
     }

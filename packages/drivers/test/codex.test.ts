@@ -221,6 +221,55 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
 })
 
+it('asks Codex when a used-up account can work again', async () => {
+  const workspacePath = mkdtempSync(join(tmpdir(), 'harness-codex-limit-'))
+  const binaryPath = join(workspacePath, 'codex-fixture')
+  try {
+    writeFileSync(binaryPath, `#!${process.execPath}
+import { createInterface } from 'node:readline'
+const threadId = 'limited'
+let turns = 0
+const infos = ['usageLimitExceeded', { responseTooManyFailedAttempts: { httpStatusCode: 429 } }, { responseTooManyFailedAttempts: { httpStatusCode: 429 } }, 'other']
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method } = JSON.parse(line)
+  if (id === undefined) continue
+  const respond = result => console.log(JSON.stringify({ id, result }))
+  if (method === 'thread/start') respond({ thread: { id: threadId } })
+  else if (method === 'turn/start') {
+    const turnId = 'turn-' + ++turns
+    const error = { message: 'Refused', codexErrorInfo: infos[turns - 1] }
+    respond({ turn: { id: turnId } })
+    console.log(JSON.stringify({ method: 'error', params: { threadId, turnId, error } }))
+    console.log(JSON.stringify({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error } } }))
+  }
+  else if (method === 'account/rateLimits/read') respond({ rateLimits: {
+    primary: { usedPercent: turns === 3 ? 60 : 100, resetsAt: 1800000000 }, secondary: { usedPercent: turns === 1 ? 100 : 40, resetsAt: 1800500000 },
+  } })
+  else respond({})
+}
+`, { mode: 0o755 })
+    const instance = await CodexDriver.create({ binaryPath, workspacePath })
+    try {
+      const limits = []
+      for (const text of ['First', 'Second', 'Third', 'Fourth']) {
+        const events = []
+        for await (const event of instance.startTurn({ text })) events.push(event)
+        const result = events.at(-1)
+        expect(result?.type).toBe('error')
+        limits.push(result?.type === 'error' ? result.usageLimit : null)
+      }
+      // Both windows were spent, then one, then neither: too many requests alone is not the account's limit.
+      expect(limits).toEqual([{ resetsAt: 1800500000000 }, { resetsAt: 1800000000000 }, undefined, undefined])
+    }
+    finally {
+      await instance.stop()
+    }
+  }
+  finally {
+    rmSync(workspacePath, { recursive: true, force: true })
+  }
+})
+
 it('selects Codex message boundaries without changing the streamed transcript', async () => {
   const workspacePath = mkdtempSync(join(tmpdir(), 'harness-codex-final-answer-'))
   const binaryPath = join(workspacePath, 'codex-fixture')

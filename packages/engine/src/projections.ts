@@ -6,7 +6,7 @@
  * states, and the whole reason for keeping a log evaporates.
  */
 
-import type { ApprovalSelection, ClaudeAccountCompaction, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, CombinedWorktreeIntent, ComposerAttachment, ConnectorApproval, ConversationRewindPoint, DriverKind, EventPayload, FollowUpQueue, ForkSource, GitBranchAttempt, ImportedNativeConversation, IssueReference, HarnessEvent, HostSettings, InputQuestion, ModelFavorite, PermissionFallback, PermissionMode, ProfileSettings, ProjectSettings, ProviderCompaction, ProviderContextUsage, ProviderHandoff, PullRequestCheckout, QuestionAttachment, RepositoryCheckpoint, RepositoryPullRequest, Subagent, SubagentReply, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, ToolApprovalChoice, WorktreeIntent, WorktreeSelection } from '@harness/contract'
+import type { ApprovalSelection, ClaudeAccountCompaction, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, CombinedWorktreeIntent, ComposerAttachment, ConnectorApproval, ConversationRewindPoint, DriverKind, EventPayload, FollowUpQueue, ForkSource, GitBranchAttempt, ImportedNativeConversation, IssueReference, HarnessEvent, HostSettings, InputQuestion, ModelFavorite, PermissionFallback, PermissionMode, ProfileSettings, ProjectSettings, ProviderCompaction, ProviderContextUsage, ProviderHandoff, PullRequestCheckout, QuestionAttachment, RepositoryCheckpoint, RepositoryPullRequest, Subagent, SubagentReply, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, ThreadUsageLimit, ToolApprovalChoice, WorktreeIntent, WorktreeSelection } from '@harness/contract'
 
 import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, acceptedProjectSettings, acceptedSettings, applyFollowUpEvent, effectiveSettings, hostSettings, isPermissionMode, pinOrder, rewindGaps, sameIssue, samePullRequestIdentity, threadDisplayTitle } from '@harness/contract'
 import { projectThreadUndo } from './thread-undo'
@@ -64,6 +64,8 @@ export interface SessionState {
   linkedIssues?: IssueReference[]
   state: 'idle' | 'running' | 'awaiting-approval' | 'awaiting-input' | 'stopped' | 'failed'
   lastError?: string
+  /** Set while the thread is stopped by a usage limit. */
+  usageLimit?: ThreadUsageLimit
   /** What the current turn went ahead without. */
   notices?: string[]
   lastSeq: number
@@ -198,6 +200,8 @@ export interface TurnState {
   canReplaceWithImage?: true
   replacesTurnId?: number
   restartedFromTurnId?: number
+  /** Harness sent this turn when the usage limit that ended the given one reset. */
+  continuesLimitedTurnId?: number
   nativeContinuation?: { sourceTurnId: number, taskId: string }
   restartRequestedAt?: number
   recoveryLaunch?: 'prepared' | 'claimed'
@@ -441,6 +445,16 @@ export function inactivityDeadline(session: SessionState, settings: HostSettings
     || session.pendingApprovals.length || session.pendingInputs.length || session.followUps.entries.length
     || session.pendingRewind || session.conversationRewind || session.fork?.state === 'pending') return
   return session.lastActivityAt + Math.round(settings.autoSettleAfterDays * 86_400_000)
+}
+
+/** When a thread its usage limit stopped should continue, if it should. */
+export function usageLimitDeadline(session: SessionState, workspace: { trusted: boolean } | undefined): number | undefined {
+  const { usageLimit, navigation } = session
+  if (!usageLimit?.resume || usageLimit.resetsAt === undefined || session.state !== 'failed'
+    || session.turns.at(-1)?.id !== usageLimit.turnId || !workspace?.trusted
+    || navigation?.archivedAt || navigation?.settledAt || session.pendingRewind || session.conversationRewind
+    || session.fork?.state === 'pending' || session.followUps.entries.some(entry => entry.steering)) return
+  return Math.max(usageLimit.resetsAt, navigation?.snoozedUntil ?? 0)
 }
 
 export function recordsThreadActivity(payload: EventPayload): boolean {
@@ -836,7 +850,15 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       if (session.navigation?.snoozedUntil) session.navigation.snoozedUntil = null
       session.state = 'failed'
       session.lastError = p.message
+      if (p.usageLimit && active) session.usageLimit = { ...p.usageLimit, turnId: active.id }
+      else delete session.usageLimit
       clearTurnRequests(session)
+      break
+    }
+
+    case 'session.usage-limit-resume-changed': {
+      const limit = state.sessions.get(event.sessionId)?.usageLimit
+      if (limit?.turnId === p.turnId) limit.resume = p.resume
       break
     }
 
@@ -933,6 +955,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       }
       session.state = 'running'
       delete session.lastError
+      delete session.usageLimit
       delete session.notices
       const previousModel = session.model
       if (p.codexSelection) {
@@ -971,6 +994,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
         ...(p.automaticCompaction ? { automaticCompaction: true } : {}),
         ...(p.freshContext ? { freshContext: true } : {}),
         ...(p.replacesTurnId === undefined ? {} : { replacesTurnId: p.replacesTurnId }),
+        ...(p.continuesLimitedTurnId === undefined ? {} : { continuesLimitedTurnId: p.continuesLimitedTurnId }),
         ...(p.restartedFromTurnId === undefined ? {} : { restartedFromTurnId: p.restartedFromTurnId, restartRequestedAt: event.at }),
         ...(p.prepareRecoveryLaunch ? { recoveryLaunch: 'prepared' } : {}),
         ...(event.commandId.startsWith('workflow_agent_') ? { startedByWorkflow: true } : {}),

@@ -5,20 +5,9 @@ import { join } from 'node:path'
 import { emptyState } from '@harness/engine'
 import { hasOnlyPairedSurrogates, isValidGitRefName, validateWorktreeHandoffInput } from '../src/agent-self-mcp'
 import { OperationStores, respondOperations } from '../src/operations-http'
-import { parseUsageLimitReset } from '../src/pr-watch-and-recovery'
 
-describe('PR watch reactor, usage-limit recovery, and agent self-orchestration MCP primitives', () => {
-  test('parses rate-limit reset windows and schedules deduplicated PR watch wakes', async () => {
-    const now = Date.parse('2026-12-26T12:00:00Z')
-    const rel = parseUsageLimitReset('Rate limit reached. Try again in 3 minutes.', null, now)
-    expect(rel).toMatchObject({ retryable: true, delayMs: 180_000, reason: 'parsed-relative-window' })
-
-    const header = parseUsageLimitReset('HTTP 429 Too Many Requests', '45', now)
-    expect(header).toMatchObject({ retryable: true, delayMs: 45_000, reason: 'retry-after-seconds' })
-
-    const nonLimit = parseUsageLimitReset('SyntaxError: unexpected token', null, now)
-    expect(nonLimit.retryable).toBe(false)
-
+describe('PR watch reactor and agent self-orchestration MCP primitives', () => {
+  test('schedules deduplicated PR watch wakes', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-watch-mcp-'))
     const dbPath = join(dir, 'ops.db')
     const stores = new OperationStores(dbPath)

@@ -64,3 +64,6 @@ export { handoffDivider, providerNames } from './provider-handoff'
 
 export type { PermissionFallback, PermissionMode } from './permission-modes'
 export { effectivePermissionMode, isPermissionMode, isPermissionModeAbove, permissionModes, supportsPermissionMode } from './permission-modes'
+
+export { usageLimitContinuation, usageLimitReset } from './usage-limit'
+export type { ThreadUsageLimit, UsageLimitStop } from './usage-limit'

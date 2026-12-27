@@ -17,7 +17,7 @@
  */
 
 import type { ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, ProbeResult, ProviderEvent, ProviderInstance, ProviderModel, ProviderUsage, StartTurnInput } from './types'
-import type { ApprovalSelection, InputAnswer, PermissionMode, ProviderContextUsage, SteeringOutcome } from '@harness/contract'
+import type { ApprovalSelection, InputAnswer, PermissionMode, ProviderContextUsage, SteeringOutcome, UsageLimitStop } from '@harness/contract'
 import { codexApproval } from './codex-approval'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { spawn } from 'node:child_process'
@@ -25,7 +25,7 @@ import { codexAccountArgs, codexEnvironment } from './account-environment'
 import { generateCodexCommitMessage, generateCodexPullRequestText } from './commit-message'
 import { CodexHomeLayoutError, prepareCodexHome } from './codex-home-layout'
 import { parseCodexModelPage } from './codex-models'
-import { parseCodexUsage, routesToNativeCodex } from './codex-usage'
+import { codexUsageLimitReset, parseCodexUsage, routesToNativeCodex } from './codex-usage'
 import { managedChatGptArgs, openManagedChatGptBroker } from './chatgpt/token-broker'
 import { probeBinary } from './cli-driver'
 import { EventQueue } from './event-queue'
@@ -285,6 +285,13 @@ export function usageOf(tokenUsage: any, startedAt?: CodexUsage): { used: CodexU
   return { used: usageBetween(startedAt, total), startedAt }
 }
 
+/** Whether Codex refused a turn for the account's allowance, or for too many requests at once. */
+export function codexRefusal(info: unknown): 'limit' | 'busy' | undefined {
+  if (info === 'usageLimitExceeded' || info === 'rateLimitExceeded') return 'limit'
+  if (!info || typeof info !== 'object') return undefined
+  return Object.values(info).some(detail => detail?.httpStatusCode === 429) ? 'busy' : undefined
+}
+
 class CodexInstance implements ProviderInstance {
   readonly acceptsHistoricalContext = true
   private child: ChildProcessWithoutNullStreams | null = null
@@ -311,6 +318,7 @@ class CodexInstance implements ProviderInstance {
    * terminal event — emitting on arrival would produce two.
    */
   private turnError: string | null = null
+  private turnRefusal: ReturnType<typeof codexRefusal>
   private handoffDeferred = false
 
   private get legacyAutoApprove(): boolean {
@@ -455,6 +463,14 @@ class CodexInstance implements ProviderInstance {
     catch {
       return { status: 'failed' }
     }
+  }
+
+  /** Codex refuses the turn without saying when it will accept the next one, so ask. */
+  private async usageLimit(refusal: 'limit' | 'busy'): Promise<UsageLimitStop | undefined> {
+    const usage = await this.request('account/rateLimits/read', null, 5000).then(reply => parseCodexUsage(reply.result), () => undefined)
+    const stop = usage ? codexUsageLimitReset(usage) : {}
+    // Too many requests is only the account's limit when one of its windows is used up.
+    return refusal === 'limit' || stop.resetsAt !== undefined ? stop : undefined
   }
 
   async readAccount({ includeModels, includeUsage }: DriverProbeOptions): Promise<ProbeResult> {
@@ -684,6 +700,7 @@ class CodexInstance implements ProviderInstance {
 
       case 'error':
         this.turnError = this.providerError(frame.params?.error?.message)
+        this.turnRefusal = codexRefusal(frame.params?.error?.codexErrorInfo)
         return
 
       case 'turn/completed': {
@@ -693,7 +710,9 @@ class CodexInstance implements ProviderInstance {
         this.approvals.clear()
         this.cancelMcpConsents()
         const error = this.turnError ?? frame.params?.turn?.error?.message
+        const refusal = error ? codexRefusal(frame.params?.turn?.error?.codexErrorInfo) ?? this.turnRefusal : undefined
         this.turnError = null
+        this.turnRefusal = undefined
         const providerTurnId = frame.params?.turn?.id ?? this.turnId
         const compaction = this.compaction
         const finalResponse = !error && !compaction ? this.finishedAnswer(providerTurnId, frame.params?.turn?.items) : undefined
@@ -707,6 +726,11 @@ class CodexInstance implements ProviderInstance {
         const failure = error ? this.providerError(error)
           : compaction && (!compaction.confirmed || frame.params?.turn?.status !== 'completed')
             ? 'Codex finished without confirming context compaction.' : undefined
+        if (failure && refusal) {
+          const queue = this.queue
+          void this.usageLimit(refusal).then(usageLimit => queue?.finish({ type: 'error', message: failure, ...(usageLimit ? { usageLimit } : {}) }))
+          return
+        }
         this.queue?.finish(failure
           ? { type: 'error', message: failure }
           : {
@@ -788,6 +812,7 @@ class CodexInstance implements ProviderInstance {
     this.usage = { used: usageCounters(undefined) }
     this.contextUsage = undefined
     this.turnError = null
+    this.turnRefusal = undefined
     this.handoffDeferred = false
     this.inputs.clear()
     this.cancelMcpConsents()

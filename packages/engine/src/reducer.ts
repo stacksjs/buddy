@@ -6,9 +6,9 @@
  * identical state rather than a similar one.
  */
 
-import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, DriverKind, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord } from '@harness/contract'
-import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, modelSelectionDrivers, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, validInputAnswers, validTerminalExcerpts, providerNames } from '@harness/contract'
-import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, workspaceSettings } from './projections'
+import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, DriverKind, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, UsageLimitStop } from '@harness/contract'
+import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, modelSelectionDrivers, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, usageLimitContinuation, usageLimitReset, validInputAnswers, validTerminalExcerpts, providerNames } from '@harness/contract'
+import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, usageLimitDeadline, workspaceSettings } from './projections'
 import { claudeIdleCompaction, effectiveClaudeCompaction } from './idle-compaction'
 import type { AppendableEvent } from './store'
 import type { HarnessState, SessionState } from './projections'
@@ -164,6 +164,20 @@ function turnStarted(session: SessionState, text: string, selections?: TurnSelec
     ...(modelSelection ? { modelSelection } : {}),
     ...(modelChanged ? { modelChanged: true } : {}),
     ...(!compaction && modelName && (modelChanged || selectedId !== session.model || modelName !== session.modelName) ? { modelName } : {}),
+  }
+}
+
+/**
+ * A thread continues by itself when its settings say so, or when it was already
+ * doing that and the agent refused it again with a later reset.
+ */
+function stoppedByLimit(state: HarnessState, sessionId: number, stop: UsageLimitStop, at: number) {
+  const session = state.sessions.get(sessionId)
+  const resetsAt = usageLimitReset(stop, at)
+  const continuing = session?.turns.at(-1)?.continuesLimitedTurnId !== undefined
+  return {
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+    resume: resetsAt !== undefined && Boolean(session) && (continuing || workspaceSettings(state, session!.workspaceId).resumeAfterUsageLimit),
   }
 }
 
@@ -1184,6 +1198,25 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
     case 'session.organize':
       return organizeThread(state, command, envelope)
 
+    case 'session.usage-limit.resume': {
+      const session = state.sessions.get(command.sessionId)
+      if (!session) throw new InvalidCommand(`no such session: ${command.sessionId}`)
+      if (typeof command.resume !== 'boolean') throw new InvalidCommand('Choose whether this thread continues by itself.')
+      const limit = session.usageLimit
+      if (!limit || limit.turnId !== command.turnId || limit.resetsAt === undefined)
+        throw new InvalidCommand('This thread is no longer waiting for a usage limit to reset.')
+      if (limit.resume === command.resume) return []
+      return [{ sessionId: session.id, commandId, at, payload: { type: 'session.usage-limit-resume-changed', turnId: limit.turnId, resume: command.resume } }]
+    }
+
+    case 'thread.usage-limit.elapsed': {
+      const session = state.sessions.get(command.sessionId)
+      if (!session || session.usageLimit?.turnId !== command.turnId) return []
+      const deadline = usageLimitDeadline(session, state.workspaces.get(session.workspaceId))
+      if (deadline === undefined || deadline > at || checkoutRewindPending(state, session) || checkoutBranchPending(state, session)) return []
+      return [{ sessionId: session.id, commandId, at, payload: { ...turnStarted(session, usageLimitContinuation), continuesLimitedTurnId: command.turnId } }]
+    }
+
     case 'thread.snooze.elapsed': {
       const session = state.sessions.get(command.sessionId)
       if (!session?.navigation?.snoozedUntil || session.navigation.snoozedUntil !== command.until || command.until > at) return []
@@ -1897,7 +1930,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
         sessionId: command.sessionId,
         commandId,
         at,
-        payload: { type: 'session.failed', message: command.message },
+        payload: { type: 'session.failed', message: command.message, ...(command.usageLimit ? { usageLimit: stoppedByLimit(state, command.sessionId, command.usageLimit, at) } : {}) },
       }]
     }
 

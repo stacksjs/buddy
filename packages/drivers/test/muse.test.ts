@@ -191,6 +191,8 @@ describe('Muse Code sessions', () => {
 
   it('explains a signed-out account and recovers after a crash', async () => {
     const instance = await open()
+    const limited = await collect(instance.startTurn({ text: script({ method: 'turn/completed', turnId: '$turn', terminal: 'failed', error: { kind: 'quota', message: 'Limit reached.', quota: { limitKind: 'tierLimit', resetsAtMs: 1791465557000 } } }) }))
+    expect(limited.at(-1)).toMatchObject({ type: 'error', usageLimit: { resetsAt: 1791465557000 } })
     const failed = await collect(instance.startTurn({ text: script({ method: 'turn/completed', turnId: '$turn', terminal: 'failed', error: { kind: 'authRequired', message: 'Not signed in.' } }) }))
     expect(failed.at(-1)).toEqual({ type: 'error', message: 'Not signed in. Run `muse login` on this host, then try again.' })
     const crashed = await collect(instance.startTurn({ text: script('exit') }))

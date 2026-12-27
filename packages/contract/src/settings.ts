@@ -105,6 +105,8 @@ export interface HostSettings {
   enableProviderUpdateChecks: boolean
   /** Continue eligible native conversations interrupted by a host restart. */
   continueThreadsAfterRestart: boolean
+  /** Continue a thread by itself once the usage limit that stopped it resets. */
+  resumeAfterUsageLimit: boolean
   /** Ordered menu presets; an empty list leaves only the custom-date action. */
   snoozePresets: readonly SnoozePreset[]
 }
@@ -123,6 +125,7 @@ export const defaultHostSettings: Readonly<HostSettings> = Object.freeze({
   keepAwakeWhileAgentsWork: true,
   enableProviderUpdateChecks: true,
   continueThreadsAfterRestart: true,
+  resumeAfterUsageLimit: false,
   snoozePresets: defaultSnoozePresets,
 })
 
@@ -241,6 +244,8 @@ export function acceptedSettings(changes: unknown): Partial<HostSettings> {
     accepted.enableProviderUpdateChecks = source.enableProviderUpdateChecks
   if (typeof source.continueThreadsAfterRestart === 'boolean')
     accepted.continueThreadsAfterRestart = source.continueThreadsAfterRestart
+  if (typeof source.resumeAfterUsageLimit === 'boolean')
+    accepted.resumeAfterUsageLimit = source.resumeAfterUsageLimit
   const presets = acceptedSnoozePresets(source.snoozePresets)
   if (presets) accepted.snoozePresets = presets
   return accepted

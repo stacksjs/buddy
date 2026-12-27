@@ -1,3 +1,4 @@
+import type { UsageLimitStop } from '@harness/contract'
 import type { ProviderUsage, ProviderUsageWindow } from './types'
 
 const SESSION_MINS = 5 * 60
@@ -79,4 +80,11 @@ export function parseCodexUsage(result: unknown): ProviderUsage {
     })
   }
   return windows.length ? { status: 'ready', windows } : { status: 'unavailable' }
+}
+
+/** When Codex accepts work again: the last of the used-up windows to reset. */
+export function codexUsageLimitReset(usage: ProviderUsage): UsageLimitStop {
+  const spent = usage.status === 'ready' ? usage.windows.filter(window => window.usedPercent >= 100) : []
+  const resets = spent.map(window => Date.parse(window.resetsAt ?? ''))
+  return resets.length && resets.every(Number.isFinite) ? { resetsAt: Math.max(...resets) } : {}
 }

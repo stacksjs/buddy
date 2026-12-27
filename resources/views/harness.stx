@@ -123,6 +123,7 @@ export const sessionTitle = activeSession ? (activeSession.title || `Session ${a
 export const sessionState = activeSession ? activeSession.state : 'idle'
 export const initialSessionError = activeSession?.lastError || ''
 export const initialSessionNotices = activeSession?.notices || []
+export const initialUsageLimit = activeSession?.usageLimit || null
 export const initialWorktreeSetup = activeSession?.worktreeSetup === true
 // Empty unless this session runs in a worktree of its own.
 export const sessionBranch = activeSession ? (activeSession.branch || '') : ''
@@ -262,6 +263,7 @@ defineClientPayload({
   initialIdleCompaction,
   initialSessionError,
   initialSessionNotices,
+  initialUsageLimit,
   initialSessionModel,
   initialSessionModelName,
   initialWorktreeSetup,
@@ -804,6 +806,7 @@ defineClientPayload({
       <p data-worktree-setup role="status" @if(!initialWorktreeSetup || sessionState !== 'running')hidden@endif :hidden="!worktreeSetup() || !uiBusy()" class="mb-2 mx-auto text-neutral-600 text-xs dark:text-neutral-300">Preparing the project worktree</p>
       <p data-session-notices role="status" @if(!initialSessionNotices.length)hidden@endif :hidden="!sessionNotices().length" :text="sessionNotices().join(' ')" class="mx-auto mb-2 px-3 max-h-28 shrink-0 overflow-auto break-words text-neutral-600 text-xs dark:text-neutral-300">{{ initialSessionNotices.join(' ') }}</p>
       <p data-session-error role="alert" @if(!initialSessionError)hidden@endif :hidden="!sessionError() || projectSetupOwnsError()" :text="sessionError()" class="mx-auto mb-2 px-3 py-2 max-h-28 shrink-0 overflow-auto break-words text-sm text-red-700 border border-red-500/30 rounded-md dark:text-red-300">{{ initialSessionError }}</p>
+      @include('../partials/harness-usage-limit')
     @endif
 
     @if(canCompose)
@@ -1655,6 +1658,15 @@ defineClientPayload({
           </select>
         </div>
         <div data-settings-field :hidden="!projectSettingsId">
+          <label for="project-usage-limit-resume">Continue threads when a usage limit resets</label>
+          <select id="project-usage-limit-resume" :value="String(projectPins().resumeAfterUsageLimit ?? '')"
+            @change="saveProjectUsageLimitResume" class="px-2 max-w-full min-h-11 text-[13px] bg-transparent border border-black/10 rounded-md dark:border-white/15">
+            <option value="">Follow the host default</option>
+            <option value="true">On</option>
+            <option value="false">Off</option>
+          </select>
+        </div>
+        <div data-settings-field :hidden="!projectSettingsId">
           <label for="project-restart-continuation">Continue threads after restarts</label>
           <select id="project-restart-continuation" :value="String(projectPins().continueThreadsAfterRestart ?? '')" :disabled="!canChangePermissions"
             @change="saveProjectRestartContinuation" class="px-2 max-w-full min-h-11 text-[13px] bg-transparent border border-black/10 rounded-md dark:border-white/15">
@@ -2179,6 +2191,15 @@ defineClientPayload({
             </label>
             <button type="button" hidden :hidden="settings().continueThreadsAfterRestart" :disabled="!canChangePermissions"
               @click="resetRestartContinuation" class="mb-3 mx-3 px-3 min-h-11 font-medium text-xs hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Reset restart continuation</button>
+            <label for="host-usage-limit-resume" class="flex flex-col gap-3 items-start sm:flex-row sm:items-center sm:justify-between p-3 text-sm">
+              <span>
+                <span class="block font-medium">Continue threads when a usage limit resets</span>
+                <span id="host-usage-limit-resume-help" class="block mt-1 text-neutral-600 text-xs dark:text-neutral-300">When an agent says when its limit resets, Harness asks it to carry on at that time. You can still choose for each thread.</span>
+              </span>
+              <input id="host-usage-limit-resume" type="checkbox" class="shrink-0 size-5 accent-neutral-900 dark:accent-neutral-100"
+                aria-label="Continue threads when a usage limit resets" aria-describedby="host-usage-limit-resume-help" :checked="settings().resumeAfterUsageLimit"
+                @change="updateSettings({ resumeAfterUsageLimit: $event.currentTarget.checked })">
+            </label>
           </div>
           <p role="alert" :hidden="!settingsSaveError()" :text="settingsSaveError()" class="mt-2 text-xs text-red-700 dark:text-red-300"></p>
         </fieldset>
@@ -2917,6 +2938,39 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const uiState = state(sessionState || 'idle')
   const sessionError = state(initialSessionError)
   const sessionNotices = state(initialSessionNotices)
+  const usageLimit = state(initialUsageLimit)
+  const usageLimitShown = state()
+  const usageLimitSaving = state(false)
+  const usageLimitError = state('')
+  let stopUsageLimitWatch
+
+  async function showUsageLimit(limit) {
+    usageLimit.set(limit)
+    usageLimitError.set('')
+    stopUsageLimitWatch?.()
+    stopUsageLimitWatch = undefined
+    if (!limit) {
+      usageLimitShown.set(undefined)
+      return
+    }
+    const { watchUsageLimit } = await import(codecUrl)
+    if (usageLimit() !== limit) return
+    stopUsageLimitWatch = watchUsageLimit(limit, notice => usageLimitShown.set(notice))
+  }
+
+  async function changeUsageLimitResume() {
+    const limit = usageLimit()
+    const action = usageLimitShown()?.action
+    if (!limit || !action || usageLimitSaving()) return
+    usageLimitSaving.set(true)
+    usageLimitError.set('')
+    try { await sendCommand({ type: 'session.usage-limit.resume', sessionId, turnId: limit.turnId, resume: action.resume }) }
+    catch (error) { usageLimitError.set(error.message || 'Could not change this.') }
+    finally { usageLimitSaving.set(false) }
+  }
+
+  onMount(() => { if (initialUsageLimit) void showUsageLimit(initialUsageLimit) })
+  onUnmounted(() => stopUsageLimitWatch?.())
   const runningTurnId = state(initialResponseTurn)
   const steerableTurn = state(initialSteerable ? initialResponseTurn : 0)
   const imageReplacementAvailable = state(initialCanReplaceWithImage)
@@ -3520,6 +3574,11 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   function saveProjectPermissionMode(event) {
     const mode = event.currentTarget.value
     void updateProjectSettings(mode ? { defaultPermissionMode: mode } : {}, mode ? [] : ['defaultPermissionMode'])
+  }
+
+  function saveProjectUsageLimitResume(event) {
+    const value = event.currentTarget.value
+    void updateProjectSettings(value ? { resumeAfterUsageLimit: value === 'true' } : {}, value ? [] : ['resumeAfterUsageLimit'])
   }
 
   function saveProjectRestartContinuation(event) {
@@ -12919,6 +12978,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       }
       if (payload.type === 'turn.started') {
         sessionError.set('')
+        void showUsageLimit(undefined)
         sessionNotices.set([])
         if (payload.freshContext) {
           contextUsage.set(null)
@@ -13130,7 +13190,11 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       else if (payload.type === 'session.noticed') {
         sessionNotices.update(notices => notices.includes(payload.message) ? notices : [...notices, payload.message])
       }
+      else if (payload.type === 'session.usage-limit-resume-changed') {
+        if (usageLimit()?.turnId === payload.turnId) void showUsageLimit({ ...usageLimit(), resume: payload.resume })
+      }
       else if (payload.type === 'session.failed') {
+        void showUsageLimit(payload.usageLimit && { ...payload.usageLimit, turnId: runningTurnId() })
         contextUsage.set(null)
         idleCompactionCandidate.set(null)
         // A failed turn is over too. Leaving Stop up would offer to interrupt

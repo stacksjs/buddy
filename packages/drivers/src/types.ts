@@ -10,7 +10,7 @@
  * `driverKind: 'harness'` beside `'claude'`, with nothing above it changing.
  */
 
-import type { SubagentUpdate, ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ProviderCompaction, ProviderContextUsage, ConnectorApproval, DriverKind, InputAnswer, InputQuestion, PermissionFallback, PermissionMode, SteeringOutcome, ToolApprovalChoice } from '@harness/contract'
+import type { SubagentUpdate, ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ProviderCompaction, ProviderContextUsage, ConnectorApproval, DriverKind, InputAnswer, InputQuestion, PermissionFallback, PermissionMode, SteeringOutcome, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
 
 /**
  * What a driver emits while a turn runs.
@@ -37,7 +37,8 @@ export type ProviderEvent =
   | { type: 'context-usage', usage: ProviderContextUsage }
   /** `tokensIn` counts all input. The cache counts are the parts of it that were read from or written to a cache. */
   | { type: 'turn-complete', finalResponse?: string, tokensIn: number, tokensOut: number, cacheRead?: number, cacheWrite?: number, costMicros: number, providerTurnId?: string, contextCompacted?: true, contextCompaction?: ProviderCompaction, contextUsage?: ProviderContextUsage, handoffDeferred?: true }
-  | { type: 'error', message: string }
+  /** `usageLimit` marks a refusal that ends when the account's allowance returns. */
+  | { type: 'error', message: string, usageLimit?: UsageLimitStop }
 
 export type BackgroundSubagentEvent = Extract<ProviderEvent, {
   type: 'subagent-update' | 'subagent-delta' | 'tool-call-begin' | 'tool-call-end'

@@ -1,0 +1,9 @@
+{{-- A thread its usage limit stopped. The browser fills this in, because the reset is shown in the reader's own time zone. --}}
+<div data-usage-limit role="status" hidden :hidden="!usageLimitShown()" class="flex flex-wrap gap-x-3 gap-y-1 items-center justify-center mx-auto mb-2 px-3 text-neutral-700 text-xs dark:text-neutral-200">
+  <span class="size-4 shrink-0 i-hugeicons-dashboard-speed-02" aria-hidden="true"></span>
+  <span data-usage-limit-text :text="usageLimitShown()?.text || ''"></span>
+  <button type="button" data-usage-limit-resume hidden :hidden="!usageLimitShown()?.action" :disabled="usageLimitSaving() || !sessionOnline()"
+    :text="usageLimitShown()?.action?.label || ''" @click="changeUsageLimitResume"
+    class="px-2 min-h-8 font-medium underline underline-offset-2 disabled:opacity-50"></button>
+  <span role="alert" hidden :hidden="!usageLimitError()" :text="usageLimitError()" class="text-red-700 dark:text-red-300"></span>
+</div>

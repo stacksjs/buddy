@@ -402,7 +402,12 @@ export class MuseInstance implements ProviderInstance {
     if (params.terminal !== 'completed' && params.terminal !== 'cancelled') {
       const message = params.error ? museErrorMessage(params.error) : typeof params.reason === 'string' && params.reason || 'Muse Code could not finish the turn.'
       const signedOut = params.error?.kind === 'authRequired'
-      return { type: 'error', message: signedOut ? `${message.replace(/[.\s]+$/u, '')}. ${LOGIN_HINT}` : message }
+      const resetsAt = params.error?.quota?.resetsAtMs
+      return {
+        type: 'error',
+        message: signedOut ? `${message.replace(/[.\s]+$/u, '')}. ${LOGIN_HINT}` : message,
+        ...(params.error?.quota ? { usageLimit: Number.isSafeInteger(resetsAt) ? { resetsAt } : {} } : {}),
+      }
     }
     const spent = this.cost !== undefined && turn.costAtStart !== undefined ? this.cost - turn.costAtStart : 0
     return {

@@ -10,6 +10,7 @@ import type { ProviderHandoff } from './provider-handoff'
 import type { ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ConnectorApproval, DriverKind, ModelFavorite, ToolApprovalChoice } from './commands'
 import type { PermissionFallback, PermissionMode } from './permission-modes'
 import type { ComposerAttachment } from './composer-attachments'
+import type { UsageLimitStop } from './usage-limit'
 import type { TerminalExcerpt } from './terminal-excerpts'
 import type { QueuedFollowUp, SteeringOutcome } from './follow-ups'
 import type { InputQuestion, QuestionAttachment } from './input'
@@ -153,7 +154,8 @@ export type EventPayload =
   | { type: 'session.permission-changed', mode: PermissionMode }
   | { type: 'session.permission-fallback', fallback: PermissionFallback | null }
   | { type: 'session.navigation-changed', changes: Partial<ThreadNavigation>, undo?: ThreadUndoRecord, undoScope?: ThreadUndoScopeUpdate }
-  | { type: 'session.failed', message: string }
+  | { type: 'session.failed', message: string, usageLimit?: UsageLimitStop & { resume: boolean } }
+  | { type: 'session.usage-limit-resume-changed', turnId: number, resume: boolean }
   /** Worth telling the user, but nothing stopped. The next turn clears it. */
   | { type: 'session.noticed', message: string }
   | { type: 'session.provider-bound', providerSessionId: string, turnId?: number }
@@ -166,7 +168,7 @@ export type EventPayload =
   | { type: 'turn.rewind-requested', turnId: number, operation: string, point: ConversationRewindPoint, checkpointId?: number }
   | { type: 'turn.rewind-provider-confirmed', operation: string }
   | { type: 'turn.rewind-settled', operation: string, outcome: 'rewound' | 'unchanged' | 'uncertain', message?: string }
-  | { type: 'turn.started', turnId: number, role: 'user' | 'assistant', text?: string, nativeContinuation?: { sourceTurnId: number, taskId: string }, attachments?: ComposerAttachment[], terminalExcerpts?: TerminalExcerpt[], queuedId?: string, modelName?: string, codexSelection?: CodexTurnSelection, modelSelection?: ModelTurnSelection, modelChanged?: boolean, switchedProvider?: DriverKind, providerHandoff?: ProviderHandoff, compaction?: true, automaticCompaction?: true, freshContext?: true, replacesTurnId?: number, restartedFromTurnId?: number, prepareRecoveryLaunch?: true }
+  | { type: 'turn.started', turnId: number, role: 'user' | 'assistant', text?: string, nativeContinuation?: { sourceTurnId: number, taskId: string }, attachments?: ComposerAttachment[], terminalExcerpts?: TerminalExcerpt[], queuedId?: string, modelName?: string, codexSelection?: CodexTurnSelection, modelSelection?: ModelTurnSelection, modelChanged?: boolean, switchedProvider?: DriverKind, providerHandoff?: ProviderHandoff, compaction?: true, automaticCompaction?: true, freshContext?: true, replacesTurnId?: number, restartedFromTurnId?: number, continuesLimitedTurnId?: number, prepareRecoveryLaunch?: true }
   | { type: 'turn.recovery-claimed', turnId: number }
   | { type: 'queue.added', entry: QueuedFollowUp }
   | { type: 'queue.edited', id: string, text: string, terminalExcerpts?: TerminalExcerpt[] }

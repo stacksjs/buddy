@@ -20,7 +20,7 @@ import type { DoomedWorktree } from './runtime'
 import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers } from '@harness/contract'
 import { findDenShell } from './pty'
 import type { EventLogCursor, HarnessState, HostLease, SessionState } from '@harness/engine'
-import { checkpointReviewRepositories, claimDatabase, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, workspaceSettings } from '@harness/engine'
+import { checkpointReviewRepositories, claimDatabase, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, usageLimitDeadline, workspaceSettings } from '@harness/engine'
 import { AccessControl, isLoopbackHost, matchesLoopbackTlsOrigin, sessionCookie, writeLocalToken } from './access'
 import { toSvg } from 'ts-qr-codes'
 import type { DesktopTailnetState, EnvironmentRouteFailure } from './direct-environment'
@@ -2048,6 +2048,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           break
         case 'profile.deleted':
         case 'session.navigation-changed':
+        case 'session.usage-limit-resume-changed':
+        case 'workspace.trust-changed':
         case 'session.created':
         case 'session.fork-finished':
         case 'session.fork-portable':
@@ -2155,6 +2157,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     const { sessions, workspaces } = engine.current
     for (const session of sessions.values())
       earliest = Math.min(earliest, session.navigation?.snoozedUntil ?? Infinity,
+        usageLimitDeadline(session, workspaces.get(session.workspaceId)) ?? Infinity,
         workspaces.has(session.workspaceId)
           ? inactivityDeadline(session, workspaceSettings(engine.current, session.workspaceId)) ?? Infinity
           : Infinity)
@@ -2252,6 +2255,20 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             command: { type: 'thread.snooze.elapsed', sessionId: session.id, until },
           })
           if (!closing) broadcast(result.events)
+        }
+        const limitResets = usageLimitDeadline(session, engine.current.workspaces.get(session.workspaceId))
+        if (limitResets !== undefined && limitResets <= at && !closing) {
+          const turnId = session.usageLimit!.turnId
+          const result = await engine.dispatchInternal({
+            id: `usage-limit_${crypto.randomUUID()}`, at,
+            command: { type: 'thread.usage-limit.elapsed', sessionId: session.id, turnId },
+          })
+          // Another thread is rewinding or switching this checkout. Ask again shortly.
+          if (!result.events.length) retryDelay = 5000
+          if (closing) break
+          broadcast(result.events)
+          startAcceptedTurn(result.events)
+          continue
         }
         const deadline = inactivityDeadline(session, workspaceSettings(engine.current, session.workspaceId))
         if (deadline === undefined || deadline > at || closing) continue

@@ -12,8 +12,8 @@
  * that outlives the root turn are delivered through the host callback.
  */
 
-import type { AccountInfo, CanUseTool, ElicitationRequest, ElicitationResult, ModelInfo, Options, PermissionResult, PermissionUpdate, Query, query as sdkQuery, resolveSettings as sdkResolveSettings, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { ApprovalSelection, InputAnswer, ModelTurnSelection, PermissionMode, ToolApprovalChoice } from '@harness/contract'
+import type { AccountInfo, CanUseTool, ElicitationRequest, ElicitationResult, ModelInfo, Options, PermissionResult, PermissionUpdate, Query, query as sdkQuery, resolveSettings as sdkResolveSettings, SDKMessage, SDKRateLimitInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ApprovalSelection, InputAnswer, ModelTurnSelection, PermissionMode, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
 import { offeredToolApproval } from '@harness/contract'
 import type { BackgroundSubagentEvent, ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, NativeSubagentLaunch, ProbeResult, ProviderEvent, ProviderInstance, ProviderModel, StartTurnInput } from './types'
 import { lstat, readdir } from 'node:fs/promises'
@@ -568,6 +568,14 @@ export class ClaudeInstance implements ProviderInstance {
           else if (owner.onNativeSubagentContinuation && ['Agent', 'Task', 'SendMessage'].includes(event.toolName)) rootCalls.add(event.callId)
         }
       }
+      let limit: UsageLimitStop | undefined
+      const read = (message: SDKMessage): ProviderEvent[] => {
+        const reported = claudeUsageLimit(message)
+        if (reported !== undefined) limit = reported ?? undefined
+        const refused = message.type === 'result' && (message as { api_error_status?: number | null }).api_error_status === 429
+        const usageLimit = limit ?? (refused ? {} : undefined)
+        return translate(message).map(event => event.type === 'error' && usageLimit ? { ...event, usageLimit } : event)
+      }
       const available = () => !closed && this.running === run && !wake && !following && !deferredWake && pendingTasks.size > 0 && wakeSources.size === 0
       const retainedPrompt = {
         available,
@@ -624,7 +632,7 @@ export class ClaudeInstance implements ProviderInstance {
             }
             return await owner.onBackgroundSubagent?.(bound!, event, true) === true
           }
-          for (const event of translate(message)) {
+          for (const event of read(message)) {
             if (event.type === 'subagent-update' && pendingTasks.has(event.update.taskId)) {
               const owner = taskOwners.get(event.update.taskId) ?? input
               trackChild(owner, message, event)
@@ -727,7 +735,7 @@ export class ClaudeInstance implements ProviderInstance {
           && message.parent_tool_use_id === null && message.uuid && !message.error)
           providerTurnId = message.uuid
         if (!compacting && message.type === 'assistant' && message.parent_tool_use_id === null) readOccupancy(message)
-        for (const event of translate(message)) {
+        for (const event of read(message)) {
           if (background && 'session_id' in message && message.session_id === bound) trackChild(input, message, event)
           if (event.type === 'turn-complete') {
             const contextUsage = contextAtResult(message)
@@ -846,6 +854,19 @@ export class ClaudeInstance implements ProviderInstance {
  * Pure and exported so the mapping is testable without spawning Claude Code —
  * which is the difference between a driver bug being reproducible and not.
  */
+/**
+ * The allowance a Claude account ran out of. Claude reports it beside the
+ * failed turn, and repeats it on each reply it refused.
+ */
+export function claudeUsageLimit(message: SDKMessage): UsageLimitStop | null | undefined {
+  const refused = (message as { api_error_params?: { rate_limit_info?: SDKRateLimitInfo } }).api_error_params?.rate_limit_info
+  const info = message.type === 'rate_limit_event' ? message.rate_limit_info : refused
+  if (!info) return undefined
+  if (info.status !== 'rejected' || info.isUsingOverage) return null
+  const resetsAt = typeof info.resetsAt === 'number' ? info.resetsAt * 1000 : undefined
+  return resetsAt !== undefined && Number.isSafeInteger(resetsAt) && resetsAt > 0 ? { resetsAt } : {}
+}
+
 export function translate(message: SDKMessage): ProviderEvent[] {
   switch (message.type) {
     case 'stream_event': {

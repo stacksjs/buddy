@@ -1,7 +1,7 @@
 import type { HarnessEvent } from '@harness/contract'
 import type { HarnessState, ProfileState, SessionState, TurnState } from '@harness/engine'
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, emptyState } from '@harness/engine'
@@ -97,6 +97,16 @@ it('renders transcript markup in threads and keeps settled responses out of clie
     let setup = ''
     new HTMLRewriter().on('script', { text(chunk) { setup += chunk.text } }).transform(html!)
     expect(setup).not.toContain(response)
+    // A declared value that renders as undefined never reaches the page, and the first
+    // line that reads it stops the whole workspace from starting.
+    const view = readFileSync('resources/views/harness.stx', 'utf8')
+    const declared = view.slice(view.indexOf('defineClientPayload({')).split('\n})')[0]!.split('\n').slice(1).map(line => line.trim().replace(/,$/u, '')).filter(Boolean)
+    expect(declared.length).toBeGreaterThan(50)
+    // The page setup receives one value per declared name, so a short list is a dropped name.
+    const call = /return window\.__stx_page_factory_\w+\((\[.*\])\)\.apply\(this, arguments\);/u.exec(setup)
+    const values = new Function('window', 'document', `return ${call![1]}`)(
+      { __STX_CLIENT_PAYLOAD__: new Proxy({}, { get: () => 'null' }) }, {}) as unknown[]
+    expect(values).toHaveLength(declared.length)
   }
   finally { process.chdir(previousCwd) }
 })

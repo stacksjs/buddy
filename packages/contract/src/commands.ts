@@ -11,6 +11,7 @@
 import type { GitBranchAttempt, ImportedThreadHistory, ProviderCompaction, ProviderContextUsage, PullRequestCheckout, RepositoryCheckpoint, RepositoryPullRequest, WorktreeIntent, WorktreeSelection } from './events'
 import type { PermissionFallback, PermissionMode } from './permission-modes'
 import type { SteeringOutcome } from './follow-ups'
+import type { UsageLimitStop } from './usage-limit'
 import type { ClaudeAccountCompaction, HostSettings } from './settings'
 import type { ProviderHandoff } from './provider-handoff'
 import type { ComposerAttachment, ComposerUploads } from './composer-attachments'
@@ -119,6 +120,8 @@ export type ClientCommand =
   | { type: 'session.turn.start', sessionId: number, text: string, codexSelection?: CodexTurnSelection, modelSelection?: ModelTurnSelection, compactAfterTurnId?: number, freshContext?: true, uploads?: ComposerUploads, terminalExcerpts?: TerminalExcerpt[], replacesTurnId?: number }
   | { type: 'session.turn.interrupt', sessionId: number }
   | { type: 'session.permission.set', sessionId: number, mode: PermissionMode }
+  /** Whether a thread its usage limit stopped continues once the limit resets. */
+  | { type: 'session.usage-limit.resume', sessionId: number, turnId: number, resume: boolean }
   | { type: 'session.queue.add', sessionId: number, text: string, codexSelection?: CodexTurnSelection, modelSelection?: ModelTurnSelection, freshContext?: true, uploads?: ComposerUploads, terminalExcerpts?: TerminalExcerpt[] }
   | { type: 'session.queue.edit', sessionId: number, id: string, text: string, previousText: string, terminalExcerpts?: TerminalExcerpt[], previousTerminalExcerptIds?: string[] }
   | { type: 'session.queue.remove', sessionId: number, id: string }
@@ -257,7 +260,9 @@ export type InternalCommand =
   /** The provider no longer has this thread's conversation, so the next launch must carry the history. */
   | { type: 'thread.conversation.lost', sessionId: number, turnId: number, providerSessionId: string }
   | { type: 'thread.handoff.claim', sessionId: number, turnId: number, providerSessionId: string }
-  | { type: 'thread.error', sessionId: number, message: string, turnId?: number }
+  | { type: 'thread.error', sessionId: number, message: string, turnId?: number, usageLimit?: UsageLimitStop }
+  /** The allowance that ended this turn is back, so continue it. */
+  | { type: 'thread.usage-limit.elapsed', sessionId: number, turnId: number }
   /** Something the user should know about a turn that carries on regardless. */
   | { type: 'thread.notice', sessionId: number, message: string }
   /**
@@ -291,6 +296,7 @@ const clientCommandAccess: Record<ClientCommand['type'], 'host' | 'paired'> = {
   'session.handoff': 'paired',
   'session.turn.interrupt': 'paired',
   'session.permission.set': 'host',
+  'session.usage-limit.resume': 'paired',
   'session.turn.steer': 'paired',
   'session.queue.add': 'paired',
   'session.queue.edit': 'paired',

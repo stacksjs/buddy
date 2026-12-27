@@ -4814,6 +4814,42 @@ describe('queued follow-up delivery', () => {
 })
 
 describe('thread wake scheduling', () => {
+  it('continues a limited thread when its allowance returns, even after a host restart', async () => {
+    const prompts: string[] = []
+    const resetsAt = Date.now() + 1500
+    const driver: Driver = {
+      kind: 'claude',
+      probe: async () => ({ status: 'ready' }),
+      create: async () => ({
+        async *startTurn({ text }: { text: string }) {
+          prompts.push(text)
+          if (prompts.length === 1) yield { type: 'error', message: 'You have hit your limit.', usageLimit: { resetsAt } }
+          else yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 }
+        },
+        interrupt: async () => {},
+        stop: async () => {},
+      }),
+    } as unknown as Driver
+    const options = { port, databasePath: join(dir, 'test.sqlite'), resolveDriver: () => driver }
+    harness = await serve(options)
+    const first = await Client.connect(`ws://127.0.0.1:${port}/ws`)
+    const { sessionId } = await bootstrap(first)
+    first.send({ t: 'dispatch', envelope: { id: 'limited-turn', at: 5, command: { type: 'session.turn.start', sessionId, text: 'Refactor the parser' } } })
+    expect(await first.waitFor('session.failed', 3000)).toMatchObject({ usageLimit: { resetsAt, resume: false } })
+    first.send({ t: 'dispatch', envelope: { id: 'resume-at-reset', at: 6, command: { type: 'session.usage-limit.resume', sessionId, turnId: 1, resume: true } } })
+    expect(await first.waitForDispatch('resume-at-reset')).toMatchObject({ t: 'dispatched' })
+    first.close()
+    harness.stop()
+
+    harness = await serve(options)
+    const second = await Client.connect(`ws://127.0.0.1:${port}/ws`)
+    second.send({ t: 'subscribe', sessionId })
+    expect(await second.waitFor('turn.completed', 4000)).toMatchObject({ turnId: 2 })
+    expect(Date.now()).toBeGreaterThanOrEqual(resetsAt)
+    expect(prompts).toEqual(['Refactor the parser', 'Continue where you left off.'])
+    second.close()
+  })
+
   it('replays a snooze and wakes it once after a host restart', async () => {
     const options = { port, databasePath: join(dir, 'test.sqlite') }
     harness = await serve(options)

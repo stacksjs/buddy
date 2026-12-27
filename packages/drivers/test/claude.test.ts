@@ -750,6 +750,37 @@ describe('Driver registry', () => {
   })
 })
 
+describe('a turn refused by a usage limit', () => {
+  const failure = (status: number) => ({
+    type: 'result', subtype: 'success', is_error: true, api_error_status: status, result: 'You have hit your limit.', session_id: 'sess_abc',
+    total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {},
+  })
+  const report = (info: object) => ({ type: 'rate_limit_event', rate_limit_info: info, uuid: 'u', session_id: 'sess_abc' })
+  const last = async (...messages: object[]) => {
+    const instance = new ClaudeInstance({ workspacePath: tmpdir() }, () => ({
+      async *[Symbol.asyncIterator]() { yield* messages },
+      close() {},
+    }) as unknown as Query)
+    const events = []
+    for await (const event of instance.startTurn({ text: 'Go on.' })) events.push(event)
+    return events.at(-1)
+  }
+
+  it('carries the reset Claude reported', async () => {
+    const resetsAt = 1_800_000_000
+    expect(await last(report({ status: 'rejected', resetsAt, rateLimitType: 'five_hour' }), failure(429))).toMatchObject({ type: 'error', usageLimit: { resetsAt: resetsAt * 1000 } })
+    // Claude stops repeating an unchanged report, but each refused reply still names the limit.
+    const refused = { type: 'assistant', session_id: 'sess_abc', parent_tool_use_id: null, error: 'rate_limit', message: { content: [] }, api_error_params: { rate_limit_info: { status: 'rejected', resetsAt } } }
+    expect(await last(refused, failure(429))).toMatchObject({ usageLimit: { resetsAt: resetsAt * 1000 } })
+    expect(await last(failure(429))).toMatchObject({ usageLimit: {} })
+  })
+
+  it('does not blame a limit the account is not held by', async () => {
+    for (const info of [{ status: 'allowed_warning', resetsAt: 1_800_000_000 }, { status: 'rejected', isUsingOverage: true }])
+      expect(await last(report(info), failure(500))).toEqual({ type: 'error', message: 'You have hit your limit.' })
+  })
+})
+
 describe('a failed result is not a completion', () => {
   /** The result message Claude Code actually returns for a model that does not exist. */
   function errorResult(): SDKMessage {

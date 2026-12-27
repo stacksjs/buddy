@@ -819,7 +819,7 @@ export class ProviderRuntime {
             // The turn is already settled as interrupted; reporting it again as
             // a failure would overwrite "you stopped this" with "this broke".
             if (running.interrupted) break
-            await this.emit({ type: 'thread.error', sessionId, message: event.message })
+            await this.emit({ type: 'thread.error', sessionId, message: event.message, ...(event.usageLimit ? { usageLimit: event.usageLimit } : {}) })
             break
         }
       }
