@@ -1,66 +1,6 @@
-/**
- * Composer enhancements synced with T3 Code v0.1.18 / v0.1.19:
- * - Add a secret to a message without persisting the secret in SQLite (#60929)
- * - Voice recording attachments for audio-capable models (#55091)
- */
+/** Voice recording attachments for models that accept audio, after T3 Code pull request #55091 (MIT). */
 
 import type { DriverKind } from '@harness/contract'
-import { parseSecretReferences, resolveSecretString, type SecretReference, type SecretResolveOptions } from './secret-references'
-
-export interface PreparedSecretMessage {
-  /** Safe prompt persisted in SQLite and shown in the transcript (never contains live secrets). */
-  storedPrompt: string
-  /** Prompt handed transiently to the provider process in memory. */
-  dispatchPrompt: string
-  /** Resolved secret values for downstream redaction. */
-  resolvedSecrets: string[]
-  /** References that could not be resolved on the host. */
-  missing: SecretReference[]
-  /** Labels of secrets injected into this message. */
-  secretLabels: string[]
-}
-
-/**
- * Prepare a composer message containing secret references (`${VAR}`, `op://...`,
- * `secret://...`). The stored transcript replaces each reference with a redacted
- * badge while the in-memory dispatch payload carries the resolved value.
- */
-export async function prepareSecretMessage(
-  rawPrompt: string,
-  options: SecretResolveOptions = {},
-): Promise<PreparedSecretMessage> {
-  const refs = parseSecretReferences(rawPrompt)
-  if (!refs.length) {
-    return {
-      storedPrompt: rawPrompt,
-      dispatchPrompt: rawPrompt,
-      resolvedSecrets: [],
-      missing: [],
-      secretLabels: [],
-    }
-  }
-
-  const resolved = await resolveSecretString(rawPrompt, options)
-  let storedPrompt = rawPrompt
-  const secretLabels: string[] = []
-  for (const ref of refs) {
-    const label = ref.kind === 'env'
-      ? ref.target
-      : ref.kind === 'op'
-        ? ref.target.split('/').slice(-2).join('/')
-        : `${ref.provider}/${ref.target}`
-    if (!secretLabels.includes(label)) secretLabels.push(label)
-    storedPrompt = storedPrompt.split(ref.raw).join(`[secret: ${label}]`)
-  }
-
-  return {
-    storedPrompt,
-    dispatchPrompt: resolved.value,
-    resolvedSecrets: resolved.resolvedSecrets,
-    missing: resolved.missing,
-    secretLabels,
-  }
-}
 
 const AUDIO_MIME_TYPES = new Set(['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav', 'audio/x-m4a'])
 const MAX_VOICE_BYTES = 25 * 1024 * 1024

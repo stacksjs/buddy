@@ -11,7 +11,7 @@ import type { DesktopTailnetState } from './direct-environment'
  */
 
 import type { ClaudeAccountCompaction, DriverKind, HostSettings, PermissionMode, ProfileSettings, ProjectSettings, ThreadNavigation } from '@harness/contract'
-import { approvalOutcomeLabel, assistantCitationHref, assistantPromptText, handoffDivider, isPermissionModeAbove, modelSelectionDrivers, modelSelectionLabel, permissionModes, splitAssistantCitations, supportsPermissionMode, terminalExcerptLabel } from '@harness/contract'
+import { approvalOutcomeLabel, assistantCitationHref, assistantPromptText, handoffDivider, hideSecretFiles, isPermissionModeAbove, modelSelectionDrivers, modelSelectionLabel, permissionModes, splitAssistantCitations, supportsPermissionMode, terminalExcerptLabel } from '@harness/contract'
 import type { HarnessState, SessionState } from '@harness/engine'
 import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, isForkableResponse, isolatedRewindScope, providerConversation } from '@harness/engine'
 import { existsSync } from 'node:fs'
@@ -414,14 +414,15 @@ export function viewProps(state: HarnessState, options: {
           turns: active.turns.map((turn, index) => {
             const selection = turn.modelSelection ?? turn.codexSelection
             const prompt = splitAssistantCitations(turn.prompt)
-            const promptHtml = renderLinkedUserPrompt(prompt.text)
+            const shownPrompt = hideSecretFiles(prompt.text)
+            const promptHtml = renderLinkedUserPrompt(shownPrompt)
             const handoff = turn.switchedProvider ? handoffDivider(turn.switchedProvider, turn.providerHandoff, turn.freshContext) : undefined
             const unresolvedToolState = turn.status === 'interrupted' ? 'interrupted' : 'running'
             return {
               id: turn.id,
-              prompt: prompt.text,
+              prompt: shownPrompt,
               ...(promptHtml ? { promptHtml } : {}),
-              ...(promptHtml || prompt.citations.length ? { originalPrompt: encodeURIComponent(JSON.stringify(turn.prompt)) } : {}),
+              ...(promptHtml || shownPrompt !== prompt.text || prompt.citations.length ? { originalPrompt: encodeURIComponent(JSON.stringify(turn.prompt)) } : {}),
               ...(prompt.citations.length ? { citations: prompt.citations.map(citation => ({ href: assistantCitationHref(citation), text: escapeTranscriptText(citation.text), comment: citation.comment ? escapeTranscriptText(citation.comment) : undefined })) } : {}),
               terminalExcerpts: (turn.terminalExcerpts ?? []).map(excerpt => ({ ...excerpt, label: terminalExcerptLabel(excerpt) })),
               attachments: (turn.attachments ?? []).map(({ id, name, image }) => ({ id, image, nameHtml: escapeTranscriptText(name) })),

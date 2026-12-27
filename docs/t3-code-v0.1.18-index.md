@@ -34,6 +34,7 @@ Status uses the same words as the parity inventory. `scripts/drive-workspace-too
 | Edit files, and read Markdown, notebooks, and books | partial | `scripts/drive-file-editor.ts` covers it. Narrating a book remains open. | [#30027](https://github.com/pingdotgg/t3code/pull/30027), [#44015](https://github.com/pingdotgg/t3code/pull/44015) | [`cf046d80`](https://github.com/stacksjs/harness/commit/cf046d80) |
 | Comment on local changes | implemented | A comment on changed lines goes into the next message. `scripts/drive-diff-comments.ts` covers it. | v0.1.18 | [`3df742e8`](https://github.com/stacksjs/harness/commit/3df742e8) |
 | MCP servers in Settings and per thread | partial | Add, sign in to, and turn off servers, or choose them for one thread. `scripts/drive-mcp-servers.ts` covers it. MCP apps and choosing skills per thread remain open. | [#45175](https://github.com/pingdotgg/t3code/pull/45175) | [`17391eea`](https://github.com/stacksjs/harness/commit/17391eea), [`82fc3202`](https://github.com/stacksjs/harness/commit/82fc3202) |
+| Secrets in a message | implemented | The key button, `/secret`, or pasting a known API key saves the value in a private file for a day. The message carries its path. 1Password references work on the host itself. `scripts/drive-composer-secrets.ts` covers it. | [#60929](https://github.com/pingdotgg/t3code/pull/60929) | `composer-secrets.ts` |
 | Command menu | implemented | `/` lists the commands and skills the agent reports. | v0.1.18 | [`13ab685f`](https://github.com/stacksjs/harness/commit/13ab685f) |
 | Continue when a usage limit resets | implemented | A thread stopped by a limit can send its message again when the limit ends. | v0.1.19 | [`35a64475`](https://github.com/stacksjs/harness/commit/35a64475) |
 | Message a thread when its pull request changes | partial | `scripts/drive-pull-request-watch.ts` covers it with fixture replies. Not yet run against GitHub. | v0.1.19 | [`2f794fc8`](https://github.com/stacksjs/harness/commit/2f794fc8) |
@@ -57,7 +58,7 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | GitLab CI jobs and Forgejo auto-merge | `forge-ci-automerge.ts` | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) |
 | GitLab, Forgejo, and Bitbucket pull requests, and combined pull requests | `forge-adapters.ts` | v0.1.18 |
 | Pull request review guides | `pr-review-guide.ts` | v0.1.19 |
-| Secrets in a message, and voice recordings | `composer-enhancements.ts` | [#60929](https://github.com/pingdotgg/t3code/pull/60929), [#55091](https://github.com/pingdotgg/t3code/pull/55091) |
+| Voice recordings | `composer-enhancements.ts` | [#55091](https://github.com/pingdotgg/t3code/pull/55091) |
 | Voice dictation | `browser-voice-dictation.ts`, `text-helpers.ts` | v0.1.18 |
 | Interface translations | `i18n-catalog.ts`, `settings-i18n.ts` | [#41463](https://github.com/pingdotgg/t3code/pull/41463) |
 | Custom frontend folder | `custom-frontend.ts` | [#51214](https://github.com/pingdotgg/t3code/pull/51214) |

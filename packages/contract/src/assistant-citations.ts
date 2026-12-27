@@ -1,3 +1,4 @@
+import { hideSecretFiles } from './secret-mentions'
 import type { TerminalExcerpt } from './terminal-excerpts'
 import { textWithTerminalExcerpts } from './terminal-excerpts'
 
@@ -86,7 +87,7 @@ export function assistantCitationPreview(citation: AssistantCitation): string {
 
 export function assistantPromptText(prompt: string): string {
   const { text, citations } = splitAssistantCitations(prompt)
-  return [text, ...citations.flatMap(citation => citation.comment ? [citation.text, citation.comment] : [citation.text])].filter(Boolean).join('\n')
+  return [hideSecretFiles(text), ...citations.flatMap(citation => citation.comment ? [citation.text, citation.comment] : [citation.text])].filter(Boolean).join('\n')
 }
 
 export function assistantCitationTextHash(text: string): string {

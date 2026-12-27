@@ -44,6 +44,7 @@ import { issueThreadUpdate, issueWorkspace, loadAzureIssueActivity, renderIssueA
 import { trustedGitHubRepositories } from './github-workspace-repositories'
 import { trustedIssueRepositories } from './issue-repositories'
 import { ComposerAttachments } from './composer-attachments'
+import { ComposerSecrets } from './composer-secrets'
 import { splitCommandLine } from './browser-mcp-servers'
 import { buildClientCodec, buildNativeProbe } from './client-bundle'
 import { PreviewBrowser, PreviewBrowserError, previewBrowserDestination } from './preview-browser'
@@ -137,6 +138,8 @@ export interface ServeOptions {
   databasePath?: string
   /** Host-owned storage for projectless sessions. */
   scratchDirectory?: string
+  /** Reads a 1Password reference added to a message. Defaults to the `op` command. */
+  readOnePassword?: (reference: string) => Promise<string | null>
   chatGptCredentialDirectory?: string
   /** Stand in for OpenAI's endpoints, so renewal and revocation can be exercised offline. */
   chatGptTransport?: ChatGptTransport
@@ -333,6 +336,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const lease = claim(databasePath)
   const attachments = new QuestionAttachments(resolve(databasePath + '.harness-attachments'))
   const composerAttachments = new ComposerAttachments(resolve(databasePath + '.harness-composer-files'), () => engine.current)
+  const composerSecrets = new ComposerSecrets(resolve(databasePath + '.harness-secrets'), { readOnePassword: options.readOnePassword })
   const attachmentOwners = new WeakMap<CommandEnvelope, string>()
   const hostSettlements = new WeakSet<CommandEnvelope>()
   const hostMessages = new WeakSet<CommandEnvelope>()
@@ -3245,6 +3249,18 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return upgraded ? undefined : new Response('expected a websocket upgrade', { status: 426 })
       }
 
+      if (url.pathname === '/composer-secrets') {
+        if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
+        const owner = access ? access.authenticate(request).deviceId : 'local'
+        if (!owner) return new Response(null, { status: 401 })
+        const peer = srv.requestIP(request)?.address ?? ''
+        return composerSecrets.respond(request, url, {
+          owner,
+          canReadReferences: canManageDevices(request, url, peer),
+          relayedOrigin: Boolean(access && matchesLoopbackTlsOrigin(request, url, peer)),
+        })
+      }
+
       if (url.pathname === '/composer-attachments' || url.pathname.startsWith('/composer-attachments/')) {
         if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
         const owner = access ? access.authenticate(request).deviceId : 'local'
@@ -4796,7 +4812,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     }
   }
 
-  const reapComposerStashes = () => void composerAttachments.reapStashes().catch(() => {})
+  const reapComposerStashes = () => {
+    void composerAttachments.reapStashes().catch(() => {})
+    void composerSecrets.sweep().catch(() => {})
+  }
   reapComposerStashes()
   const composerStashTimer = setInterval(reapComposerStashes, 60 * 60 * 1000)
   composerStashTimer.unref()

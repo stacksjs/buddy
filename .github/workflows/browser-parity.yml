@@ -129,6 +129,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/thread-windows
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-composer-secrets.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/composer-secrets
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-kiro.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/kiro

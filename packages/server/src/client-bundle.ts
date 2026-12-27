@@ -25,7 +25,7 @@ import { appRoot } from './app-root'
  * so the codec is scoped to the code that uses it rather than being two more
  * names on `window` that anything could overwrite.
  */
-export const codecEntry = `export { applyFollowUpEvent, approvalOutcomeLabel, assistantCitationHref, assistantCitationPreview, assistantPromptText, composeWithAssistantCitations, maxAssistantCitationComment, maxAssistantCitationText, mergeCitedPrompts, splitAssistantCitations, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, encode, decode, terminalExcerptLabel, threadDisplayTitle, validTerminalExcerpts } from '@harness/contract'
+export const codecEntry = `export { applyFollowUpEvent, hideSecretFiles, approvalOutcomeLabel, assistantCitationHref, assistantCitationPreview, assistantPromptText, composeWithAssistantCitations, maxAssistantCitationComment, maxAssistantCitationText, mergeCitedPrompts, splitAssistantCitations, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, encode, decode, terminalExcerptLabel, threadDisplayTitle, validTerminalExcerpts } from '@harness/contract'
 export { clearAssistantSelection, revealAssistantCitation, watchAssistantSelection } from './packages/server/src/browser-assistant-citations'
 export { completeEnvironmentPairing, environmentRouteHref, forgetEnvironmentRoute, moveEnvironmentRoute, nextEnvironmentRoute, resumeEnvironmentRoute, savedEnvironments, startEnvironmentPairing, switchDesktopEnvironment, switchDesktopSsh } from './packages/server/src/browser-environments'
 export { agentLoginCommand } from './packages/server/src/agent-login'
@@ -62,6 +62,8 @@ export { createSidebarJumpHints, planNextThread, sidebarShortcutTarget } from '.
 export { suggestNextPrompts } from './packages/server/src/prompt-suggestions'
 export { createPromptStash, newComposerDraftId, PROMPT_STASH_KEY } from './packages/server/src/browser-prompt-stash'
 export { IMAGE_MARK_COLORS, createImageAnnotation } from './packages/server/src/browser-image-annotation'
+export { secretNameProblem, splitPastedSecrets, uniqueSecretName } from './packages/server/src/pasted-secrets'
+export { mentionedSecrets, secretMention } from '@harness/contract'
 export { composerFileStatus, createComposerFileActions, releaseComposerUploads, restoreRewoundAttachments } from './packages/server/src/browser-composer-files'
 export { discardComposerDraft, expireComposerDraft, persistDraftUndo, restoreComposerDraft, wasComposerDraftDiscarded, watchSidebarDrafts } from './packages/server/src/browser-composer-drafts'
 export { loadRepositoryStatus, loadWorkspaceDiffContext, loadWorkspaceReviewOptions, observeTurnFiles, watchWorkspaceChanges } from './packages/server/src/browser-workspace-changes'

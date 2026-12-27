@@ -58,6 +58,7 @@ export {
   maxAssistantCitationComment, maxAssistantCitationText, mergeCitedPrompts, splitAssistantCitations, textWithPromptContext,
 } from './assistant-citations'
 export type { AssistantCitation } from './assistant-citations'
+export { hideSecretFiles, mentionedSecrets, secretMention } from './secret-mentions'
 
 export type { ProviderHandoff } from './provider-handoff'
 export { handoffDivider, providerNames } from './provider-handoff'

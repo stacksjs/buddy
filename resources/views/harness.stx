@@ -849,7 +849,7 @@ defineClientPayload({
       </div>
       <textarea
         data-prompt data-workspace-focus-target
-        @paste="composerFileActions()?.paste($event)"
+        @paste="pasteIntoComposer"
         ref="promptBox"
         @keydown="promptKeydown"
         @input="promptEdited"
@@ -885,6 +885,9 @@ defineClientPayload({
           </button>
           <button type="button" data-open-stash ref="promptStashButton" @click="openPromptStash" :hidden="Boolean(editingFollowUp())" :disabled="!stashReady()" aria-haspopup="dialog" :aria-label="stashEntries().length ? 'Stashed prompts (' + stashEntries().length + ')' : 'Stashed prompts'" :aria-keyshortcuts="shortcutKeys('composer.stash')" title="Stashed prompts" class="shrink-0 harness-icon-button">
             <span class="size-4 i-hugeicons-bookmark-01" aria-hidden="true"></span>
+          </button>
+          <button type="button" data-add-secret @click="openSecretDialog()" :disabled="!stashReady() || startPending()" aria-haspopup="dialog" aria-label="Add a secret" title="Add a secret" class="shrink-0 harness-icon-button">
+            <span class="size-4 i-hugeicons-key-01" aria-hidden="true"></span>
           </button>
         </div>
         <div data-composer-provider-controls :hidden="Boolean(approvalFeedbackTarget())">
@@ -926,6 +929,7 @@ defineClientPayload({
     @include('../partials/harness-model-batch')
     @include('../partials/harness-permission-modes')
     @include('../partials/harness-prompt-stash')
+    @include('../partials/harness-composer-secret')
     @endif
     @include('../partials/harness-thread-notice')
     @includeWhen(!workflowThreadPane, '../partials/harness-recent-threads')
@@ -2818,6 +2822,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   let fileMentionPicker
   onDestroy(() => fileMentionPicker?.close())
   const promptStashDialog = useRef('promptStashDialog')
+  const secretDialog = useRef('secretDialog')
   const promptStashButton = useRef('promptStashButton')
   const stashEntries = state([])
   const stashReady = state(false)
@@ -7824,7 +7829,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       loadAgentDetails(),
     ])
     const own = open && runningTurnId() > 0 ? composerDraftTools.harnessCommands(currentDriver()) : []
-    const commands = [...own, ...(announced?.commands || []), ...(selectedDraftAccount()?.commands || [])]
+    const secret = { prefix: '/', name: 'secret', description: 'Add a secret without putting it in the chat' }
+    const commands = [secret, ...own, ...(announced?.commands || []), ...(selectedDraftAccount()?.commands || [])]
     return commands.filter((command, index) => commands.findIndex(other => other.prefix === command.prefix && other.name === command.name) === index)
   }
 
@@ -10972,6 +10978,115 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     catch { stashError.set('Could not read the saved prompts.') }
   }
 
+  // Values stay in this page's memory until they are saved, and never enter the draft.
+  const secretRows = state([])
+  const secretPaste = state(null)
+  const secretError = state('')
+  const secretSaving = state(false)
+  const secretReferences = state(false)
+  let secretRowKey = 0
+
+  function secretRow(name = '', value = '') {
+    return { key: ++secretRowKey, id: composerDraftTools.newComposerDraftId(), name, named: Boolean(name), value, source: 'value' }
+  }
+
+  function openSecretDialog(paste = null) {
+    const dialog = secretDialog.current
+    if (!dialog || dialog.open || !composerDraftTools || !promptRef.current || startPending()) return
+    const taken = composerDraftTools.mentionedSecrets(promptRef.current.value)
+    secretRows.set(paste ? paste.secrets.map(({ name, value }) => {
+      const unique = composerDraftTools.uniqueSecretName(name, taken)
+      taken.push(unique)
+      return secretRow(unique, value)
+    }) : [secretRow()])
+    secretPaste.set(paste)
+    secretError.set('')
+    dialog.showModal()
+    fetch('/composer-secrets').then(response => response.ok ? response.json() : null)
+      .then(answer => secretReferences.set(answer?.references === true)).catch(() => {})
+  }
+
+  function closeSecretDialog() {
+    if (!secretSaving()) secretDialog.current?.close()
+  }
+
+  function finishSecretClose() {
+    secretRows.set([])
+    secretPaste.set(null)
+    promptRef.current?.focus({ preventScroll: true })
+  }
+
+  function editSecretRow(key, change) {
+    secretError.set('')
+    secretRows.update(rows => rows.map(row => row.key === key ? { ...row, ...change } : row))
+  }
+
+  function editSecretValue(key, value) {
+    const row = secretRows().find(row => row.key === key)
+    const found = row.source === 'value' && !row.named ? composerDraftTools.splitPastedSecrets(value)?.secrets[0]?.name : ''
+    editSecretRow(key, { value, ...(found ? { name: composerDraftTools.uniqueSecretName(found, composerDraftTools.mentionedSecrets(promptRef.current?.value ?? '')) } : {}) })
+  }
+
+  function secretProblem(row) {
+    if (!row.name || !composerDraftTools) return ''
+    const others = secretRows().filter(other => other.key !== row.key).map(other => other.name)
+    return composerDraftTools.secretNameProblem(row.name, [...others, ...composerDraftTools.mentionedSecrets(promptRef.current?.value ?? '')])
+  }
+
+  function secretsReady() {
+    return !secretSaving() && secretRows().length > 0 && secretRows().every(row => row.value.trim() && row.name && !secretProblem(row))
+  }
+
+  function insertComposerText(text) {
+    const box = promptRef.current
+    if (!box) return
+    box.setRangeText(text, box.selectionStart, box.selectionEnd, 'end')
+    promptEdited()
+  }
+
+  async function saveSecrets(event) {
+    event.preventDefault()
+    if (!secretsReady()) return
+    secretSaving.set(true)
+    secretError.set('')
+    try {
+      const mentions = []
+      for (const row of secretRows()) {
+        const secret = row.source === 'value' ? composerDraftTools.splitPastedSecrets(row.value)?.secrets[0]?.value ?? row.value : row.value
+        const response = await fetch('/composer-secrets', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'idempotency-key': row.id },
+          body: JSON.stringify(row.source === 'value' ? { value: secret } : { reference: secret }),
+        })
+        const answer = await response.json().catch(() => null)
+        if (!response.ok || !answer?.file) throw new Error(answer?.error || 'Could not save the secret.')
+        mentions.push(composerDraftTools.secretMention(row.name, answer.file))
+      }
+      const parts = secretPaste()?.parts
+      insertComposerText(parts ? parts.map((part, index) => part + (mentions[index] ?? '')).join('') : mentions.join(' '))
+      secretDialog.current?.close()
+    }
+    catch (error) { secretError.set(error instanceof TypeError ? 'Could not reach the host. Try again.' : error.message) }
+    finally { secretSaving.set(false) }
+  }
+
+  function pasteSecretAsText() {
+    const text = secretPaste()?.text
+    closeSecretDialog()
+    if (text) insertComposerText(text)
+  }
+
+  function pasteIntoComposer(event) {
+    const text = event.clipboardData?.files.length ? '' : event.clipboardData?.getData('text/plain') ?? ''
+    const found = text.length < 32 * 1024 && !startPending() ? composerDraftTools?.splitPastedSecrets(text) : null
+    if (!found) {
+      composerFileActions()?.paste(event)
+      return
+    }
+    event.preventDefault()
+    openSecretDialog({ ...found, text })
+  }
+
   function openPromptStash() {
     const dialog = promptStashDialog.current
     if (!dialog || dialog.open || !promptRef.current?.form || promptRef.current.form.hidden || editingFollowUp()) return
@@ -11476,7 +11591,17 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         threads: profileId ? { profile: String(profileId), ...(sessionId ? { session: String(sessionId) } : {}) } : undefined,
         commands: composerCommands,
         // Starting fresh has a banner to confirm or undo it, so there is nothing to send first.
-        run: name => name === '/clear' && !editingFollowUp() ? (armFreshProviderSession(), true) : false,
+        run(name) {
+          if (name === '/secret') {
+            promptRef.current.value = ''
+            promptEdited()
+            openSecretDialog()
+            return true
+          }
+          if (name !== '/clear' || editingFollowUp()) return false
+          armFreshProviderSession()
+          return true
+        },
         updateMenu: menu => composerFileMenu.set(menu),
         inserted: promptEdited,
       })
@@ -11837,6 +11962,12 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const editing = editingFollowUp()
     if (!editing && text.toLowerCase() === '/clear') {
       armFreshProviderSession()
+      return
+    }
+    if (text.toLowerCase() === '/secret') {
+      box.value = ''
+      promptEdited()
+      openSecretDialog()
       return
     }
     if (handoffBlocked()) return
@@ -13643,7 +13774,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         // A native continuation opens a separate exchange without a user prompt.
         if (payload.role === 'user' || payload.nativeContinuation) {
           const cited = codec.splitAssistantCitations(payload.text ?? '')
-          const promptHtml = codec.renderLinkedUserPrompt(cited.text)
+          const shownPrompt = codec.hideSecretFiles(cited.text)
+          const promptHtml = codec.renderLinkedUserPrompt(shownPrompt)
           responseByTurn.set(payload.turnId, '')
           if (!initialHasTurns && !liveTurns().length) currentThreadTitle.set(threadDisplayTitle(threadNavigation().title, payload.text))
           if (payload.switchedProvider || payload.freshContext) rewindableTurns.set([])
@@ -13655,10 +13787,10 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
           runningTurnId.set(payload.turnId)
           liveTurns.update(turns => [...turns, {
             id: payload.turnId,
-            prompt: cited.text,
+            prompt: shownPrompt,
             citations: cited.citations,
             promptHtml,
-            originalPrompt: promptHtml || cited.citations.length ? encodeURIComponent(JSON.stringify(payload.text ?? '')) : '',
+            originalPrompt: promptHtml || shownPrompt !== cited.text || cited.citations.length ? encodeURIComponent(JSON.stringify(payload.text ?? '')) : '',
             attachments: payload.attachments ?? [],
             terminalExcerpts: payload.terminalExcerpts ?? [],
             automaticCompaction: payload.automaticCompaction === true,

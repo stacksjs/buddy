@@ -50,6 +50,7 @@ database/*.sqlite.harness-environment-id
 database/*.sqlite.harness-environment-id.*.tmp
 *.harness-attachments/
 *.harness-composer-files/
+*.harness-secrets/
 
 # OS files
 .DS_Store
