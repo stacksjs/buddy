@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { McpServer } from '../src/mcp'
-import { interpolate, missingReferences, resolveForDriver } from '../src/mcp'
+import { resolveForDriver } from '../src/mcp'
 
 /**
  * The security property these mostly protect: a live credential must never
@@ -12,118 +12,87 @@ const stdio = (over: Partial<McpServer> = {}): McpServer => ({
   name: 'files', transport: 'stdio', command: 'mcp-files', enabled: true, ...over,
 })
 
-describe('resolving references', () => {
-  it('substitutes from the environment', () => {
-    expect(interpolate('Bearer ${TOKEN}', { TOKEN: 'abc123' })).toBe('Bearer abc123')
-  })
-
-  it('resolves an unset variable to empty rather than leaving the reference', () => {
-    // Leaving `${TOKEN}` would send that literal string as a bearer token, and
-    // the server would complain about authentication instead of configuration.
-    expect(interpolate('Bearer ${TOKEN}', {})).toBe('Bearer ')
-  })
-
-  it('leaves text that is not a reference alone', () => {
-    expect(interpolate('$HOME and {braces} and $ {spaced}', {})).toBe('$HOME and {braces} and $ {spaced}')
-  })
-
-  it('handles several in one value', () => {
-    expect(interpolate('${A}/${B}', { A: 'x', B: 'y' })).toBe('x/y')
-  })
-})
+const resolve = (servers: McpServer[], env: Record<string, string> = {}) => resolveForDriver(servers, { env })
+const missing = async (server: McpServer, env: Record<string, string> = {}) =>
+  (await resolve([server], env)).unavailable.flatMap(entry => entry.missing.map(ref => ref.raw)).sort()
 
 describe('reporting what is missing', () => {
-  it('names every unset variable a server needs', () => {
+  it('names every unset variable a server needs', async () => {
     // The actionable message. Without it the failure surfaces from inside the
     // MCP server as an auth error, which sends you to the wrong place.
-    const server = stdio({ env: { TOKEN: '${GITHUB_TOKEN}' }, args: ['--key', '${API_KEY}'] })
-
-    expect(missingReferences(server, {}).sort()).toEqual(['API_KEY', 'GITHUB_TOKEN'])
+    const server = stdio({ env: { TOKEN: '${GITHUB_TOKEN}' }, args: ['--key', '${API_KEY}', '--again', '${API_KEY}'] })
+    expect(await missing(server)).toEqual(['${API_KEY}', '${GITHUB_TOKEN}'])
   })
 
-  it('says nothing when the environment has them', () => {
-    const server = stdio({ env: { TOKEN: '${GITHUB_TOKEN}' } })
-
-    expect(missingReferences(server, { GITHUB_TOKEN: 'x' })).toEqual([])
+  it('says nothing when the environment has them', async () => {
+    expect(await missing(stdio({ env: { TOKEN: '${GITHUB_TOKEN}' } }), { GITHUB_TOKEN: 'x' })).toEqual([])
   })
 
-  it('treats an empty string as present', () => {
+  it('treats an empty string as present', async () => {
     // Deliberately empty is a choice; unset is a mistake.
-    expect(missingReferences(stdio({ env: { T: '${X}' } }), { X: '' })).toEqual([])
+    expect(await missing(stdio({ env: { T: '${X}' } }), { X: '' })).toEqual([])
   })
 
-  it('checks urls and headers too', () => {
+  it('checks urls and headers too', async () => {
     const server: McpServer = {
       name: 'api', transport: 'http', url: 'https://${HOST}/mcp',
       headers: { Authorization: 'Bearer ${TOKEN}' }, enabled: true,
     }
-
-    expect(missingReferences(server, {}).sort()).toEqual(['HOST', 'TOKEN'])
+    expect(await missing(server)).toEqual(['${HOST}', '${TOKEN}'])
   })
 })
 
 describe('preparing servers for a driver', () => {
-  it('resolves a stdio server', () => {
-    const resolved = resolveForDriver([stdio({ args: ['--root', '${HOME}'], env: { KEY: '${SECRET}' } })], {
-      HOME: '/Users/x', SECRET: 's3cret',
+  it('resolves a stdio server', async () => {
+    const { servers } = await resolve([stdio({ args: ['--root', '${HOME}', '$HOME {x}'], env: { KEY: '${A}/${B}' } })], {
+      HOME: '/Users/x', A: 's3', B: 'cret',
     })
-
-    expect(resolved).toEqual([{
+    expect(servers).toEqual([{
       name: 'files', type: 'stdio', command: 'mcp-files',
-      args: ['--root', '/Users/x'], env: { KEY: 's3cret' },
+      args: ['--root', '/Users/x', '$HOME {x}'], env: { KEY: 's3/cret' },
     }])
   })
 
-  it('resolves an http server', () => {
-    const resolved = resolveForDriver([{
+  it('resolves an http server', async () => {
+    const { servers } = await resolve([{
       name: 'api', transport: 'http', url: 'https://example.test/mcp',
       headers: { Authorization: 'Bearer ${TOKEN}' }, enabled: true,
     }], { TOKEN: 'abc' })
-
-    expect(resolved).toEqual([{
+    expect(servers).toEqual([{
       name: 'api', type: 'http', url: 'https://example.test/mcp',
       headers: { Authorization: 'Bearer abc' },
     }])
   })
 
-  it('drops a disabled server entirely', () => {
+  it('drops a disabled server entirely, without reading its secrets', async () => {
     // Not passed along disabled: the point of the switch is that the agent
     // never sees the tools, and a provider that ignored the flag would offer
     // them anyway.
-    expect(resolveForDriver([stdio({ enabled: false })])).toEqual([])
+    expect(await resolve([stdio({ enabled: false, env: { T: '${NOPE}' } })])).toEqual({ servers: [], unavailable: [], resolvedSecrets: [] })
   })
 
-  it('drops a stdio server with no command', () => {
+  it('drops a server that is missing its command or url', async () => {
     // It cannot start, and handing it over turns a configuration mistake into a
     // provider error several layers from the cause.
-    expect(resolveForDriver([stdio({ command: undefined })])).toEqual([])
+    expect((await resolve([stdio({ command: undefined }), { name: 'api', transport: 'http', enabled: true }])).servers).toEqual([])
   })
 
-  it('drops an http server with no url', () => {
-    expect(resolveForDriver([{ name: 'api', transport: 'http', enabled: true }])).toEqual([])
-  })
-
-  it('keeps the healthy ones when a neighbour is broken', () => {
+  it('keeps the healthy ones when a neighbour is broken', async () => {
     // One bad entry must not cost the agent every other tool it has.
-    const resolved = resolveForDriver([stdio({ name: 'broken', command: undefined }), stdio({ name: 'good' })])
-
-    expect(resolved.map(s => s.name)).toEqual(['good'])
-  })
-
-  it('never carries a reference through unresolved', () => {
-    // The failure that would send `${TOKEN}` to a server as a literal.
-    const resolved = resolveForDriver([stdio({ env: { KEY: '${NOPE}' } })], {})
-
-    expect(JSON.stringify(resolved)).not.toContain('${')
+    const { servers, unavailable } = await resolve([
+      stdio({ name: 'broken', command: undefined }), stdio({ name: 'locked', env: { KEY: '${NOPE}' } }), stdio({ name: 'good' }),
+    ])
+    expect(servers.map(server => server.name)).toEqual(['good'])
+    expect(unavailable.map(server => server.name)).toEqual(['locked'])
   })
 })
 
 describe('what the guarantee covers', () => {
-  it('keeps the reference out of the resolved config only at the edge', () => {
+  it('keeps the reference out of the resolved config only at the edge', async () => {
     // The property: harness stores `${VAR}` and resolves it at spawn, so the
     // log holds the reference and the process holds the value.
     const stored = stdio({ env: { TOKEN: '${SECRET}' } })
-    const resolved = resolveForDriver([stored], { SECRET: 's3cret' })
+    const { servers: resolved } = await resolve([stored], { SECRET: 's3cret' })
 
     // What gets written down.
     expect(JSON.stringify(stored)).toContain('${SECRET}')

@@ -1,6 +1,6 @@
 export { serve } from './server'
 export type { HarnessServer, ServeOptions } from './server'
-export { interpolate, missingReferences, resolveForDriver, resolveForDriverAsync, secretReferencesOf } from './mcp'
+export { resolveForDriver, secretReferencesOf } from './mcp'
 export type { McpServer, ResolvedMcpServer } from './mcp'
 export { isValidOnePasswordReference, parseSecretReferences, redactSecretValues, resolveSecretString } from './secret-references'
 export type { SecretReference, SecretReferenceKind, SecretResolutionResult, SecretResolveOptions } from './secret-references'

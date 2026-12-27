@@ -1875,6 +1875,14 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       }]
     }
 
+    case 'thread.notice':
+      return [{
+        sessionId: command.sessionId,
+        commandId,
+        at,
+        payload: { type: 'session.noticed', message: command.message },
+      }]
+
     default:
       // Not every command has a reducer yet. Producing nothing is correct for
       // an unimplemented one — it leaves no trace in the log, so implementing

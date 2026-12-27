@@ -6,7 +6,7 @@
 import type { HarnessState } from '@harness/engine'
 import { Database } from 'bun:sqlite'
 import { ExternalAgentStore, validateExternalAgentScopes } from './external-agents'
-import { resolveForDriverAsync, secretReferencesOf } from './mcp'
+import { resolveForDriver, secretReferencesOf } from './mcp'
 import { McpConnectorAuthStore, prepareMcpAppSurface } from './mcp-apps'
 import { readRepositoryBody } from './repository-commit'
 
@@ -127,11 +127,11 @@ export async function respondMcpIntegrations(
 
   if (url.pathname === '/api/secrets/check') {
     if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const resolved = await resolveForDriverAsync(profile.mcpServers)
+    const resolved = await resolveForDriver(profile.mcpServers)
     return json({
       profileId,
       checked: profile.mcpServers.filter(s => s.enabled).length,
-      missing: resolved.missing.map(ref => ({ kind: ref.kind, provider: ref.provider, raw: ref.raw })),
+      missing: resolved.unavailable.flatMap(entry => entry.missing.map(ref => ({ server: entry.name, kind: ref.kind, provider: ref.provider, raw: ref.raw }))),
     })
   }
 

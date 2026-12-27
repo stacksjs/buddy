@@ -47,94 +47,10 @@ export interface McpServer {
   enabled: boolean
 }
 
-/**
- * Resolve `${VAR}` against an environment.
- *
- * An unset variable resolves to empty rather than throwing or leaving the
- * literal `${VAR}` in place. Leaving it would send the string `${GITHUB_TOKEN}`
- * as a bearer token, and the server would reject it with something unhelpful
- * about authentication rather than about configuration — `missing` in the
- * report below is what says the real thing.
- */
-export function interpolate(value: string, env: Record<string, string | undefined>): string {
-  return value.replace(/\$\{([A-Z0-9_]+)\}/gi, (_, name: string) => env[name] ?? '')
-}
-
-/** Every `${VAR}` a server refers to that the environment does not have. */
-export function missingReferences(server: McpServer, env: Record<string, string | undefined>): string[] {
-  const missing = new Set<string>()
-  const scan = (value: string): void => {
-    for (const match of value.matchAll(/\$\{([A-Z0-9_]+)\}/gi)) {
-      const name = match[1]
-      if (name !== undefined && env[name] === undefined) missing.add(name)
-    }
-  }
-
-  for (const value of Object.values(server.env ?? {})) scan(value)
-  for (const value of Object.values(server.headers ?? {})) scan(value)
-  if (server.url) scan(server.url)
-  for (const arg of server.args ?? []) scan(arg)
-
-  return [...missing]
-}
-
 /** What a driver receives: the same server with every reference resolved. */
 export type ResolvedMcpServer =
   | { name: string, type: 'stdio', command: string, args: string[], env: Record<string, string> }
   | { name: string, type: 'sse' | 'http', url: string, headers: Record<string, string> }
-
-function resolveRecord(
-  record: Record<string, string> | undefined,
-  env: Record<string, string | undefined>,
-): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [key, value] of Object.entries(record ?? {})) out[key] = interpolate(value, env)
-  return out
-}
-
-/**
- * Prepare a profile's servers for a driver.
- *
- * Disabled servers are dropped rather than passed along disabled: the point of
- * the switch is that the agent never sees the tools, and a provider that
- * ignored an `enabled: false` flag would silently offer them anyway.
- *
- * A server missing its own required field is dropped too. A stdio entry with no
- * command cannot start, and handing it to the provider turns a configuration
- * mistake into a provider error several layers from the cause.
- */
-export function resolveForDriver(
-  servers: McpServer[],
-  env: Record<string, string | undefined> = process.env,
-): ResolvedMcpServer[] {
-  const out: ResolvedMcpServer[] = []
-
-  for (const server of servers) {
-    if (!server.enabled) continue
-
-    if (server.transport === 'stdio') {
-      if (!server.command) continue
-      out.push({
-        name: server.name,
-        type: 'stdio',
-        command: interpolate(server.command, env),
-        args: (server.args ?? []).map(arg => interpolate(arg, env)),
-        env: resolveRecord(server.env, env),
-      })
-      continue
-    }
-
-    if (!server.url) continue
-    out.push({
-      name: server.name,
-      type: server.transport,
-      url: interpolate(server.url, env),
-      headers: resolveRecord(server.headers, env),
-    })
-  }
-
-  return out
-}
 
 /**
  * List all secret references (`${VAR}`, `op://...`, `secret://...`) declared
@@ -159,57 +75,67 @@ export function secretReferencesOf(server: McpServer): SecretReference[] {
   return out
 }
 
+/** An enabled server Harness left out because its configuration refers to something it could not read. */
+export interface UnavailableMcpServer {
+  name: string
+  missing: SecretReference[]
+}
+
 /**
- * Resolve MCP servers asynchronously, supporting `${VAR}`, 1Password `op://`,
- * and custom `secret://` providers. Returns both resolved servers and the
- * resolved secret strings so callers can redact them from any diagnostic text.
+ * Prepare a profile's servers for a driver, reading `${VAR}`, 1Password
+ * `op://`, and custom `secret://` references.
+ *
+ * Disabled servers are dropped rather than passed along disabled: the point of
+ * the switch is that the agent never sees the tools, and a provider that
+ * ignored an `enabled: false` flag would silently offer them anyway.
+ *
+ * A server that cannot work is dropped too: one missing its own required
+ * field, or one whose reference did not resolve. An empty bearer token would
+ * otherwise come back as an authentication error from inside the server, which
+ * sends you to check a token that was never passed. `unavailable` names those
+ * so the caller can say what is actually wrong.
+ *
+ * `resolvedSecrets` lets callers redact the values from diagnostic text.
  */
-export async function resolveForDriverAsync(
+export async function resolveForDriver(
   servers: McpServer[],
   options: SecretResolveOptions = {},
-): Promise<{ servers: ResolvedMcpServer[], missing: SecretReference[], resolvedSecrets: string[] }> {
-  const out: ResolvedMcpServer[] = []
-  const missing: SecretReference[] = []
-  const resolvedSecrets: string[] = []
-
-  const resolveText = async (input: string): Promise<string> => {
-    const res = await resolveSecretString(input, options)
-    missing.push(...res.missing)
-    resolvedSecrets.push(...res.resolvedSecrets)
-    return res.value
-  }
-
-  const resolveMap = async (record: Record<string, string> | undefined): Promise<Record<string, string>> => {
-    const res: Record<string, string> = {}
-    for (const [key, value] of Object.entries(record ?? {})) {
-      res[key] = await resolveText(value)
+): Promise<{ servers: ResolvedMcpServer[], unavailable: UnavailableMcpServer[], resolvedSecrets: string[] }> {
+  const prepared = await Promise.all(servers.filter(server => server.enabled).map(async (server) => {
+    const missing: SecretReference[] = []
+    const secrets: string[] = []
+    const text = async (input: string): Promise<string> => {
+      const result = await resolveSecretString(input, options)
+      missing.push(...result.missing)
+      secrets.push(...result.resolvedSecrets)
+      return result.value
     }
-    return res
-  }
+    const record = async (values: Record<string, string> = {}) => Object.fromEntries(
+      await Promise.all(Object.entries(values).map(async ([key, value]) => [key, await text(value)] as const)),
+    )
 
-  for (const server of servers) {
-    if (!server.enabled) continue
+    let resolved: ResolvedMcpServer | undefined
     if (server.transport === 'stdio') {
-      if (!server.command) continue
-      const args: string[] = []
-      for (const arg of server.args ?? []) args.push(await resolveText(arg))
-      out.push({
-        name: server.name,
-        type: 'stdio',
-        command: await resolveText(server.command),
-        args,
-        env: await resolveMap(server.env),
-      })
-      continue
+      if (server.command) {
+        resolved = {
+          name: server.name,
+          type: 'stdio',
+          command: await text(server.command),
+          args: await Promise.all((server.args ?? []).map(text)),
+          env: await record(server.env),
+        }
+      }
     }
-    if (!server.url) continue
-    out.push({
-      name: server.name,
-      type: server.transport,
-      url: await resolveText(server.url),
-      headers: await resolveMap(server.headers),
-    })
-  }
+    else if (server.url) {
+      resolved = { name: server.name, type: server.transport, url: await text(server.url), headers: await record(server.headers) }
+    }
+    return { name: server.name, resolved, missing, secrets }
+  }))
 
-  return { servers: out, missing, resolvedSecrets }
+  return {
+    servers: prepared.flatMap(entry => entry.resolved && !entry.missing.length ? [entry.resolved] : []),
+    unavailable: prepared.filter(entry => entry.missing.length)
+      .map(({ name, missing }) => ({ name, missing: [...new Map(missing.map(ref => [ref.raw, ref])).values()] })),
+    resolvedSecrets: prepared.flatMap(entry => entry.secrets),
+  }
 }

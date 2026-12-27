@@ -154,6 +154,8 @@ export type EventPayload =
   | { type: 'session.permission-fallback', fallback: PermissionFallback | null }
   | { type: 'session.navigation-changed', changes: Partial<ThreadNavigation>, undo?: ThreadUndoRecord, undoScope?: ThreadUndoScopeUpdate }
   | { type: 'session.failed', message: string }
+  /** Worth telling the user, but nothing stopped. The next turn clears it. */
+  | { type: 'session.noticed', message: string }
   | { type: 'session.provider-bound', providerSessionId: string, turnId?: number }
   | { type: 'session.fork-finished', providerSessionId: string, copiedProviderTurnIds?: Record<string, string> }
   | { type: 'session.fork-portable' }

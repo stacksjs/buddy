@@ -118,6 +118,7 @@ export const turns = activeSession ? activeSession.turns : []
 export const sessionTitle = activeSession ? (activeSession.title || `Session ${activeSession.id}`) : (draftProject || draftWithoutProject ? 'New thread' : 'Harness')
 export const sessionState = activeSession ? activeSession.state : 'idle'
 export const initialSessionError = activeSession?.lastError || ''
+export const initialSessionNotices = activeSession?.notices || []
 export const initialWorktreeSetup = activeSession?.worktreeSetup === true
 // Empty unless this session runs in a worktree of its own.
 export const sessionBranch = activeSession ? (activeSession.branch || '') : ''
@@ -253,6 +254,7 @@ defineClientPayload({
   initialContextUsage,
   initialIdleCompaction,
   initialSessionError,
+  initialSessionNotices,
   initialSessionModel,
   initialSessionModelName,
   initialWorktreeSetup,
@@ -793,6 +795,7 @@ defineClientPayload({
         <button type="button" data-restore-earlier-prompt hidden :hidden="!canRestoreEarlierPrompt()" :disabled="startPending() || composerFilesPending()" @click="restoreEarlierPrompt" class="px-2 min-h-8 font-medium underline underline-offset-2">Restore earlier prompt</button>
       </div>
       <p data-worktree-setup role="status" @if(!initialWorktreeSetup || sessionState !== 'running')hidden@endif :hidden="!worktreeSetup() || !uiBusy()" class="mb-2 mx-auto text-neutral-600 text-xs dark:text-neutral-300">Preparing the project worktree</p>
+      <p data-session-notices role="status" @if(!initialSessionNotices.length)hidden@endif :hidden="!sessionNotices().length" :text="sessionNotices().join(' ')" class="mx-auto mb-2 px-3 max-h-28 shrink-0 overflow-auto break-words text-neutral-600 text-xs dark:text-neutral-300">{{ initialSessionNotices.join(' ') }}</p>
       <p data-session-error role="alert" @if(!initialSessionError)hidden@endif :hidden="!sessionError() || projectSetupOwnsError()" :text="sessionError()" class="mx-auto mb-2 px-3 py-2 max-h-28 shrink-0 overflow-auto break-words text-sm text-red-700 border border-red-500/30 rounded-md dark:text-red-300">{{ initialSessionError }}</p>
     @endif
 
@@ -2886,6 +2889,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   // the chip, Send/Stop and the revert buttons all bind to it.
   const uiState = state(sessionState || 'idle')
   const sessionError = state(initialSessionError)
+  const sessionNotices = state(initialSessionNotices)
   const runningTurnId = state(initialResponseTurn)
   const steerableTurn = state(initialSteerable ? initialResponseTurn : 0)
   const imageReplacementAvailable = state(initialCanReplaceWithImage)
@@ -12771,6 +12775,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       }
       if (payload.type === 'turn.started') {
         sessionError.set('')
+        sessionNotices.set([])
         if (payload.freshContext) {
           contextUsage.set(null)
           idleCompactionCandidate.set(null)
@@ -12977,6 +12982,9 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
           ? (payload.contextCompacted ? 'Context compacted.' : 'Agent finished responding.')
           : 'Response interrupted.')
         if (diffOpen()) refreshWorkspaceDiff()
+      }
+      else if (payload.type === 'session.noticed') {
+        sessionNotices.update(notices => notices.includes(payload.message) ? notices : [...notices, payload.message])
       }
       else if (payload.type === 'session.failed') {
         contextUsage.set(null)

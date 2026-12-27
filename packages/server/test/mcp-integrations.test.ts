@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { McpServer } from '../src/mcp'
 import { ExternalAgentStore, validateExternalAgentScopes } from '../src/external-agents'
-import { resolveForDriverAsync, secretReferencesOf } from '../src/mcp'
+import { resolveForDriver, secretReferencesOf } from '../src/mcp'
 import { McpConnectorAuthStore, prepareMcpAppSurface } from '../src/mcp-apps'
 import { McpIntegrationStores, respondMcpIntegrations } from '../src/mcp-integrations-http'
 import { isValidOnePasswordReference, parseSecretReferences, redactSecretValues, resolveSecretString } from '../src/secret-references'
@@ -40,11 +40,11 @@ describe('secret references and redaction', () => {
       'secret://keychain/extra-key',
     ])
 
-    const resolved = await resolveForDriverAsync([server], {
+    const resolved = await resolveForDriver([server], {
       readOnePassword: async ref => ref === 'op://Engineering/GitHub/token' ? 'ghp_live_secret_999' : null,
       providers: { keychain: key => key === 'extra-key' ? 'kc_val_888' : null },
     })
-    expect(resolved.missing).toEqual([])
+    expect(resolved.unavailable).toEqual([])
     expect(resolved.servers).toEqual([{
       name: 'github',
       type: 'http',

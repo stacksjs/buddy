@@ -28,7 +28,7 @@ import { brokenRuntimeRefusal, providerCompatibility } from './provider-compatib
 import { estimateNativeContext, HandoffCapacityError, handoffHistoryReader, historicalContext } from './handoff'
 import { appendReferencedThreadContext } from './referenced-thread-context'
 import type { KiroCredentialStore } from './kiro-accounts'
-import { missingReferences, resolveForDriver } from './mcp'
+import { resolveForDriver } from './mcp'
 import type { SavedProviderInstances, SavedProviderLaunch } from './provider-instances'
 import { providerLaunchConfig, turnedOffAccount } from './provider-instances'
 import { resolveProjectRepository, scanProjectRepositories } from './project-repositories'
@@ -372,21 +372,13 @@ export class ProviderRuntime {
     // The profile's servers, not the session's: a project's tools belong to the
     // project, and every session in it should reach the same ones.
     const profile = workspace ? state.profiles.get(workspace.profileId) : undefined
-    const mcpServers = resolveForDriver(profile?.mcpServers ?? [])
-
-    // Said once, before the turn, rather than left to surface as an
-    // authentication error from inside the server — which sends you to check a
-    // token that was never passed rather than a variable that is not set.
-    for (const server of profile?.mcpServers ?? []) {
-      if (!server.enabled) continue
-      const missing = missingReferences(server, process.env)
-      if (missing.length > 0) {
-        await this.emit({
-          type: 'thread.error',
-          sessionId,
-          message: `MCP server "${server.name}" needs ${missing.join(', ')} in the environment`,
-        })
-      }
+    const { servers: mcpServers, unavailable } = await resolveForDriver(profile?.mcpServers ?? [])
+    for (const server of unavailable) {
+      await this.emit({
+        type: 'thread.notice',
+        sessionId,
+        message: `Continuing without the MCP server "${server.name}". Harness could not read ${server.missing.map(ref => ref.raw).join(', ')} on its host.`,
+      })
     }
 
     if (!this.options.engine.current.sessions.has(sessionId)) return null

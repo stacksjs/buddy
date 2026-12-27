@@ -253,6 +253,8 @@ export type InternalCommand =
   | { type: 'thread.session.set', sessionId: number, providerSessionId: string, turnId?: number }
   | { type: 'thread.handoff.claim', sessionId: number, turnId: number, providerSessionId: string }
   | { type: 'thread.error', sessionId: number, message: string, turnId?: number }
+  /** Something the user should know about a turn that carries on regardless. */
+  | { type: 'thread.notice', sessionId: number, message: string }
   /**
    * Record a device that completed pairing.
    *

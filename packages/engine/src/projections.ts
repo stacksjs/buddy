@@ -64,6 +64,8 @@ export interface SessionState {
   linkedIssues?: IssueReference[]
   state: 'idle' | 'running' | 'awaiting-approval' | 'awaiting-input' | 'stopped' | 'failed'
   lastError?: string
+  /** What the current turn went ahead without. */
+  notices?: string[]
   lastSeq: number
   lastActivityAt?: number
   keepActiveUntilTurn?: boolean
@@ -805,6 +807,12 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       break
     }
 
+    case 'session.noticed': {
+      const session = state.sessions.get(event.sessionId)
+      if (session && !session.notices?.includes(p.message)) session.notices = [...session.notices ?? [], p.message]
+      break
+    }
+
     case 'session.failed': {
       const session = state.sessions.get(event.sessionId)
       if (!session) break
@@ -913,6 +921,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       }
       session.state = 'running'
       delete session.lastError
+      delete session.notices
       const previousModel = session.model
       if (p.codexSelection) {
         const { model, ...options } = p.codexSelection
