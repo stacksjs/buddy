@@ -2,7 +2,7 @@ import type { CLI } from '@stacksjs/types'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { SqliteStore } from '@harness/engine'
-import { usageWorkspace } from '@harness/server'
+import { computeHarnessWrapped, formatWrappedText, usageWorkspace, type WrappedPeriod } from '@harness/server'
 import { ExitCode } from '@stacksjs/types'
 import { boot } from '../Support/engine'
 
@@ -18,18 +18,27 @@ export default function (cli: CLI) {
     .option('--period [days]', 'Window in days: 1, 7, 30, or 90', { default: '30' })
     .option('--provider [kind]', 'Filter to a single provider kind')
     .option('--metric [metric]', 'Sort metric: cost or tokens', { default: 'cost' })
+    .option('--wrapped', 'Show Harness Wrapped activity summary and streaks', { default: false })
     .option('--db [path]', 'Database file path', { default: 'database/stacks.sqlite' })
     .option('--json', 'Output machine-readable JSON', { default: false })
     .action(async (options: {
       period: string
       provider?: string
       metric: string
+      wrapped: boolean
       db: string
       json: boolean
     }) => {
       const engine = await boot()
       const store = new SqliteStore(resolve(options.db))
       try {
+        if (options.wrapped) {
+          const periodMap: Record<string, WrappedPeriod> = { '7': '7d', '30': '30d', '90': '90d', '365': '365d', 'all': 'all' }
+          const wrappedPeriod = periodMap[options.period] ?? '30d'
+          const report = computeHarnessWrapped(engine.current, { period: wrappedPeriod })
+          console.log(options.json ? JSON.stringify(report, null, 2) : formatWrappedText(report))
+          process.exit(ExitCode.Success)
+        }
         const params = new URLSearchParams({
           period: options.period,
           metric: options.metric === 'tokens' ? 'tokens' : 'cost',

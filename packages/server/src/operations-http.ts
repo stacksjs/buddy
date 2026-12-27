@@ -27,6 +27,7 @@ import { prepareReadAloudSegments, renderTableAsSvgImage } from './transcript-re
 import { buildTriagePrompt, buildTriageQueue } from './triage'
 import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
 import { filterComposerCommands } from './workspace-parity'
+import { computeHarnessWrapped, type WrappedPeriod } from './wrapped'
 
 export const operationRoutes = new Set([
   '/api/policy',
@@ -60,6 +61,7 @@ export const operationRoutes = new Set([
   '/api/thread-tags',
   '/api/saved-views',
   '/api/triage',
+  '/api/usage/wrapped',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -713,6 +715,16 @@ export async function respondOperations(
       ...queue,
       prompt: buildTriagePrompt(queue.items, url.searchParams.get('focus') ?? undefined),
     })
+  }
+
+  if (url.pathname === '/api/usage/wrapped') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const rawPeriod = url.searchParams.get('period') ?? '30d'
+    const allowedPeriods: WrappedPeriod[] = ['7d', '30d', '90d', '365d', 'all']
+    const period: WrappedPeriod = allowedPeriods.includes(rawPeriod as WrappedPeriod) ? rawPeriod as WrappedPeriod : '30d'
+    const profileParam = url.searchParams.get('profile')
+    const profileId = profileParam && Number(profileParam) > 0 ? Number(profileParam) : null
+    return json({ wrapped: computeHarnessWrapped(state, { period, profileId }) })
   }
 
   // Keep private LAN helper referenced for environment link validation consumers.

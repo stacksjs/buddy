@@ -58,6 +58,8 @@ export { applySavedView, builtInSavedViews, MAX_TAGS_PER_THREAD, MAX_THREAD_TAG_
 export type { SavedView, SavedViewFilter } from './thread-tags-and-views'
 export { buildTriagePrompt, buildTriageQueue } from './triage'
 export type { TriageCategory, TriageItem, TriageQueueResult } from './triage'
+export { computeHarnessWrapped, formatWrappedText, normalizeWrappedProviderLabel } from './wrapped'
+export type { HarnessWrappedReport, WrappedModelRank, WrappedPeriod, WrappedProviderRank, WrappedWorkspaceRank } from './wrapped'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'
