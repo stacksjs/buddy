@@ -6,17 +6,19 @@
  * More than one account per tracker is adapted from T3 Code pull request #39179 (MIT).
  */
 import type { WorkspaceState } from '@harness/engine'
-import { readdirSync, readFileSync } from 'node:fs'
+import { constants, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export type AccountTracker = 'linear'
+export type AccountTracker = 'linear' | 'jira'
 
 export interface TrackerAccountIdentity {
-  /** The Linear workspace. */
+  /** The Linear workspace, or the Jira site's host. */
   scope: string
   viewer: string
   name: string
+  /** Jira signs requests with it. */
+  email?: string
   projects: { key: string, name: string }[]
 }
 
@@ -25,8 +27,10 @@ export interface TrackerAccount extends TrackerAccountIdentity {
   tracker: AccountTracker
 }
 
+export interface TrackerAccountInput { token: string, site?: string, email?: string }
+
 /** Reads who a key belongs to, or throws a `TrackerAccountError`. */
-export type TrackerProbes = Record<AccountTracker, (token: string, signal: AbortSignal) => Promise<TrackerAccountIdentity>>
+export type TrackerProbes = Record<AccountTracker, (token: string, input: TrackerAccountInput, signal: AbortSignal) => Promise<TrackerAccountIdentity>>
 
 type OpenAccount = TrackerAccount & { credentialFile: string }
 
@@ -45,6 +49,20 @@ export function accountBindings(workspace: WorkspaceState, tracker: AccountTrack
 
 /** An error whose message is written for the person connecting an account. */
 export class TrackerAccountError extends Error {}
+
+/** A key only its owner can read, or nothing. */
+export async function readTrackerKey(path: string): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
+  if (!file) return ''
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile() || stat.size > 1024 || (process.platform !== 'win32' && (stat.mode & 0o077))) return ''
+    const buffer = Buffer.alloc(1025)
+    const { bytesRead } = await file.read(buffer)
+    return bytesRead <= 1024 ? buffer.toString('utf8', 0, bytesRead).trim() : ''
+  }
+  finally { await file.close() }
+}
 
 async function writePrivate(path: string, text: string): Promise<void> {
   const draft = path + '.' + crypto.randomUUID() + '.tmp'
@@ -74,7 +92,7 @@ export class IssueTrackerAccounts {
       if (!idPattern.test(id)) continue
       try {
         const saved = JSON.parse(readFileSync(join(directory, name), 'utf8')) as TrackerAccount
-        if (saved.id === id && saved.tracker === 'linear') this.register(saved)
+        if (saved.id === id && (saved.tracker === 'linear' || saved.tracker === 'jira')) this.register(saved)
       }
       catch {}
     }
@@ -102,9 +120,9 @@ export class IssueTrackerAccounts {
   }
 
   /** Check a key and keep it. A new key for a connected account replaces the old one. */
-  async connect(tracker: AccountTracker, input: { token: string }, signal: AbortSignal): Promise<TrackerAccount> {
+  async connect(tracker: AccountTracker, input: TrackerAccountInput, signal: AbortSignal): Promise<TrackerAccount> {
     const token = input.token.trim()
-    const identity = await this.probes[tracker](token, signal)
+    const identity = await this.probes[tracker](token, input, signal)
     return this.change(async () => {
       const id = this.list().find(account => account.tracker === tracker && account.scope === identity.scope && account.viewer === identity.viewer)?.id
         ?? crypto.randomUUID()

@@ -20,7 +20,7 @@ const folder = () => {
   return path
 }
 const signal = new AbortController().signal
-const probes: TrackerProbes = { linear: async (token) => {
+const probes: TrackerProbes = { jira: async () => { throw new Error('unused') }, linear: async (token) => {
   if (token.includes('bad')) throw new TrackerAccountError('Linear did not accept this key.')
   const [, scope, viewer] = /key-(\w+)-(\w+)/u.exec(token)!
   return { scope: scope!, viewer: viewer!, name: viewer!, projects: [{ key: 'ENG', name: 'Engineering' }] }
@@ -84,10 +84,10 @@ it('reads every page of teams and sends the key to Linear only', async () => {
       teams: after ? { nodes: [{ key: 'OPS', name: 'Operations' }], pageInfo: { hasNextPage: false } }
         : { nodes: [{ key: 'ENG', name: 'Engineering' }, { key: 'not a key' }], pageInfo: { hasNextPage: true, endCursor: 'next' } } } })
   }, { preconnect: realFetch.preconnect })
-  expect(await probeLinearAccount('lin_api_goodkey123', signal)).toEqual({ scope: 'atlas', viewer, name: 'Riley',
+  expect(await probeLinearAccount('lin_api_goodkey123', {}, signal)).toEqual({ scope: 'atlas', viewer, name: 'Riley',
     projects: [{ key: 'ENG', name: 'Engineering' }, { key: 'OPS', name: 'Operations' }] })
-  await expect(probeLinearAccount('lin_api_wrongkey1', signal)).rejects.toThrow('did not accept')
+  await expect(probeLinearAccount('lin_api_wrongkey1', {}, signal)).rejects.toThrow('did not accept')
   asked.splice(0)
-  await expect(probeLinearAccount('hello', signal)).rejects.toThrow('starts with lin_api_')
+  await expect(probeLinearAccount('hello', {}, signal)).rejects.toThrow('starts with lin_api_')
   expect(asked).toEqual([])
 })

@@ -48,8 +48,8 @@ export type { ClaudeAccountCompaction, ClaudeIdleCompaction, FollowUpBehavior, H
 export { maximumThreadSnooze, pinOrder, snoozeUntilWoken, threadDisplayTitle, threadPlacementKeys, threadUndoDuration } from './thread-navigation'
 export type { ThreadDrop, ThreadNavigation, ThreadOrganizationAction, ThreadPlacement, ThreadUndoOffer, ThreadUndoRecord, ThreadUndoResult, ThreadUndoScopeUpdate } from './thread-navigation'
 
-export type { AzureDevOpsIssueReference, ForgejoIssueReference, GitHubIssueReference, GitLabIssueReference, IssueReference, LinearIssueReference } from './issue-reference'
-export { azureDevOpsIssueProject, githubIssueReference, githubIssueUrl, gitLabProject, issueReference, issueRepositoryKey, issueUrl, linearIssueTeam, parseForgejoIssueUrl, parseGitHubIssueUrl, parseIssueUrl, sameGitHubIssue, sameIssue } from './issue-reference'
+export type { AzureDevOpsIssueReference, ForgejoIssueReference, GitHubIssueReference, GitLabIssueReference, IssueReference, JiraIssueReference, LinearIssueReference } from './issue-reference'
+export { azureDevOpsIssueProject, githubIssueReference, githubIssueUrl, gitLabProject, issueReference, issueRepositoryKey, issueUrl, jiraIssueProject, linearIssueTeam, parseForgejoIssueUrl, parseGitHubIssueUrl, parseIssueUrl, sameGitHubIssue, sameIssue } from './issue-reference'
 
 export { MAX_TERMINAL_EXCERPT_CHARS, terminalExcerptLabel, textWithTerminalExcerpts, validTerminalExcerpts } from './terminal-excerpts'
 export type { TerminalExcerpt } from './terminal-excerpts'

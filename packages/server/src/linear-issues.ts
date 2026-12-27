@@ -8,8 +8,6 @@ import type { IssueReactionContent, IssueReactionForm } from './issue-reactions'
 import type { PullRequestReplyReceipts } from './pull-request-reply-receipts'
 import type { IssueRelatedRequest, IssueScope } from './issue-workspace'
 import { createHash } from 'node:crypto'
-import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { gitLabProject, issueRepositoryKey, linearIssueTeam, parseIssueUrl } from '@harness/contract'
 import { issueActivityCursor } from './issue-activity'
@@ -17,7 +15,7 @@ import { issueReactionEmoji, reactionBar } from './issue-reactions'
 import { parsePullRequest } from './prompt-links'
 import { RepositoryPullRequestError } from './repository-pull-request'
 import type { TrackerAccountIdentity } from './issue-tracker-accounts'
-import { accountBindings, TrackerAccountError } from './issue-tracker-accounts'
+import { accountBindings, readTrackerKey, TrackerAccountError } from './issue-tracker-accounts'
 
 const endpoint = 'https://api.linear.app/graphql'
 const dateLabel = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
@@ -162,7 +160,7 @@ function environmentBindings() {
 const linearKey = /^lin_api_[a-z\d_-]{8,200}$/iu
 
 /** Who a key belongs to and which teams it reads. */
-export async function probeLinearAccount(key: string, signal: AbortSignal): Promise<TrackerAccountIdentity> {
+export async function probeLinearAccount(key: string, _input: unknown, signal: AbortSignal): Promise<TrackerAccountIdentity> {
   if (!linearKey.test(key)) throw new TrackerAccountError('Enter a Linear API key. It starts with lin_api_.')
   const projects: { key: string, name: string }[] = []
   let identified: Omit<TrackerAccountIdentity, 'projects'> | undefined
@@ -198,19 +196,7 @@ export async function probeLinearAccount(key: string, signal: AbortSignal): Prom
 }
 
 async function linearCredential(repository: LinearIssueRepository) {
-  const file = await open(repository.credentialFile, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null)
-  let key = ''
-  if (file) {
-    try {
-      const stat = await file.stat()
-      if (stat.isFile() && stat.size <= 256 && (process.platform === 'win32' || (stat.mode & 0o077) === 0)) {
-        const buffer = Buffer.alloc(257)
-        const { bytesRead } = await file.read(buffer)
-        if (bytesRead <= 256) key = buffer.toString('utf8', 0, bytesRead).trim()
-      }
-    }
-    finally { await file.close() }
-  }
+  const key = await readTrackerKey(repository.credentialFile)
   if (!key || !linearKey.test(key))
     throw new RepositoryPullRequestError('Configure the Linear API key on this host to read this team.')
   return key

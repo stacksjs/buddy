@@ -79,8 +79,8 @@ try {
   }
   const add = page.locator('[data-tracker-add-team]')
   for (const name of ['atlas', 'harbor']) {
-    await add.getByLabel('Project').selectOption({ label: 'Tool project' })
-    await add.getByLabel('Team').selectOption({ label: 'Linear · ' + name + ' · Engineering (ENG)' })
+    await add.locator('#tracker-project').selectOption({ label: 'Tool project' })
+    await add.locator('#tracker-team').selectOption({ label: 'Linear · ' + name + ' · Engineering (ENG)' })
     await add.getByRole('button', { name: 'Show issues' }).click()
     await teams.getByText('ENG from Linear · ' + name).waitFor()
   }

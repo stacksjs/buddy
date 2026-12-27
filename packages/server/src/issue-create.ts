@@ -8,6 +8,7 @@ import { forgejoLabels, forgejoRepoPath, readForgejoRepositoryAuthority } from '
 import { forgejoTeaRequest } from './forgejo-tea'
 import { githubIssueTemplates } from './github-issue-templates'
 import { bindGitLabIssueCreation } from './gitlab-issue-creation'
+import { bindJiraIssueCreation, jiraAccountKey, jiraLabelKey } from './jira-issues'
 import { bindLinearIssueCreation, linearEntityKey } from './linear-issues'
 import { issueReferenceForSelection, trustedIssueProjects } from './issue-repositories'
 import { issueTextLimits } from './issue-text'
@@ -62,7 +63,7 @@ async function destination(state: HarnessState, query: URLSearchParams, signal: 
   return { repository, trusted }
 }
 
-export async function issueCreationProjects(state: HarnessState, profile: number, signal: AbortSignal, tracker: 'azure-devops' | 'linear' = 'azure-devops') {
+export async function issueCreationProjects(state: HarnessState, profile: number, signal: AbortSignal, tracker: 'azure-devops' | 'linear' | 'jira' = 'azure-devops') {
   const projects = await trustedIssueProjects(state.workspaces.values(), profile, signal)
   const choices = new Map<string, { key: string, label: string, workspace: number }>()
   for (const project of projects) {
@@ -141,6 +142,7 @@ function positiveId(value: unknown): value is number {
 async function bindAdapter(repository: IssueRepository, signal: AbortSignal): Promise<IssueCreationAdapter> {
   if (repository.tracker === 'azure-devops') return bindAzureIssueCreation(repository, signal, pageSize)
   if (repository.tracker === 'linear') return bindLinearIssueCreation(repository, signal)
+  if (repository.tracker === 'jira') return bindJiraIssueCreation(repository, signal)
   if (repository.tracker === 'gitlab') return bindGitLabIssueCreation(repository, signal, pageSize)
   if (repository.tracker === 'forgejo') {
     const endpoint = forgejoRepoPath(repository) + '/issues'
@@ -214,7 +216,7 @@ function validateResult(repository: IssueRepository, value: unknown): CreationRe
   if (typeof issue?.key !== 'string' || typeof issue.url !== 'string') return null
   const ref = repository.tracker === 'forgejo' ? parseForgejoIssueUrl(issue.url) : parseIssueUrl(issue.url)
   return ref?.tracker === repository.tracker && issueRepositoryKey(ref) === repository.key && issue.key === String(ref.number)
-    ? { key: issue.key, displayKey: repository.tracker === 'linear' ? repository.team + '-' + issue.key : '#' + issue.key, url: issue.url } : null
+    ? { key: issue.key, displayKey: repository.tracker === 'linear' ? repository.team + '-' + issue.key : repository.tracker === 'jira' ? repository.project + '-' + issue.key : '#' + issue.key, url: issue.url } : null
 }
 
 export async function createIssue(state: HarnessState, query: URLSearchParams, value: unknown, signal: AbortSignal,
@@ -236,6 +238,9 @@ export async function createIssue(state: HarnessState, query: URLSearchParams, v
     if (repository.tracker === 'linear') {
       if (assignees.length > 1 || ![...assignees, ...labels].every(linearEntityKey)) return null
     }
+    else if (repository.tracker === 'jira') {
+      if (assignees.length > 1 || !assignees.every(jiraAccountKey) || !labels.every(jiraLabelKey)) return null
+    }
     else if (repository.tracker !== 'azure-devops' && assignees.some(name => !/^[a-z\d._-]{1,100}$/iu.test(name))) return null
     const adapter = await bindAdapter(repository, signal)
     const read = adapter.readAuthority
@@ -256,7 +261,7 @@ export async function createIssue(state: HarnessState, query: URLSearchParams, v
     }
     attempted = prior === 'pending'
     const creationKey = hash([scope, intent])
-    // Linear echoes a client-supplied v4 UUID, so recovery does not need a
+    // Linear and Jira echo a client-supplied v4 UUID, so recovery does not need a
     // marker in the user's Markdown or a replay of an ambiguous mutation.
     const externalId = creationKey.slice(0, 8) + '-' + creationKey.slice(8, 12) + '-4' + creationKey.slice(13, 16)
       + '-a' + creationKey.slice(17, 20) + '-' + creationKey.slice(20, 32)

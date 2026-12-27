@@ -3,6 +3,7 @@ import type { TeaIssueTarget } from './forgejo-tea'
 import { azureDevOpsIssueProject, gitLabProject, issueReference } from '@harness/contract'
 import { forgejoTeaLogins, forgejoTeaTarget } from './forgejo-tea'
 import { trustedProjectGitRemotes } from './github-workspace-repositories'
+import { jiraIssueBindingsFor } from './jira-issues'
 import { linearIssueBindingsFor } from './linear-issues'
 import { repositoryFromRemote } from './prompt-links'
 
@@ -14,14 +15,17 @@ export type AzureDevOpsIssueRepository = Target & { tracker: 'azure-devops', hos
 export type LinearIssueRepository = Target & {
   tracker: 'linear', host: 'linear.app', organization: string, team: string, credentialFile: string
 }
+export type JiraIssueRepository = Target & {
+  tracker: 'jira', host: string, organization: string, project: string, email: string, viewer: string, credentialFile: string
+}
 export type WritableIssueRepository = GitHubIssueRepository | GitLabIssueRepository | ForgejoIssueRepository | AzureDevOpsIssueRepository
-export type IssueRepository = WritableIssueRepository | LinearIssueRepository
+export type IssueRepository = WritableIssueRepository | LinearIssueRepository | JiraIssueRepository
 
 type RemoteProject = { host: string, name: string }
 
 export function issueReferenceForSelection(source: string | null, number: number) {
   const key = source?.toLowerCase() ?? ''
-  const hosted = /^(gitlab|forgejo|azure-devops|linear):([^/]+)\/(.+)$/u.exec(key)
+  const hosted = /^(gitlab|forgejo|azure-devops|linear|jira):([^/]+)\/(.+)$/u.exec(key)
   return issueReference(hosted
     ? { tracker: hosted[1], host: hosted[2], repository: hosted[3], number }
     : { tracker: 'github', repository: key, number })
@@ -132,7 +136,7 @@ export async function trustedIssueProjects(workspaces: Iterable<WorkspaceState>,
         if (!repositories.has(key)) repositories.set(key, { tracker: 'forgejo', key, ...forgejo, path, workspace })
       }
     }
-    for (const binding of linearIssueBindingsFor(workspace)) repositories.set(binding.key, binding)
+    for (const binding of [...linearIssueBindingsFor(workspace), ...jiraIssueBindingsFor(workspace)]) repositories.set(binding.key, binding)
     return { workspace, repositories, discoveryFailures }
   })
 }

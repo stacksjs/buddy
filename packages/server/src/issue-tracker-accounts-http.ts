@@ -14,7 +14,7 @@ export async function respondIssueTrackers(accounts: IssueTrackerAccounts, state
   const fail = (error: string, status: number) => Response.json({ error }, { status, headers })
   const profile = Number(url.searchParams.get('profile'))
   const view = () => ({
-    accounts: accounts.list().map(({ viewer: _viewer, ...account }) => account),
+    accounts: accounts.list().map(({ viewer: _viewer, email: _email, ...account }) => account),
     projects: [...state().workspaces.values()].filter(workspace => workspace.trusted && !workspace.scratch && workspace.profileId === profile)
       .map(workspace => ({ id: workspace.id, name: basename(workspace.path) || workspace.path, path: workspace.path, issueProjects: workspace.issueProjects ?? [] }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path)),
@@ -36,8 +36,9 @@ export async function respondIssueTrackers(accounts: IssueTrackerAccounts, state
     const raw = await readRepositoryBody(request, 16_384)
     const input = raw === null ? null : JSON.parse(raw) as Record<string, unknown> | null
     if (request.method === 'POST') {
-      if (input?.tracker !== 'linear' || typeof input.token !== 'string') return fail('Enter an API key.', 400)
-      await accounts.connect(input.tracker, { token: input.token }, AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]))
+      if ((input?.tracker !== 'linear' && input?.tracker !== 'jira') || typeof input.token !== 'string') return fail('Enter an API key.', 400)
+      const text = (value: unknown) => typeof value === 'string' ? value : ''
+      await accounts.connect(input.tracker, { token: input.token, site: text(input.site), email: text(input.email) }, AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]))
       return Response.json(view(), { status: 201, headers })
     }
     const projects = acceptedIssueProjects(input?.projects)
@@ -46,7 +47,7 @@ export async function respondIssueTrackers(accounts: IssueTrackerAccounts, state
     const known = new Set(accounts.list().flatMap(account => account.projects.map(project => account.id + ' ' + project.key)))
     const before = new Set((workspace.issueProjects ?? []).map(binding => binding.account + ' ' + binding.project))
     if (projects.some(binding => !known.has(binding.account + ' ' + binding.project) && !before.has(binding.account + ' ' + binding.project)))
-      return fail('That account cannot read this team. Connect it again to refresh its teams.', 409)
+      return fail('That account cannot read this one. Connect it again to refresh what it can read.', 409)
     await dispatch({ type: 'workspace.issue-projects', workspaceId: workspace.id, projects })
     return Response.json(view(), { headers })
   }

@@ -1,5 +1,8 @@
 <script server>
 export const newLinearIssueHref = $props.newLinearIssueHref
+export const newJiraIssueHref = $props.newJiraIssueHref
+export const commentNote = $props.commentNote
+export const bodyLock = $props.bodyLock
 export const newAzureIssueHref = $props.newAzureIssueHref
 export const attentionCodecUrl = $props.attentionCodecUrl || ''
 export const profiles = $props.profiles
@@ -243,7 +246,10 @@ function closeIssueFilters(event) {
         </div>
         <div data-issue-filter-toolbar>
           @if(newLinearIssueHref)
-            <a data-issue-button href="{{ newLinearIssueHref }}">New issue</a>
+            <a data-issue-button href="{{ newLinearIssueHref }}">{{ newJiraIssueHref ? 'New Linear issue' : 'New issue' }}</a>
+          @endif
+          @if(newJiraIssueHref)
+            <a data-issue-button href="{{ newJiraIssueHref }}">{{ newLinearIssueHref ? 'New Jira issue' : 'New issue' }}</a>
           @endif
           @if(newAzureIssueHref)
             <a data-issue-button href="{{ newAzureIssueHref }}">New work item</a>
@@ -413,7 +419,7 @@ function closeIssueFilters(event) {
                 <span data-issue-state="{{ row.state }}">@if(row.state === 'open')Open@else Closed@endif</span>
                 <span data-issue-row-name>
                   <strong>{{ row.title }}</strong>
-                  <span>@if(row.tracker === 'linear'){{ row.identifier }}@else{{ row.repository }} #{{ row.number }}@endif@if(row.tracker !== 'github') · {{ row.sourceLabel }}@endif@if(row.author) · {{ row.author }}@endif</span>
+                  <span>@if(row.tracker === 'linear' || row.tracker === 'jira'){{ row.identifier }}@else{{ row.repository }} #{{ row.number }}@endif@if(row.tracker !== 'github') · {{ row.sourceLabel }}@endif@if(row.author) · {{ row.author }}@endif</span>
                 </span>
                 @if(row.dateLabel)<span data-issue-date aria-label="{{ datePurpose }} {{ row.dateLabel }}">{{ row.dateLabel }}</span>@endif
               </a>
@@ -438,7 +444,7 @@ function closeIssueFilters(event) {
         </a>
         @if(selected)
           <header data-issue-detail-heading>
-            <p>@if(selected.tracker === 'linear'){{ selected.identifier }}@else{{ selected.repository }} #{{ selected.number }}@endif@if(selected.tracker !== 'github') · {{ selected.sourceLabel }}@endif</p>
+            <p>@if(selected.tracker === 'linear' || selected.tracker === 'jira'){{ selected.identifier }}@else{{ selected.repository }} #{{ selected.number }}@endif@if(selected.tracker !== 'github') · {{ selected.sourceLabel }}@endif</p>
             <div data-issue-field-header>
               <h2 id="issue-title" tabindex="-1">{{ selected.title }}</h2>
               @if(canEditText && !textDraft)
@@ -452,7 +458,7 @@ function closeIssueFilters(event) {
             @endif
             <div data-issue-meta>
               @if(issueStatusMenu)
-                <details data-issue-status-menu @if(selected.tracker === 'azure-devops' || selected.tracker === 'linear')data-issue-status-overlay@endif ref="issueStatusDisclosure" @keydown="issueStatusKeys">
+                <details data-issue-status-menu @if(selected.tracker === 'azure-devops' || selected.tracker === 'linear' || selected.tracker === 'jira')data-issue-status-overlay@endif ref="issueStatusDisclosure" @keydown="issueStatusKeys">
                   <summary data-issue-status-control data-issue-button aria-label="Change issue status, {{ issueStatus }}">
                     <span data-issue-state="{{ selected.state }}">{{ issueStatus }}</span>
                     <span class="inline-block size-4 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
@@ -524,10 +530,11 @@ function closeIssueFilters(event) {
           <section aria-labelledby="issue-description" data-issue-description>
             <div data-issue-field-header>
               <h3 id="issue-description" tabindex="-1">Description</h3>
-              @if(canEditText && !textDraft)
+              @if(canEditText && !textDraft && bodyEditHref)
                 <a href="{{ bodyEditHref }}" data-issue-button aria-label="Edit description">Edit description</a>
               @endif
             </div>
+            @if(bodyLock)<p data-issue-body-lock class="text-neutral-600 text-sm dark:text-neutral-400">{{ bodyLock }}</p>@endif
             @if(textDraft?.field === 'body')
               @include('../partials/harness-issue-text-editor')
             @else
@@ -628,16 +635,16 @@ function closeIssueFilters(event) {
                 <p role="status">Some Azure DevOps activity could not load. Refresh to try again.</p>
               @elseif(selected.tracker === 'forgejo')
                 <p role="status">Some Forgejo activity could not load. Refresh to try again.</p>
-              @elseif(selected.tracker === 'linear')
-                <p role="status">Some Linear activity could not load. Refresh to try again.</p>
+              @elseif(selected.tracker === 'linear' || selected.tracker === 'jira')
+                <p role="status">Some {{ textForge }} activity could not load. Refresh to try again.</p>
               @else
                 <p role="status">GitHub could only load comments. Refresh for issue events.</p>
               @endif
             @endif
             @if(selected.tracker === 'azure-devops' && selected.activityLimited)
               <p role="status">Showing the first 500 work-item revisions.</p>
-            @elseif(selected.tracker === 'linear' && selected.activityLimited)
-              <p role="status">Open this issue in Linear to see its full change history.</p>
+            @elseif((selected.tracker === 'linear' || selected.tracker === 'jira') && selected.activityLimited)
+              <p role="status">Open this issue in {{ textForge }} to see its full change history.</p>
             @endif
             @if(!selected.activityAvailable)
               <p role="status">{{ textForge }} could not load activity. Refresh to try again.</p>
@@ -649,15 +656,16 @@ function closeIssueFilters(event) {
             </div>
             @if(newerActivityHref || newerCommentsHref)
               <nav data-issue-pages aria-label="Later activity">
-                @if(newerActivityHref)<a data-issue-button href="{{ newerActivityHref }}">@if(selected.tracker === 'azure-devops')Latest comments@elseif(selected.tracker === 'linear')Latest activity@else Newer activity@endif</a>@endif
+                @if(newerActivityHref)<a data-issue-button href="{{ newerActivityHref }}">@if(selected.tracker === 'azure-devops')Latest comments@elseif(selected.tracker === 'linear' || selected.tracker === 'jira')Latest activity@else Newer activity@endif</a>@endif
                 @if(newerCommentsHref)<a data-issue-button href="{{ newerCommentsHref }}">Newer comments</a>@endif
               </nav>
             @endif
-            @if((selected.tracker === 'azure-devops' || selected.tracker === 'linear') && !commentScope && !commentText)
+            @if((selected.tracker === 'azure-devops' || selected.tracker === 'linear' || selected.tracker === 'jira') && !commentScope && !commentText)
               <p class="text-neutral-600 text-sm dark:text-neutral-400">{{ commentBlocked }}</p>
             @endif
           </section>
-          @if((selected.tracker !== 'azure-devops' && selected.tracker !== 'linear') || commentScope || commentText)
+          @if((selected.tracker !== 'azure-devops' && selected.tracker !== 'linear' && selected.tracker !== 'jira') || commentScope || commentText)
+            @if(commentNote)<p data-issue-comment-note class="text-neutral-600 text-sm dark:text-neutral-400">{{ commentNote }}</p>@endif
             @include('../partials/harness-issue-comment-composer')
           @endif
         @else

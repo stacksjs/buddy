@@ -2,7 +2,7 @@
   @if(item.kind === 'comment')
     <article id="issue-comment-{{ item.id }}" data-issue-activity-id="comment:{{ item.id }}" data-issue-activity-at="{{ item.at || 0 }}" tabindex="-1">
       <header>
-        <strong>{{ item.author || textForge + ' user' }}</strong>
+        <strong>{{ item.author || textForge + ' user' }}</strong>@if(item.internal) <small data-issue-internal>Internal note</small>@endif
         @if(item.url)
           <a href="{{ item.url }}" target="_blank" rel="noreferrer" aria-label="View comment {{ item.id }} on {{ textForge }}">{{ item.dateLabel || 'View on ' + textForge }}</a>
         @elseif(item.dateLabel)

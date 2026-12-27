@@ -6,6 +6,7 @@ import { issueRepositoryKey } from '@harness/contract'
 import { azureDevOpsIssueCommentWriter } from './azure-devops-issues'
 import { forgejoIssueCommentWriter } from './forgejo-issues'
 import { findGitLabIssueComment, gitLabIssueCredential, postGitLabIssueComment, readGitLabIssueText } from './gitlab-issues'
+import { jiraIssueCommentWriter } from './jira-issues'
 import { linearIssueCommentWriter } from './linear-issues'
 import { issueReferenceForSelection, trustedIssueRepositories } from './issue-repositories'
 import { issueWriteScope, readIssueMetadataAuthority } from './issue-metadata'
@@ -111,7 +112,7 @@ export async function submitIssueComment(state: HarnessState, query: URLSearchPa
   const scope = values.get('scope') ?? ''
   const draft = (values.get('body') ?? '').replace(/\r\n?/gu, '\n')
   if (!reference || !state.profiles.has(profile) || !tokenPattern.test(intent) || !/^[a-f0-9]{64}$/u.test(scope)) return null
-  const forge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear' }[reference.tracker]
+  const forge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear', jira: 'Jira' }[reference.tracker]
   const finish = (result: keyof typeof messages, id: number | string | null = null) =>
     ({ result, id, text: draft.slice(0, maxCommentBytes), intent, scope, message: messages[result].replaceAll('GitHub', forge) })
   if (!draft.trim() || Buffer.byteLength(draft) > maxCommentBytes || draft.includes('\0')) return finish('invalid')
@@ -128,6 +129,7 @@ export async function submitIssueComment(state: HarnessState, query: URLSearchPa
       : repository.tracker === 'forgejo' ? await forgejoIssueCommentWriter(repository, reference.number, signal)
         : repository.tracker === 'azure-devops' ? await azureDevOpsIssueCommentWriter(repository, reference.number, signal)
           : repository.tracker === 'linear' ? await linearIssueCommentWriter(repository, reference.number, signal)
+            : repository.tracker === 'jira' ? await jiraIssueCommentWriter(repository, reference.number, signal)
             : await githubCommentAccess(repository, reference.number, signal)
     if (!access) return finish('unavailable')
     if (!trusted() || access.scope !== scope) return finish('changed')
@@ -150,8 +152,8 @@ export async function submitIssueComment(state: HarnessState, query: URLSearchPa
     attempted = true
     confirmed = receipt === 'confirmed'
     if (confirmed && repository.tracker === 'linear') return finish('posted', intent)
-    // Linear identifies the write by UUID. Other trackers use a marker to recover it.
-    const body = repository.tracker === 'linear' ? text : '<!-- harness:issue-comment:' + intent + ' -->\n\n' + text
+    // Linear and Jira keep the intent beside the comment. Other trackers use a marker to recover it.
+    const body = repository.tracker === 'linear' || repository.tracker === 'jira' ? text : '<!-- harness:issue-comment:' + intent + ' -->\n\n' + text
     if (receipt === 'claimed') {
       const sent = await access.post(body, intent)
       const id = typeof sent === 'number' ? sent : sent && typeof sent === 'object' ? sent.id : null

@@ -145,6 +145,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/issue-trackers
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-jira-issues.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/jira-issues
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-kiro.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/kiro

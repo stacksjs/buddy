@@ -12,13 +12,14 @@ import { azureText, listAzureDevOpsIssues, readAzureDevOpsIssue, readAzureDevOps
 import { listForgejoIssues, readForgejoIssue } from './forgejo-issues'
 import { readForgejoIssueReactions } from './forgejo-issue-reactions'
 import { readGitLabIssueReactions } from './gitlab-issue-reactions'
+import { listJiraIssues, readJiraIssue } from './jira-issues'
 import { listLinearIssues, readLinearIssue } from './linear-issues'
 import { gitLabIssueUsername, listGitLabIssues, readGitLabIssue, readGitLabIssueText } from './gitlab-issues'
 import type { IssueRepository } from './issue-repositories'
 import { issueReferenceForSelection, mergeIssueRepositories, trustedIssueProjects, trustedIssueRepositories } from './issue-repositories'
 import { issueCreationMarker } from './issue-creation-marker'
 import { issueActivityCursor, readIssueActivity } from './issue-activity'
-import { hostedStatusEditor, issueMetadataKind, readAzureTriageEditor, readForgejoTriageEditor, readGitLabTriageEditor, readIssueMetadata, readLinearTriageEditor } from './issue-metadata'
+import { hostedStatusEditor, issueMetadataKind, readAzureTriageEditor, readForgejoTriageEditor, readGitLabTriageEditor, readIssueMetadata, readJiraTriageEditor, readLinearTriageEditor } from './issue-metadata'
 import { createIssueTextDraft, issueTextField, issueTextLimits } from './issue-text'
 import { newThreadLink, parsePullRequest } from './prompt-links'
 import { readFilterViewer, readRepositoryFilterChoices } from './pull-request-list-filters'
@@ -89,7 +90,7 @@ function issueRow(value: unknown, repository: string) {
   }
 }
 
-const issueForge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear' } as const
+const issueForge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear', jira: 'Jira' } as const
 
 function issueError(error: unknown, tracker: IssueRepository['tracker']): string {
   return error instanceof RepositoryPullRequestError ? error.message : issueForge[tracker] + ' did not respond. Try again.'
@@ -282,6 +283,7 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
           activity: issue.activity.map(item => ({ ...item, reactions: reactions.comments.get(Number(item.id)) })) }
       })
     : selection.tracker === 'azure-devops' ? readAzureDevOpsIssue(selection, number, activityBefore, signal)
+    : selection.tracker === 'jira' ? readJiraIssue(selection, number, activityBefore, signal)
     : selection.tracker === 'linear' ? readLinearIssue(selection, number, activityBefore, signal)
     : selection.tracker === 'forgejo' ? readForgejoIssue(selection, number, requestedComments, signal, positiveInteger(query.get('commentFocus')))
       .then(async (issue) => {
@@ -304,17 +306,18 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
     ? selection?.tracker === 'gitlab' ? readGitLabTriageEditor(selection, number, signal, editMetadata).catch(() => null)
       : selection?.tracker === 'forgejo' ? readForgejoTriageEditor(selection, number, signal, editMetadata).catch(() => null)
         : selection?.tracker === 'azure-devops' ? readAzureTriageEditor(selection, number, signal, editMetadata).catch(() => null)
-          : selection?.tracker === 'linear' ? readLinearTriageEditor(selection, number, signal, editMetadata).catch(() => null) : null
+          : selection?.tracker === 'linear' ? readLinearTriageEditor(selection, number, signal, editMetadata).catch(() => null)
+            : selection?.tracker === 'jira' ? readJiraTriageEditor(selection, number, signal, editMetadata).catch(() => null) : null
     : null
   const targets = [...includedRepositories].flatMap(([key, repo]) =>
     !hidden.has(key) && (!repository || key === repository.key) ? [repo] : [])
   const findLabel = (query.get('findLabel') ?? '').slice(0, 100).replace(/\p{Cc}/gu, '').trim()
-  const filterTargets = targets.filter(target => target.tracker !== 'azure-devops' && target.tracker !== 'linear')
+  const filterTargets = targets.filter(target => target.tracker !== 'azure-devops' && target.tracker !== 'linear' && target.tracker !== 'jira')
   const lookup = findAssignee ? readRepositoryFilterChoices(filterTargets, { kind: 'assignees', search: findAssignee }, signal)
     : query.has('findLabels') && findLabel ? readRepositoryFilterChoices(filterTargets, { kind: 'labels', search: findLabel }, signal) : null
   const rows: (NonNullable<ReturnType<typeof issueRow>> | Awaited<ReturnType<typeof listGitLabIssues>>['rows'][number]
     | Awaited<ReturnType<typeof listForgejoIssues>>['rows'][number] | Awaited<ReturnType<typeof listAzureDevOpsIssues>>['rows'][number]
-    | Awaited<ReturnType<typeof listLinearIssues>>['rows'][number])[] = []
+    | Awaited<ReturnType<typeof listLinearIssues>>['rows'][number] | Awaited<ReturnType<typeof listJiraIssues>>['rows'][number])[] = []
   const discoveryFailures = new Set(projects.filter(project => !hiddenProjects.has(project.workspace.id))
     .flatMap(project => [...project.discoveryFailures]))
   const failures: { repository: string, reason: string }[] = [...discoveryFailures].map(tracker => ({
@@ -328,6 +331,7 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
     const outcomes = await Promise.allSettled(batch.map(target => target.tracker === 'gitlab' ? listGitLabIssues(target, scope, signal)
       : target.tracker === 'forgejo' ? listForgejoIssues(target, scope, signal)
       : target.tracker === 'azure-devops' ? listAzureDevOpsIssues(target, scope, signal)
+      : target.tracker === 'jira' ? listJiraIssues(target, scope, signal)
       : target.tracker === 'linear' ? listLinearIssues(target, scope, signal) : repositoryIssues(target, scope, signal)))
     outcomes.forEach((outcome, index) => {
       if (outcome.status === 'fulfilled') {
@@ -357,10 +361,10 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
   const [choices, metadata, gitLabText, hostedTriage] = await Promise.all([lookup, metadataRead, gitLabTextRead, triageRead])
   const forgejoAuthority = selected?.tracker === 'forgejo' ? selected.authority : null
   const hostedAuthority = gitLabText ?? forgejoAuthority
-  const workflowStatus = selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' ? selected.statusAuthority : null
+  const workflowStatus = selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira' ? selected.statusAuthority : null
   const editStatusAuthority = workflowStatus ?? gitLabText
   const editStatusMenu = workflowStatus ?? forgejoAuthority
-  const hostedCommentScope = selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' ? selected.commentScope : null
+  const hostedCommentScope = selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira' ? selected.commentScope : null
   const labelChoices = choices?.kind === 'labels' ? choices : null
   const people = choices?.kind === 'assignees' ? choices : null
   signal.throwIfAborted()
@@ -382,7 +386,7 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
   }
   const metadataFields = selected ? Object.fromEntries(savedViewDetail) : {}
   const metadataHref = selected ? href(metadataFields) : ''
-  const editableText = selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' ? selected.editableText
+  const editableText = selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira' ? selected.editableText
     : hostedAuthority?.canEditText && hostedAuthority.text
       ? { ...hostedAuthority.text, scope: hostedAuthority.scope } : metadata?.editableText
   const textForge = issueForge[selection?.tracker ?? 'github']
@@ -471,6 +475,11 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
     newLinearIssueHref: [...repositories.values()].some(repo => repo.tracker === 'linear')
       ? '/issues/new?' + new URLSearchParams({ profile: String(profile), tracker: 'linear',
         ...(repository?.tracker === 'linear' && { repository: repository.key }) }) : '',
+    newJiraIssueHref: [...repositories.values()].some(repo => repo.tracker === 'jira')
+      ? '/issues/new?' + new URLSearchParams({ profile: String(profile), tracker: 'jira',
+        ...(repository?.tracker === 'jira' && { repository: repository.key }) }) : '',
+    commentNote: selected?.tracker === 'jira' ? selected.commentNote : '',
+    bodyLock: selected?.tracker === 'jira' ? selected.bodyLock : '',
     newAzureIssueHref: [...repositories.values()].some(repo => repo.tracker === 'azure-devops')
       ? '/issues/new?' + new URLSearchParams({ profile: String(profile), ...(repository?.tracker === 'azure-devops' && { repository: repository.key }) }) : '',
     profiles, profile, repositories: [...repositories.keys()].sort(),
@@ -490,14 +499,14 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
     listSelectionFields: selected ? [...savedViewDetail, ['selectionProfile', String(profile)]] : [],
     linkedThreads, threadChoices, pullRequests: [...pullRequests.values(), ...(selected?.tracker === 'linear' ? [] : relatedRequests)],
     relatedRequestsIncomplete: (selected?.tracker === 'forgejo' || selected?.tracker === 'linear') && selected.relatedRequestsIncomplete,
-    canEditHostedLabels: (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear') && selected.canEditLabels,
-    canEditHostedAssignees: (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear') && selected.canEditAssignees,
+    canEditHostedLabels: (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira') && selected.canEditLabels,
+    canEditHostedAssignees: (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira') && selected.canEditAssignees,
     canEditMetadata: Boolean(selected && (metadata?.canEdit || hostedAuthority?.canTriage)),
     metadataEditor: selected && !statusEdit ? metadataEditor : null,
     metadataDraft: selected && !statusEdit ? metadataSubmission?.draft : null,
     metadataMessage: statusEdit ? '' : metadataMessage,
     metadataUnavailable: Boolean(selected && editMetadata && !statusEdit && !metadataSubmission && !metadataEditor),
-    issueStatus: hostedAuthority?.status?.current ?? metadata?.status ?? (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' ? selected.status : null) ?? (selected?.state === 'closed' ? 'Closed' : 'Open'),
+    issueStatus: hostedAuthority?.status?.current ?? metadata?.status ?? (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira' ? selected.status : null) ?? (selected?.state === 'closed' ? 'Closed' : 'Open'),
     canChangeIssueStatus: Boolean(selected && (hostedAuthority?.status?.choices.length || workflowStatus?.status.choices.length || metadata?.canChangeStatus)),
     issueStatusMenu: editMetadata !== 'state' && !metadataSubmission?.draft && editStatusMenu
       ? hostedStatusEditor(editStatusMenu.status, editStatusMenu.statusScope) : null,
@@ -532,7 +541,7 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
       : editText && !textDraft ? textForge + ' could not open this editor.' : ''),
     textAction: metadataHref.replace('/issues?', '/issues/text?') + '#issue-text-editor',
     titleEditHref: selected ? href({ ...metadataFields, editText: 'title' }) + '#issue-text-input' : '',
-    bodyEditHref: selected ? href({ ...metadataFields, editText: 'body' }) + '#issue-text-input' : '',
+    bodyEditHref: selected && !(selected.tracker === 'jira' && selected.bodyLock) ? href({ ...metadataFields, editText: 'body' }) + '#issue-text-input' : '',
     reactionAction: metadataHref.replace('/issues?', '/issues/reactions?'),
     reactionMessage: writes.reaction?.message ?? '',
     reactionComment: writes.reaction?.comment ?? 0,
@@ -541,7 +550,7 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
     issueReactions: selected?.reactions ?? null,
     olderActivityHref: selected?.olderActivity ? href({ ...selectedScope, activityBefore: selected.olderActivity }) + '#issue-comments' : '',
     newerActivityHref: selected?.newerActivity ? href({ ...selectedScope, activityAfter: selected.newerActivity }) + '#issue-comments'
-      : (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear') && activityBefore ? href(selectedScope) + '#issue-comments' : '',
+      : (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira') && activityBefore ? href(selectedScope) + '#issue-comments' : '',
     issueThreadAction: selected ? href(selectedScope).replace('/issues?', '/issues/threads?') : '',
     retryHref: href({
       ...(selectionUnavailable ? { selected: selectionName, issue: number } : selectedScope),
@@ -561,8 +570,8 @@ export async function issueWorkspace(state: HarnessState, query: URLSearchParams
       return {
         ...row, href: href({ selected: row.sourceKey, issue: row.number }),
         // A Boards list can trail the revision returned in the selected work item.
-        state: current && (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear') ? selected.state : row.state,
-        title: current && (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear') ? selected.title : row.title,
+        state: current && (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira') ? selected.state : row.state,
+        title: current && (selected?.tracker === 'azure-devops' || selected?.tracker === 'linear' || selected?.tracker === 'jira') ? selected.title : row.title,
         dateLabel: row[scope.sort] ? dates.format(row[scope.sort]) : '',
         current,
       }

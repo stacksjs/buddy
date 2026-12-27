@@ -7,7 +7,6 @@ import {
   retryFailedGitLabPipelineJobs,
   retryGitLabJob,
 } from '../src/forge-ci-automerge'
-import { extractAdfText, JiraCloudClient, toAdfDocument } from '../src/jira-issues'
 import {
   normalizeQuestionTopic,
   renameEnvironmentEverywhere,
@@ -39,98 +38,6 @@ describe('question topics and environment rename', () => {
     expect(result.preservedOverride).toBe(true)
     expect(result.snapshot.bookmarks?.[0]?.environmentName).toBe('QA Cluster')
     expect(() => renameEnvironmentEverywhere(result.snapshot, 'env-1', 'production')).toThrow('already exists')
-  })
-})
-
-describe('Jira Cloud REST API v3 client', () => {
-  test('extracts ADF text and constructs ADF documents', () => {
-    const adf = toAdfDocument('First paragraph\nline two\n\nSecond paragraph')
-    expect(extractAdfText(adf)).toBe('First paragraph\nline two\nSecond paragraph')
-  })
-
-  test('searches, inspects, transitions, comments, and creates issues', async () => {
-    const calls: Array<{ url: string, method: string, body?: string }> = []
-    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      const method = init?.method ?? 'GET'
-      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined })
-
-      if (url.endsWith('/rest/api/3/search/jql')) {
-        return Response.json({
-          issues: [{
-            id: '10001',
-            key: 'ENG-42',
-            fields: {
-              summary: 'Sync provider models',
-              status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
-              issuetype: { name: 'Story' },
-              priority: { name: 'High' },
-              assignee: { displayName: 'Chris' },
-              reporter: { displayName: 'Alex' },
-              labels: ['parity'],
-              created: '2026-01-01T00:00:00Z',
-              updated: '2026-01-02T00:00:00Z',
-            },
-          }],
-          isLast: true,
-        })
-      }
-      if (url.includes('/rest/api/3/issue/ENG-42?')) {
-        return Response.json({
-          id: '10001',
-          key: 'ENG-42',
-          fields: {
-            summary: 'Sync provider models',
-            description: toAdfDocument('Detailed spec'),
-            status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
-            comment: {
-              comments: [{ id: 'c1', author: { displayName: 'Chris' }, body: toAdfDocument('On it'), created: '2026-01-02T01:00:00Z' }],
-            },
-          },
-        })
-      }
-      if (url.endsWith('/rest/api/3/issue/ENG-42/transitions') && method === 'GET') {
-        return Response.json({
-          transitions: [{ id: '31', name: 'Done', to: { name: 'Done', statusCategory: { key: 'done' } } }],
-        })
-      }
-      if (url.endsWith('/rest/api/3/issue/ENG-42/transitions') && method === 'POST') {
-        return new Response(null, { status: 204 })
-      }
-      if (url.endsWith('/rest/api/3/issue/ENG-42/comment')) {
-        return Response.json({ id: 'c2', author: { displayName: 'Chris' }, body: toAdfDocument('Shipped'), created: '2026-01-02T02:00:00Z' })
-      }
-      if (url.endsWith('/rest/api/3/issue') && method === 'POST') {
-        return Response.json({ id: '10002', key: 'ENG-43' })
-      }
-      return new Response('not found', { status: 404 })
-    }) as typeof globalThis.fetch
-
-    const jira = new JiraCloudClient({
-      siteUrl: 'https://acme.atlassian.net/',
-      email: 'dev@acme.test',
-      apiToken: 'secret-token',
-      fetch: mockFetch,
-    })
-
-    const search = await jira.searchIssues({ jql: 'project = ENG' })
-    expect(search.issues[0]?.key).toBe('ENG-42')
-    expect(search.issues[0]?.url).toBe('https://acme.atlassian.net/browse/ENG-42')
-
-    const detail = await jira.getIssue('ENG-42')
-    expect(detail.description).toBe('Detailed spec')
-    expect(detail.comments[0]?.body).toBe('On it')
-
-    const transitions = await jira.listTransitions('ENG-42')
-    expect(transitions[0]?.id).toBe('31')
-    await jira.transitionIssue('ENG-42', '31')
-
-    const comment = await jira.addComment('ENG-42', 'Shipped')
-    expect(comment.id).toBe('c2')
-
-    const created = await jira.createIssue({ projectKey: 'eng', summary: 'Follow up', labels: ['ci'] })
-    expect(created).toEqual({ id: '10002', key: 'ENG-43', url: 'https://acme.atlassian.net/browse/ENG-43' })
-    expect(calls.length).toBe(6)
   })
 })
 

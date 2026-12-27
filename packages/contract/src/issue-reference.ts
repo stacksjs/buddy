@@ -55,7 +55,21 @@ export interface LinearIssueReference {
   number: number
 }
 
-export type IssueReference = GitHubIssueReference | GitLabIssueReference | ForgejoIssueReference | AzureDevOpsIssueReference | LinearIssueReference
+/** `host` is the site, such as `acme.atlassian.net`, and `repository` the project key in lower case. */
+export interface JiraIssueReference {
+  tracker: 'jira'
+  host: string
+  repository: string
+  number: number
+}
+
+export type IssueReference = GitHubIssueReference | GitLabIssueReference | ForgejoIssueReference | AzureDevOpsIssueReference | LinearIssueReference | JiraIssueReference
+
+export function jiraIssueProject(site: unknown, project: unknown) {
+  if (typeof site !== 'string' || !/^[a-z\d][a-z\d-]{0,62}\.atlassian\.net$/iu.test(site)
+    || typeof project !== 'string' || !/^[a-z][a-z\d_]{0,49}$/iu.test(project)) return null
+  return { host: site.toLowerCase(), project: project.toUpperCase(), repository: project.toLowerCase() }
+}
 
 export function linearIssueTeam(workspace: unknown, team: unknown) {
   if (typeof workspace !== 'string' || !/^[a-z\d][a-z\d-]{0,79}$/iu.test(workspace)
@@ -82,7 +96,7 @@ export function gitLabProject(host: unknown, repository: unknown) {
 export function issueReference(value: unknown): IssueReference | null {
   const github = githubIssueReference(value)
   if (github || !value || typeof value !== 'object') return github
-  const candidate = value as Partial<GitLabIssueReference | ForgejoIssueReference | AzureDevOpsIssueReference | LinearIssueReference>
+  const candidate = value as Partial<GitLabIssueReference | ForgejoIssueReference | AzureDevOpsIssueReference | LinearIssueReference | JiraIssueReference>
   if (candidate.tracker === 'azure-devops') {
     const [organization, projectName, extra] = typeof candidate.repository === 'string' ? candidate.repository.split('/') : []
     const project = extra === undefined && azureDevOpsIssueProject(organization, projectName)
@@ -99,6 +113,12 @@ export function issueReference(value: unknown): IssueReference | null {
       && Number.isSafeInteger(number) && number > 0
       ? { tracker: candidate.tracker, host: candidate.host, repository: binding.repository, number } : null
   }
+  if (candidate.tracker === 'jira') {
+    const binding = jiraIssueProject(candidate.host, candidate.repository)
+    const number = candidate.number
+    return binding && typeof number === 'number' && Number.isSafeInteger(number) && number > 0
+      ? { tracker: candidate.tracker, host: binding.host, repository: binding.repository, number } : null
+  }
   const project = gitLabProject(candidate.host, candidate.repository)
   const { tracker, number } = candidate
   return project && (tracker === 'gitlab' || (tracker === 'forgejo' && project.host !== 'github.com'))
@@ -111,6 +131,8 @@ export function parseIssueUrl(value: string): IssueReference | null {
   if (github) return github
   const linear = /^https:\/\/linear\.app\/([^/?#]+)\/issue\/([a-z][a-z\d_]*)-([1-9]\d*)(?:\/[^/?#]+)?$/iu.exec(value)
   if (linear) return issueReference({ tracker: 'linear', host: 'linear.app', repository: linear[1] + '/' + linear[2], number: Number(linear[3]) })
+  const jira = /^https:\/\/([^/?#]+)\/browse\/([a-z][a-z\d_]*)-([1-9]\d*)$/iu.exec(value)
+  if (jira) return issueReference({ tracker: 'jira', host: jira[1], repository: jira[2], number: Number(jira[3]) })
   const azure = /^https:\/\/(?:dev\.azure\.com\/([^/?#]+)|([a-z\d-]+)\.visualstudio\.com)\/([^/?#]+)\/_workitems\/edit\/([1-9]\d*)$/iu.exec(value)
   if (azure) {
     try {
@@ -139,6 +161,7 @@ export function issueUrl(issue: IssueReference): string {
     const [workspace, team] = issue.repository.split('/')
     return 'https://linear.app/' + workspace + '/issue/' + team!.toUpperCase() + '-' + issue.number
   }
+  if (issue.tracker === 'jira') return 'https://' + issue.host + '/browse/' + issue.repository.toUpperCase() + '-' + issue.number
   if (issue.tracker === 'azure-devops')
     return 'https://dev.azure.com/' + issue.repository.split('/').map(encodeURIComponent).join('/') + '/_workitems/edit/' + issue.number
   return 'https://' + issue.host + '/' + issue.repository + (issue.tracker === 'gitlab' ? '/-/issues/' : '/issues/') + issue.number

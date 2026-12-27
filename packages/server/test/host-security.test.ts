@@ -9,7 +9,7 @@ import { derivedId, emptyState, SqliteStore } from '@harness/engine'
 import { credentialFrom } from '../src/access'
 import { sanitizeDiagnosticText } from '../src/feedback'
 import { enableForgejoAutoMerge, listGitLabPipelineJobs } from '../src/forge-ci-automerge'
-import { JiraCloudClient } from '../src/jira-issues'
+import { fetchWithCredential } from '../src/credentialed-fetch'
 import { checkProviderPolicy, loadEffectivePolicy, mergePolicies, PolicyFileError } from '../src/managed-policy'
 import { serve } from '../src/server'
 import { usageWorkspace } from '../src/usage'
@@ -185,12 +185,12 @@ it('keeps a credential from following a redirect', async () => {
     ])
     for (const result of results)
       expect(String((result as PromiseRejectedResult).reason)).toContain(`redirected this request to http://127.0.0.1:${elsewhere.port}`)
-    const jira = new JiraCloudClient({ siteUrl: 'https://fixture.atlassian.net', email: 'a@b.test', apiToken: 'x', fetch: ((_url: string, init: RequestInit) => {
+    const slow = ((_url: string, init: RequestInit) => {
       expect(init.redirect).toBe('manual')
       expect(init.signal).toBeInstanceOf(AbortSignal)
       return Promise.reject(new DOMException('late', 'TimeoutError'))
-    }) as unknown as typeof fetch })
-    await expect(jira.searchIssues()).rejects.toThrow('Jira did not answer within 15 seconds.')
+    }) as unknown as typeof fetch
+    await expect(fetchWithCredential('Jira', slow, 'https://fixture.atlassian.net/', {})).rejects.toThrow('Jira did not answer within 15 seconds.')
     expect(leaked).toBe(0)
   }
   finally {

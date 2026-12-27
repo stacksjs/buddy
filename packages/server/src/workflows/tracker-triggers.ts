@@ -94,7 +94,7 @@ export async function trackerRepository(state: HarnessState, trigger: WorkflowTr
   const [project] = await trustedIssueProjects([workspace], trigger.profile, signal)
   if (!project) return null
   if (trigger.repository) return project.repositories.get(trigger.repository)
-  const supported = [...project.repositories.values()].filter(repository => repository.tracker !== 'azure-devops' && repository.tracker !== 'linear')
+  const supported = [...project.repositories.values()].filter(repository => repository.tracker !== 'azure-devops' && repository.tracker !== 'linear' && repository.tracker !== 'jira')
   return supported.length === 1 ? supported[0] : null
 }
 
@@ -113,6 +113,7 @@ function page(items: unknown, more?: boolean) {
 
 export async function openTrackerFeed(repository: IssueRepository, trigger: WorkflowTrackerTrigger, signal: AbortSignal): Promise<Feed> {
   const issue = trigger.kind === 'issue'
+  if (repository.tracker === 'jira') throw new Error('Jira is unavailable for workflow tracker triggers.')
   if (repository.tracker === 'linear') throw new Error('Linear is unavailable for workflow tracker triggers.')
   if (repository.tracker === 'azure-devops') throw new Error('Azure DevOps is unavailable for workflow tracker triggers.')
   if (repository.tracker === 'github') {

@@ -34,10 +34,10 @@
     @if(metadataEditor.limited)
       <p role="status">Some project team members may be missing.</p>
     @endif
-    @if(metadataEditor.options.length || (metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear')))
+    @if(metadataEditor.options.length || (metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear' || textForge === 'Jira')))
       <fieldset data-issue-filter-choices>
-        <legend class="sr-only">@if(metadataEditor.kind !== 'labels')Assignable people@elseif(textForge === 'Linear')Team and workspace labels@else Repository labels@endif</legend>
-        @if(metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear'))
+        <legend class="sr-only">@if(metadataEditor.kind !== 'labels')Assignable people@elseif(textForge === 'Linear')Team and workspace labels@elseif(textForge === 'Jira')Jira labels@else Repository labels@endif</legend>
+        @if(metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear' || textForge === 'Jira'))
           <label>
             <input type="radio" name="choice" value="" @if(!metadataEditor.checked.length)checked@endif>
             <span>Unassigned</span>
@@ -45,7 +45,7 @@
         @endif
         @foreach(metadataEditor.options as item)
           <label>
-            @if(metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear'))
+            @if(metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear' || textForge === 'Jira'))
               <input type="radio" name="choice" value="{{ item.key }}" @if(item.checked)checked@endif>
             @else
               <input type="checkbox" name="choice" value="{{ item.key }}" @if(item.checked)checked@endif>
@@ -59,7 +59,7 @@
     @endif
     <div data-issue-metadata-editor-actions>
       <a href="{{ metadataHref }}#issue-metadata" data-issue-button>Cancel</a>
-      @if(metadataEditor.options.length || (metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear')))
+      @if(metadataEditor.options.length || (metadataEditor.kind === 'assignees' && (textForge === 'Azure DevOps' || textForge === 'Linear' || textForge === 'Jira')))
         <button type="submit" name="operation" value="save" data-issue-button data-issue-primary>@if(metadataEditor.kind === 'labels')Save labels@else Save assignees@endif</button>
       @endif
     </div>

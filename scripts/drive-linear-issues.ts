@@ -1033,7 +1033,7 @@ try {
   const changedLabel = new URLSearchParams(invalid.body)
   changedLabel.set('labels', '9caba813-1ecf-437a-93bb-debbaa1decaf')
   const invalidLabel = await replayCreate({ ...invalid, body: changedLabel.toString() })
-  assert.match(await invalidLabel.text(), /Choose labels from the bound Linear team or workspace/u)
+  assert.match(await invalidLabel.text(), /Choose labels from this Linear team/u)
   assert.equal(createAttempts, 0)
 
   createDenied = true

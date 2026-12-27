@@ -24,6 +24,8 @@ type RawSubject = ReactionSubject & {
 export type IssueActivityItem = {
   kind: 'comment' | 'event', id: string | number, dateLabel: string, author: string, body?: string,
   url?: string, label?: string, linkLabel?: string, reactions?: IssueReactionBar | null,
+  /** Hidden from the customer in Jira Service Management. */
+  internal?: boolean,
 }
 type RawEvent = RawSubject & {
   actor?: { login?: string }, assignee?: { login?: string }, label?: { name?: string }, currentTitle?: string, source?: {
@@ -162,7 +164,7 @@ export async function submitIssueReaction(state: HarnessState, query: URLSearchP
   const scope = values.get('scope') ?? ''
   const intent = values.get('intent') ?? ''
   const [kind, content, extra] = (values.get('reaction') ?? '').split(':')
-  if (!reference || reference.tracker === 'azure-devops' || !state.profiles.has(profile) || !issueReactionId.test(subject) || !digest.test(scope) || !intentPattern.test(intent)
+  if (!reference || reference.tracker === 'azure-devops' || reference.tracker === 'jira' || !state.profiles.has(profile) || !issueReactionId.test(subject) || !digest.test(scope) || !intentPattern.test(intent)
     || extra !== undefined || !content || (kind !== 'add' && kind !== 'remove') || !issueReactionEmoji.some(([value]) => value === content)) return null
   if (reference.tracker === 'linear')
     return submitLinearIssueReaction(state, profile, reference, { subject, scope, intent, content: content as IssueReactionContent, desired: kind === 'add' }, signal, receipts)

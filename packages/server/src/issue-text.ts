@@ -6,6 +6,7 @@ import { azureDevOpsIssueTextWriter } from './azure-devops-issues'
 import { patchForgejoIssue, readForgejoIssueAuthority } from './forgejo-issues'
 import { gitLabIssueCredential, readGitLabIssueText, writeGitLabIssueText } from './gitlab-issues'
 import { issueReferenceForSelection, trustedIssueRepositories } from './issue-repositories'
+import { jiraIssueTextWriter } from './jira-issues'
 import { linearIssueTextWriter } from './linear-issues'
 import { issueWriteScope, readIssueMetadataAuthority } from './issue-metadata'
 import { repositoryGitHubCredential, repositoryGitHubRequest, RepositoryPullRequestError } from './repository-pull-request'
@@ -60,7 +61,7 @@ export async function submitIssueText(state: HarnessState, query: URLSearchParam
   const text = raw.replace(/\r\n?/gu, '\n')
   const value = field === 'title' ? text.trim() : text
   const draft = { field, scope, before, intent, text }
-  const forge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear' }[reference.tracker]
+  const forge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear', jira: 'Jira' }[reference.tracker]
   const finish = (result: Result, current?: string, nextDraft = draft) =>
     ({ result, field, draft: nextDraft, current, currentVersion: current === undefined ? '' : hash(current), message: messages[result].replaceAll('GitHub', forge) })
   if (text.length > issueTextLimits[field] || text.includes('\0') || (field === 'title' && (!value || /\n/u.test(value))))
@@ -83,6 +84,10 @@ export async function submitIssueText(state: HarnessState, query: URLSearchParam
       if (repository.tracker === 'linear') {
         const writer = await linearIssueTextWriter(repository, reference.number, signal)
         return writer && { ...writer, write: (value: string) => writer.write(field, value, trusted) }
+      }
+      if (repository.tracker === 'jira') {
+        const writer = await jiraIssueTextWriter(repository, reference.number, field, signal)
+        return writer && { ...writer, write: (value: string) => writer.write(value, trusted) }
       }
       if (repository.tracker === 'azure-devops') {
         const writer = await azureDevOpsIssueTextWriter(repository, reference.number, signal)
@@ -131,8 +136,11 @@ export async function submitIssueText(state: HarnessState, query: URLSearchParam
     if (prior === 'confirmed') return finish('updated')
     if (prior === 'conflict') return finish('changed')
     const current = authority.text[field]
+    // Jira stores rich text, so the Markdown can come back spelled differently.
+    const stored = 'saved' in authority ? authority.saved(value) : value
+    const holds = (text: string | undefined) => text === value || text === stored
     if (prior === 'pending') {
-      if (current !== value) return finish('pending')
+      if (!holds(current)) return finish('pending')
       receipts.confirm(intent, fingerprint)
       return finish('updated')
     }
@@ -164,7 +172,7 @@ export async function submitIssueText(state: HarnessState, query: URLSearchParam
       return finish('stale', after.text[field])
     }
     const after = await read()
-    if (after?.text?.[field] === value && trusted() && after.scope === scope) {
+    if (after?.text && holds(after.text[field]) && trusted() && after.scope === scope) {
       receipts.confirm(intent, fingerprint)
       return finish('updated')
     }

@@ -16,7 +16,8 @@ export async function fetchWithCredential(
 ): Promise<Response> {
   let response: Response
   try {
-    response = await fetchImpl(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(REQUEST_TIMEOUT) })
+    response = await fetchImpl(url, { ...init, redirect: 'manual', 
+      signal: AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT), ...(init.signal ? [init.signal] : [])]) })
   }
   catch (error) {
     if ((error as Error)?.name === 'TimeoutError') throw new Error(`${service} did not answer within ${REQUEST_TIMEOUT / 1000} seconds.`)

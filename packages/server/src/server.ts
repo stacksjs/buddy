@@ -47,6 +47,7 @@ import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
 import { respondMcpSignIn } from './mcp-sign-in-http'
 import { IssueTrackerAccounts } from './issue-tracker-accounts'
+import { probeJiraAccount } from './jira-issues'
 import { probeLinearAccount } from './linear-issues'
 import { respondIssueTrackers } from './issue-tracker-accounts-http'
 import { splitCommandLine } from './browser-mcp-servers'
@@ -346,7 +347,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const attachments = new QuestionAttachments(resolve(databasePath + '.harness-attachments'))
   const composerAttachments = new ComposerAttachments(resolve(databasePath + '.harness-composer-files'), () => engine.current)
   const composerSecrets = new ComposerSecrets(resolve(databasePath + '.harness-secrets'), { readOnePassword: options.readOnePassword })
-  const issueTrackerAccounts = new IssueTrackerAccounts(resolve(databasePath + '.harness-secrets', 'trackers'), { linear: probeLinearAccount })
+  const issueTrackerAccounts = new IssueTrackerAccounts(resolve(databasePath + '.harness-secrets', 'trackers'), { linear: probeLinearAccount, jira: probeJiraAccount })
   const attachmentOwners = new WeakMap<CommandEnvelope, string>()
   const hostSettlements = new WeakSet<CommandEnvelope>()
   const hostMessages = new WeakSet<CommandEnvelope>()
@@ -4187,11 +4188,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])
           return (async () => {
             const profile = Number(url.searchParams.get('profile'))
-            const tracker = url.searchParams.get('tracker') === 'linear' ? 'linear' : 'azure-devops'
-            const linear = tracker === 'linear'
-            const forge = linear ? 'Linear' : 'Azure DevOps'
-            const noun = linear ? 'issue' : 'work item'
-            const query = new URLSearchParams({ profile: String(profile), ...(linear && { tracker }) })
+            const requested = url.searchParams.get('tracker')
+            const tracker = requested === 'linear' || requested === 'jira' ? requested : 'azure-devops'
+            const boards = tracker === 'azure-devops'
+            const forge = boards ? 'Azure DevOps' : tracker === 'jira' ? 'Jira' : 'Linear'
+            const noun = boards ? 'work item' : 'issue'
+            const unit = boards ? 'Azure Boards project' : tracker === 'jira' ? 'Jira project' : 'Linear team'
+            const query = new URLSearchParams({ profile: String(profile), ...(!boards && { tracker }) })
             const projects = await issueCreationProjects(engine.current, profile, signal, tracker)
             const supplied = url.searchParams.get('repository')
             const project = projects.find(choice => choice.key === supplied) ?? (supplied === null && projects.length === 1 ? projects[0] : undefined)
@@ -4204,10 +4207,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               changed: 'The project, account, or form changed. Open a fresh form to submit this draft.',
               denied: 'The ' + forge + ' account cannot create this ' + noun + '.',
               unavailable: forge + ' could not be reached. Try again.',
-              invalid: linear ? 'Enter a title and check the description, labels, and assignee.' : 'Enter a title and check the length of the description, tags, and assignee.',
+              invalid: boards ? 'Enter a title and check the length of the description, tags, and assignee.' : 'Enter a title and check the description, labels, and assignee.',
               refused: forge + ' rejected the ' + noun + '. Check the project rules and try again.',
-              'unknown-label': linear ? 'Choose labels from the bound Linear team or workspace.' : 'Use tags that already exist in this Azure Boards project.',
-              'unknown-assignee': linear ? 'Choose one active member of the bound Linear team.' : 'Choose one account from the Azure Boards project team roster.',
+              'unknown-label': boards ? 'Use tags that already exist in this Azure Boards project.' : 'Choose labels from this ' + unit + '.',
+              'unknown-assignee': boards ? 'Choose one account from the Azure Boards project team roster.' : 'Choose one active member of this ' + unit + '.',
               pending: forge + ' has yet to confirm creation. Check the request before sending another one.',
             }
             const draft = { title: '', body: '', labels: '', assignee: '', scope: '', intent: String(crypto.randomUUID()), type: '' }
@@ -4220,7 +4223,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               const form = new URLSearchParams(raw)
               draft.title = (form.get('title') ?? '').slice(0, 513)
               draft.body = (form.get('body') ?? '').slice(0, 65_537)
-              draft.labels = (linear ? form.getAll('labels').join(',') : form.get('labels') ?? '').slice(0, 13_000)
+              draft.labels = (boards ? form.get('labels') ?? '' : form.getAll('labels').join(',')).slice(0, 13_000)
               draft.assignee = (form.get('assignee') ?? '').slice(0, 256)
               draft.scope = (form.get('scope') ?? '').slice(0, 64)
               draft.intent = (form.get('intent') ?? '').slice(0, 36)
@@ -4240,7 +4243,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               if (status !== 'changed') draft.type = authority.createType ?? ''
               if (status && status !== 'changed') draft.intent = crypto.randomUUID()
             }
-            const templateId = request.method === 'GET' && linear ? url.searchParams.get('template') : null
+            const templateId = request.method === 'GET' && !boards ? url.searchParams.get('template') : null
             const template = templateId ? authority?.templates.find(option => option.key === templateId) : undefined
             if (template) {
               draft.title = template.title
@@ -4249,10 +4252,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               draft.assignee = template.assignees[0] ?? ''
             }
             const message = status ? messages[status]
-              : templateId && !template ? 'That Linear template is unavailable. Start a blank issue or choose another template.'
-                : project && !authority?.canCreate ? 'This ' + (linear ? 'Linear team' : 'Azure Boards project') + ' could not accept a new ' + noun + '.' : ''
+              : templateId && !template ? 'That template is unavailable. Start a blank issue or choose another template.'
+                : project && !authority?.canCreate ? 'This ' + unit + ' could not accept a new ' + noun + '.' : ''
             const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-issue-new.stx'), {
-              projects, project, profile, listHref, draft, message, linear, selectedLabels: draft.labels.split(',').filter(Boolean),
+              projects, project, profile, listHref, draft, message, tracker, forge, unit, selectedLabels: draft.labels.split(',').filter(Boolean),
               templateId, templates: authority?.templates ?? [], externalTemplates: authority?.externalTemplates ?? [],
               labelChoices: authority?.labelChoices ?? [], assigneeChoices: authority?.assigneeChoices ?? [], pending: status === 'pending',
               canCreate: status === 'pending' || Boolean(authority?.canCreate && status !== 'changed'),

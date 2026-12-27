@@ -1,3 +1,5 @@
+import type { JiraIssueRepository } from './issue-repositories'
+import { jiraAccountKey, jiraIssueAssigneeWriter, jiraIssueLabelWriter, jiraIssueStatusWriter, jiraLabelKey } from './jira-issues'
 import type { HarnessState } from '@harness/engine'
 import type { GitHubWorkspaceRepository } from './github-workspace-repositories'
 import type { GitLabTriageKind } from './gitlab-issues'
@@ -189,7 +191,7 @@ type TriageAdapter = {
   replaceLabels?: boolean
 }
 
-function parseHostedTriage(scope: string, checked: string[], kind: GitLabTriageKind, tracker: 'azure-devops' | 'forgejo' | 'gitlab' | 'linear') {
+function parseHostedTriage(scope: string, checked: string[], kind: GitLabTriageKind, tracker: 'azure-devops' | 'forgejo' | 'gitlab' | 'linear' | 'jira') {
   let rows: unknown
   try { rows = JSON.parse(scope) }
   catch { return null }
@@ -202,6 +204,7 @@ function parseHostedTriage(scope: string, checked: string[], kind: GitLabTriageK
     const validKey = tracker === 'azure-devops' ? typeof key === 'string' && /^[a-f0-9]{64}$/u.test(key)
       : tracker === 'forgejo' ? typeof key === 'string' && /^[1-9]\d{0,15}$/u.test(key) && Number.isSafeInteger(Number(key))
       : tracker === 'linear' ? linearEntityKey(key)
+      : tracker === 'jira' ? (kind === 'labels' ? jiraLabelKey : jiraAccountKey)(key)
         : gitLabTriageKey(kind, key)
     if (!Array.isArray(row) || row.length !== 4 || !validKey || options.has(key)
       || typeof row[1] !== 'string' || !row[1].trim() || row[1].length > 255 || /\p{Cc}/u.test(row[1])
@@ -239,6 +242,11 @@ async function makeHostedTriageEditor(authority: HostedTriageAuthority, kind: Gi
 
 export async function readLinearTriageEditor(repository: LinearIssueRepository, number: number, signal: AbortSignal, kind: GitLabTriageKind) {
   const adapter = await (kind === 'labels' ? linearIssueLabelWriter : linearIssueAssigneeWriter)(repository, number, signal)
+  return adapter ? makeHostedTriageEditor(adapter.authority, kind, adapter.search) : null
+}
+
+export async function readJiraTriageEditor(repository: JiraIssueRepository, number: number, signal: AbortSignal, kind: GitLabTriageKind) {
+  const adapter = await (kind === 'labels' ? jiraIssueLabelWriter : jiraIssueAssigneeWriter)(repository, number, signal)
   return adapter ? makeHostedTriageEditor(adapter.authority, kind, adapter.search) : null
 }
 
@@ -459,7 +467,7 @@ export async function updateIssueMetadata(state: HarnessState, query: URLSearchP
   const intent = values.get('intent') ?? ''
   const reviewed = values.get('revision') ?? ''
   const submittedChoices = values.getAll('choice')
-  const singleAssignee = kind === 'assignees' && (reference?.tracker === 'azure-devops' || reference?.tracker === 'linear')
+  const singleAssignee = kind === 'assignees' && (reference?.tracker === 'azure-devops' || reference?.tracker === 'linear' || reference?.tracker === 'jira')
   const selected = singleAssignee && submittedChoices.length === 1 && submittedChoices[0] === ''
     ? [] : submittedChoices.sort()
   const operation = values.get('operation') ?? 'save'
@@ -471,13 +479,14 @@ export async function updateIssueMetadata(state: HarnessState, query: URLSearchP
   if (kind === 'state' ? operation !== 'save' || selected.length !== 1 || !id(selected[0]) || scope.length > 40_000
     : !labels && !assignees && !hostedOptions) return null
   const form: IssueMetadataForm = { kind, scope, intent, revision: reviewed, checked: selected }
-  const forge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear' }[reference.tracker]
+  const forge = { 'azure-devops': 'Azure DevOps', github: 'GitHub', gitlab: 'GitLab', forgejo: 'Forgejo', linear: 'Linear', jira: 'Jira' }[reference.tracker]
   const finish = (result: Result, editor?: IssueMetadataEditor | null) => {
     const denied = kind === 'state' ? forge + ' does not allow this issue status change.'
       : forge === 'GitHub' ? messages.denied
-        : 'This ' + forge + ' account cannot edit ' + (forge === 'Linear' ? kind + '.' : 'labels or assignees.')
+        : 'This ' + forge + ' account cannot edit ' + (forge === 'Linear' || forge === 'Jira' ? kind + '.' : 'labels or assignees.')
     const message = result === 'denied' ? denied
       : result === 'limit' && forge === 'GitLab' ? 'This project has no confirmed support for multiple assignees. Select one assignee.'
+        : result === 'limit' && forge === 'Jira' ? 'A Jira issue can have one assignee.'
         : result === 'limit' && forge === 'Azure DevOps' ? 'Azure Boards accepts one assignee per work item.'
           : result === 'limit' && forge === 'Linear' ? 'A Linear issue can have one assignee.'
             : result === 'busy' && kind !== 'state' ? 'An issue edit is in progress. Reopen the issue to check the result.'
@@ -521,6 +530,17 @@ export async function updateIssueMetadata(state: HarnessState, query: URLSearchP
           return adapter ? await changeTriage(kind, hostedOptions, adapter.authority, adapter) : finish('unavailable')
         }
         const authority = await linearIssueStatusWriter(repository, reference.number, signal)
+        if (!authority) return finish('unavailable')
+        if (!trusted() || hostedMetadataRevision(authority.statusScope, form) !== reviewed) return finish('changed')
+        return finish(await saveIssueStatus(authority.status, selected[0]!, scope, intent, fingerprint, receipts,
+          trusted, authority.readStatus, choice => authority.write(choice, trusted)))
+      }
+      if (repository.tracker === 'jira') {
+        if (kind !== 'state' && hostedOptions) {
+          const adapter = await (kind === 'labels' ? jiraIssueLabelWriter : jiraIssueAssigneeWriter)(repository, reference.number, signal)
+          return adapter ? await changeTriage(kind, hostedOptions, adapter.authority, adapter) : finish('unavailable')
+        }
+        const authority = await jiraIssueStatusWriter(repository, reference.number, signal)
         if (!authority) return finish('unavailable')
         if (!trusted() || hostedMetadataRevision(authority.statusScope, form) !== reviewed) return finish('changed')
         return finish(await saveIssueStatus(authority.status, selected[0]!, scope, intent, fingerprint, receipts,

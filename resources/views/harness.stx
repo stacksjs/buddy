@@ -9295,10 +9295,13 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const trackerBusy = state(false)
   const trackerError = state('')
   const trackerStatus = state('')
+  const trackerKind = state('linear')
+  const trackerSite = state('')
+  const trackerEmail = state('')
   const trackerToken = state('')
   const trackerProject = state('')
   const trackerTeam = state('')
-  const trackerName = tracker => tracker === 'linear' ? 'Linear' : tracker
+  const trackerName = tracker => tracker === 'jira' ? 'Jira' : 'Linear'
   const accountLabel = account => trackerName(account.tracker) + ' · ' + account.scope
   const shownTeams = () => trackers().projects.flatMap(project => project.issueProjects.map((binding) => {
     const account = trackers().accounts.find(item => item.id === binding.account)
@@ -9326,9 +9329,9 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   }
 
   async function connectTracker() {
-    if (!await changeIssueTrackers('POST', { tracker: 'linear', token: trackerToken() })) return
+    if (!await changeIssueTrackers('POST', { tracker: trackerKind(), token: trackerToken(), site: trackerSite(), email: trackerEmail() })) return
     trackerToken.set('')
-    trackerStatus.set('Account connected. Choose the teams each project shows.')
+    trackerStatus.set('Account connected. Choose what each project shows.')
   }
 
   async function disconnectTracker(account) {
@@ -11568,6 +11571,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
 
   function issueLabel(issue) {
     if (!issue) return ''
+    if (issue.tracker === 'jira') return issue.repository.toUpperCase() + '-' + issue.number
     return issue.tracker === 'linear'
       ? issue.repository.split('/')[1].toUpperCase() + '-' + issue.number
       : issue.repository + '#' + issue.number

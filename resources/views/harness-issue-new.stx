@@ -8,11 +8,14 @@ export const draft = $props.draft
 export const message = $props.message
 export const pending = $props.pending
 export const canCreate = $props.canCreate
-export const linear = $props.linear
-export const heading = linear ? 'New issue' : 'New work item'
-export const formLabel = linear ? 'New Linear issue' : 'New Azure Boards work item'
-export const targetLabel = linear ? 'Linear team' : 'Azure Boards project'
-export const targetFormLabel = 'Choose ' + (linear ? 'a Linear team' : 'an Azure Boards project')
+export const tracker = $props.tracker
+export const forge = $props.forge
+export const targetLabel = $props.unit
+export const boards = tracker === 'azure-devops'
+export const team = tracker === 'linear'
+export const heading = boards ? 'New work item' : 'New issue'
+export const formLabel = boards ? 'New Azure Boards work item' : 'New ' + forge + ' issue'
+export const targetFormLabel = 'Choose ' + (boards ? 'an ' : 'a ') + targetLabel
 export const templates = $props.templates
 export const externalTemplates = $props.externalTemplates
 export const templateId = $props.templateId
@@ -31,25 +34,25 @@ export const selectedLabels = $props.selectedLabels
       @if(projects.length > 1 || (!project && projects.length))
       <form method="get" action="/issues/new" data-issue-metadata-editor aria-label="{{ targetFormLabel }}">
         <input type="hidden" name="profile" value="{{ profile }}">
-        @if(linear)<input type="hidden" name="tracker" value="linear">@endif
+        @if(!boards)<input type="hidden" name="tracker" value="{{ tracker }}">@endif
         <label for="new-issue-project">{{ targetLabel }}</label>
         <div data-issue-create-select>
           <select id="new-issue-project" name="repository" required>
-            @if(!project)<option value="">Choose @if(linear)a team@else a project@endif</option>@endif
+            @if(!project)<option value="">Choose @if(team)a team@else a project@endif</option>@endif
             @foreach(projects as choice)
               <option value="{{ choice.key }}" @if(choice.key === project?.key)selected@endif>{{ choice.label }}</option>
             @endforeach
           </select>
         </div>
-        <button type="submit" data-issue-button>@if(linear)Use team@else Use project@endif</button>
+        <button type="submit" data-issue-button>@if(team)Use team@else Use project@endif</button>
       </form>
       @endif
-      @if(!projects.length)<p>@if(linear)No Linear teams are bound to trusted projects.@else No trusted Azure Boards projects are available.@endif</p>@endif
+      @if(!projects.length)<p>@if(boards)No trusted Azure Boards projects are available.@else Choose what your projects show in Settings, Issue trackers.@endif</p>@endif
       @if(message)<p role="status">{{ message }}</p>@endif
-      @if(project && linear && !pending && templates.length)
-        <form method="get" action="/issues/new" data-issue-metadata-editor aria-label="Choose a Linear issue template">
+      @if(project && !boards && !pending && templates.length)
+        <form method="get" action="/issues/new" data-issue-metadata-editor aria-label="Choose an issue template">
           <input type="hidden" name="profile" value="{{ profile }}">
-          <input type="hidden" name="tracker" value="linear">
+          <input type="hidden" name="tracker" value="{{ tracker }}">
           <input type="hidden" name="repository" value="{{ project.key }}">
           <input type="hidden" name="workspace" value="{{ project.workspace }}">
           <label for="new-issue-template">Template</label>
@@ -64,10 +67,10 @@ export const selectedLabels = $props.selectedLabels
           <button type="submit" data-issue-button>Load template</button>
         </form>
       @endif
-      @if(linear && !pending && externalTemplates.length)
+      @if(!boards && !pending && externalTemplates.length)
         <div class="flex flex-wrap gap-2">
           @foreach(externalTemplates as template)
-            <a href="{{ template.url }}" data-issue-button target="_blank" rel="noreferrer">{{ template.name }} in Linear</a>
+            <a href="{{ template.url }}" data-issue-button target="_blank" rel="noreferrer">{{ template.name }} in {{ forge }}</a>
           @endforeach
         </div>
       @endif
@@ -82,7 +85,7 @@ export const selectedLabels = $props.selectedLabels
           <input id="new-issue-title" name="title" value="{{ draft.title }}" maxlength="255" required @if(!canCreate || pending)readonly@endif>
           <label for="new-issue-body">Description</label>
           <textarea id="new-issue-body" name="body" rows="5" maxlength="65536" @if(!canCreate || pending)readonly@endif>{{ draft.body }}</textarea>
-          @if(linear)
+          @if(!boards)
             @if(pending)
               @foreach(selectedLabels as key)
                 <input type="hidden" name="labels" value="{{ key }}">
@@ -121,7 +124,7 @@ export const selectedLabels = $props.selectedLabels
           <div data-issue-metadata-editor-actions>
             <a href="{{ listHref }}" data-issue-button>Return to issues</a>
             @if(canCreate)
-              <button type="submit" data-issue-button data-issue-primary>@if(pending)Check @if(linear)Linear@else Azure DevOps@endif@elseif(linear)Create issue@else Create work item@endif</button>
+              <button type="submit" data-issue-button data-issue-primary>@if(pending)Check {{ forge }}@elseif(boards)Create work item@else Create issue@endif</button>
             @endif
           </div>
         </form>

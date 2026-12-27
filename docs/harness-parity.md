@@ -364,6 +364,12 @@ Run `bun --config=/dev/null scripts/drive-licenses.ts` from the Harness root. Se
 
 Run `bun --config=/dev/null scripts/drive-issues.ts` from the Harness root. Set `HARNESS_BROWSER` to `chromium` or `webkit`, `HARNESS_COLOR_SCHEME` to `light` or `dark`, and `HARNESS_SCREENSHOT_DIR` to collect captures. Browser parity CI runs all four combinations and publishes the captures. The fixture serves two GitHub repositories through the test CLI and uses a disposable database and provider.
 
+### Read Jira issues in a trusted project
+
+Open **Settings, Issue trackers** on the Harness host and choose Jira. Enter your site, such as `yourteam.atlassian.net`, the email of your Atlassian account, and an API token without scopes from id.atlassian.com. Then choose the Jira projects each Harness project shows. The token stays in a private file on the host and is sent only to your `atlassian.net` site. Jira Server and Data Center are not supported.
+
+Harness offers the workflow moves Jira allows you from the issue's current status. New issues use the Task type, or the project's first type when it has no Task. In Jira Service Management projects, Harness posts comments as internal notes so customers do not receive them. A description with attachments, mentions, panels, or other formatting Markdown cannot hold is shown but edited in Jira, so nothing in it is lost.
+
 ### Read Linear issues in a trusted project
 
 Open **Settings, Issue trackers** on the Harness host, connect a Linear API key, then choose the teams each project shows. You can connect several workspaces. Harness keeps each key in a private file beside its database, and never sends it to a page or the event log. Giving the key write permissions lets you edit issues too.
