@@ -12,7 +12,6 @@ import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type
 import { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from './composer-image-annotate'
 import { evaluateContextBudget } from './context-budget'
 import { loadCustomFrontend, resolveCustomFrontendAsset } from './custom-frontend'
-import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
 import { parseEpubDocument } from './epub-reader'
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
 import { cancelForgejoAutoMerge, enableForgejoAutoMerge, listGitLabPipelineJobs, retryFailedGitLabPipelineJobs, retryGitLabJob, type ForgejoMergeMethod } from './forge-ci-automerge'
@@ -56,7 +55,6 @@ export const operationRoutes = new Set([
   '/api/settings/import',
   '/api/acp/agents',
   '/api/forges/plan-combined-pr',
-  '/api/desktop/update-check',
   '/api/locale/menus',
   '/api/composer/secrets',
   '/api/composer/attach-folder',
@@ -306,19 +304,6 @@ export async function respondOperations(
       typeof body.issueReference === 'string' ? body.issueReference : undefined,
     )
     return json({ plan })
-  }
-
-  if (url.pathname === '/api/desktop/update-check') {
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
-    const body = await parseJson(request)
-    if (!body || typeof body.currentVersion !== 'string') return json({ error: 'invalid' }, 400)
-    const channel: ReleaseChannel = body.channel === 'beta' ? 'beta' : 'stable'
-    const target = (typeof body.target === 'string' ? body.target : `${process.platform}-${process.arch}`) as DistributionTarget
-    const releases = Array.isArray(body.releases) ? body.releases as ReleaseManifest[] : []
-    return json({
-      bridge: craftUpdaterBridgeConfig({ currentVersion: body.currentVersion, channel }),
-      result: selectUpdateRelease({ currentVersion: body.currentVersion, channel, target, releases }),
-    })
   }
 
   if (url.pathname === '/api/locale/menus') {

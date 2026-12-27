@@ -109,15 +109,6 @@ describe('host-privileged operational HTTP routes', () => {
       expect(prPlan.status).toBe(200)
       expect(await prPlan.json()).toMatchObject({ plan: [{ forge: 'github', repository: 'stacksjs/harness' }] })
 
-      const updateUrl = new URL('http://127.0.0.1/api/desktop/update-check')
-      const updateRes = await respondOperations(stores, state, dbPath, new Request(updateUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ currentVersion: '0.0.31', releases: [] }),
-      }), updateUrl)
-      expect(updateRes.status).toBe(200)
-      expect(await updateRes.json()).toMatchObject({ result: { status: 'up-to-date' } })
-
       const localeUrl = new URL('http://127.0.0.1/api/locale/menus?locale=de')
       const localeRes = await respondOperations(stores, state, dbPath, new Request(localeUrl), localeUrl)
       expect(await localeRes.json()).toMatchObject({ menus: { settings: 'Einstellungen' } })

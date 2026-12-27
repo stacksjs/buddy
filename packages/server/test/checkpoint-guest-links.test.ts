@@ -5,10 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { emptyState } from '@harness/engine'
 import { capture, findOversizedCheckpointFiles } from '../src/checkpoint'
-import { checkMultiMachineUpdates } from '../src/desktop-updater'
 import { OperationStores, respondOperations } from '../src/operations-http'
 
-describe('Checkpoint size guard, guest shared-thread revocation, and retrying multi-machine update checks', () => {
+describe('Checkpoint size guard and guest shared-thread revocation', () => {
   test('skips oversized changing files during checkpoint capture (#50132)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ckpt-size-'))
     try {
@@ -75,31 +74,5 @@ describe('Checkpoint size guard, guest shared-thread revocation, and retrying mu
       stores.close()
       rmSync(dir, { recursive: true, force: true })
     }
-  })
-
-  test('retries transient update check failures and names unreachable machines (#64432)', async () => {
-    let macAttempts = 0
-    const report = await checkMultiMachineUpdates(
-      [
-        { id: 'm1', name: 'Mac Studio', currentVersion: '0.1.0', channel: 'stable', target: 'darwin-arm64' },
-        { id: 'm2', name: 'Linux Box', currentVersion: '0.1.0', channel: 'stable', target: 'linux-x64' },
-      ],
-      async (machine) => {
-        if (machine.id === 'm1') {
-          macAttempts += 1
-          if (macAttempts === 1) throw new Error('ECONNRESET')
-          return []
-        }
-        throw new Error('offline')
-      },
-      { maxRetries: 1, retryDelayMs: 1 },
-    )
-
-    expect(report.checked).toEqual([
-      { id: 'm1', name: 'Mac Studio', attempts: 2, result: { status: 'up-to-date', currentVersion: '0.1.0' } },
-    ])
-    expect(report.failed).toEqual([
-      { id: 'm2', name: 'Linux Box', attempts: 2, error: 'offline' },
-    ])
   })
 })
