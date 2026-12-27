@@ -24,7 +24,7 @@ import { join } from 'node:path'
  * so the codec is scoped to the code that uses it rather than being two more
  * names on `window` that anything could overwrite.
  */
-const ENTRY = `export { applyFollowUpEvent, approvalOutcomeLabel, assistantCitationHref, assistantCitationPreview, assistantPromptText, composeWithAssistantCitations, maxAssistantCitationComment, maxAssistantCitationText, mergeCitedPrompts, splitAssistantCitations, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, encode, decode, terminalExcerptLabel, threadDisplayTitle, validTerminalExcerpts } from '@harness/contract'
+export const codecEntry = `export { applyFollowUpEvent, approvalOutcomeLabel, assistantCitationHref, assistantCitationPreview, assistantPromptText, composeWithAssistantCitations, maxAssistantCitationComment, maxAssistantCitationText, mergeCitedPrompts, splitAssistantCitations, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, encode, decode, terminalExcerptLabel, threadDisplayTitle, validTerminalExcerpts } from '@harness/contract'
 export { clearAssistantSelection, revealAssistantCitation, watchAssistantSelection } from './packages/server/src/browser-assistant-citations'
 export { completeEnvironmentPairing, environmentRouteHref, forgetEnvironmentRoute, moveEnvironmentRoute, nextEnvironmentRoute, resumeEnvironmentRoute, savedEnvironments, startEnvironmentPairing, switchDesktopEnvironment, switchDesktopSsh } from './packages/server/src/browser-environments'
 export { createTerminalDock } from './packages/server/src/browser-terminal-dock'
@@ -114,7 +114,7 @@ export async function buildClientCodec(): Promise<ExternalizedAsset | null> {
           namespace: 'harness-codec',
         }))
         build.onLoad({ filter: /.*/, namespace: 'harness-codec' }, () => ({
-          contents: ENTRY,
+          contents: codecEntry,
           loader: 'ts',
           resolveDir: process.cwd(),
         }))
