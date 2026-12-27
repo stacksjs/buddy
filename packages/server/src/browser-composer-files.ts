@@ -117,8 +117,9 @@ export function createComposerFileActions(options: ComposerFileOptions) {
 
   function add(incoming: File[], replacing?: string): void {
     if (!incoming.length || inputBlocked()) return
-    const current = files().filter(file => file.key !== replacing)
-    if (current.length + incoming.length > MAX_COMPOSER_ATTACHMENTS) {
+    const current = files()
+    const replaced = current.findIndex(file => file.key === replacing)
+    if (current.length - (replaced < 0 ? 0 : 1) + incoming.length > MAX_COMPOSER_ATTACHMENTS) {
       setError(`A message can contain up to ${MAX_COMPOSER_ATTACHMENTS} attachments.`)
       return
     }
@@ -132,11 +133,13 @@ export function createComposerFileActions(options: ComposerFileOptions) {
       return { key, name: file.name, size: file.size, status: 'uploading' }
     })
     setError('')
-    if (replacing) {
-      sources.delete(replacing)
-      void cache.remove(target, replacing).catch(() => {})
+    if (replaced >= 0) {
+      const { key, id } = current[replaced]!
+      sources.delete(key)
+      if (id) releaseComposerUploads(target, [current[replaced]!])
+      void cache.remove(target, key).catch(() => {})
     }
-    setFiles([...current, ...added], target)
+    setFiles(replaced < 0 ? [...current, ...added] : current.toSpliced(replaced, 1, ...added), target)
     for (const file of added) void sendFile(file.key)
   }
 

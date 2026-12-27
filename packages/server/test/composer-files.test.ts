@@ -69,6 +69,21 @@ describe('composer attachments while the host is away', () => {
     expect(sources.has(file!.key)).toBe(true)
   })
 
+  it('puts a replacement where the old file was and deletes the old upload', async () => {
+    const requests: string[] = []
+    globalThis.fetch = (((url: string, init: RequestInit) => {
+      requests.push(init.method + ' ' + url.split('?')[0])
+      return Promise.resolve(Response.json({ id: 'att_new', name: 'drawn.png', size: 5, image: true }))
+    }) as unknown) as typeof fetch
+    const ready = (id: string) => ({ key: id, id, name: id + '.png', size: 5, image: true, status: 'ready' as const })
+    const { actions, files } = harness({ initial: [ready('att_1'), ready('att_2')] })
+    actions.add([attachment('drawn.png')], 'att_1')
+    await settle()
+    await settle()
+    expect(files().map(file => file.id)).toEqual(['att_new', 'att_2'])
+    expect(requests).toEqual(['DELETE /composer-attachments/att_1', 'POST /composer-attachments'])
+  })
+
   it('uploads what was waiting once the host answers, and lets go of the bytes', async () => {
     globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch
     const { actions, files, sources } = harness()

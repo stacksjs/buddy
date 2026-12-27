@@ -1144,6 +1144,7 @@ defineClientPayload({
   @endif
 
   @includeWhen(activeSession && !workflowThreadPane, '../partials/harness-thread-actions')
+  @includeWhen(canCompose, '../partials/harness-image-annotation')
   @includeWhen(activeSession && !workflowThreadPane, '../partials/harness-thread-arrangement')
   @includeWhen(activeSession, '../partials/harness-conversation-rewind')
 
@@ -2796,6 +2797,96 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   let composerFileStatus
   const composerFiles = derived(() => Array.isArray(composerDraft()?.files) ? composerDraft().files : [])
   const composerFilesError = state('')
+  const imageAnnotationDialog = useRef('imageAnnotationDialogBox')
+  const imageAnnotationCanvas = useRef('imageAnnotationCanvasBox')
+  const imageLabel = useRef('imageLabelBox')
+  const imageAnnotationState = state(null)
+  const imageAnnotationColors = state([])
+  const imageAnnotationName = state('')
+  const imageAnnotationError = state('')
+  const imageAnnotationBusy = state(false)
+  const imageAnnotation = state(null)
+  let imageAnnotationKey = ''
+  let imageAnnotationTrigger = null
+
+  async function openImageAnnotation(file, event) {
+    if (imageAnnotationKey) return
+    imageAnnotationKey = file.key
+    imageAnnotationTrigger = event.currentTarget
+    imageAnnotationName.set(file.name)
+    imageAnnotationError.set('')
+    imageAnnotationColors.set(composerDraftTools.IMAGE_MARK_COLORS)
+    imageAnnotationDialog.current?.showModal()
+    try {
+      const response = await fetch(composerFileActions().preview(file.id))
+      if (!response.ok) throw new Error()
+      const image = await response.blob()
+      const opened = await composerDraftTools.createImageAnnotation(imageAnnotationCanvas.current, new File([image], file.name, { type: image.type }), (next) => {
+        const labelling = !imageAnnotationState()?.label && next.label
+        imageAnnotationState.set(next)
+        if (!labelling || !imageLabel.current) return
+        imageLabel.current.value = ''
+        void nextTick(() => imageLabel.current?.focus())
+      })
+      if (imageAnnotationKey === file.key) imageAnnotation.set(opened)
+      else opened.dispose()
+    }
+    catch { imageAnnotationError.set('Could not open this image for drawing.') }
+  }
+
+  function imageLabelStyle() {
+    const label = imageAnnotationState()?.label
+    return label ? { left: `min(${label.left * 100}%, max(0px, 100% - 12rem))`, top: label.top > 0.5 ? `calc(${label.top * 100}% - 2.75rem)` : `calc(${label.top * 100}% + 2rem)` } : {}
+  }
+
+  function imageAnnotationKeydown(event) {
+    const annotation = imageAnnotation()
+    if (event.isComposing || !annotation) return
+    if (event.target === imageLabel.current) {
+      if (event.key !== 'Enter' && event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Enter') annotation.finishLabel()
+      else annotation.undo()
+      imageAnnotationDialog.current?.querySelector('[data-image-tool="text"]')?.focus()
+      return
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
+      event.preventDefault()
+      if (imageAnnotationState()?.canUndo) annotation.undo()
+    }
+    const tool = { d: 'draw', a: 'arrow', t: 'text', e: 'erase' }[event.key.toLowerCase()]
+    if (tool && !event.metaKey && !event.ctrlKey && !event.altKey) annotation.setTool(tool)
+  }
+
+  async function closeImageAnnotation() {
+    if (imageAnnotationBusy()) return
+    if (imageAnnotationState()?.drawn && !await stxConfirm('Discard this drawing?', { confirmText: 'Discard drawing', cancelText: 'Keep drawing' })) return
+    imageAnnotationDialog.current?.close()
+  }
+
+  async function saveImageAnnotation() {
+    if (!imageAnnotation() || imageAnnotationBusy()) return
+    imageAnnotationBusy.set(true)
+    imageAnnotationError.set('')
+    try {
+      const drawn = await imageAnnotation().save()
+      if (drawn) composerFileActions()?.add([drawn], imageAnnotationKey)
+      imageAnnotationTrigger = promptRef.current
+      imageAnnotationDialog.current?.close()
+    }
+    catch (error) { imageAnnotationError.set(error.message) }
+    finally { imageAnnotationBusy.set(false) }
+  }
+
+  function releaseImageAnnotation() {
+    imageAnnotation()?.dispose()
+    imageAnnotation.set(null)
+    imageAnnotationKey = ''
+    imageAnnotationState.set(null)
+    imageAnnotationTrigger?.focus({ preventScroll: true })
+    imageAnnotationTrigger = null
+  }
   const composerFilesPending = derived(() => !editingFollowUp() && composerFiles().some(file => file.status !== 'ready'))
   const composerTerminalExcerpts = derived(() => editingFollowUp()
     ? editingFollowUp().terminalExcerpts ?? []

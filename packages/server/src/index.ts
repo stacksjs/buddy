@@ -64,8 +64,6 @@ export { buildSanitizedDiagnosticTrace, FEEDBACK_CATEGORIES, FeedbackStore, sani
 export type { DiagnosticTrace, FeedbackCategory, FeedbackReport } from './feedback'
 export { hasOnlyPairedSurrogates, isValidGitRefName, SecretRequestStore, ThreadMetadataMutationStore, validateWorktreeHandoffInput } from './agent-self-mcp'
 export type { NormalizedWorktreeHandoff, SecretRequestDescriptor, ThreadMetadataAction, ThreadMetadataMutationResult, WorktreeHandoffInput } from './agent-self-mcp'
-export { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from './composer-image-annotate'
-export type { ImageAnnotation } from './composer-image-annotate'
 export { loadCustomFrontend, resolveCustomFrontendAsset } from './custom-frontend'
 export type { CustomFrontendManifest, LoadedCustomFrontend } from './custom-frontend'
 export { isEpubFilePath, normalizeArchiveEntryPath, parseEpubDocument, readZipEntries } from './epub-reader'
