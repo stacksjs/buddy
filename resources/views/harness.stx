@@ -7258,7 +7258,9 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const speed = model?.speedTiers.find(tier => tier.id === draftSpeed())?.name || (draftSpeed() ? pickerEffortLabel(draftSpeed()) : '')
     const modelId = draftModel()
     const fallbackName = namedDraftModel() || (modelId === 'default' && (draftIsKiro() || draftHasOwnEffort()) ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : modelId)
-    return model ? [model.name, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
+    // An agent's own "Default" says nothing about which agent it belongs to.
+    const modelName = model?.id === 'default' ? DRIVER_LABELS[draftProvider().split(':')[0]] + ' default' : model?.name
+    return model ? [modelName, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
       : fallbackName ? [fallbackName, agent, effort ? pickerEffortLabel(effort) : '', speed].filter(Boolean).join(' · ')
         : selectedDraftAccount()?.name || DRIVER_LABELS[draftProvider().split(':')[0]]
   })

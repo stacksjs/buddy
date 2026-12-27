@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
+import { launchBrowser } from './support/browser'
 import { ClaudeDriver } from '../packages/drivers/src/claude'
 import { CodexDriver } from '../packages/drivers/src/codex'
 import { registry } from '../packages/drivers/src/registry'
@@ -233,7 +234,7 @@ try {
   const at = 1770000000000
   await host.engine.dispatch({ id: 'history-project', at, command: { type: 'workspace.register', path: projectPath, trusted: true } })
   await host.engine.dispatch({ id: 'history-session', at, command: { type: 'session.create', workspaceId, driverKind: source } })
-  browser = await browserType.launch()
+  browser = await launchBrowser(browserType)
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme, reducedMotion: 'reduce' })
   let modelReads = 0
   page.on('request', (request) => {
@@ -252,11 +253,10 @@ try {
   await page.locator('[data-model-picker-trigger]').click()
   const picker = page.getByRole('dialog', { name: 'Agent and model' })
   await picker.getByRole('button', { name: target.kind === 'codex' ? /^Codex/u : target.kind === 'pi' ? /^Pi/u : /^Claude Code/u }).click()
-  if (target.kind === 'pi') {
-    await picker.locator('[data-draft-model-option]').filter({ hasText: 'Fixture' }).click()
-    await picker.getByRole('button', { name: 'Done', exact: true }).click()
-  }
-  else await picker.getByRole('button', { name: 'Provider default', exact: true }).click()
+  const models = picker.locator('[data-draft-model-option]')
+  await (target.kind === 'pi' ? models.filter({ hasText: 'Fixture' }) : models.first()).click()
+  // The picker stays open for a model with more to choose, such as its effort.
+  if (target.kind !== 'codex') await picker.getByRole('button', { name: 'Done', exact: true }).click()
   await page.locator('[data-prompt]').fill(prompt)
   const modelLabel = page.locator('[data-model-picker-label]').filter({ hasText: /^Fixture/u })
   const pickerReads = modelReads
