@@ -90,12 +90,16 @@ it('disconnects a client that falls behind so it can resume', async () => {
     const ended = new Promise<void>(resolve => socket.once('close', () => resolve()))
     for (const sessionId of threads) socket.write(mask(encode({ t: 'subscribe', sessionId })))
     await Bun.sleep(500)
-    // Reading again drains what was queued, ending in the close frame.
-    let tail = Buffer.alloc(0)
-    socket.on('data', (data) => { tail = Buffer.concat([tail, data as Buffer]).subarray(-64) })
+    // The host hangs up instead of dropping an event and carrying on. A full
+    // buffer may have no room for the close reason, so only the end is certain.
     socket.resume()
     await ended
-    expect(tail.toString('latin1')).toContain('The connection fell behind.')
+
+    const again = await TestClient.connect(url())
+    await again.until('ready')
+    again.send({ t: 'subscribe', sessionId: threads.at(-1) })
+    expect((await again.until('event')).event.seq).toBe(1)
+    again.close()
   }
   finally { socket.destroy() }
 }, 30_000)
