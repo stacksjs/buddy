@@ -10,6 +10,7 @@ import { SecretRequestStore, ThreadMetadataMutationStore, validateWorktreeHandof
 import { discoverBrowserProfiles } from './browser-profile-import'
 import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type NextPromptContext } from './composer-enhancements'
 import { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from './composer-image-annotate'
+import { evaluateContextBudget } from './context-budget'
 import { loadCustomFrontend, resolveCustomFrontendAsset } from './custom-frontend'
 import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
 import { parseEpubDocument } from './epub-reader'
@@ -27,16 +28,20 @@ import { loadEffectivePolicy } from './managed-policy'
 import { detectMcpAuthWarning } from './mcp-warning-auth'
 import { MILESTONE_KINDS, MilestoneHub, type MilestoneKind } from './milestones'
 import { renderNotebookPreview } from './notebook-preview'
+import { discoverLocalDevPorts } from './port-scanner'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
 import { evaluatePrWatchSnapshot, PrWatchStore, type PrWatchSnapshot, type PrWatchTrigger } from './pr-watch-and-recovery'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
+import { loadWorkspacePromptTemplates, renderPromptTemplate } from './prompt-templates'
 import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
+import { formatToolchainSummary, probeRuntimeToolchain } from './runtime-toolchain'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { aggregateProjectRepositories, summarizeSessionSubagents, type ProjectRepoStatusInput } from './subagents-and-multirepo'
 import { cleanDictationTranscript, synthesizeThreadTitle } from './text-helpers'
 import { normalizeQuestionTopic, resolveThreadMcpServers, resolveThreadSkills, ThreadCapabilitiesStore } from './thread-capabilities'
+import { buildThreadExportBundle, renderThreadMarkdown, safeExportFilename, validateImportedThreadBundle } from './thread-export'
 import { applySavedView, SavedViewStore, ThreadTagStore, type SavedViewFilter } from './thread-tags-and-views'
 import { pickNextActionableThread, planBulkThreadActions, ThreadGroupStore, threadOpenHref, type BulkThreadAction } from './thread-workflows'
 import { prepareReadAloudSegments, renderTableAsSvgImage } from './transcript-read-aloud'
@@ -93,6 +98,13 @@ export const operationRoutes = new Set([
   '/api/threads/subagents',
   '/api/projects/repositories-summary',
   '/api/text/prepare',
+  '/api/host/toolchain',
+  '/api/preview/ports',
+  '/api/prompt-templates',
+  '/api/prompt-templates/render',
+  '/api/threads/context-budget',
+  '/api/threads/export',
+  '/api/threads/import',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -1119,6 +1131,122 @@ export async function respondOperations(
       return json({ text: cleanDictationTranscript(body.text, cue) })
     }
     return json({ title: synthesizeThreadTitle(body.text) })
+  }
+
+  if (url.pathname === '/api/host/toolchain') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const toolchain = probeRuntimeToolchain()
+    return json({ toolchain, summary: formatToolchainSummary(toolchain) })
+  }
+
+  if (url.pathname === '/api/preview/ports') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const selfPort = Number(url.port || 0)
+    const httpOnly = url.searchParams.get('all') !== '1'
+    const ports = discoverLocalDevPorts({
+      excludePorts: selfPort > 0 ? [selfPort] : [],
+      httpOnly,
+    })
+    return json({ ports })
+  }
+
+  if (url.pathname === '/api/prompt-templates') {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+    const workspaceId = Number(url.searchParams.get('workspace') ?? '0')
+    const workspace = workspaceId > 0 ? state.workspaces.get(workspaceId) : undefined
+    const templates = loadWorkspacePromptTemplates(workspace?.path)
+    return json({ templates })
+  }
+
+  if (url.pathname === '/api/prompt-templates/render') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.id !== 'string') return json({ error: 'invalid' }, 400)
+    const workspaceId = typeof body.workspaceId === 'number' ? body.workspaceId : 0
+    const workspace = workspaceId > 0 ? state.workspaces.get(workspaceId) : undefined
+    const templates = loadWorkspacePromptTemplates(workspace?.path)
+    const template = templates.find(t => t.id === body.id)
+    if (!template) return json({ error: 'not-found' }, 404)
+    const values: Record<string, string | undefined> = {}
+    if (body.values && typeof body.values === 'object' && !Array.isArray(body.values)) {
+      for (const [k, v] of Object.entries(body.values as Record<string, unknown>)) {
+        if (typeof v === 'string') values[k] = v
+      }
+    }
+    return json({ rendered: renderPromptTemplate(template, values) })
+  }
+
+  if (url.pathname === '/api/threads/context-budget') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.model !== 'string') return json({ error: 'invalid' }, 400)
+    const report = evaluateContextBudget({
+      model: body.model,
+      maxTokensOverride: typeof body.maxTokensOverride === 'number' ? body.maxTokensOverride : undefined,
+      systemTokens: typeof body.systemTokens === 'number' ? body.systemTokens : 0,
+      conversationTokens: typeof body.conversationTokens === 'number' ? body.conversationTokens : 0,
+      toolOutputTokens: typeof body.toolOutputTokens === 'number' ? body.toolOutputTokens : 0,
+      attachmentTokens: typeof body.attachmentTokens === 'number' ? body.attachmentTokens : 0,
+      turnCount: typeof body.turnCount === 'number' ? body.turnCount : 0,
+    })
+    return json({ budget: report })
+  }
+
+  if (url.pathname === '/api/threads/export') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.sessionId !== 'number') return json({ error: 'invalid' }, 400)
+    const session = state.sessions.get(body.sessionId)
+    if (!session) return json({ error: 'missing-session' }, 404)
+    const workspace = state.workspaces.get(session.workspaceId)
+    const bundle = buildThreadExportBundle({
+      id: session.id,
+      title: session.title || `Thread ${session.id}`,
+      provider: session.driver,
+      model: session.model ?? '',
+      workspacePath: workspace?.path,
+      tags: [],
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      turns: session.turns.map(t => ({
+        id: t.id,
+        prompt: t.prompt,
+        response: t.output ?? '',
+        status: t.status,
+        createdAt: t.startedAt,
+        completedAt: t.endedAt ?? null,
+        inputTokens: t.usage?.inputTokens ?? 0,
+        outputTokens: t.usage?.outputTokens ?? 0,
+        costMicros: t.usage?.costMicros ?? 0,
+        toolCalls: t.toolCalls.map(tc => ({
+          name: tc.name,
+          status: tc.status,
+          summary: tc.detail,
+        })),
+      })),
+    })
+    const format = body.format === 'md' || body.format === 'markdown' ? 'md' : 'json'
+    if (format === 'md') {
+      const markdown = renderThreadMarkdown(bundle)
+      return new Response(markdown, {
+        status: 200,
+        headers: {
+          ...headers,
+          'content-type': 'text/markdown; charset=utf-8',
+          'content-disposition': `attachment; filename="${safeExportFilename(bundle.thread.title, 'md')}"`,
+        },
+      })
+    }
+    return json({ filename: safeExportFilename(bundle.thread.title, 'json'), bundle })
+  }
+
+  if (url.pathname === '/api/threads/import') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || !('payload' in body)) return json({ error: 'invalid' }, 400)
+    const result = validateImportedThreadBundle(body.payload)
+    if (!result.ok) return json({ error: result.error }, 400)
+    return json({ bundle: result.bundle, warnings: result.warnings })
   }
 
   // Keep private LAN helper referenced for environment link validation consumers.
