@@ -5,6 +5,7 @@ import type { HarnessClient } from '@harness/client'
 import { derivedId } from '@harness/engine'
 import { ExitCode } from '@stacksjs/types'
 import { connect } from '../Support/client'
+import { hostSocket } from '../Support/engine'
 
 /**
  * Drive one agent turn from the terminal.
@@ -22,7 +23,7 @@ function commandId(prefix: string): string {
 export default function (cli: CLI) {
   cli
     .command('harness:run <prompt>', 'Run one agent turn against a workspace')
-    .option('--url [url]', 'Server websocket URL', { default: 'ws://127.0.0.1:3789/ws' })
+    .option('--url <url>', 'Server websocket URL (default: the running host)')
     .option('--profile [name]', 'Profile to create the workspace under', { default: 'CLI' })
     .option('--path [path]', 'Workspace path', { default: process.cwd() })
     .option('--yes', 'Approve tool calls automatically', { default: false })
@@ -32,7 +33,7 @@ export default function (cli: CLI) {
     .option('--isolate', 'Run in a Git worktree on its own branch', { default: false })
     .option('--base <branch>', 'Base branch for the isolated checkout')
     .option('--repositories <json>', 'Project-relative repository keys as a JSON array')
-    .action(async (prompt: string, options: { url: string, profile: string, path: string, yes: boolean, driver: string, model?: string, isolate?: boolean, providerInstance?: string, base?: string, repositories?: string }) => {
+    .action(async (prompt: string, options: { url?: string, profile: string, path: string, yes: boolean, driver: string, model?: string, isolate?: boolean, providerInstance?: string, base?: string, repositories?: string }) => {
       let selection: WorktreeSelection | undefined
       if (options.base || options.repositories !== undefined) {
         if (!options.isolate) {
@@ -56,11 +57,12 @@ export default function (cli: CLI) {
         process.exit(ExitCode.FatalError)
       }
       let client: HarnessClient
+      const url = options.url ?? hostSocket()
       try {
-        client = await connect(options.url)
+        client = await connect(url)
       }
       catch {
-        console.error(`Could not reach the harness server at ${options.url}.`)
+        console.error(`Could not reach the harness server at ${url}.`)
         console.error('Start it with `./buddy harness:serve`.')
         process.exit(ExitCode.FatalError)
       }

@@ -85,6 +85,9 @@ export class SqliteStore implements EngineStore {
     // command appends.
     this.db.exec('PRAGMA journal_mode = WAL')
     this.db.exec('PRAGMA foreign_keys = ON')
+    // Harness opens this file from several places: the thread index, saved
+    // accounts, a CLI command. Wait for their write rather than fail ours.
+    this.db.exec('PRAGMA busy_timeout = 5000')
   }
 
   close(): void {

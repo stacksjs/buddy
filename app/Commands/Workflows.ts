@@ -1,16 +1,17 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
 import { readLocalToken } from '@harness/server'
+import { hostOrigin } from '../Support/engine'
 
 type Options = { port?: number | string }
 type StartOptions = Options & { input?: string, key?: string }
 
 async function call(profile: string, path: string, options: Options, query: Record<string, string> = {}, body?: object) {
   try {
-    const port = Number(options.port ?? 3789)
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Choose a host port between 1 and 65535.')
+    const port = Number(options.port)
+    if (options.port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('Choose a host port between 1 and 65535.')
     if (!/^[1-9]\d*$/u.test(profile)) throw new Error('Use a profile ID from ./buddy profiles:list.')
-    const url = new URL('http://127.0.0.1:' + port + '/workflows' + path)
+    const url = new URL((options.port === undefined ? hostOrigin() : 'http://127.0.0.1:' + port) + '/workflows' + path)
     url.search = new URLSearchParams({ ...query, profile }).toString()
     const token = await readLocalToken()
     const response = await fetch(url, {

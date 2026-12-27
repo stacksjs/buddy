@@ -115,7 +115,7 @@ export default function (cli: CLI) {
   cli
     .command('mcp:secrets [profile]', 'Audit secret references (${VAR}, op://, secret://) across MCP servers')
     .action(async (profile?: string) => {
-      const { resolveForDriverAsync, secretReferencesOf } = await import('@harness/server')
+      const { resolveForDriver, secretReferencesOf } = await import('@harness/server')
       const engine = await boot()
       const wanted = profile ? Number(profile) : null
       let missingTotal = 0
@@ -127,8 +127,8 @@ export default function (cli: CLI) {
           console.log('   no secret references')
           continue
         }
-        const resolved = await resolveForDriverAsync(p.mcpServers)
-        const missingSet = new Set(resolved.missing.map(m => m.raw))
+        const resolved = await resolveForDriver(p.mcpServers)
+        const missingSet = new Set(resolved.unavailable.flatMap(entry => entry.missing.map(ref => ref.raw)))
         for (const { server, ref } of refs) {
           const ok = !missingSet.has(ref.raw)
           if (!ok) missingTotal++

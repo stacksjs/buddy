@@ -1,6 +1,7 @@
 import type { ClientCommand, CommandEnvelope } from '@harness/contract'
+import { claimDatabase, runningHost } from '@harness/engine'
 import { connect } from './client'
-import { boot } from './engine'
+import { boot, DB_PATH, hostSocket } from './engine'
 
 /**
  * Dispatch a command the way the architecture already claims it works.
@@ -17,9 +18,10 @@ import { boot } from './engine'
  * a token the server still honours, and a newly added MCP server go unused
  * until someone restarted.
  *
- * So: through the socket when a server is listening, and straight to the log
- * when one is not. Both paths write the same events in the same order — the
- * difference is only whether the process holding the read model finds out.
+ * So: through the socket when a host owns the database, and straight to the log
+ * when none does. The database's lease is what says which, and where the host
+ * answers; guessing a port would write behind the back of a host on another
+ * one. Both paths write the same events in the same order.
  *
  * ## Why not have the server watch the log instead
  *
@@ -38,24 +40,14 @@ export interface DispatchResult {
   seqs: number[]
 }
 
-export const DEFAULT_URL = 'ws://127.0.0.1:3789/ws'
-
 export async function dispatch(
   envelope: CommandEnvelope & { command: ClientCommand },
-  url: string = DEFAULT_URL,
+  url?: string,
 ): Promise<DispatchResult> {
-  let client: Awaited<ReturnType<typeof connect>> | null = null
-  try {
-    client = await connect(url)
-  }
-  catch {
-    // No server. Fall through — the log is still the source of truth, and a
-    // command that only fails because nothing happens to be listening would be
-    // a worse tool than one that works offline.
-    client = null
-  }
-
-  if (client) {
+  const { running, host } = runningHost(DB_PATH)
+  if (url === undefined && running && !host) throw new Error('Harness is still starting. Try again in a moment.')
+  if (url !== undefined || running) {
+    const client = await connect(url ?? hostSocket())
     try {
       const ack = await client.dispatch(envelope.id, envelope.command)
       return { via: 'server', replayed: ack.replayed, seqs: ack.seqs }
@@ -65,7 +57,14 @@ export async function dispatch(
     }
   }
 
-  const engine = await boot()
-  const result = await engine.dispatch(envelope)
-  return { via: 'log', replayed: result.replayed, seqs: result.events.map(event => event.seq) }
+  // Held for the write, so a host cannot start halfway through it.
+  const lease = claimDatabase(DB_PATH)
+  try {
+    const engine = await boot()
+    const result = await engine.dispatch(envelope)
+    return { via: 'log', replayed: result.replayed, seqs: result.events.map(event => event.seq) }
+  }
+  finally {
+    lease.release()
+  }
 }

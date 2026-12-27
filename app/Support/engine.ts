@@ -1,5 +1,5 @@
 import type { Engine as EngineType } from '@harness/engine'
-import { Engine, reduce, SqliteStore } from '@harness/engine'
+import { Engine, reduce, runningHost, SqliteStore } from '@harness/engine'
 
 /**
  * The engine, for commands that run outside the server.
@@ -19,6 +19,16 @@ export async function boot(): Promise<EngineType> {
   const engine = new Engine({ store: new SqliteStore(DB_PATH), reducer: reduce })
   await engine.hydrate()
   return engine
+}
+
+/** Where the host that owns this project's database answers, or the usual address when none runs. */
+export function hostOrigin(): string {
+  return runningHost(DB_PATH).host?.url ?? 'http://127.0.0.1:3789'
+}
+
+/** The same host's websocket. */
+export function hostSocket(): string {
+  return `${hostOrigin().replace(/^http/u, 'ws')}/ws`
 }
 
 /**

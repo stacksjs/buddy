@@ -19,8 +19,8 @@ import { ChatGptCredentialStore, driverKinds, providerConfigPath, resolveDriver 
 import type { DoomedWorktree } from './runtime'
 import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers } from '@harness/contract'
 import { findDenShell } from './pty'
-import type { EventLogCursor, HarnessState, SessionState } from '@harness/engine'
-import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, workspaceSettings } from '@harness/engine'
+import type { EventLogCursor, HarnessState, HostLease, SessionState } from '@harness/engine'
+import { checkpointReviewRepositories, claimDatabase, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, workspaceSettings } from '@harness/engine'
 import { AccessControl, isLoopbackHost, matchesLoopbackTlsOrigin, sessionCookie, writeLocalToken } from './access'
 import { toSvg } from 'ts-qr-codes'
 import type { DesktopTailnetState, EnvironmentRouteFailure } from './direct-environment'
@@ -232,7 +232,12 @@ export interface HarnessServer {
    * cold start when that window's page checks in.
    */
   markWindowSpawned: () => void
-  stop: () => void
+  /**
+   * Stop answering and release the database at once. The promise resolves when
+   * the agents this host started have exited, which a process should wait for
+   * before it ends or they are left running with nobody attached.
+   */
+  stop: () => Promise<void>
 }
 
 async function projectDirectory(path: string): Promise<string> {
@@ -249,7 +254,19 @@ async function projectDirectory(path: string): Promise<string> {
   throw new Error('The host could not open that folder.')
 }
 
+/** Start a host. It owns its database until `stop()`, and refuses one another host owns. */
 export async function serve(options: ServeOptions = {}): Promise<HarnessServer> {
+  let lease: HostLease | undefined
+  try {
+    return await startHost(options, path => lease = claimDatabase(path))
+  }
+  catch (error) {
+    lease?.release()
+    throw error
+  }
+}
+
+async function startHost(options: ServeOptions, claim: (databasePath: string) => HostLease): Promise<HarnessServer> {
   const port = options.port ?? 3789
   const hostname = options.hostname ?? '127.0.0.1'
   const remote = options.remote === true
@@ -282,6 +299,7 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
 
   // After the bind check, so a refused start leaves no database behind.
   const databasePath = options.databasePath ?? 'database/stacks.sqlite'
+  const lease = claim(databasePath)
   const attachments = new QuestionAttachments(resolve(databasePath + '.harness-attachments'))
   const composerAttachments = new ComposerAttachments(resolve(databasePath + '.harness-composer-files'), () => engine.current)
   const attachmentOwners = new WeakMap<CommandEnvelope, string>()
@@ -4410,6 +4428,19 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
     },
   })
 
+  const closeStores = () => {
+    savedProviders.close()
+    projectScripts.close()
+    projectSetup.close()
+    mcpIntegrations.close()
+    operationStores.close()
+    projectClones.close()
+    workflows?.stop()
+    threadSearchHistory.close()
+    threadMessageIndex.close()
+    store.close()
+  }
+
   // Opened last: a relay that starts advertising a URL before the socket is
   // listening would hand out an address that 502s for its first requests.
   let tunnel: Awaited<ReturnType<typeof openTunnel>> | null = null
@@ -4428,16 +4459,7 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
       // open. A caller that catches this and retries would otherwise find its
       // own port in use, by itself.
       server.stop(true)
-      savedProviders.close()
-      projectScripts.close()
-      projectSetup.close()
-      mcpIntegrations.close()
-      operationStores.close()
-      projectClones.close()
-      workflows?.stop()
-      threadSearchHistory.close()
-      threadMessageIndex.close()
-      store.close()
+      closeStores()
       throw error
     }
   }
@@ -4451,6 +4473,9 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
   projectClones.recover()
   for (const continuation of restartContinuations) startTurn(continuation.sessionId, continuation)
   workflows?.wake()
+  const reachable = hostname === '0.0.0.0' ? '127.0.0.1' : hostname === '::' ? '::1' : hostname
+  lease.announce(`http://${reachable.includes(':') ? `[${reachable}]` : reachable}:${server.port}`)
+  let stopped: Promise<void> | undefined
   return {
     server,
     engine,
@@ -4463,8 +4488,7 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
       nativeColdStartMs = undefined
       nativeProbe = null
     },
-    stop: () => {
-      if (closing) return
+    stop: () => stopped ??= (() => {
       closing = true
       syncSleepInhibitor()
       clearTimeout(maintenanceTimer)
@@ -4472,23 +4496,15 @@ export async function serve(options: ServeOptions = {}): Promise<HarnessServer> 
       clearInterval(composerStashTimer)
       for (const timer of compactTimers.values()) clearTimeout(timer)
       compactTimers.clear()
-      void tunnel?.close()
-      void runtime.stopAll()
+      const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll()])
       settlementAbort.abort()
       terminals.shutdown()
       previewTunnels.endMatching(() => true, 'Host is closing.')
       previewBrowser?.stop()
       server.stop(true)
-      savedProviders.close()
-      projectScripts.close()
-      projectSetup.close()
-      mcpIntegrations.close()
-      operationStores.close()
-      projectClones.close()
-      workflows?.stop()
-      threadSearchHistory.close()
-      threadMessageIndex.close()
-      store.close()
-    },
+      closeStores()
+      lease.release()
+      return ending.then(() => {})
+    })(),
   }
 }

@@ -2,6 +2,7 @@ import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
 import { localTokenPath, serve } from '@harness/server'
 import { lanAddress } from '../Support/network'
+import { stopOnSignal } from '../Support/shutdown'
 import { ensureTailscaleHttps, tailscalePort } from '../Support/tailscale'
 
 /**
@@ -27,12 +28,7 @@ export default function (cli: CLI) {
       const reservation = Bun.listen({ hostname: '127.0.0.1', port, socket: { data() {} } })
       reservation.stop()
       let host: Awaited<ReturnType<typeof serve>> | undefined
-      const stop = () => {
-        host?.stop()
-        process.exit(0)
-      }
-      process.once('SIGINT', stop)
-      process.once('SIGTERM', stop)
+      const stop = stopOnSignal(() => host)
       process.stdin.once('end', stop)
       process.stdin.resume()
       host = await serve({ port, hostname: '127.0.0.1', remote: true })
@@ -54,7 +50,7 @@ export default function (cli: CLI) {
       const hostname = options.host ?? (options.remote ? '0.0.0.0' : '127.0.0.1')
       const remote = options.remote === true || options.tailscaleServe === true
 
-      const { engine, access, tunnelUrl, server } = await serve({
+      const host = await serve({
         port,
         hostname,
         remote,
@@ -63,6 +59,9 @@ export default function (cli: CLI) {
         console.error(error instanceof Error ? error.message : String(error))
         return process.exit(1)
       })
+      // Bun keeps the process alive for the listening socket; nothing to await.
+      stopOnSignal(() => host)
+      const { engine, access, tunnelUrl, server } = host
 
       const localPort = server.port ?? port
       let tailnet: string | undefined
@@ -100,8 +99,5 @@ export default function (cli: CLI) {
           console.log(`  Anyone with that URL reaches the pairing page — and nothing else without a code.`)
         }
       }
-
-      // Bun keeps the process alive for the listening socket; nothing to await.
-      process.on('SIGINT', () => process.exit(0))
     })
 }

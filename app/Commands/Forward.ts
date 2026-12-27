@@ -1,18 +1,19 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
 import { isLoopbackHost, readLocalToken } from '@harness/server'
+import { hostOrigin } from '../Support/engine'
 import { listPreviewForwards, openPreviewForward, pairPreviewForward, previewHost } from '../Support/preview-forward'
 
 export default function (cli: CLI) {
   cli.command('harness:forward <session> [port]', 'List preview ports or forward one to this machine')
-    .option('--url <url>', 'Harness host origin', { default: 'http://127.0.0.1:3789' })
+    .option('--url <url>', 'Harness host origin (default: the host running here)')
     .option('--local-port <port>', 'Local port, or 0 to select a free port', { default: '0' })
     .option('--token-file <path>', 'File containing an existing Harness device token')
     .option('--pair', 'Enter a one-time code from the Harness host')
     .option('--pick', 'Choose a port from the discovered list')
-    .action(async (session: string, port: string | undefined, options: { url: string, localPort: string, tokenFile?: string, pair?: boolean, pick?: boolean }) => {
+    .action(async (session: string, port: string | undefined, options: { url?: string, localPort: string, tokenFile?: string, pair?: boolean, pick?: boolean }) => {
       try {
-        const origin = previewHost(options.url)
+        const origin = previewHost(options.url ?? hostOrigin())
         if (options.tokenFile && options.pair) throw new Error('Choose either --pair or --token-file.')
         if (port !== undefined && options.pick) throw new Error('Omit the port to use --pick.')
         const token = options.pair ? await pairPreviewForward(origin, prompt('Harness pairing code') ?? '')

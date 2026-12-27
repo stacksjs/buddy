@@ -43,6 +43,8 @@ database/stacks_testing.sqlite
 database/stacks.sqlite
 database/*.sqlite-wal
 database/*.sqlite-shm
+database/*.sqlite.host-lock*
+database/*.sqlite.host.json
 database/*.sqlite.harness-environment-id
 database/*.sqlite.harness-environment-id.*.tmp
 *.harness-attachments/

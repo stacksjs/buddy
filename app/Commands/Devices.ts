@@ -4,7 +4,7 @@ import { environmentDescriptorPath } from '@harness/contract'
 import { readLocalToken } from '@harness/server'
 import { toTerminal } from 'ts-qr-codes'
 import { dispatch } from '../Support/dispatch'
-import { boot, commandId } from '../Support/engine'
+import { boot, commandId, hostOrigin } from '../Support/engine'
 import { ensureTailscaleHttps, tailscalePort } from '../Support/tailscale'
 
 /**
@@ -74,15 +74,15 @@ async function mintCode(url: string, address?: string, httpsPort?: number): Prom
 export default function (cli: CLI) {
   cli
     .command('harness:pair', 'Create a one-time pairing invitation for another device')
-    .option('--url <url>', 'Local Harness server URL', { default: 'http://127.0.0.1:3789' })
+    .option('--url <url>', 'Local Harness server URL (default: the running host)')
     .option('--address <address>', 'Reachable address to include in the link and QR code')
     .option('--tailscale', 'Publish a private Tailscale HTTPS route for the running host')
     .option('--tailscale-serve-port <port>', 'Tailscale HTTPS port', { default: 443 })
-    .action(async (options: { url: string, address?: string, tailscale?: boolean, tailscaleServePort?: string | number }) => {
+    .action(async (options: { url?: string, address?: string, tailscale?: boolean, tailscaleServePort?: string | number }) => {
       try {
         if (options.tailscale && options.address) throw new Error('Choose either --tailscale or --address.')
         const httpsPort = options.tailscale ? tailscalePort(options.tailscaleServePort) : undefined
-        await mintCode(options.url.replace(/\/$/u, ''), options.address, httpsPort)
+        await mintCode((options.url ?? hostOrigin()).replace(/\/$/u, ''), options.address, httpsPort)
       }
       catch (error) {
         console.error(error instanceof Error ? error.message : String(error))
@@ -110,8 +110,8 @@ export default function (cli: CLI) {
 
   cli
     .command('harness:revoke <deviceId>', "Withdraw a device's access")
-    .option('--url [url]', 'Server websocket URL', { default: 'ws://127.0.0.1:3789/ws' })
-    .action(async (deviceId: string, options: { url: string }) => {
+    .option('--url <url>', 'Server websocket URL (default: the running host)')
+    .action(async (deviceId: string, options: { url?: string }) => {
       const engine = await boot()
       const device = engine.current.devices.get(deviceId)
       if (!device) {

@@ -10,6 +10,7 @@ import { homedir, release } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as pause } from 'node:timers/promises'
+import { runningHost } from '@harness/engine'
 import { directOrigin } from '@harness/server/direct-environment'
 import { ExitCode } from '@stacksjs/types'
 import { desktopSshConnection, openDesktopSsh, sshDestination, sshHarnessPort, sshProjectPath } from '../Support/desktop-ssh'
@@ -17,6 +18,7 @@ import { openDesktopSshRoute } from '../Support/desktop-ssh-route'
 import { openDesktopPreviewRelay } from '../Support/desktop-preview-relay'
 import { readDesktopStartup, saveDesktopStartup } from '../Support/desktop-startup'
 import { readDesktopTailnetPort, saveDesktopTailnetPort } from '../Support/desktop-tailnet'
+import { DB_PATH } from '../Support/engine'
 import { lanAddress } from '../Support/network'
 import { openDesktopTailnet } from '../Support/tailscale'
 
@@ -43,6 +45,33 @@ function resolveCraft(explicit?: string): string | null {
     join(homedir(), 'Code/Tools/craft/packages/zig/zig-out/bin/craft'),
   ].filter((c): c is string => Boolean(c))
   return candidates.find(c => existsSync(c)) ?? Bun.which('craft')
+}
+
+/** The app's own window, on a host running on this machine. */
+function openLocalWindow(craftBin: string, url: string, dimensions: string[], tray: boolean) {
+  return openWindow(craftBin, [
+    '--url', url,
+    '--title', 'harness',
+    // The menu bar's name (craft v0.0.77+). Before this flag existed the
+    // same effect took a symlink named `harness` in a temp dir, so that
+    // NSProcessInfo.processName read right.
+    '--app-name', 'harness',
+    // Keep composer drafts and appearance preferences across app restarts.
+    '--persistent-storage',
+    // AppKit remembers the frame under this key; width/height below are
+    // first-launch defaults, not overrides.
+    '--frame-autosave', 'harness',
+    ...dimensions,
+    // The web UI draws the sidebar; AppKit draws the material behind it.
+    '--web-sidebar-material',
+    // Matches the aside's width in the view, so the material lines up with
+    // the rendered sidebar rather than showing a seam.
+    '--web-sidebar-width', '280',
+    // The full bridge — and with it tray polling — is gated on this flag
+    // host-side, so asking for a tray also turns on the surface that
+    // drives it.
+    ...(tray ? ['--system-tray'] : []),
+  ])
 }
 
 function openWindow(craftBin: string, args: string[]) {
@@ -256,7 +285,16 @@ export default function (cli: CLI) {
           try { tailnet.port = await readDesktopTailnetPort(tailnetPath) }
           catch { tailnet.error = 'The saved Tailscale port is invalid. Choose a port to save it again.' }
         }
-        const { serve } = await import('@harness/server')
+        const { readLocalToken, serve } = await import('@harness/server')
+        // A background service may already own this database. The window is a
+        // client like any other, so show that host rather than fail to start a
+        // second one.
+        const { host: running } = runningHost(DB_PATH)
+        if (running) {
+          console.log(`Harness is already running at ${running.url}. Opening a window on it.`)
+          const token = await readLocalToken()
+          process.exit(await openLocalWindow(craftBin, `${running.url}/${token ? `?token=${token}` : ''}`, dimensions, options.tray === true).exited)
+        }
         let window: ReturnType<typeof openWindow> | undefined
         let destination: DesktopStartup | undefined
         const localLifetime = new AbortController()
@@ -348,7 +386,7 @@ export default function (cli: CLI) {
             process.off('SIGTERM', interruptRouteStart)
           }
           if (localLifetime.signal.aborted) {
-            stop()
+            await stop()
             await tailnetRoute?.close()
             process.exit(0)
           }
@@ -369,31 +407,9 @@ export default function (cli: CLI) {
         const landing = `http://127.0.0.1:${localPort}${reopenAccess ? '/settings/access' : '/'}`
         reopenAccess = false
         markWindowSpawned()
-        window = openWindow(craftBin, [
-          // The window authenticates through a one-time token in the URL; the
-          // server swaps it for a cookie and redirects, so it does not linger.
-          '--url', access ? `${landing}?token=${access.localToken}` : landing,
-          '--title', 'harness',
-          // The menu bar's name (craft v0.0.77+). Before this flag existed the
-          // same effect took a symlink named `harness` in a temp dir, so that
-          // NSProcessInfo.processName read right.
-          '--app-name', 'harness',
-          // Keep composer drafts and appearance preferences across app restarts.
-          '--persistent-storage',
-          // AppKit remembers the frame under this key; width/height below are
-          // first-launch defaults, not overrides.
-          '--frame-autosave', 'harness',
-          ...dimensions,
-          // The web UI draws the sidebar; AppKit draws the material behind it.
-          '--web-sidebar-material',
-          // Matches the aside's width in the view, so the material lines up with
-          // the rendered sidebar rather than showing a seam.
-          '--web-sidebar-width', '280',
-          // The full bridge — and with it tray polling — is gated on this flag
-          // host-side, so asking for a tray also turns on the surface that
-          // drives it.
-          ...(options.tray ? ['--system-tray'] : []),
-        ])
+        // The window authenticates through a one-time token in the URL; the
+        // server swaps it for a cookie and redirects, so it does not linger.
+        window = openLocalWindow(craftBin, access ? `${landing}?token=${access.localToken}` : landing, dimensions, options.tray === true)
         let code: number
         try {
           code = await window.exited
@@ -401,7 +417,7 @@ export default function (cli: CLI) {
         finally {
           clearTimeout(restartTimer)
           localLifetime.abort()
-          stop()
+          await stop()
           await tailnetRoute?.close()
           await sshSwitch?.catch(() => {})
         }
