@@ -70,6 +70,8 @@ export interface SessionState {
   usageLimit?: ThreadUsageLimit
   /** What the current turn went ahead without. */
   notices?: string[]
+  /** MCP servers the agent cannot use until someone signs in. */
+  mcpSignIns?: string[]
   lastSeq: number
   lastActivityAt?: number
   keepActiveUntilTurn?: boolean
@@ -861,7 +863,12 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
 
     case 'session.noticed': {
       const session = state.sessions.get(event.sessionId)
-      if (session && !session.notices?.includes(p.message)) session.notices = [...session.notices ?? [], p.message]
+      if (session && p.mcpSignIn) {
+        const { server, done } = p.mcpSignIn
+        const others = (session.mcpSignIns ?? []).filter(name => name !== server)
+        session.mcpSignIns = done ? others : [...others, server]
+      }
+      else if (session && !session.notices?.includes(p.message)) session.notices = [...session.notices ?? [], p.message]
       break
     }
 
@@ -983,6 +990,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       delete session.lastError
       delete session.usageLimit
       delete session.notices
+      delete session.mcpSignIns
       const previousModel = session.model
       if (p.codexSelection) {
         const { model, ...options } = p.codexSelection

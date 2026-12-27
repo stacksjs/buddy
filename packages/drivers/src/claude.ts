@@ -12,6 +12,8 @@
  * that outlives the root turn are delivered through the host callback.
  */
 
+import type { McpSignIn } from './mcp-sign-in'
+import { authorizationPage, McpSignInError, pastedUrl, within } from './mcp-sign-in'
 import type { AccountInfo, CanUseTool, ElicitationRequest, ElicitationResult, ModelInfo, Options, PermissionResult, PermissionUpdate, Query, query as sdkQuery, resolveSettings as sdkResolveSettings, SDKMessage, SDKRateLimitInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ApprovalSelection, InputAnswer, ModelTurnSelection, PermissionMode, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
 import { offeredToolApproval } from '@harness/contract'
@@ -128,6 +130,19 @@ interface PendingPermission {
   input: Record<string, unknown>
   toolUseID?: string
   approval?: { choices: ToolApprovalChoice[], sessionRules: PermissionUpdate[] }
+}
+
+/** Present in the SDK, not yet in its types. */
+type SignInQuery = Query & {
+  mcpAuthenticate: (server: string) => Promise<{ authUrl?: string, requiresUserAction?: boolean } | undefined>
+  mcpSubmitOAuthCallbackUrl: (server: string, address: string) => Promise<unknown>
+}
+
+/** Claude reports a missing sign-in only as a status, which settles after the start. */
+async function serversNeedingSignIn(run: Query): Promise<string[]> {
+  const statuses = await within(run.mcpServerStatus(), 2000).catch(() => undefined)
+  // Every claude.ai connector the user never connected reports this too.
+  return (statuses ?? []).filter(({ status, scope }) => status === 'needs-auth' && scope !== 'claudeai').map(({ name }) => name)
 }
 
 export class ClaudeInstance implements ProviderInstance {
@@ -596,6 +611,7 @@ export class ClaudeInstance implements ProviderInstance {
           return true
         },
       }
+      let checkMcpSignIns = false
       messages: for await (const message of run as AsyncIterable<SDKMessage>) {
         if (closed) return
         if (rootFinished) {
@@ -733,6 +749,8 @@ export class ClaudeInstance implements ProviderInstance {
           queue.push({ type: 'session-bound', providerSessionId: bound })
         }
 
+        if (message.type === 'system' && message.subtype === 'init')
+          checkMcpSignIns = !compacting && (message.mcp_servers ?? []).some(({ name, status }) => (status === 'pending' || status === 'needs-auth') && !name.startsWith('claude.ai '))
         if (compacting && message.type === 'system' && message.subtype === 'compact_boundary') compacted = true
         if (!compacting && message.type === 'assistant' && message.session_id === bound
           && message.parent_tool_use_id === null && message.uuid && !message.error)
@@ -742,6 +760,9 @@ export class ClaudeInstance implements ProviderInstance {
           if (background && 'session_id' in message && message.session_id === bound) trackChild(input, message, event)
           if (event.type === 'turn-complete') {
             const contextUsage = contextAtResult(message)
+            if (checkMcpSignIns) {
+              for (const server of await serversNeedingSignIn(run)) queue.push({ type: 'mcp-sign-in', server })
+            }
             queue.finish(!compacting ? { ...event, ...(providerTurnId ? { providerTurnId } : {}), ...(contextUsage ? { contextUsage } : {}) } : compacted
               ? { ...event, contextCompacted: true }
               : { type: 'error', message: 'Claude Code finished without confirming context compaction.' })
@@ -775,6 +796,50 @@ export class ClaudeInstance implements ProviderInstance {
       close()
       if (this.running === run) this.running = null
       if (this.activeQueue === queue) this.activeQueue = null
+    }
+  }
+
+  /** Sign in through a connection of its own, since a turn's connection ends with the turn. */
+  async signInToMcpServer(server: string): Promise<McpSignIn> {
+    const abort = new AbortController()
+    const query = this.queryFactory ?? (await import('@anthropic-ai/claude-agent-sdk')).query
+    const { canUseTool: _tools, onElicitation: _elicitation, includePartialMessages: _partial, ...options } = this.options(() => new EventQueue())
+    const run = query({
+      // Keep the connection open without sending a message.
+      // eslint-disable-next-line require-yield
+      prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
+        await waitForAbortSignal(abort.signal)
+      })(),
+      options: { ...options, abortController: abort, persistSession: false },
+    }) as SignInQuery
+    const close = async () => {
+      abort.abort()
+      run.close()
+    }
+    const connected = async () => (await within(run.mcpServerStatus(), 5000))?.find(status => status.name === server)?.status === 'connected'
+    try {
+      const reply = await within(run.mcpAuthenticate(server), 30_000)
+      if (!reply) throw new McpSignInError(`Claude Code could not start the sign-in to ${server}.`)
+      return {
+        authorizationUrl: reply.requiresUserAction && reply.authUrl ? authorizationPage(reply.authUrl, 'Claude Code', server) : null,
+        signedIn: () => connected().catch(() => false),
+        complete: async (address) => {
+          if (await connected().catch(() => false)) return
+          let pasted: string
+          try { pasted = pastedUrl(address).href }
+          catch { throw new McpSignInError('That is not an address. Paste the whole address from your browser.') }
+          try { await run.mcpSubmitOAuthCallbackUrl(server, pasted) }
+          catch { throw new McpSignInError('Claude Code did not accept that address. Paste the address your browser went to after you approved, or start again.') }
+          // Claude Code reconnects after its own callback page, but not after a pasted address.
+          await within(run.reconnectMcpServer(server), 30_000).catch(() => {})
+          if (!await connected().catch(() => false)) throw new McpSignInError(`Claude Code did not finish the sign-in to ${server}. Start again.`)
+        },
+        close,
+      }
+    }
+    catch (error) {
+      await close()
+      throw error instanceof McpSignInError ? error : new McpSignInError(`Claude Code could not start the sign-in to ${server}.`)
     }
   }
 
@@ -1022,6 +1087,7 @@ export const ClaudeDriver: Driver = {
   kind: 'claude',
   generateCommitMessage: generateClaudeCommitMessage,
   generatePullRequestText: generateClaudePullRequestText,
+  signInToMcpServer: (config, server) => new ClaudeInstance(config).signInToMcpServer(server),
 
   /** Read the same Claude account used by the SDK without sending a prompt. */
   async probe(config: DriverConfig, probeOptions?: DriverProbeOptions): Promise<ProbeResult> {

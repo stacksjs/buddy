@@ -10,6 +10,7 @@
  * `driverKind: 'harness'` beside `'claude'`, with nothing above it changing.
  */
 
+import type { McpSignIn } from './mcp-sign-in'
 import type { SubagentUpdate, ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ProviderCompaction, ProviderContextUsage, ConnectorApproval, DriverKind, InputAnswer, InputQuestion, PermissionFallback, PermissionMode, SteeringOutcome, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
 
 /**
@@ -35,6 +36,8 @@ export type ProviderEvent =
   | { type: 'input-request', requestId: string, questions: InputQuestion[] }
   | { type: 'input-cancelled', requestId: string }
   | { type: 'context-usage', usage: ProviderContextUsage }
+  /** An MCP server of the agent's cannot be used until someone signs in. Repeated each turn while that is so. */
+  | { type: 'mcp-sign-in', server: string }
   /** `tokensIn` counts all input. The cache counts are the parts of it that were read from or written to a cache. */
   | { type: 'turn-complete', finalResponse?: string, tokensIn: number, tokensOut: number, cacheRead?: number, cacheWrite?: number, costMicros: number, providerTurnId?: string, contextCompacted?: true, contextCompaction?: ProviderCompaction, contextUsage?: ProviderContextUsage, handoffDeferred?: true }
   /** `usageLimit` marks a refusal that ends when the account's allowance returns. */
@@ -293,6 +296,8 @@ export interface Driver {
   /** Generate structured text from a reviewed patch in a separate, ephemeral process. */
   generateCommitMessage?: (config: DriverConfig, input: CommitMessageInput) => Promise<unknown>
   generatePullRequestText?: (config: DriverConfig, input: PullRequestTextInput) => Promise<unknown>
+  /** Start signing one of the agent's MCP servers in, in a process of its own. */
+  signInToMcpServer?: (config: DriverConfig, server: string) => Promise<McpSignIn>
 }
 
 export interface CommitMessageInput {

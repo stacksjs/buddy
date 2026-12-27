@@ -34,3 +34,5 @@ export type {
   ProviderModel,
   StartTurnInput,
 } from './types'
+export type { McpSignIn } from './mcp-sign-in'
+export { McpSignInError } from './mcp-sign-in'

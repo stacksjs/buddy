@@ -68,8 +68,6 @@ export { isEpubFilePath, normalizeArchiveEntryPath, parseEpubDocument, readZipEn
 export type { EpubChapter, EpubPreviewDocument, ZipEntry } from './epub-reader'
 export { LinearAccountStore } from './linear-accounts'
 export type { LinearAccountInput, LinearAccountRecord } from './linear-accounts'
-export { detectMcpAuthWarning } from './mcp-warning-auth'
-export type { McpAuthWarning, McpAuthWarningReason } from './mcp-warning-auth'
 export { BROWSER_IMPORT_SOURCE_IDS, discoverBrowserProfiles } from './browser-profile-import'
 export type { BrowserImportProfileEntry, BrowserImportSourceId, BrowserImportSourceReport, BrowserImportStatus } from './browser-profile-import'
 export { conditionalCompressedJson, contentEtag, matchesConditionalHeaders, matchesIfNoneMatch, negotiateEncoding, weakFileEtag } from './http-caching'

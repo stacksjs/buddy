@@ -16,6 +16,8 @@
  * from, which is how a harness session survives a server restart.
  */
 
+import type { McpSignIn } from './mcp-sign-in'
+import { authorizationPage, loopbackHosts, McpSignInError, oauthCallbackUrl, within } from './mcp-sign-in'
 import type { ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, ProbeResult, ProviderCommand, ProviderEvent, ProviderInstance, ProviderModel, ProviderUsage, StartTurnInput } from './types'
 import type { ApprovalSelection, InputAnswer, PermissionMode, ProviderContextUsage, SteeringOutcome, UsageLimitStop } from '@harness/contract'
 import { codexApproval } from './codex-approval'
@@ -302,6 +304,9 @@ class CodexInstance implements ProviderInstance {
   private readonly pending = new Map<number | string, (frame: Frame) => void>()
   /** Approval id → the JSON-RPC request id Codex is blocking on. */
   private readonly approvals = new Map<string, { id: number | string, approval: ReturnType<typeof codexApproval> }>()
+  /** Servers that need a sign-in, as Codex last reported them. */
+  private readonly mcpSignIns = new Set<string>()
+  private mcpLogin?: { server: string, done: PromiseWithResolvers<boolean> }
   private readonly mcpConsents = new Map<string, { id: number | string, consent: NonNullable<ReturnType<typeof prepareMcpConsent>> }>()
   private readonly inputs = new Map<string, number | string>()
   private readonly history: HandoffHistoryAccess
@@ -480,6 +485,45 @@ class CodexInstance implements ProviderInstance {
     const stop = usage ? codexUsageLimitReset(usage) : {}
     // Too many requests is only the account's limit when one of its windows is used up.
     return refusal === 'limit' || stop.resetsAt !== undefined ? stop : undefined
+  }
+
+  async signInToMcpServer(server: string): Promise<McpSignIn> {
+    const login = this.mcpLogin = { server, done: Promise.withResolvers<boolean>() }
+    let succeeded: boolean | undefined
+    void login.done.promise.then((success) => { succeeded = success })
+    try {
+      await this.ensureProcess()
+      const { result } = await this.request('mcpServer/oauth/login', { name: server, timeoutSecs: 600 }, 30_000)
+      const authorizationUrl = authorizationPage(result?.authorizationUrl, 'Codex', server)
+      const parameters = new URL(authorizationUrl).searchParams
+      const redirectUri = parameters.get('redirect_uri')
+      const state = parameters.get('state')
+      return {
+        authorizationUrl,
+        signedIn: async () => succeeded === true,
+        complete: async (address) => {
+          let delivered = true
+          if (succeeded === undefined) {
+            if (!redirectUri || !state) throw new McpSignInError('Finish this sign-in in a browser on the host.')
+            let callback: URL
+            try { callback = oauthCallbackUrl(address, redirectUri, state) }
+            catch { throw new McpSignInError('That address is not from this sign-in. Paste the address your browser went to after you approved.') }
+            if (!loopbackHosts.has(callback.hostname))
+              throw new McpSignInError(`Codex takes this sign-in at ${callback.host}. Finish it in a browser that can reach that address.`)
+            // The listener closes once a browser reached it, so a refused request can still have won.
+            delivered = await fetch(callback, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }).then(() => true, () => false)
+          }
+          const success = await within(login.done.promise, delivered ? 30_000 : 2000)
+          if (success === undefined) throw new McpSignInError(`Codex did not finish the sign-in to ${server}. Start again.`)
+          if (!success) throw new McpSignInError(`${server} did not accept the sign-in. Start again.`)
+        },
+        close: () => this.stop(),
+      }
+    }
+    catch (error) {
+      await this.stop()
+      throw error instanceof McpSignInError ? error : new McpSignInError(`Codex could not start the sign-in to ${server}.`)
+    }
   }
 
   async readAccount({ includeModels, includeUsage }: DriverProbeOptions): Promise<ProbeResult> {
@@ -667,6 +711,19 @@ class CodexInstance implements ProviderInstance {
     // frames from a previous one must not land in this turn.
     if (frame.params?.threadId && this.threadId && frame.params.threadId !== this.threadId) return
 
+    if (frame.method === 'mcpServer/startupStatus/updated') {
+      const { name, status, error, failureReason } = frame.params ?? {}
+      if (typeof name !== 'string' || !name) return
+      // Codex names an expired sign-in, but a missing one only in text that says to run `codex mcp login`.
+      if (status === 'failed' && (failureReason === 'reauthenticationRequired' || String(error ?? '').includes('mcp login'))) this.mcpSignIns.add(name)
+      else if (status !== 'starting') this.mcpSignIns.delete(name)
+      return
+    }
+    if (frame.method === 'mcpServer/oauthLogin/completed') {
+      if (frame.params?.name === this.mcpLogin?.server) this.mcpLogin?.done.resolve(frame.params?.success === true)
+      return
+    }
+
     if (this.compaction) {
       if (!this.queue || this.queue.closed || frame.params?.threadId !== this.threadId) return
       if (frame.method === 'turn/started') {
@@ -740,6 +797,9 @@ class CodexInstance implements ProviderInstance {
           const queue = this.queue
           void this.usageLimit(refusal).then(usageLimit => queue?.finish({ type: 'error', message: failure, ...(usageLimit ? { usageLimit } : {}) }))
           return
+        }
+        if (!compaction) {
+          for (const server of this.mcpSignIns) this.queue?.push({ type: 'mcp-sign-in', server })
         }
         this.queue?.finish(failure
           ? { type: 'error', message: failure }
@@ -1174,6 +1234,7 @@ export const CodexDriver: Driver = {
   supportsHandoffHistory: true,
   generateCommitMessage: generateCodexCommitMessage,
   generatePullRequestText: generateCodexPullRequestText,
+  signInToMcpServer: (config, server) => new CodexInstance(config).signInToMcpServer(server),
 
   async probe(config: DriverConfig, options = {}): Promise<ProbeResult> {
     const result = await probeBinary(config.binaryPath ?? 'codex')

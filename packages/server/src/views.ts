@@ -370,6 +370,7 @@ export function viewProps(state: HarnessState, options: {
           permissionFallback: active.permissionFallback ?? null,
           lastError: active.state === 'failed' ? active.lastError : undefined,
           notices: active.notices ?? [],
+          mcpSignIns: active.mcpSignIns ?? [],
           usageLimit: active.state === 'failed' ? active.usageLimit : undefined,
           pendingRewind: active.pendingRewind?.checkpointId ?? 0,
           rewindNotice: active.rewindNotice ?? '',

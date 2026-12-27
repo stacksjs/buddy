@@ -45,6 +45,7 @@ import { trustedGitHubRepositories } from './github-workspace-repositories'
 import { trustedIssueRepositories } from './issue-repositories'
 import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
+import { respondMcpSignIn } from './mcp-sign-in-http'
 import { splitCommandLine } from './browser-mcp-servers'
 import { buildClientCodec, buildNativeProbe } from './client-bundle'
 import { PreviewBrowser, PreviewBrowserError, previewBrowserDestination } from './preview-browser'
@@ -3656,6 +3657,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             canStartWorktree: layout ? canUseHostPrivileges(request, url) : hasProjectRepository || repositories.length > 0,
           }, { headers }))
           .catch(() => Response.json({ error: 'Could not read project repositories.' }, { status: 503, headers }))
+      }
+
+      if (url.pathname === '/threads/mcp-sign-in') {
+        // It stores a credential for the agent, as an agent's own sign-in does.
+        if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
+          return Response.json({ error: 'Open Harness on its own computer to sign in.' }, { status: 403 })
+        return respondMcpSignIn(runtime, request, url)
       }
 
       if (request.method === 'GET' && url.pathname === '/threads/commands') {

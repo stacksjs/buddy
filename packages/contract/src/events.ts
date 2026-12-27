@@ -158,7 +158,7 @@ export type EventPayload =
   | { type: 'session.failed', message: string, usageLimit?: UsageLimitStop & { resume: boolean } }
   | { type: 'session.usage-limit-resume-changed', turnId: number, resume: boolean }
   /** Worth telling the user, but nothing stopped. The next turn clears it. */
-  | { type: 'session.noticed', message: string }
+  | { type: 'session.noticed', message: string, mcpSignIn?: { server: string, done?: true } }
   | { type: 'session.provider-bound', providerSessionId: string, turnId?: number }
   /** The provider could not reopen its conversation. A new one gets the turns through `afterTurnId`. */
   | { type: 'session.conversation-lost', afterTurnId: number }

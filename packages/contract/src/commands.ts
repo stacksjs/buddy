@@ -266,7 +266,8 @@ export type InternalCommand =
   /** The allowance that ended this turn is back, so continue it. */
   | { type: 'thread.usage-limit.elapsed', sessionId: number, turnId: number }
   /** Something the user should know about a turn that carries on regardless. */
-  | { type: 'thread.notice', sessionId: number, message: string }
+  /** `mcpSignIn` names an MCP server that needs a sign-in, or with `done` one that no longer does. */
+  | { type: 'thread.notice', sessionId: number, message: string, mcpSignIn?: { server: string, done?: true } }
   /**
    * Record a device that completed pairing.
    *

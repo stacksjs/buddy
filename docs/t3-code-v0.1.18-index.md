@@ -35,6 +35,7 @@ Status uses the same words as the parity inventory. `scripts/drive-workspace-too
 | Comment on local changes | implemented | A comment on changed lines goes into the next message. `scripts/drive-diff-comments.ts` covers it. | v0.1.18 | [`3df742e8`](https://github.com/stacksjs/harness/commit/3df742e8) |
 | MCP servers in Settings and per thread | partial | Add, sign in to, and turn off servers, or choose them for one thread. `scripts/drive-mcp-servers.ts` covers it. MCP apps and choosing skills per thread remain open. | [#45175](https://github.com/pingdotgg/t3code/pull/45175) | [`17391eea`](https://github.com/stacksjs/harness/commit/17391eea), [`82fc3202`](https://github.com/stacksjs/harness/commit/82fc3202) |
 | Secrets in a message | implemented | The key button, `/secret`, or pasting a known API key saves the value in a private file for a day. The message carries its path. 1Password references work on the host itself. `scripts/drive-composer-secrets.ts` covers it. | [#60929](https://github.com/pingdotgg/t3code/pull/60929) | `composer-secrets.ts` |
+| Sign in to an agent's MCP server from its thread | partial | Codex and Claude Code, on the host's own computer. `scripts/drive-mcp-sign-in.ts` covers it. The Codex sign-in also ran with the real CLI, 0.141.0, against a local server. Claude Code's has only run against a stand-in. | [#39921](https://github.com/pingdotgg/t3code/pull/39921) | `mcp-sign-in.ts` |
 | Voice dictation | partial | The microphone button or `Alt+Shift+M` uses the browser's own speech recognition, and the `allowVoiceDictation` policy turns it off. The desktop app does not offer it yet. T3 Code's own transcription, cleanup, and dictionary remain open. `scripts/drive-dictation.ts` covers it with a stand-in for the speech service. | v0.1.18 | `browser-voice-dictation.ts` |
 | Command menu | implemented | `/` lists the commands and skills the agent reports. | v0.1.18 | [`13ab685f`](https://github.com/stacksjs/harness/commit/13ab685f) |
 | Continue when a usage limit resets | implemented | A thread stopped by a limit can send its message again when the limit ends. | v0.1.19 | [`35a64475`](https://github.com/stacksjs/harness/commit/35a64475) |
@@ -61,7 +62,7 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Pull request review guides | `pr-review-guide.ts` | v0.1.19 |
 | Interface translations | `i18n-catalog.ts`, `settings-i18n.ts` | [#41463](https://github.com/pingdotgg/t3code/pull/41463) |
 | Custom frontend folder | `custom-frontend.ts` | [#51214](https://github.com/pingdotgg/t3code/pull/51214) |
-| MCP apps, and sign-in prompts from MCP warnings | `mcp-apps.ts`, `mcp-warning-auth.ts` | [#39921](https://github.com/pingdotgg/t3code/pull/39921) |
+| MCP apps | `mcp-apps.ts` | v0.1.18 |
 | Password-protected previews and preview access policy | `preview-auth.ts`, `preview-policy.ts` | [#44008](https://github.com/pingdotgg/t3code/pull/44008) |
 | Browser profiles for previews | `browser-profile-import.ts` | v0.1.19 |
 | Thread tools an agent can call | `agent-self-mcp.ts` | v0.1.19 |

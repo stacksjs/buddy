@@ -128,6 +128,7 @@ export const sessionTitle = activeSession ? (activeSession.title || `Session ${a
 export const sessionState = activeSession ? activeSession.state : 'idle'
 export const initialSessionError = activeSession?.lastError || ''
 export const initialSessionNotices = activeSession?.notices || []
+export const initialMcpSignIns = activeSession?.mcpSignIns || []
 export const initialUsageLimit = activeSession?.usageLimit || null
 export const initialWorktreeSetup = activeSession?.worktreeSetup === true
 // Empty unless this session runs in a worktree of its own.
@@ -276,6 +277,7 @@ defineClientPayload({
   initialIdleCompaction,
   initialSessionError,
   initialSessionNotices,
+  initialMcpSignIns,
   initialUsageLimit,
   initialSessionModel,
   initialSessionModelName,
@@ -807,6 +809,9 @@ defineClientPayload({
       </div>
       <p data-worktree-setup role="status" @if(!initialWorktreeSetup || sessionState !== 'running')hidden@endif :hidden="!worktreeSetup() || !uiBusy()" class="mb-2 mx-auto text-neutral-600 text-xs dark:text-neutral-300">Preparing the project worktree</p>
       <p data-session-notices role="status" @if(!initialSessionNotices.length)hidden@endif :hidden="!sessionNotices().length" :text="sessionNotices().join(' ')" class="mx-auto mb-2 px-3 max-h-28 shrink-0 overflow-auto break-words text-neutral-600 text-xs dark:text-neutral-300">{{ initialSessionNotices.join(' ') }}</p>
+      @if(activeSession)
+        @include('../partials/harness-mcp-sign-in')
+      @endif
       <p data-session-error role="alert" @if(!initialSessionError)hidden@endif :hidden="!sessionError() || projectSetupOwnsError()" :text="sessionError()" class="mx-auto mb-2 px-3 py-2 max-h-28 shrink-0 overflow-auto break-words text-sm text-red-700 border border-red-500/30 rounded-md dark:text-red-300">{{ initialSessionError }}</p>
       @include('../partials/harness-usage-limit')
     @endif
@@ -3055,6 +3060,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const uiState = state(sessionState || 'idle')
   const sessionError = state(initialSessionError)
   const sessionNotices = state(initialSessionNotices)
+  const mcpSignIns = state(initialMcpSignIns)
   const usageLimit = state(initialUsageLimit)
   const usageLimitShown = state()
   const usageLimitSaving = state(false)
@@ -10988,6 +10994,94 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     catch { stashError.set('Could not read the saved prompts.') }
   }
 
+  const mcpSignInDialog = useRef('mcpSignInDialog')
+  const mcpSignInServer = state('')
+  const mcpSignInAddress = state('')
+  const mcpSignInPasted = state('')
+  const mcpSignInError = state('')
+  const mcpSignInBusy = state(false)
+  const mcpSignInDone = state('')
+  let mcpSignInId = ''
+  let mcpSignInTimer
+
+  async function askMcpSignIn(method, body) {
+    const response = await fetch('/threads/mcp-sign-in' + (mcpSignInId ? '?id=' + mcpSignInId : ''), {
+      method, ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    }).catch(() => null)
+    if (!response) throw new Error('Could not reach the host. Try again.')
+    const answer = response.status === 204 ? {} : await response.json().catch(() => null)
+    if (!response.ok || !answer) throw new Error(answer?.error || 'The sign-in did not work. Start again.')
+    return answer
+  }
+
+  async function startMcpSignIn(server) {
+    const dialog = mcpSignInDialog.current
+    if (!dialog || dialog.open) return
+    mcpSignInId = ''
+    mcpSignInServer.set(server)
+    mcpSignInAddress.set('')
+    mcpSignInPasted.set('')
+    mcpSignInError.set('')
+    mcpSignInDone.set('')
+    mcpSignInBusy.set(true)
+    dialog.showModal()
+    try {
+      const answer = await askMcpSignIn('POST', { session: sessionId, server })
+      if (answer.signedIn) return finishMcpSignIn()
+      mcpSignInId = answer.id
+      if (!dialog.open || mcpSignInServer() !== server) return void askMcpSignIn('DELETE').catch(() => {})
+      mcpSignInAddress.set(answer.address)
+      watchMcpSignIn()
+    }
+    catch (error) { mcpSignInError.set(error.message) }
+    finally { mcpSignInBusy.set(false) }
+  }
+
+  // A browser on the host's own computer finishes without any pasting.
+  function watchMcpSignIn() {
+    clearTimeout(mcpSignInTimer)
+    mcpSignInTimer = setTimeout(async () => {
+      if (!mcpSignInDialog.current?.open || !mcpSignInId) return
+      try { if (!mcpSignInBusy() && (await askMcpSignIn('GET')).signedIn) return finishMcpSignIn() }
+      catch (error) {
+        if (!mcpSignInBusy() && mcpSignInId) mcpSignInError.set(error.message)
+        return
+      }
+      watchMcpSignIn()
+    }, 2000)
+  }
+
+  async function submitMcpSignIn(event) {
+    event.preventDefault()
+    if (mcpSignInBusy() || !mcpSignInPasted().trim()) return
+    mcpSignInBusy.set(true)
+    mcpSignInError.set('')
+    try {
+      await askMcpSignIn('PUT', { address: mcpSignInPasted() })
+      finishMcpSignIn()
+    }
+    catch (error) { mcpSignInError.set(error.message) }
+    finally { mcpSignInBusy.set(false) }
+  }
+
+  function finishMcpSignIn() {
+    const server = mcpSignInServer()
+    mcpSignInId = ''
+    mcpSignInDone.set('Signed in to ' + server + '. Your next message can use it.')
+    mcpSignInDialog.current?.close()
+  }
+
+  function closeMcpSignIn() { mcpSignInDialog.current?.close() }
+
+  function mcpSignInClosed() {
+    clearTimeout(mcpSignInTimer)
+    if (mcpSignInId) void askMcpSignIn('DELETE').catch(() => {})
+    mcpSignInId = ''
+    mcpSignInServer.set('')
+    mcpSignInPasted.set('')
+  }
+  onDestroy(() => clearTimeout(mcpSignInTimer))
+
   const dictationReady = state(false)
   const dictating = state(false)
   const dictationInterim = state('')
@@ -13806,6 +13900,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         sessionError.set('')
         void showUsageLimit(undefined)
         sessionNotices.set([])
+        mcpSignIns.set([])
         if (payload.freshContext) {
           contextUsage.set(null)
           idleCompactionCandidate.set(null)
@@ -14015,7 +14110,12 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         if (diffOpen()) refreshWorkspaceDiff()
       }
       else if (payload.type === 'session.noticed') {
-        sessionNotices.update(notices => notices.includes(payload.message) ? notices : [...notices, payload.message])
+        if (payload.mcpSignIn) {
+          const { server, done } = payload.mcpSignIn
+          mcpSignIns.update(servers => [...servers.filter(name => name !== server), ...(done ? [] : [server])])
+          if (done && mcpSignInServer() === server) finishMcpSignIn()
+        }
+        else sessionNotices.update(notices => notices.includes(payload.message) ? notices : [...notices, payload.message])
       }
       else if (payload.type === 'session.usage-limit-resume-changed') {
         if (usageLimit()?.turnId === payload.turnId) void showUsageLimit({ ...usageLimit(), resume: payload.resume })

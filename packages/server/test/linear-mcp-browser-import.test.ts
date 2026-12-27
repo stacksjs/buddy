@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { discoverBrowserProfiles } from '../src/browser-profile-import'
 import { LinearAccountStore } from '../src/linear-accounts'
-import { detectMcpAuthWarning } from '../src/mcp-warning-auth'
 
 describe('Multi-account Linear, MCP auth warning sign-in, and browser profile discovery', () => {
   test('manages multiple Linear accounts and resolves accounts by team key (#39179)', () => {
@@ -18,25 +17,6 @@ describe('Multi-account Linear, MCP auth warning sign-in, and browser profile di
     expect(accounts.list(1)).toHaveLength(2)
     expect(accounts.list(2)).toEqual([])
     expect(accounts.resolveForTeam(1, 'CLNT')?.workspaceSlug).toBe('client-co')
-  })
-
-  test('detects MCP auth warnings and builds sign-in actions (#39921)', () => {
-    const expired = detectMcpAuthWarning('linear', 'HTTP 401 token expired: re-authenticate')
-    expect(expired).toMatchObject({
-      serverName: 'linear',
-      reason: 'token-expired',
-      signInAction: { kind: 'oauth', endpoint: '/api/mcp/oauth' },
-    })
-
-    const missing = detectMcpAuthWarning('github', 'Missing env var GITHUB_TOKEN')
-    expect(missing).toMatchObject({
-      serverName: 'github',
-      reason: 'missing-secret',
-      missingEnvVar: 'GITHUB_TOKEN',
-      signInAction: { kind: 'secret-request', endpoint: '/api/secrets/requests' },
-    })
-
-    expect(detectMcpAuthWarning('postgres', 'Query completed in 12ms')).toBeNull()
   })
 
   test('discovers local Chromium and Firefox browser profiles read-only', () => {

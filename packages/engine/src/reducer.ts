@@ -1952,7 +1952,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
         sessionId: command.sessionId,
         commandId,
         at,
-        payload: { type: 'session.noticed', message: command.message },
+        payload: { type: 'session.noticed', message: command.message, ...(command.mcpSignIn ? { mcpSignIn: command.mcpSignIn } : {}) },
       }]
 
     default:

@@ -11,6 +11,8 @@
  * and replayable; spawning processes is neither.
  */
 
+import type { McpSignIn } from '@harness/drivers'
+import { McpSignInError } from '@harness/drivers'
 import type { ApprovalSelection, CombinedWorktreeIntent, CommandEnvelope, ComposerAttachment, DriverKind, GitBranchAttempt, HarnessEvent, InputQuestion, InputResponse, PermissionMode, RepositoryCheckpoint, SteeringOutcome } from '@harness/contract'
 import type { BackgroundSubagentEvent, ChatGptCredentialStore, Driver, ProviderCommand, ProviderEvent, ProviderInstance, StartTurnInput } from '@harness/drivers'
 import type { Engine, HarnessState, SessionState } from '@harness/engine'
@@ -71,6 +73,7 @@ interface Running {
   instance: ProviderInstance
   /** The MCP servers it was started with. */
   mcpVersion: string
+  signInToMcpServer?: (server: string) => Promise<McpSignIn>
   savedLaunch?: SavedProviderLaunch
   kiroCredentialVersion?: string
   claudeAutoCompactAfter?: number
@@ -407,7 +410,8 @@ export class ProviderRuntime {
     }
 
     if (!this.options.engine.current.sessions.has(sessionId)) return null
-    const instance = await driver.create({ ...launch, mcpServers, previewOwner: this.options.previewOwner?.(sessionId) })
+    const config = { ...launch, mcpServers, previewOwner: this.options.previewOwner?.(sessionId) }
+    const instance = await driver.create(config)
     if (!this.options.engine.current.sessions.has(sessionId)) {
       await instance.stop().catch(() => {})
       return null
@@ -415,6 +419,7 @@ export class ProviderRuntime {
     const running: Running = {
       instance,
       mcpVersion,
+      ...(driver.signInToMcpServer ? { signInToMcpServer: (server: string) => driver.signInToMcpServer!(config, server) } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(savedLaunch ? { savedLaunch } : {}),
       ...(kiroConnection ? { kiroCredentialVersion: kiroConnection.version } : {}),
@@ -781,6 +786,12 @@ export class ProviderRuntime {
 
           case 'context-usage':
             if (!running.interrupted) await this.emit({ type: 'thread.turn.context-usage', sessionId, turnId, usage: event.usage })
+            break
+
+          case 'mcp-sign-in':
+            if (!running.interrupted) await this.emit({
+              type: 'thread.notice', sessionId, message: `The MCP server "${event.server}" needs you to sign in.`, mcpSignIn: { server: event.server },
+            })
             break
 
           case 'turn-complete':
@@ -1433,6 +1444,58 @@ export class ProviderRuntime {
       await this.emit({ type: 'thread.error', sessionId, message: 'Could not deliver the answer to the agent.' })
       await running.instance.interrupt().catch(() => {})
     }
+  }
+
+  private readonly mcpSignIns = new Map<string, { sessionId: number, server: string, signIn: McpSignIn, expiry: ReturnType<typeof setTimeout> }>()
+
+  /** Start signing in to an MCP server the thread's agent reported. Resolves without an address when it needs none. */
+  async startMcpSignIn(sessionId: number, server: string): Promise<{ id: string, address: string } | null> {
+    if (!this.options.engine.current.sessions.get(sessionId)?.mcpSignIns?.includes(server))
+      throw new McpSignInError(`${server} does not need a sign-in in this thread.`)
+    const start = this.sessions.get(sessionId)?.signInToMcpServer
+    if (!start) throw new McpSignInError('The agent session has ended. Send a message, then sign in again.')
+    for (const [id, open] of this.mcpSignIns) {
+      if (open.sessionId === sessionId && open.server === server) await this.cancelMcpSignIn(id)
+    }
+    const signIn = await start(server)
+    if (signIn.authorizationUrl === null) {
+      await signIn.close()
+      await this.mcpSignedIn(sessionId, server)
+      return null
+    }
+    const id = crypto.randomUUID()
+    const expiry = setTimeout(() => void this.cancelMcpSignIn(id), 10 * 60_000)
+    expiry.unref()
+    this.mcpSignIns.set(id, { sessionId, server, signIn, expiry })
+    return { id, address: signIn.authorizationUrl }
+  }
+
+  /** With an address, finish the sign-in. Without one, see whether a browser on this machine did. */
+  async finishMcpSignIn(id: string, address?: string): Promise<boolean> {
+    const open = this.mcpSignIns.get(id)
+    if (!open) throw new McpSignInError('This sign-in has ended. Start again.')
+    if (address !== undefined) await open.signIn.complete(address)
+    else if (!await open.signIn.signedIn()) return false
+    if (this.mcpSignIns.has(id)) {
+      await this.cancelMcpSignIn(id)
+      await this.mcpSignedIn(open.sessionId, open.server)
+    }
+    return true
+  }
+
+  async cancelMcpSignIn(id: string): Promise<void> {
+    const open = this.mcpSignIns.get(id)
+    if (!open) return
+    this.mcpSignIns.delete(id)
+    clearTimeout(open.expiry)
+    await open.signIn.close().catch(() => {})
+  }
+
+  private async mcpSignedIn(sessionId: number, server: string): Promise<void> {
+    // The next message reopens the agent, which then connects with the new sign-in.
+    const running = this.sessions.get(sessionId)
+    if (running) running.mcpVersion = ''
+    await this.emit({ type: 'thread.notice', sessionId, message: `Signed in to the MCP server "${server}".`, mcpSignIn: { server, done: true } })
   }
 
   /** Commands the thread's agent announced. The last list outlives an agent that was stopped while idle. */
