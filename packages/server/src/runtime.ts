@@ -30,6 +30,8 @@ import { brokenRuntimeRefusal, providerCompatibility } from './provider-compatib
 import { estimateNativeContext, HandoffCapacityError, handoffHistoryReader, historicalContext } from './handoff'
 import { appendReferencedThreadContext } from './referenced-thread-context'
 import type { KiroCredentialStore } from './kiro-accounts'
+import type { AgentTools } from './agent-tools'
+import { agentToolsAddress } from './agent-tools-address'
 import { resolveForDriver } from './mcp'
 import type { SavedProviderInstances, SavedProviderLaunch } from './provider-instances'
 import { providerLaunchConfig, turnedOffAccount } from './provider-instances'
@@ -51,6 +53,7 @@ export interface RuntimeOptions {
   /** Resolve a session's workspace path. Defaults to the projection. */
   workspacePath?: (state: HarnessState, sessionId: number) => string | null
   previewOwner?: (sessionId: number) => string
+  agentTools?: Pick<AgentTools, 'connect' | 'disconnect'>
   combinedWorktreesDirectory: string
   reserveWorktreeSetup?: (scope: ProjectSetupScope, reason?: 'restored') => void
   runWorktreeSetup?: (scope: ProjectSetupScope, signal: AbortSignal) => Promise<string | null>
@@ -400,7 +403,7 @@ export class ProviderRuntime {
 
     // A project's tools belong to its profile, so every thread starts with the
     // same ones. A thread can turn one on or off for itself.
-    const { servers: mcpServers, unavailable } = await resolveForDriver(mcpServerList)
+    const { servers, unavailable } = await resolveForDriver(mcpServerList)
     for (const server of unavailable) {
       await this.emit({
         type: 'thread.notice',
@@ -410,6 +413,9 @@ export class ProviderRuntime {
     }
 
     if (!this.options.engine.current.sessions.has(sessionId)) return null
+    // Harness hosts this one, and gives each agent an address and token of its own.
+    const mcpServers = servers.flatMap(server => server.type === 'stdio' || server.url !== agentToolsAddress ? [server]
+      : this.options.agentTools ? [this.options.agentTools.connect(sessionId, server.name)] : [])
     const config = { ...launch, mcpServers, previewOwner: this.options.previewOwner?.(sessionId) }
     const instance = await driver.create(config)
     if (!this.options.engine.current.sessions.has(sessionId)) {
@@ -1511,6 +1517,7 @@ export class ProviderRuntime {
     else this.lastCommands.delete(sessionId)
     running.abandoned = true
     this.sessions.delete(sessionId)
+    this.options.agentTools?.disconnect(sessionId)
     await running.instance.stop()
   }
 

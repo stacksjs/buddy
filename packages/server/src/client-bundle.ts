@@ -43,7 +43,7 @@ export { readClipboardText, writeClipboardText } from './packages/server/src/bro
 export { createFileMentionPicker, harnessCommands } from './packages/server/src/browser-file-mentions'
 export { createReadAloud } from './packages/server/src/browser-read-aloud'
 export { issueTrackers } from './packages/server/src/browser-issue-trackers'
-export { checkMcpSecrets, loadMcpServers, mcpAddCommand } from './packages/server/src/browser-mcp-servers'
+export { agentToolsCommand, checkMcpSecrets, loadMcpServers, mcpAddCommand } from './packages/server/src/browser-mcp-servers'
 export { createWorkspaceFiles, workspaceFileLocation, copyWorkspaceFileLink, copyWorkspaceFilePath, quoteWorkspaceLines, scrollWorkspaceFileLine, selectedWorkspaceLines } from './packages/server/src/browser-workspace-files'
 export { MAX_PREVIEW_TABS, PREVIEW_DEVICE_PRESETS, PREVIEW_INK_COLOR, PREVIEW_INK_OUTLINE, annotateBrowserPreview, canEmbedBrowserPreview, captureBrowserPreview, captureHostPreview, clipPreviewCrop, cropBrowserPreview, navigatePreviewTab, normalizePreviewElement, normalizePreviewViewport, previewAddress, previewCropFromPoints, previewCropPoint, previewEmbeddedPoint, previewInkPath, previewViewportScale, previewViewportStyle, recentPreviewAddresses, reloadPreviewFrame, resizePreviewFromHandle, resizePreviewViewport, restoreBrowserPreview, waitForProjectPreview, watchPreviewArea, watchPreviewServers } from './packages/server/src/browser-preview'
 export { PREVIEW_RECORDING_SECONDS, canRecordBrowserPreview, recordBrowserPreview, recordHostPreview } from './packages/server/src/browser-preview-recording'

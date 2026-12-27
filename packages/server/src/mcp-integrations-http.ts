@@ -9,6 +9,7 @@ import { threadMcpServers } from '@harness/engine'
 import { Database } from 'bun:sqlite'
 import { ExternalAgentStore, validateExternalAgentScopes } from './external-agents'
 import { checkFeaturePolicy, loadEffectivePolicy } from './managed-policy'
+import { agentToolsAddress } from './agent-tools-address'
 import { resolveForDriver, secretReferencesOf } from './mcp'
 import { readRepositoryBody } from './repository-commit'
 
@@ -55,7 +56,8 @@ export async function respondMcpIntegrations(
       name: server.name,
       transport: server.transport,
       enabled: server.enabled,
-      target: server.transport === 'stdio' ? [server.command ?? '', ...server.args ?? []].map(quoteWord).join(' ') : server.url ?? '',
+      ...(server.url === agentToolsAddress ? { builtIn: true } : {}),
+      target: server.url === agentToolsAddress ? 'Built into Harness' : server.transport === 'stdio' ? [server.command ?? '', ...server.args ?? []].map(quoteWord).join(' ') : server.url ?? '',
       keys: Object.keys((server.transport === 'stdio' ? server.env : server.headers) ?? {}),
       references: secretReferencesOf(server).map(ref => ref.raw),
     })) })

@@ -38,6 +38,7 @@ Status uses the same words as the parity inventory. `scripts/drive-workspace-too
 | Several Linear workspaces | implemented | Settings, Issue trackers. Keys stay in private files on the host, and each project picks its teams. `scripts/drive-issue-trackers.ts` covers it with stand-in workspaces. | [#39179](https://github.com/pingdotgg/t3code/pull/39179) | `issue-tracker-accounts.ts` |
 | Jira Cloud issues | implemented | Connect a site in Settings, Issue trackers. List, search, read, comment, edit, move, label, assign, and create. Reactions, linked pull requests, and workflow triggers are not covered. `scripts/drive-jira-issues.ts` covers it with a stand-in site, not a real one. | [#38003](https://github.com/pingdotgg/t3code/pull/38003) | `jira-issues.ts`, `jira-document.ts` |
 | GitLab and Forgejo pull requests | partial | List, filter, read, merge, auto-merge, close, reopen, and change drafts beside GitHub, using `glab` and `tea`. Retry failed GitLab jobs. Not covered: inline review, replies, editing labels or reviewers, creating a request, reading job logs, and rebasing a GitLab branch. `scripts/drive-hosted-pull-requests.ts` covers it with stand-in hosts. | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) | `hosted-pull-requests.ts` |
+| Thread tools for agents | partial | Add them in Settings > MCP servers. An agent can list, read, wait for, rename, message, and start threads in its own profile. A message never reaches a thread with more access, and stops after four relays. Not covered: secret requests, scheduled tasks, worktree handoffs, interrupting, and other hosts. Tests use the MCP SDK client, not a real agent CLI. | v0.1.18, v0.1.19 | `agent-tools.ts` |
 | Sign in to an agent's MCP server from its thread | partial | Codex and Claude Code, on the host's own computer. `scripts/drive-mcp-sign-in.ts` covers it. The Codex sign-in also ran with the real CLI, 0.141.0, against a local server. Claude Code's has only run against a stand-in. | [#39921](https://github.com/pingdotgg/t3code/pull/39921) | `mcp-sign-in.ts` |
 | Voice dictation | partial | The microphone button or `Alt+Shift+M` uses the browser's own speech recognition, and the `allowVoiceDictation` policy turns it off. The desktop app does not offer it yet. T3 Code's own transcription, cleanup, and dictionary remain open. `scripts/drive-dictation.ts` covers it with a stand-in for the speech service. | v0.1.18 | `browser-voice-dictation.ts` |
 | Command menu | implemented | `/` lists the commands and skills the agent reports. | v0.1.18 | [`13ab685f`](https://github.com/stacksjs/harness/commit/13ab685f) |
@@ -64,9 +65,9 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Interface translations | `i18n-catalog.ts`, `settings-i18n.ts` | [#41463](https://github.com/pingdotgg/t3code/pull/41463) |
 | Custom frontend folder | `custom-frontend.ts` | [#51214](https://github.com/pingdotgg/t3code/pull/51214) |
 | MCP apps | `mcp-apps.ts` | v0.1.18 |
-| Password-protected previews and preview access policy | `preview-auth.ts`, `preview-policy.ts` | [#44008](https://github.com/pingdotgg/t3code/pull/44008) |
+| Sign-in for protected dev servers, and preview access policy | `preview-auth.ts`, `preview-policy.ts` | Harness only. T3's [#44008](https://github.com/pingdotgg/t3code/pull/44008) unlocks encrypted files instead. |
 | Browser profiles for previews | `browser-profile-import.ts` | v0.1.19 |
-| Thread tools an agent can call | `agent-self-mcp.ts` | v0.1.19 |
+| Secrets and worktree handoffs an agent can request | `agent-self-mcp.ts` | v0.1.19 |
 | Home widgets and the milestone feed | `home-widgets.ts`, `milestones.ts` | v0.1.19 |
 | Projects with several repositories | `subagents-and-multirepo.ts` | [#49751](https://github.com/pingdotgg/t3code/pull/49751) |
 | Hosted relay | `hosted-relay.ts` | v0.1.18 |
@@ -75,6 +76,8 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Cross-environment search and environment rename | `workspace-parity.ts`, `thread-capabilities.ts` | [#49799](https://github.com/pingdotgg/t3code/pull/49799) |
 
 ## Missing
+
+Encrypted ZIP and Office files in previews ([#44008](https://github.com/pingdotgg/t3code/pull/44008)): Harness does not preview these file types yet.
 
 Voice recordings for models that accept audio ([#55091](https://github.com/pingdotgg/t3code/pull/55091)): no driver sends audio yet.
 

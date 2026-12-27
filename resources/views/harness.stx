@@ -9401,6 +9401,11 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     if (await changeMcpServers(command, message => mcpFormError.set(message))) mcpForm.set(emptyMcpForm)
   }
 
+  async function addAgentTools() {
+    const { agentToolsCommand } = await import(codecUrl)
+    await changeMcpServers(agentToolsCommand(profileSettingsId), message => mcpError.set(message))
+  }
+
   async function setMcpServer(server, input) {
     if (!await changeMcpServers({ type: 'mcp.setEnabled', profileId: profileSettingsId, name: server.name, enabled: input.checked }, message => mcpError.set(message)))
       input.checked = server.enabled

@@ -1,9 +1,12 @@
 import type { Command } from '@harness/contract'
+import { agentToolsAddress } from './agent-tools-address'
 
 /** One of a profile's MCP servers as Settings lists it. Values are never sent, only the names that hold them. */
 export interface McpServerRow {
   name: string
   transport: 'stdio' | 'sse' | 'http'
+  /** Harness hosts this server itself. */
+  builtIn?: true
   enabled: boolean
   /** The command line or address. */
   target: string
@@ -87,6 +90,11 @@ export function mcpAddCommand(form: McpServerForm, profileId: number): McpAdd {
   if (!url || !['http:', 'https:'].includes(url.protocol)) throw new Error('Enter the server\'s http or https address.')
   if (url.username || url.password) throw new Error('Put credentials in a header, not in the address.')
   return { type: 'mcp.add', profileId, name, transport: form.transport, url: target, headers: values }
+}
+
+/** Lets this profile's agents use the thread tools Harness hosts. */
+export function agentToolsCommand(profileId: number): McpAdd {
+  return { type: 'mcp.add', profileId, name: 'harness', transport: 'http', url: agentToolsAddress }
 }
 
 async function read<T>(url: string, init?: RequestInit): Promise<T> {

@@ -16,6 +16,7 @@ import { availableParallelism, homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { ChatGptTransport } from '@harness/drivers'
 import { ChatGptCredentialStore, driverKinds, providerConfigPath, resolveDriver as resolveRegisteredDriver } from '@harness/drivers'
+import { AgentTools, agentToolsPath } from './agent-tools'
 import type { DoomedWorktree } from './runtime'
 import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers } from '@harness/contract'
 import { findDenShell } from './pty'
@@ -547,7 +548,20 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     },
   })
   let workflowTurnChanged: (() => void) | undefined
+  const agentTools = new AgentTools({
+    state: () => engine.current,
+    origin: () => 'http://' + (hostname === '0.0.0.0' ? '127.0.0.1' : hostname === '::' ? '[::1]' : hostname.includes(':') ? `[${hostname}]` : hostname) + ':' + server.port,
+    ceiling: permissionCeiling,
+    async dispatch(command) {
+      const { events } = await engine.dispatch({ id: 'agent_tool_' + crypto.randomUUID(), at: Date.now(), command })
+      broadcast(events)
+      return events
+    },
+    launch: events => startAcceptedTurn(events),
+    advance: sessionId => advanceFollowUps(sessionId),
+  })
   const runtime = new ProviderRuntime({
+    agentTools,
     engine,
     resolve: options.resolveDriver,
     providerRefusal,
@@ -3083,6 +3097,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         catch (error) {
           return reply(error instanceof Error ? error.message : 'Could not switch environments.', 409)
         }
+      }
+
+      // An agent's tools carry a token of their own, and reach only its profile.
+      if (url.pathname === agentToolsPath) {
+        srv?.timeout(request, 60)
+        return agentTools.respond(request)
       }
 
       // Delivery carries its own workflow-only credential. Keep its path out of pairing redirects.
