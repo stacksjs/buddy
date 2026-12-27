@@ -8,7 +8,10 @@ import { AcpAgentRegistry, type CustomAcpAgentEntry } from '@harness/drivers'
 import { Database } from 'bun:sqlite'
 import { SecretRequestStore, ThreadMetadataMutationStore, validateWorktreeHandoffInput, type ThreadMetadataAction } from './agent-self-mcp'
 import { collectFolderAttachment, prepareSecretMessage, suggestNextPrompts, type NextPromptContext } from './composer-enhancements'
+import { renderAnnotatedImageSvg, summarizeImageAnnotations, validateImageAnnotations } from './composer-image-annotate'
+import { loadCustomFrontend, resolveCustomFrontendAsset } from './custom-frontend'
 import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget, type ReleaseChannel, type ReleaseManifest } from './desktop-updater'
+import { parseEpubDocument } from './epub-reader'
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
 import { cancelForgejoAutoMerge, enableForgejoAutoMerge, listGitLabPipelineJobs, retryFailedGitLabPipelineJobs, retryGitLabJob, type ForgejoMergeMethod } from './forge-ci-automerge'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
@@ -74,6 +77,9 @@ export const operationRoutes = new Set([
   '/api/usage/recovery',
   '/api/agent-tools/metadata',
   '/api/secrets/requests',
+  '/api/composer/annotate-image',
+  '/api/frontend/custom',
+  '/api/files/epub-preview',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -970,6 +976,64 @@ export async function respondOperations(
         return json({ request: updated })
       }
       return json({ error: 'invalid' }, 400)
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/composer/annotate-image') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.width !== 'number' || typeof body.height !== 'number') {
+      return json({ error: 'invalid' }, 400)
+    }
+    try {
+      const annotations = validateImageAnnotations(body.width, body.height, body.annotations)
+      const svg = renderAnnotatedImageSvg({
+        width: body.width,
+        height: body.height,
+        baseImageDataUrl: typeof body.baseImageDataUrl === 'string' ? body.baseImageDataUrl : undefined,
+        annotations,
+      })
+      return json({
+        mimeType: 'image/svg+xml',
+        svg,
+        summary: summarizeImageAnnotations(annotations),
+        count: annotations.length,
+      })
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/frontend/custom') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.directory !== 'string') return json({ error: 'invalid' }, 400)
+    try {
+      const loaded = loadCustomFrontend(body.directory)
+      const assetPath = typeof body.asset === 'string' ? body.asset : '/'
+      const resolved = resolveCustomFrontendAsset(loaded, assetPath)
+      return json({
+        manifest: loaded.manifest,
+        resolvedAsset: resolved ? { contentType: resolved.contentType, found: true } : { found: false },
+      })
+    }
+    catch (error) {
+      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
+    }
+  }
+
+  if (url.pathname === '/api/files/epub-preview') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.base64 !== 'string') return json({ error: 'invalid' }, 400)
+    try {
+      const bytes = Buffer.from(body.base64, 'base64')
+      const epub = parseEpubDocument(bytes)
+      return json({ epub })
     }
     catch (error) {
       return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
