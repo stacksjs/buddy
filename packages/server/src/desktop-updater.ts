@@ -116,3 +116,65 @@ export function craftUpdaterBridgeConfig(options: {
     maxSizeBytes: 15 * 1024 * 1024,
   }
 }
+
+export interface MachineUpdateTarget {
+  id: string
+  name: string
+  currentVersion: string
+  channel: ReleaseChannel
+  target: DistributionTarget
+}
+
+export interface MultiMachineUpdateReport {
+  checked: Array<{ id: string, name: string, attempts: number, result: UpdateCheckResult }>
+  failed: Array<{ id: string, name: string, attempts: number, error: string }>
+}
+
+/**
+ * Run update checks across multiple linked machines with bounded retries and
+ * explicit per-machine failure reporting (T3 Code #64432).
+ */
+export async function checkMultiMachineUpdates(
+  machines: readonly MachineUpdateTarget[],
+  fetchReleases: (machine: MachineUpdateTarget) => Promise<readonly ReleaseManifest[]>,
+  options: { maxRetries?: number, retryDelayMs?: number } = {},
+): Promise<MultiMachineUpdateReport> {
+  const maxRetries = Math.min(Math.max(Math.floor(options.maxRetries ?? 2), 0), 5)
+  const retryDelayMs = Math.min(Math.max(Math.floor(options.retryDelayMs ?? 15), 0), 2000)
+  const checked: MultiMachineUpdateReport['checked'] = []
+  const failed: MultiMachineUpdateReport['failed'] = []
+
+  for (const machine of machines) {
+    let attempts = 0
+    let lastError = 'Unknown error'
+    let succeeded = false
+
+    while (attempts <= maxRetries) {
+      attempts += 1
+      try {
+        const releases = await fetchReleases(machine)
+        const result = selectUpdateRelease({
+          currentVersion: machine.currentVersion,
+          channel: machine.channel,
+          target: machine.target,
+          releases,
+        })
+        checked.push({ id: machine.id, name: machine.name, attempts, result })
+        succeeded = true
+        break
+      }
+      catch (error) {
+        lastError = error instanceof Error ? error.message : String(error)
+        if (attempts <= maxRetries && retryDelayMs > 0) {
+          await new Promise(resolve => setTimeout(resolve, retryDelayMs))
+        }
+      }
+    }
+
+    if (!succeeded) {
+      failed.push({ id: machine.id, name: machine.name, attempts, error: lastError })
+    }
+  }
+
+  return { checked, failed }
+}

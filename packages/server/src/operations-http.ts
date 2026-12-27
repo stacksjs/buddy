@@ -203,11 +203,21 @@ export async function respondOperations(
     const profileId = Number(url.searchParams.get('profile') ?? state.profiles.keys().next().value)
     if (!state.profiles.has(profileId)) return json({ error: 'missing-profile' }, 404)
     if (request.method === 'GET') {
-      return json({ profileId, grants: stores.guests.list(profileId) })
+      return json({
+        profileId,
+        grants: stores.guests.list(profileId),
+        sharedThreads: stores.guests.listSharedThreads(profileId),
+      })
     }
     if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
     const body = await parseJson(request)
     if (!body) return json({ error: 'invalid' }, 400)
+    if (body.action === 'revoke-session') {
+      if (typeof body.sessionId !== 'number' || !Number.isSafeInteger(body.sessionId) || body.sessionId <= 0) {
+        return json({ error: 'invalid' }, 400)
+      }
+      return json({ sessionId: body.sessionId, ...stores.guests.revokeForSession(profileId, body.sessionId) })
+    }
     if (body.action === 'issue') {
       const allowedScopes = new Set<string>(GUEST_ACCESS_SCOPES)
       const scopes = Array.isArray(body.scopes)

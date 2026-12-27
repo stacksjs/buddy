@@ -120,6 +120,50 @@ export class GuestAccessStore {
     ).run(now, profileId, grantId).changes === 1
   }
 
+  /** List currently active shared threads and their active guest grants (T3 Code #66787). */
+  listSharedThreads(profileId: number, now = Date.now()): Array<{ sessionId: number | 'all', grantIds: string[], labels: string[] }> {
+    const active = this.list(profileId).filter(g => g.revokedAt === null && g.expiresAt > now)
+    const bySession = new Map<number | 'all', { grantIds: string[], labels: string[] }>()
+    for (const grant of active) {
+      const keys: Array<number | 'all'> = grant.sessionIds === null ? ['all'] : grant.sessionIds
+      for (const key of keys) {
+        let entry = bySession.get(key)
+        if (!entry) {
+          entry = { grantIds: [], labels: [] }
+          bySession.set(key, entry)
+        }
+        entry.grantIds.push(grant.id)
+        entry.labels.push(grant.label)
+      }
+    }
+    return [...bySession.entries()].map(([sessionId, info]) => ({ sessionId, ...info }))
+  }
+
+  /** Stop sharing a specific thread across all active guest grants in a profile (#66787). */
+  revokeForSession(profileId: number, sessionId: number, now = Date.now()): { revokedGrantIds: string[], updatedGrantIds: string[] } {
+    const active = this.list(profileId).filter(g => g.revokedAt === null && g.expiresAt > now)
+    const revokedGrantIds: string[] = []
+    const updatedGrantIds: string[] = []
+
+    this.db.transaction(() => {
+      for (const grant of active) {
+        if (grant.sessionIds === null) continue
+        if (!grant.sessionIds.includes(sessionId)) continue
+        const remaining = grant.sessionIds.filter(id => id !== sessionId)
+        if (remaining.length === 0) {
+          this.db.query('UPDATE harness_guest_links SET revoked_at = ? WHERE id = ?').run(now, grant.id)
+          revokedGrantIds.push(grant.id)
+        }
+        else {
+          this.db.query('UPDATE harness_guest_links SET session_ids = ? WHERE id = ?').run(JSON.stringify(remaining), grant.id)
+          updatedGrantIds.push(grant.id)
+        }
+      }
+    })()
+
+    return { revokedGrantIds, updatedGrantIds }
+  }
+
   authenticate(
     token: string,
     check: { scope: GuestAccessScope, sessionId?: number, now?: number },

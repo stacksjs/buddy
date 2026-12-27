@@ -37,10 +37,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { workspaceGitEnvironment } from './git-environment'
 
+export const MAX_CHECKPOINT_FILE_BYTES = 10 * 1024 * 1024
+
 export interface CaptureResult {
   /** The commit holding the snapshot, or null when nothing could be captured. */
   ref: string | null
   tree?: string
+  /** Oversized changing files skipped from the checkpoint to keep turns fast (#50132). */
+  skippedLargeFiles?: string[]
   /** Why capture did not happen, for a caller that must explain itself. */
   reason?: 'not-a-repository' | 'no-commits' | 'git-failed'
 }
@@ -118,13 +122,51 @@ export async function snapshotTree(workspacePath: string, excluded: string[] = [
 }
 
 /**
+ * Find modified or untracked files exceeding `maxBytes` so checkpoints stop
+ * re-saving large changing files (databases, logs, media) on every turn (#50132).
+ */
+export async function findOversizedCheckpointFiles(
+  workspacePath: string,
+  maxBytes: number = MAX_CHECKPOINT_FILE_BYTES,
+): Promise<string[]> {
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) return []
+  const status = await git(workspacePath, ['status', '--porcelain=v1', '-z'])
+  if (!status.ok || !status.out) return []
+
+  const entries = status.out.split('\0')
+  const oversized: string[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    if (!entry || entry.length < 4) continue
+    const code = entry.slice(0, 2)
+    const relPath = entry.slice(3)
+    if (/[RC]/u.test(code)) i++
+    if (code.includes('D')) continue
+    try {
+      const info = await lstat(join(workspacePath, relPath))
+      if (info.isFile() && info.size > maxBytes) {
+        oversized.push(relPath)
+      }
+    }
+    catch {}
+  }
+  return oversized
+}
+
+/**
  * Snapshot the workspace, without disturbing it.
  *
  * Returns null rather than throwing when there is nothing to snapshot: a plain
  * directory and a repository with no commits are both ordinary situations, and
  * a turn must not fail because its workspace is not under version control.
  */
-export async function capture(workspacePath: string, message = 'harness checkpoint', excluded: string[] = [], sourceIndex?: Uint8Array): Promise<CaptureResult> {
+export async function capture(
+  workspacePath: string,
+  message = 'harness checkpoint',
+  excluded: string[] = [],
+  sourceIndex?: Uint8Array,
+  maxFileBytes: number = MAX_CHECKPOINT_FILE_BYTES,
+): Promise<CaptureResult> {
   const inside = await git(workspacePath, ['rev-parse', '--is-inside-work-tree', '--show-prefix'])
   if (!inside.ok || inside.out.trimEnd() !== 'true')
     return { ref: null, reason: 'not-a-repository' }
@@ -135,7 +177,12 @@ export async function capture(workspacePath: string, message = 'harness checkpoi
   // differ from every other checkpoint's.
   if (!head.ok) return { ref: null, reason: 'no-commits' }
 
-  const tree = await snapshotTree(workspacePath, excluded, sourceIndex)
+  const skippedLargeFiles = await findOversizedCheckpointFiles(workspacePath, maxFileBytes)
+  const mergedExcluded = skippedLargeFiles.length
+    ? [...new Set([...excluded, ...skippedLargeFiles])]
+    : excluded
+
+  const tree = await snapshotTree(workspacePath, mergedExcluded, sourceIndex)
   if (!tree) return { ref: null, reason: 'git-failed' }
   // Checkpoints are internal Git objects. A user identity or signing key is unnecessary.
   const commit = await git(workspacePath, ['commit-tree', '--no-gpg-sign', tree, '-p', head.out.trim(), '-m', message], {
@@ -144,7 +191,9 @@ export async function capture(workspacePath: string, message = 'harness checkpoi
     GIT_COMMITTER_NAME: 'Harness',
     GIT_COMMITTER_EMAIL: 'checkpoint@harness.invalid',
   })
-  return commit.ok ? { ref: commit.out.trim(), tree } : { ref: null, reason: 'git-failed' }
+  return commit.ok
+    ? { ref: commit.out.trim(), tree, ...(skippedLargeFiles.length ? { skippedLargeFiles } : {}) }
+    : { ref: null, reason: 'git-failed' }
 }
 
 /** Git paths come from NUL-terminated output and are always repository-relative. */
