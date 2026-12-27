@@ -7557,12 +7557,12 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     return commands.filter((command, index) => commands.findIndex(other => other.prefix === command.prefix && other.name === command.name) === index)
   }
 
-  const composerMenuIcons = { file: 'i-hugeicons-file-02', thread: 'i-hugeicons-message-01', command: 'i-hugeicons-command-line', skill: 'i-hugeicons-magic-wand-01' }
+  const composerMenuIcons = { file: 'i-hugeicons-file-02', folder: 'i-hugeicons-folder-01', thread: 'i-hugeicons-message-01', command: 'i-hugeicons-command-line', skill: 'i-hugeicons-magic-wand-01' }
   function composerMenuLabel() {
     const kinds = new Set((composerFileMenu()?.items || []).map(item => item.kind))
     if (kinds.has('command')) return 'Commands'
     if (kinds.has('skill')) return 'Skills'
-    if (kinds.has('thread')) return kinds.has('file') ? 'Files and threads' : 'Threads'
+    if (kinds.has('thread')) return kinds.has('file') || kinds.has('folder') ? 'Files and threads' : 'Threads'
     return 'Workspace files'
   }
 

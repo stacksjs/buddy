@@ -17,7 +17,7 @@ interface FileMentionMenu {
 }
 
 interface MentionItem {
-  kind: 'file' | 'thread' | 'command' | 'skill'
+  kind: 'file' | 'folder' | 'thread' | 'command' | 'skill'
   key: string
   label: string
   detail: string
@@ -60,6 +60,12 @@ export function fileLink(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1).replace(/[\\\[\]*_&<>]/gu, '\\$&').replace(/\s+/gu, ' ')
   const encoded = path.split('/').map(segment => encodeURIComponent(segment)).join('/').replace(/[()]/gu, character => character === '(' ? '%28' : '%29')
   return `[${name}](${encoded})`
+}
+
+/** A folder is named rather than linked, since only a file has something to open. */
+export function folderPath(path: string): string {
+  const fence = '`'.repeat(Math.max(0, ...Array.from(path.matchAll(/`+/gu), match => match[0].length)) + 1)
+  return fence.length > 1 ? `${fence} ${path} ${fence}` : fence + path + fence
 }
 
 const compactingAgents: readonly DriverKind[] = ['claude', 'codex', 'kiro', 'muse', 'pi']
@@ -137,8 +143,12 @@ export function createFileMentionPicker({ editor, popup, scope, threads, command
         })))
     }
     if (scope) {
-      searches.push(read<string>('/workspace-files/search', new URLSearchParams({ ...scope, q }), signal)
-        .then(paths => paths.map((path) => {
+      searches.push(read<string>('/workspace-files/search', new URLSearchParams({ ...scope, q, folders: '1' }), signal)
+        .then(paths => paths.map((path): MentionItem => {
+          if (path.endsWith('/')) {
+            const parent = path.lastIndexOf('/', path.length - 2)
+            return { kind: 'folder', key: 'folder:' + path, label: path.slice(parent + 1), detail: path.slice(0, Math.max(0, parent)), value: folderPath(path) }
+          }
           const slash = path.lastIndexOf('/')
           return { kind: 'file', key: 'file:' + path, label: path.slice(slash + 1), detail: slash === -1 ? '' : path.slice(0, slash), value: fileLink(path) }
         })))

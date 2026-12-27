@@ -3571,7 +3571,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const root = await workspaceFileRoot(url.searchParams)
         if (!root) return Response.json({ error: 'Workspace files are unavailable.' }, { status: 404, headers })
         const response = url.pathname === '/workspace-files/search'
-          ? searchWorkspaceFiles(root, url.searchParams.get('q') ?? '', url.searchParams.get('refresh') === '1')
+          ? searchWorkspaceFiles(root, url.searchParams.get('q') ?? '', {
+              refresh: url.searchParams.get('refresh') === '1', folders: url.searchParams.get('folders') === '1',
+            })
             .then(results => Response.json({ results }, { headers }))
           : respondWorkspaceFile(root, url, request)
         return response.catch(() => Response.json({ error: 'Could not read workspace files.' }, { status: 503, headers }))

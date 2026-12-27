@@ -59,14 +59,27 @@ async function directoryFileNames(root: string): Promise<string[]> {
   return paths
 }
 
-async function visibleFile(root: string, name: string): Promise<boolean> {
-  const path = name ? await resolveWorkspaceEntry(root, name) : null
-  return path ? await stat(path).then(info => info.isFile(), () => false) : false
+/** Every folder that holds a file, written with a slash at the end. */
+function folderNames(paths: readonly string[]): string[] {
+  const folders = new Set<string>()
+  for (const path of paths) {
+    for (let slash = path.lastIndexOf('/'); slash > 0; slash = path.lastIndexOf('/', slash - 1)) {
+      const folder = path.slice(0, slash + 1)
+      if (folders.has(folder)) break
+      folders.add(folder)
+    }
+  }
+  return [...folders]
+}
+
+async function visibleEntry(root: string, name: string): Promise<boolean> {
+  const path = name ? await resolveWorkspaceEntry(root, name.replace(/\/$/u, '')) : null
+  return path ? await stat(path).then(info => name.endsWith('/') ? info.isDirectory() : info.isFile(), () => false) : false
 }
 
 export function createWorkspaceFileSearch() {
   const indices = new Map<string, { until: number, paths: Promise<string[]> }>()
-  return async (workspace: string, query: string, refresh = false): Promise<string[]> => {
+  return async (workspace: string, query: string, { refresh = false, folders = false } = {}): Promise<string[]> => {
     const root = await realpath(workspace)
     let index = indices.get(root)
     if (!index || refresh || index.until <= Date.now()) {
@@ -77,7 +90,8 @@ export function createWorkspaceFileSearch() {
     }
     const needle = query.slice(0, 200).toLowerCase().normalize('NFC')
     const terms = needle.split(/\s+/u).filter(Boolean)
-    const matches = (await index.paths).flatMap((path) => {
+    const files = await index.paths
+    const matches = (folders ? [...files, ...folderNames(files)] : files).flatMap((path) => {
       const folded = path.toLowerCase().normalize('NFC')
       if (!terms.every(term => folded.includes(term))) return []
       const file = basename(folded)
@@ -87,7 +101,7 @@ export function createWorkspaceFileSearch() {
     const results: string[] = []
     for (let start = 0; start < matches.length && results.length < RESULT_LIMIT; start += RESULT_LIMIT) {
       const batch = matches.slice(start, start + RESULT_LIMIT)
-      const available = await Promise.all(batch.map(({ path }) => visibleFile(root, path)))
+      const available = await Promise.all(batch.map(({ path }) => visibleEntry(root, path)))
       for (const [position, result] of batch.entries()) if (available[position]) results.push(result.path)
     }
     return results.slice(0, RESULT_LIMIT)

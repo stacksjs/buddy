@@ -149,10 +149,14 @@ export function createComposerFileActions(options: ComposerFileOptions) {
       picker.value = ''
     },
     drop(event: DragEvent) {
-      const incoming = Array.from(event.dataTransfer?.files ?? [])
-      if (!incoming.length) return
+      const dropped = event.dataTransfer
+      if (!dropped?.files.length) return
       event.preventDefault()
-      add(incoming)
+      // A dropped folder arrives as a file that cannot be read.
+      const folders = new Set(Array.from(dropped.items).filter(item => item.kind === 'file')
+        .map(item => item.webkitGetAsEntry()).filter(entry => entry?.isDirectory).map(entry => entry!.name))
+      add(Array.from(dropped.files).filter(file => !folders.has(file.name)))
+      if (folders.size) setError('To include a project folder, type @ and its name.')
     },
     paste(event: ClipboardEvent) {
       if (inputBlocked()) return
