@@ -1,6 +1,9 @@
-/** Checks that every agent reaches the composer picker and Settings with its real state, in a real browser. */
+/**
+ * Checks in a real browser that every agent reaches the composer picker and
+ * Settings with its real state, and that a Muse Code thread runs from there.
+ */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
@@ -13,6 +16,17 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'harness-agent-picker-')))
 const databasePath = join(root, 'fixture.sqlite')
 const workspacePath = join(root, 'Picker project')
 mkdirSync(workspacePath)
+
+// The real Muse driver runs here against a stand-in for the CLI.
+const museBinary = join(root, 'muse')
+const museLog = join(root, 'muse.log')
+const museCatalog = JSON.stringify({ providerId: 'meta', models: [
+  { modelId: 'muse-one', displayLabel: 'Muse One', providerId: 'meta', isDefault: true, variants: ['low', 'high'], defaultReasoningEffort: 'low' },
+  { modelId: 'muse-two', displayLabel: 'Muse Two', providerId: 'meta', isDefault: false, variants: ['low', 'high'], defaultReasoningEffort: 'low' },
+] })
+writeFileSync(museBinary, `#!/bin/sh\nMUSE_LOG='${museLog}' MUSE_CATALOG='${museCatalog}' exec '${process.execPath}' '${join(import.meta.dir, '../packages/drivers/test/fixtures/muse-cli.ts')}' "$@"\n`)
+chmodSync(museBinary, 0o755)
+const museFrames = (method: string) => readFileSync(museLog, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(frame => frame.method === method)
 {
   using database = new Database(databasePath)
   database.exec('CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT)')
@@ -22,11 +36,13 @@ mkdirSync(workspacePath)
 }
 const server = await serve({ port: 0, databasePath, resolveDriver: kind => ({
   kind,
-  // Every executable here answers `--version`, so Muse reports its own reason.
-  probe: async config => kind === 'muse'
-    ? MuseDriver.probe({ ...config, binaryPath: process.execPath })
+  probe: async (config, options) => kind === 'muse'
+    ? MuseDriver.probe({ ...config, binaryPath: museBinary }, options)
     : kind === 'antigravity' ? { status: 'unauthenticated', message: 'Run `agy login`.' } : { status: 'ready', version: '1.0.0' },
-  create: async () => { throw new Error('This drive starts no turns.') },
+  create: async (config) => {
+    if (kind !== 'muse') throw new Error('This drive only starts Muse Code turns.')
+    return MuseDriver.create({ ...config, binaryPath: museBinary })
+  },
 }) })
 const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const output = process.env.HARNESS_SCREENSHOT_DIR
@@ -48,7 +64,7 @@ try {
   const account = (name: string) => page.locator('[data-draft-model-account]').filter({ hasText: name })
   await account('Muse Code').waitFor()
   assert.equal(await account('Antigravity').isDisabled(), true)
-  assert.equal(await account('Muse Code').isDisabled(), true)
+  assert.equal(await account('Muse Code').isDisabled(), false)
   const fx = page.locator('[data-draft-model-account]').filter({ hasText: /^\s*fx\b/u })
   assert.equal(await fx.isDisabled(), false)
   if (output) await page.screenshot({ path: join(output, 'agent-picker.png'), animations: 'disabled' })
@@ -58,7 +74,7 @@ try {
 
   await page.goto(`${base}/settings/providers`)
   const row = (kind: string) => page.locator(`[data-agent-row="${kind}"]`)
-  await row('muse').getByText('cannot run Muse Code yet').waitFor()
+  await row('muse').getByText(/ready/u).waitFor()
   assert.equal(await row('muse').getByRole('button', { name: 'Log in' }).isVisible(), false)
   assert.equal(await row('antigravity').getByRole('button', { name: 'Log in' }).isVisible(), true)
   assert.match(await row('fx').locator('[data-agent-state]').innerText(), /ready/u)
@@ -66,6 +82,38 @@ try {
     await row('fx').scrollIntoViewIfNeeded()
     await page.screenshot({ path: join(output, 'agent-settings.png'), animations: 'disabled' })
   }
+
+  // Start a Muse thread with a chosen model and effort, and answer its request.
+  await page.goto(`${base}/?project=${derivedId('picker-project')}`)
+  await trigger.click()
+  await account('Muse Code').click()
+  await page.locator('[data-draft-model-option]').filter({ hasText: 'Muse Two' }).click()
+  if (!await page.locator('[data-draft-model-reasoning]').isVisible()) await trigger.click()
+  await page.locator('[data-draft-model-reasoning]').getByRole('button', { name: 'High', exact: true }).click()
+  if (output) await page.screenshot({ path: join(output, 'muse-model.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  const step = { method: 'approval/requested', approvalId: 'ask', currentRequirementId: { approvalId: 'ask', sourceIndex: 0 }, toolName: 'bash', rawArgs: '{"command":"ls notes"}',
+    availableChoices: [{ choiceId: 'yes', label: 'Allow once', decision: 'approved', scope: 'once' }, { choiceId: 'no', label: 'Reject', decision: 'abort', scope: 'once' }] }
+  const reply = { method: 'item/completed', item: { itemId: 'reply', kind: 'agentMessage', revision: 1, status: 'completed', text: 'Listed the notes.' } }
+  const prompt = page.getByRole('textbox', { name: 'Message', exact: true })
+  await prompt.fill(JSON.stringify([step, 'await approval/decide', reply, { method: 'turn/completed', turnId: '$turn', terminal: 'completed' }]))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.locator('[data-approval]').filter({ hasText: 'ls notes' }).getByRole('button', { name: 'Allow once', exact: true }).click()
+  await page.getByText('Listed the notes.', { exact: true }).first().waitFor()
+  assert.equal(museFrames('session/start')[0].params.modelId, 'muse-two')
+  assert.equal(museFrames('turn/start')[0].params.reasoningEffort, 'high')
+  assert.equal(museFrames('approval/decide')[0].params.choiceId, 'yes')
+
+  // The open thread can change its model without starting another conversation.
+  await trigger.click()
+  await page.locator('[data-draft-model-option]').filter({ hasText: 'Muse One' }).click()
+  await page.keyboard.press('Escape')
+  await prompt.fill('Thanks')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByText('ok', { exact: true }).first().waitFor()
+  assert.deepEqual(museFrames('session/setModel').map(frame => frame.params.model.modelId), ['muse-one'])
+  assert.equal(museFrames('session/start').length, 1)
+  if (output) await page.screenshot({ path: join(output, 'muse-thread.png'), animations: 'disabled' })
   assert.deepEqual(errors, [])
   console.log('Agent picker drive passed.')
 }
