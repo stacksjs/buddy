@@ -1339,16 +1339,16 @@ defineClientPayload({
         @foreach(settingsSections as section)
           <button type="button" data-settings-target="{{ section.id }}" aria-label="{{ section.label }}" title="{{ section.label }}" :hidden="!settingsMatches('{{ section.id }}')" :aria-current="settingsSelection() === '{{ section.id }}' ? 'page' : null" @click="jumpToSettings('{{ section.id }}')">
             <span class="inline-block size-4 {{ section.icon }}" aria-hidden="true"></span>
-            <span data-settings-tab-label>{{ section.label }}</span>
+            <span data-settings-tab-label>{{ section.label }}<small data-settings-tab-match hidden :hidden="!matchedSetting('{{ section.id }}')" :text="matchedSetting('{{ section.id }}')"></small></span>
           </button>
         @endforeach
-        <p data-settings-empty role="status" hidden :hidden="settingsResults().length > 0">No sections found</p>
+        <p data-settings-empty role="status" hidden :hidden="settingsResults().length > 0">No settings found</p>
       </nav>
       <header data-settings-header class="flex gap-2 items-center">
         <h2 id="harness-settings-title" class="text-sm text-neutral-600 dark:text-neutral-400">Settings</h2>
         <span aria-hidden="true" class="text-neutral-400">/</span>
         <span data-settings-breadcrumb class="flex-1 min-w-0 font-medium text-sm truncate" :text="settingsSelectionLabel()"></span>
-        <input type="search" data-settings-search aria-label="Search settings sections" placeholder="Search sections" autocomplete="off" :value="settingsQuery()" @input="updateSettingsQuery" @keydown="openMatchingSettings" />
+        <input type="search" data-settings-search aria-label="Search settings" placeholder="Search settings" autocomplete="off" :value="settingsQuery()" @input="updateSettingsQuery" @keydown="openMatchingSettings" />
         <button type="button" @click="closeSettings" aria-label="Close settings" title="Close settings" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
         </button>
@@ -4323,14 +4323,9 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }
     archivedSearchEmpty.set(rows.every(row => row.hidden))
   }
-  const settingsResults = derived(() => {
-    const query = settingsQuery().trim().toLowerCase()
-    return settingsSections.filter(section => section.label.toLowerCase().includes(query) || section.id.includes(query)
-      || (section.id === 'threads' && ['snooze options', 'auto-settle inactive threads'].some(label => label.includes(query)))
-      || (section.id === 'appearance' && ['terminal font family', 'terminal font size', 'terminal typography'].some(label => label.includes(query)))
-      || (section.id === 'maintenance' && ['recovery', 'continue threads after restarts', 'background activity', 'keep awake while agents work', 'check provider versions', 'provider update checks'].some(label => label.includes(query)))
-      || (section.id === 'chat' && ['composer', 'send shortcut', 'follow-up behavior', 'activity', 'tool calls in chat', 'zen'].some(label => label.includes(query))))
-  })
+  // Null while nothing is being searched for.
+  const settingsMatched = state(null)
+  const settingsResults = derived(() => settingsMatched() ?? settingsSections)
   const settingsSelectionLabel = derived(() => settingsSections.find(section => section.id === settingsSelection())?.label || 'General')
 
   // What the open project covers, for the Projects section. Asked for when
@@ -8206,23 +8201,62 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     return settingsResults().some(result => result.id === section)
   }
 
-  function updateSettingsQuery(event) {
-    settingsQuery.set(event.currentTarget.value)
+  // The panes name their own settings, so a new one can be found without
+  // being listed anywhere else.
+  function settingNames() {
+    const names = {}
+    for (const pane of settingsPanel.current?.querySelectorAll('[data-settings-pane]') ?? []) {
+      const section = pane.querySelector('[data-settings-section]')?.dataset.settingsSection
+      if (section) names[section] = [...pane.querySelectorAll('h3, h4, legend, label')].map(element => element.textContent.trim()).filter(Boolean)
+    }
+    return names
+  }
+
+  async function updateSettingsQuery(event) {
+    const query = event.currentTarget.value
+    settingsQuery.set(query)
+    if (!query.trim()) {
+      settingsMatched.set(null)
+      return
+    }
+    const location = await settingsLocation()
+    if (location && settingsQuery() === query) settingsMatched.set(location.searchSettings(query, settingNames()))
+  }
+
+  function clearSettingsSearch() {
+    settingsQuery.set('')
+    settingsMatched.set(null)
+  }
+
+  function matchedSetting(section) {
+    return settingsMatched()?.find(match => match.id === section)?.setting || ''
+  }
+
+  // Lands on the setting itself, not only on the page that holds it.
+  function revealSetting(name) {
+    void nextTick(() => {
+      const found = [...settingsPanel.current?.querySelectorAll('[data-settings-pane]:not([hidden]) :is(h4, legend, label)') ?? []]
+        .find(element => element.textContent.trim() === name)
+      found?.scrollIntoView({ block: 'center' })
+      found?.control?.focus({ preventScroll: true })
+    })
   }
 
   function openMatchingSettings(event) {
     if (event.key !== 'Enter' || event.isComposing || !settingsQuery().trim()) return
-    const match = settingsResults()[0]
+    const match = settingsMatched()?.[0]
     if (!match) return
     event.preventDefault()
     jumpToSettings(match.id)
   }
 
   function jumpToSettings(section) {
-    settingsQuery.set('')
+    const setting = matchedSetting(section)
+    clearSettingsSearch()
     settingsSelection.set(section)
     void settingsLocation().then(location => settingsDialogRef.current?.open && settingsSelection() === section && location?.showSettingsSection(section))
     focusSettingsHeading()
+    if (setting) revealSetting(setting)
   }
 
   function hideSettings() {
@@ -8234,7 +8268,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     snoozePreviewTimer.pause()
     if (settingsSelection() === 'providers') clearCodexUsage()
     closeKiroKeyForm()
-    settingsQuery.set('')
+    clearSettingsSearch()
     settingsDialogRef.current?.close()
     settingsTrigger?.focus()
     settingsTrigger = null

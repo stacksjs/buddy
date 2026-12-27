@@ -142,7 +142,7 @@ try {
   }
 
   await page.goto(settings.replace('/settings/chat', '/settings/general'))
-  const settingsSearch = page.getByRole('searchbox', { name: 'Search settings sections' })
+  const settingsSearch = page.getByRole('searchbox', { name: 'Search settings' })
   await settingsSearch.fill('tool calls')
   await page.getByRole('button', { name: 'General', exact: true }).waitFor({ state: 'hidden' })
   await settingsSearch.press('Enter')

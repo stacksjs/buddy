@@ -2474,7 +2474,7 @@ if (screenshotDir) {
     }))
     await capture(`settings-general-${width}x${height}`)
   }
-  const settingsSearch = settingsDialog.getByRole('searchbox', { name: 'Search settings sections' })
+  const settingsSearch = settingsDialog.getByRole('searchbox', { name: 'Search settings' })
   const settingsButtons = settingsNavigation.getByRole('button')
   const initialSettingsSections = await settingsButtons.allTextContents()
   // The restore check below compares against this snapshot, so it would pass a
@@ -2484,8 +2484,8 @@ if (screenshotDir) {
     JSON.stringify(initialSettingsSections.map(label => label.trim()))
     === JSON.stringify(settingsSections.map(section => section.label)))
   await settingsSearch.fill('not present')
-  await settingsNavigation.getByText('No sections found').waitFor()
-  await settingsSearch.fill('key')
+  await settingsNavigation.getByText('No settings found').waitFor()
+  await settingsSearch.fill('keyboard')
   check('settings search filters the available sections', await settingsButtons.count() === 1)
   await settingsSearch.press('Enter')
   await page.waitForURL(url => url.pathname === '/settings/keybindings')
