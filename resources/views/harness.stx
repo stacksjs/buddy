@@ -11107,10 +11107,16 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   function watchMcpSignIn() {
     clearTimeout(mcpSignInTimer)
     mcpSignInTimer = setTimeout(async () => {
-      if (!mcpSignInDialog.current?.open || !mcpSignInId) return
-      try { if (!mcpSignInBusy() && (await askMcpSignIn('GET')).signedIn) return finishMcpSignIn() }
+      const id = mcpSignInId
+      if (!mcpSignInDialog.current?.open || !id) return
+      try {
+        const signedIn = !mcpSignInBusy() && (await askMcpSignIn('GET')).signedIn
+        // A pasted address can finish it, or Cancel end it, before this answer arrives.
+        if (mcpSignInId !== id) return
+        if (signedIn) return finishMcpSignIn()
+      }
       catch (error) {
-        if (!mcpSignInBusy() && mcpSignInId) mcpSignInError.set(error.message)
+        if (!mcpSignInBusy() && mcpSignInId === id) mcpSignInError.set(error.message)
         return
       }
       watchMcpSignIn()
@@ -11120,13 +11126,14 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   async function submitMcpSignIn(event) {
     event.preventDefault()
     if (mcpSignInBusy() || !mcpSignInPasted().trim()) return
+    const id = mcpSignInId
     mcpSignInBusy.set(true)
     mcpSignInError.set('')
     try {
       await askMcpSignIn('PUT', { address: mcpSignInPasted() })
-      finishMcpSignIn()
+      if (mcpSignInId === id) finishMcpSignIn()
     }
-    catch (error) { mcpSignInError.set(error.message) }
+    catch (error) { if (mcpSignInId === id) mcpSignInError.set(error.message) }
     finally { mcpSignInBusy.set(false) }
   }
 

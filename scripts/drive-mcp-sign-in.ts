@@ -95,6 +95,24 @@ try {
   if (output) await page.screenshot({ path: join(output, 'mcp-sign-in-needed.png') })
 
   // Pasted from a browser on another computer.
+  // The dialog asks every two seconds whether another browser finished. Hold one
+  // answer until the pasted address has been accepted, so both arrive.
+  let checking: () => void = () => {}
+  const checked = new Promise<void>(resolve => { checking = resolve })
+  let release: () => void = () => {}
+  const accepted = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/threads/mcp-sign-in?id=*', async (route) => {
+    if (route.request().method() === 'PUT' && route.request().postData()?.includes('code=good')) {
+      const response = await route.fetch()
+      release()
+      await new Promise(resolve => setTimeout(resolve, 300))
+      return route.fulfill({ response })
+    }
+    if (route.request().method() !== 'GET') return route.fallback()
+    checking()
+    await accepted
+    await route.fulfill({ json: { signedIn: true } })
+  })
   await signIn.click()
   const link = dialog.getByRole('link', { name: 'Open sign-in page' })
   await link.waitFor()
@@ -104,10 +122,14 @@ try {
   await dialog.getByRole('button', { name: 'Finish' }).click()
   await dialog.getByRole('alert').getByText('not from this sign-in').waitFor()
   if (output) await page.screenshot({ path: join(output, 'mcp-sign-in.png') })
+  await checked
   await dialog.getByRole('textbox').fill('http://127.0.0.1/callback?code=good')
   await dialog.getByRole('button', { name: 'Finish' }).click()
   await dialog.waitFor({ state: 'hidden' })
   await page.getByText('Signed in to docs. Your next message can use it.').waitFor()
+  await page.waitForTimeout(600)
+  await page.getByText('Signed in to docs. Your next message can use it.').waitFor()
+  await page.unrouteAll()
   await signIn.waitFor({ state: 'hidden' })
   await ask('Try again', 'Docs are ready.')
   await page.reload()
