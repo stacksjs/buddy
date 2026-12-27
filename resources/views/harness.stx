@@ -553,7 +553,7 @@ defineClientPayload({
             <span data-workspace-menu-icon :hidden="wideWorkspace()" class="size-4 i-hugeicons-more-horizontal" aria-hidden="true"></span>
           </button>
         @endif
-        <button type="button" data-feedback-trigger @click="toggleFeedbackPanel" :aria-expanded="feedbackOpen() ? 'true' : 'false'" aria-label="Send feedback" title="Send feedback" class="harness-icon-button">
+        <button type="button" data-feedback-trigger @click="toggleFeedbackPanel" :aria-expanded="feedbackOpen() ? 'true' : 'false'" aria-label="Send feedback about Harness" title="Send feedback about Harness" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-message-question" aria-hidden="true"></span>
         </button>
         <button type="button" data-account-button data-header-settings :title="settingsShortcutTitle()" aria-label="Settings" @click="openSettings" class="harness-icon-button">
