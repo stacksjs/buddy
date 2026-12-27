@@ -5,14 +5,12 @@ import process from 'node:process'
 import { ExitCode } from '@stacksjs/types'
 import {
   generateBackgroundService,
-  inspectStorage,
   loadEffectivePolicy,
-  runStorageMaintenance,
 } from '@harness/server'
 
 /**
- * Operations CLI commands: background service management, managed policy
- * inspection, and SQLite storage maintenance. Supports `--json` for
+ * Operations CLI commands: background service management and managed policy
+ * inspection. Supports `--json` for
  * machine-readable output.
  */
 export default function (cli: CLI) {
@@ -32,28 +30,6 @@ export default function (cli: CLI) {
         console.log(`  telemetry:       ${policy.allowTelemetry} (${policy.sources.allowTelemetry})`)
         console.log(`  text-gen model:  ${policy.textGenerationModel ?? 'default'} (${policy.sources.textGenerationModel})`)
       }
-      process.exit(ExitCode.Success)
-    })
-
-  cli
-    .command('harness:storage', 'Inspect local Harness SQLite storage and optionally run maintenance')
-    .option('--db [path]', 'Database file path', { default: 'database/stacks.sqlite' })
-    .option('--vacuum', 'Run WAL checkpoint and VACUUM', { default: false })
-    .option('--prune-receipts-days [days]', 'Prune command receipts older than N days')
-    .option('--json', 'Output machine-readable JSON', { default: false })
-    .action((options: { db: string, vacuum: boolean, pruneReceiptsDays?: string, json: boolean }) => {
-      const dbPath = resolve(options.db)
-      if (options.vacuum || options.pruneReceiptsDays) {
-        const days = options.pruneReceiptsDays ? Number(options.pruneReceiptsDays) : undefined
-        const result = runStorageMaintenance(dbPath, {
-          vacuum: options.vacuum,
-          ...(days && Number.isFinite(days) ? { pruneReceiptsOlderThanDays: days } : {}),
-        })
-        console.log(options.json ? JSON.stringify(result, null, 2) : `Storage maintenance complete: reclaimed ${result.reclaimedBytes} bytes, pruned ${result.prunedReceipts} receipts.`)
-        process.exit(ExitCode.Success)
-      }
-      const stats = inspectStorage(dbPath)
-      console.log(options.json ? JSON.stringify(stats, null, 2) : `Database: ${stats.databasePath} (${stats.totalBytes} bytes total, ${Object.keys(stats.tables).length} tables)`)
       process.exit(ExitCode.Success)
     })
 

@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 import commands from '../../app/Commands'
-import registerOps from '../../app/Commands/Ops'
 
 describe('Harness operational Buddy CLI commands', () => {
   test('registers forward, usage, service, and ops in app/Commands.ts', () => {
@@ -10,19 +9,22 @@ describe('Harness operational Buddy CLI commands', () => {
     expect(commands.ops).toBe('Ops')
   })
 
-  test('registers harness:health, harness:storage, and harness:triage subcommands', () => {
+  test('gives every command one definition', async () => {
     const names: string[] = []
-    const fakeCli = {
+    const chain: Record<string, () => unknown> = {}
+    for (const method of ['option', 'action', 'alias', 'example', 'usage']) chain[method] = () => chain
+    const cli = {
+      on() {},
       command(name: string) {
-        names.push(name)
-        const chain = {
-          option() { return chain },
-          action() { return chain },
-        }
+        names.push(name.split(' ')[0]!)
         return chain
       },
     }
-    registerOps(fakeCli as never)
-    expect(names).toEqual(['harness:health', 'harness:storage', 'harness:triage'])
+    for (const file of Object.values(commands)) {
+      const register = (await import(`../../app/Commands/${file}`)).default as (cli: unknown) => void
+      register(cli)
+    }
+    expect(names).toContain('harness:storage')
+    expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([])
   })
 })
