@@ -48,6 +48,8 @@ export interface ViewProps {
     sidebar: ReturnType<typeof threadSidebarLayout>
   }>
   activeProfile: string
+  /** The address names a profile or thread, so the sidebar opens there rather than where it was left. */
+  profileFromAddress: boolean
   providerProfileId: number | null
   claudeCompactionByAccount: Record<number, ClaudeAccountCompaction>
   draftWorkspace: ProjectSummary | null
@@ -325,6 +327,7 @@ export function viewProps(state: HarnessState, options: {
     profileSettings: { ...(settingsProfileId === undefined ? undefined : state.profiles.get(settingsProfileId)?.settings) },
     keybindings: STATIC_KEYBINDINGS,
     activeProfile: String(selectedProfile?.id ?? ''),
+    profileFromAddress: Boolean(requestedWorkspace ?? options.profileId ?? options.sessionId),
     missingThread: options.missingThread === true,
     draftWorkspace,
     draftWithoutProject,

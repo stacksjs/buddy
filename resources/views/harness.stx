@@ -14,6 +14,7 @@
 export const profiles = $props.profiles || []
 export const sessions = $props.sessions || []
 export const activeProfile = $props.activeProfile || (profiles[0] && profiles[0].id) || ''
+export const restoreProfile = $props.profileFromAddress !== true
 export const activeSession = $props.activeSession || null
 export const workflowThreadPane = $props.workflowThreadPane === true
 export const initialDiffColorScheme = $props.diffColorScheme || 'red-green'
@@ -392,6 +393,7 @@ defineClientPayload({
         :space="activeProfile"
         placement="static"
         spacePersistKey="harness.profile"
+        :spaceRestore="restoreProfile"
         :showSpaceAdd="true"
       />
     @else
