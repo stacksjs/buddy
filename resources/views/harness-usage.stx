@@ -13,7 +13,20 @@ const limitAccounts = state([])
 const wrappedOpen = state(false)
 const wrappedLoading = state(false)
 const wrappedReport = state(null)
+const historyError = state('')
 let limitRequest
+
+async function setHistorySource(event) {
+  const input = event.target
+  historyError.set('')
+  const saved = await fetch('/api/usage/consent', {
+    method: 'POST', mode: 'same-origin', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: input.value, scope: 'usage-history', granted: input.checked }),
+  }).then(response => response.ok).catch(() => false)
+  if (saved) return usageRoot.current?.ownerDocument.defaultView?.location.reload()
+  input.checked = !input.checked
+  historyError.set('Could not save this choice. Try again.')
+}
 
 async function toggleWrapped() {
   const next = !wrappedOpen()
@@ -212,6 +225,18 @@ if (limitUrl) void refreshLimits()
         @if(view.historyIncomplete)
           <p role="status" class="mt-3 text-neutral-600 text-xs dark:text-neutral-300">Some provider history couldn’t be read. Totals include the available records.</p>
         @endif
+        <fieldset data-usage-history class="mt-3 text-neutral-600 text-xs dark:text-neutral-300">
+          <legend>Also count sessions run outside Harness. This reads each agent’s history files on this computer.</legend>
+          <div class="flex flex-wrap gap-x-5">
+            @foreach(view.historySources as source)
+              <label class="flex gap-2 items-center min-h-11">
+                <input type="checkbox" data-history-source="{{ source.id }}" value="{{ source.id }}" @change="setHistorySource" @if(source.enabled)checked@endif class="size-4 accent-neutral-900 dark:accent-neutral-100">
+                {{ source.name }}
+              </label>
+            @endforeach
+          </div>
+          <p role="alert" hidden :hidden="!historyError()" :text="historyError()" class="text-red-700 dark:text-red-300"></p>
+        </fieldset>
         @if(view.turns)
           <section aria-labelledby="usage-summary" data-usage-overview class="grid mt-5">
             <div class="grid content-start gap-3 min-w-0">

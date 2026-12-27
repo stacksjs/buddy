@@ -89,7 +89,8 @@ function timeline(period: number, now: number, timeZone: string) {
   }
 }
 
-export function usageWorkspace(store: SqliteStore, state: ProfileOptions, params: URLSearchParams, now = Date.now(), history: NativeUsageFeed[] = []) {
+export function usageWorkspace(store: SqliteStore, state: ProfileOptions, params: URLSearchParams, now = Date.now(), history: NativeUsageFeed[] = [],
+  readsHistory: (provider: 'claude' | 'codex') => boolean = () => false) {
   const metric = metrics.find(option => option.id === params.get('metric'))?.id ?? 'cost'
   const period = periods.find(option => option.value === Number(params.get('period')))?.value ?? 30
   const breakdown = params.get('breakdown') === 'period' ? 'period' : 'model'
@@ -281,6 +282,8 @@ export function usageWorkspace(store: SqliteStore, state: ProfileOptions, params
     providers: [...providers].map(([id, name]) => ({ id, name })),
     refreshHref: href() + '&refresh=1',
     nativeSessions: historySessions.size,
+    // Offered per agent: the files hold every conversation held outside Harness too.
+    historySources: (['claude', 'codex'] as const).map(id => ({ id, name: providers.get(id) ?? id, enabled: readsHistory(id) })),
     historyIncomplete: history.some(feed => feed.incomplete),
     breakdownModes: [{ id: 'model', name: 'Model' }, { id: 'period', name: period === 1 ? 'Hour' : 'Day' }]
       .map(mode => ({ ...mode, href: href({ breakdown: mode.id }) })),

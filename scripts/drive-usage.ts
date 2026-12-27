@@ -102,6 +102,14 @@ try {
   await page.goto(base + workspace + '?token=' + encodeURIComponent(access.localToken))
   await page.locator('[data-navigation-usage]').click()
   await page.waitForURL(url => url.pathname === '/usage' && url.searchParams.get('from') === workspace)
+  // History kept by the command line tools stays unread until the user asks for it.
+  assert.equal(await usagePage.getByText('Includes native CLI history.').count(), 0)
+  for (const source of ['claude', 'codex']) {
+    const reloaded = page.waitForEvent('load')
+    await usagePage.locator(`[data-history-source="${source}"]`).click()
+    await reloaded
+    assert.equal(await usagePage.locator(`[data-history-source="${source}"]`).isChecked(), true)
+  }
   await total.getByText('$0.375', { exact: true }).waitFor()
   await usagePage.getByText('1 of 2 usage records had no recorded cost.', { exact: true }).waitFor()
 

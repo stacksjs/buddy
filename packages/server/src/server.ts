@@ -913,7 +913,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   async function readUsageHistory(params: URLSearchParams, now: number): Promise<NativeUsageFeed[]> {
     if (params.get('metric') === 'limits') return []
     const requestedProvider = params.get('provider')
-    const historyProviders = ['claude', 'codex'] as const
+    const historyProviders = (['claude', 'codex'] as const).filter(provider => operationStores.consent.hasConsent(provider, 'usage-history'))
     const candidates: Array<{ provider: HistoryProvider, home: string, profile?: number }> = []
     function add(provider: HistoryProvider, home: string, profile?: number) {
       if (requestedProvider && driverKinds().includes(requestedProvider as DriverKind) && requestedProvider !== provider) return
@@ -923,7 +923,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       add(provider, defaultHistoryHome(provider))
     }
     for (const { kind, home, profile } of savedHistoryHomes()) {
-      if (kind === 'claude' || kind === 'codex') add(kind, home, profile)
+      if ((kind === 'claude' || kind === 'codex') && historyProviders.includes(kind)) add(kind, home, profile)
     }
     const homes = new Map<string, { provider: HistoryProvider, home: string, shared: boolean, profiles: Set<number> }>()
     await Promise.all(candidates.map(async ({ provider, home, profile }) => {
@@ -4170,7 +4170,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         srv.timeout(request, 65)
         const now = Date.now()
         return readUsageHistory(url.searchParams, now)
-          .then(history => usageWorkspace(store, engine.current, url.searchParams, now, history))
+          .then(history => usageWorkspace(store, engine.current, url.searchParams, now, history, provider => operationStores.consent.hasConsent(provider, 'usage-history')))
           .then(view => renderHarnessTemplate(join(process.cwd(), 'resources/views/harness-usage.stx'), view))
           .then(html => new Response(html, { headers }))
           .catch(() => new Response('Could not load usage.', { status: 503, headers }))
