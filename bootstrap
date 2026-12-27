@@ -185,7 +185,18 @@ ensure_buddy_available() {
 
   pantry install --ignore-scripts
   export PATH="$PROJECT_ROOT/pantry/.bin:$PATH"
-  if [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+  if [ "${HARNESS_INSTALL_HOME:-0}" = "1" ] && [ -x "${PROJECT_ROOT}/scripts/install-home.sh" ]; then
+    "${PROJECT_ROOT}/scripts/install-home.sh" || true
+  fi
+  if [ -x "${PROJECT_ROOT}/scripts/home-exec.sh" ]; then
+    if [ -f "pantry.lock" ]; then
+      "${PROJECT_ROOT}/scripts/home-exec.sh" install --frozen-lockfile || pantry install
+    elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
+      bun install --frozen-lockfile
+    else
+      "${PROJECT_ROOT}/scripts/home-exec.sh" install
+    fi
+  elif [ -f "bun.lock" ] || [ -f "bun.lockb" ]; then
     bun install --frozen-lockfile
   else
     bun install

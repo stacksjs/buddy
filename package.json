@@ -4,7 +4,7 @@
   "version": "0.0.31",
   "private": true,
   "engines": {
-    "home": ">=0.1.0",
+    "home": ">=0.1.1",
     "pantry": ">=0.11.0",
     "bun": "1.3.14"
   },
@@ -27,6 +27,7 @@
   "scripts": {
     "build:reset": "rm -rf node_modules && pantry install && ./buddy generate:types && ./buddy lint:fix",
     "install:deps": "pantry install",
+    "install:home": "./scripts/install-home.sh",
     "runtime:info": "./scripts/home-exec.sh --version && pantry --version",
     "buddy": "./buddy",
     "stacks": "./buddy",
