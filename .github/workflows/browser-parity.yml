@@ -85,6 +85,9 @@ jobs:
       - run: bun --config=/dev/null scripts/drive-handoff-history.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/handoff-history
+      - run: bun --config=/dev/null scripts/drive-pull-request-watch.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/pull-request-watch
       - run: bun --config=/dev/null scripts/drive-threads.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/threads

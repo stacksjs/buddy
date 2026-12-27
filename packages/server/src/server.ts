@@ -66,6 +66,7 @@ import { previewCommitPublication, publicationKey, publicationMarker, Repository
 import { readRepositoryStatus } from './repository-status'
 import { generatedPullRequestText, openRepositoryPullRequest, parsePullRequestSubmission, prepareRepositoryPullRequest, readPullRequestPatch, readPullRequestSubmission, readRepositoryPullRequestTitle, RepositoryPullRequestError } from './repository-pull-request'
 import { readRepositoryPullRequestChecks } from './repository-pull-request-checks'
+import { watchPullRequests } from './pull-request-watch'
 import { featureBranchDestination, RepositorySyncError, repositorySyncPreview, syncRepository } from './repository-sync'
 import type { RepositorySyncAction } from './repository-sync'
 import { providerCompatibility } from './provider-compatibility'
@@ -234,6 +235,8 @@ export interface HarnessServer {
   access: AccessControl | null
   /** The public URL, when a tunnel was opened. */
   tunnelUrl: string | null
+  /** Read every watched pull request now instead of on the next pass. */
+  checkPullRequests: () => Promise<void>
   /**
    * Tell the server a native window has just been launched, so it can report
    * cold start when that window's page checks in.
@@ -1271,7 +1274,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (closing || current?.worktreePath !== worktree || current.workspaceId !== workspace.id || link(current) !== pull
           || !engine.current.workspaces.get(workspace.id)?.trusted)
           return respond({ error: 'The linked checkout changed. Open its checks again.' }, 409)
-        return respond(checks)
+        return respond({ ...checks, watching: operationStores.pullRequestWatches.has(sessionId, pull) })
       }
       if (action === 'pull-request') {
         const base = pullInput?.baseRef ?? url.searchParams.get('base') ?? undefined
@@ -2131,6 +2134,35 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     if (!closing) console.error(`[harness] could not ${task}:`, error)
   }
   const pullRequestCheckouts = new Set<string>()
+
+  const linkedPullRequest = (session: SessionState, pull: { repository: string, number: number }) =>
+    [session.pullRequest, ...session.linkedPullRequests ?? []].find(link => link && samePullRequestIdentity(link, pull))
+
+  const pullRequestWatcher = watchPullRequests({
+    store: operationStores.pullRequestWatches,
+    target: (watch) => {
+      const session = engine.current.sessions.get(watch.sessionId)
+      const workspace = session && engine.current.workspaces.get(session.workspaceId)
+      const pull = session && linkedPullRequest(session, watch)
+      if (!workspace || !pull) return undefined
+      // A thread that cannot take a message keeps its watch and hears the news once it can.
+      if (!workspace.trusted || session.state === 'stopped' || session.navigation?.archivedAt || session.usageLimit
+        || (session.fork && session.fork.state !== 'ready')) return null
+      return { path: session.worktreePath || workspace.path, pull }
+    },
+    deliver: async (sessionId, text) => {
+      const session = engine.current.sessions.get(sessionId)
+      // The queue leaves failed and put-away threads alone, and a watch exists to wake them.
+      const wake = session && !isTurnActive(session.state) && !session.followUps.entries.length
+        && (session.state === 'failed' || session.navigation?.settledAt || session.navigation?.snoozedUntil)
+      const result = await engine.dispatch({ id: `pull-request-watch_${crypto.randomUUID()}`, at: Date.now(),
+        command: { type: wake ? 'session.turn.start' : 'session.queue.add', sessionId, text } })
+      if (closing) return
+      broadcast(result.events)
+      if (wake) startAcceptedTurn(result.events)
+      else advanceFollowUps(sessionId)
+    },
+  })
 
   async function rememberPullRequestTitle(profileId: number, pull: { repository: string, number: number, title: string }, at: number) {
     const title = normalizePullRequestTitle(pull.title)
@@ -3240,6 +3272,26 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           .catch(cause => Response.json({ error: cause instanceof AttachmentError ? cause.message : 'Could not save this attachment.' }, {
             status: cause instanceof AttachmentError ? cause.status : 500,
           }))
+      }
+
+      const watchRoute = /^\/s\/([1-9]\d*)\/pull-request-watch$/u.exec(url.pathname)
+      if (watchRoute) {
+        const headers = { 'cache-control': 'private, no-store' }
+        const site = request.headers.get('sec-fetch-site')
+        const origin = request.headers.get('origin')
+        if (site === 'cross-site' || site === 'same-site' || (origin !== null && origin !== url.origin)
+          || !canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? ''))
+          return new Response(null, { status: 403, headers })
+        if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+        const input = await readRepositoryInput(request, 1024)
+        const session = engine.current.sessions.get(Number(watchRoute[1]))
+        const pull = session && typeof input?.repository === 'string' && typeof input.number === 'number'
+          ? linkedPullRequest(session, { repository: input.repository, number: input.number }) : undefined
+        if (!session || !pull || typeof input?.watching !== 'boolean')
+          return Response.json({ error: 'This pull request is no longer linked to the thread.' }, { status: 409, headers })
+        if (input.watching) await pullRequestWatcher.start(session.id, pull)
+        else pullRequestWatcher.stop(session.id, pull)
+        return Response.json({ watching: input.watching }, { headers })
       }
 
       const gitRoute = /^\/s\/([1-9]\d*)\/git\/(init|commit|pull|push|pull-request|pull-request-checks)$/u.exec(url.pathname)
@@ -4641,6 +4693,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     runtime,
     access,
     tunnelUrl: tunnel?.url ?? null,
+    checkPullRequests: pullRequestWatcher.check,
     markWindowSpawned: () => {
       void loadBrowserAssets().catch(() => {})
       windowSpawnedAt = performance.now()
@@ -4653,6 +4706,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       clearTimeout(maintenanceTimer)
       clearTimeout(settlementRetry)
       clearInterval(composerStashTimer)
+      pullRequestWatcher.close()
       for (const timer of compactTimers.values()) clearTimeout(timer)
       compactTimers.clear()
       const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll()])

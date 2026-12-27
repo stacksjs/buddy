@@ -12,6 +12,14 @@
       <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
     </button>
   </header>
+  <div data-pull-request-watch :hidden="repositoryChecksData()?.state !== 'OPEN'" class="flex flex-wrap gap-2 items-center justify-between py-1.5">
+    <p id="harness-pull-request-watch-help" class="flex-1 min-w-48" :text="repositoryChecksData()?.watching
+      ? 'Watching. This thread gets a message when something changes.'
+      : 'Message this thread when checks finish, a collaborator comments, or the branch conflicts.'"></p>
+    <button type="button" class="px-3 min-h-9 font-medium hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-60"
+      aria-describedby="harness-pull-request-watch-help" :disabled="pullRequestWatchBusy()" @click="togglePullRequestWatch"
+      :text="repositoryChecksData()?.watching ? 'Stop watching' : 'Watch pull request'"></button>
+  </div>
   <p role="status" :hidden="!repositoryChecksLoading()">Loading checks…</p>
   <p role="alert" :hidden="!repositoryChecksError()" :text="repositoryChecksError()"></p>
   <p role="status" :hidden="!repositoryChecksData() || repositoryChecksData()?.checks.length > 0 || repositoryChecksLoading()">No checks reported for this commit.</p>

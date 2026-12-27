@@ -27,7 +27,7 @@ import { detectMcpAuthWarning } from './mcp-warning-auth'
 import { MILESTONE_KINDS, MilestoneHub, type MilestoneKind } from './milestones'
 import { discoverLocalDevPorts } from './port-scanner'
 import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
-import { evaluatePrWatchSnapshot, PrWatchStore, type PrWatchSnapshot, type PrWatchTrigger } from './pr-watch-and-recovery'
+import { PullRequestWatchStore } from './pull-request-watch'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
 import { loadWorkspacePromptTemplates, renderPromptTemplate } from './prompt-templates'
 import { readRepositoryBody } from './repository-commit'
@@ -70,7 +70,6 @@ export const operationRoutes = new Set([
   '/api/milestones',
   '/api/widgets',
   '/api/feedback',
-  '/api/pr-watch',
   '/api/agent-tools/metadata',
   '/api/secrets/requests',
   '/api/composer/annotate-image',
@@ -99,7 +98,7 @@ export class OperationStores {
   readonly threadTags: ThreadTagStore
   readonly widgets: HomeWidgetStore
   readonly feedback: FeedbackStore
-  readonly prWatches: PrWatchStore
+  readonly pullRequestWatches: PullRequestWatchStore
   readonly threadMetadata: ThreadMetadataMutationStore
   readonly linearAccounts: LinearAccountStore
   readonly secretRequests = new SecretRequestStore()
@@ -115,7 +114,7 @@ export class OperationStores {
     this.threadTags = new ThreadTagStore(this.db)
     this.widgets = new HomeWidgetStore(this.db)
     this.feedback = new FeedbackStore(this.db)
-    this.prWatches = new PrWatchStore(this.db)
+    this.pullRequestWatches = new PullRequestWatchStore(this.db)
     this.threadMetadata = new ThreadMetadataMutationStore(this.db)
     this.linearAccounts = new LinearAccountStore(this.db)
     this.db.exec(`
@@ -663,44 +662,6 @@ export async function respondOperations(
         diagnostics,
       })
       return json({ report }, 201)
-    }
-    catch (error) {
-      return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)
-    }
-  }
-
-  if (url.pathname === '/api/pr-watch') {
-    if (request.method === 'GET') {
-      const sessionId = Number(url.searchParams.get('session') ?? '0')
-      return json({ watches: stores.prWatches.list(sessionId > 0 ? sessionId : undefined) })
-    }
-    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
-    const body = await parseJson(request)
-    if (!body) return json({ error: 'invalid' }, 400)
-    try {
-      if (body.action === 'remove' && typeof body.id === 'string') {
-        return json({ removed: stores.prWatches.remove(body.id) })
-      }
-      if (body.action === 'evaluate' && typeof body.id === 'string' && body.snapshot && typeof body.snapshot === 'object') {
-        const rule = stores.prWatches.list().find(w => w.id === body.id)
-        if (!rule) return json({ error: 'missing' }, 404)
-        const decision = evaluatePrWatchSnapshot(rule, body.snapshot as PrWatchSnapshot)
-        if (decision.shouldWake) {
-          stores.prWatches.recordWake(rule.id, decision.digest)
-        }
-        return json({ decision })
-      }
-      if (typeof body.sessionId === 'number' && typeof body.repository === 'string' && typeof body.prNumber === 'number' && Array.isArray(body.triggers)) {
-        const watch = stores.prWatches.upsert({
-          sessionId: body.sessionId,
-          repository: body.repository,
-          prNumber: body.prNumber,
-          triggers: body.triggers as PrWatchTrigger[],
-          enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
-        })
-        return json({ watch }, 201)
-      }
-      return json({ error: 'invalid' }, 400)
     }
     catch (error) {
       return json({ error: error instanceof Error ? error.message : 'invalid' }, 400)

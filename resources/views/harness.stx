@@ -4199,6 +4199,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const repositoryChecksError = state('')
   const repositoryChecksLoading = state(false)
   const repositoryChecksShowAll = state(false)
+  const pullRequestWatchBusy = state(false)
   const checkLabels = { failed: 'Failed', cancelled: 'Cancelled', 'action-required': 'Action required',
     pending: 'Pending', passed: 'Passed', skipped: 'Skipped', neutral: 'Neutral', unknown: 'Unknown' }
   const completedCheckStates = ['passed', 'skipped', 'neutral']
@@ -9010,6 +9011,30 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
         repositoryChecksLoading.set(false)
         repositoryChecksRequest = undefined
       }
+    }
+  }
+
+  async function togglePullRequestWatch() {
+    const pull = selectedRepositoryPullRequest()
+    const data = repositoryChecksData()
+    if (!pull || !data || pullRequestWatchBusy()) return
+    pullRequestWatchBusy.set(true)
+    repositoryChecksError.set('')
+    try {
+      const response = await fetch('/s/' + sessionId + '/pull-request-watch', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ repository: pull.repository, number: pull.number, watching: !data.watching }),
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(result.error || 'Could not change the watch. Try again.')
+      if (selectedRepositoryPullRequest() === pull && repositoryChecksData())
+        repositoryChecksData.set({ ...repositoryChecksData(), watching: result.watching })
+    }
+    catch (error) {
+      repositoryChecksError.set(error.message || 'Could not change the watch. Try again.')
+    }
+    finally {
+      pullRequestWatchBusy.set(false)
     }
   }
 

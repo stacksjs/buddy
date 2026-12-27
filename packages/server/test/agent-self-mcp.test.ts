@@ -6,57 +6,14 @@ import { emptyState } from '@harness/engine'
 import { hasOnlyPairedSurrogates, isValidGitRefName, validateWorktreeHandoffInput } from '../src/agent-self-mcp'
 import { OperationStores, respondOperations } from '../src/operations-http'
 
-describe('PR watch reactor and agent self-orchestration MCP primitives', () => {
-  test('schedules deduplicated PR watch wakes', async () => {
+describe('agent self-orchestration primitives', () => {
+  test('renames once, checks handoffs, and burns secrets on read', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-watch-mcp-'))
     const dbPath = join(dir, 'ops.db')
     const stores = new OperationStores(dbPath)
     const state = emptyState()
 
     try {
-      // 1. PR Watch rule + deduplicated evaluation
-      const createWatch = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/pr-watch', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ sessionId: 5, repository: 'stacksjs/harness', prNumber: 88, triggers: ['ci-failed', 'changes-requested'] }),
-        }),
-        new URL('http://127.0.0.1/api/pr-watch'),
-      )
-      expect(createWatch.status).toBe(201)
-      const { watch } = await createWatch.json() as { watch: { id: string } }
-
-      const snap = { headSha: 'abcdef123456', ciStatus: 'failed', reviewDecision: 'none', commentCount: 0, merged: false }
-      const eval1 = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/pr-watch', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action: 'evaluate', id: watch.id, snapshot: snap }),
-        }),
-        new URL('http://127.0.0.1/api/pr-watch'),
-      )
-      expect(await eval1.json()).toMatchObject({ decision: { shouldWake: true, trigger: 'ci-failed' } })
-
-      // Re-evaluating the exact same snapshot does not wake twice
-      const eval2 = await respondOperations(
-        stores,
-        state,
-        dbPath,
-        new Request('http://127.0.0.1/api/pr-watch', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action: 'evaluate', id: watch.id, snapshot: snap }),
-        }),
-        new URL('http://127.0.0.1/api/pr-watch'),
-      )
-      expect(await eval2.json()).toMatchObject({ decision: { shouldWake: false } })
-
       // 2. Idempotent thread metadata rename + Unicode surrogate check
       expect(hasOnlyPairedSurrogates('Hello 👋')).toBe(true)
       expect(hasOnlyPairedSurrogates('Bad \uD800 surrogate')).toBe(false)
