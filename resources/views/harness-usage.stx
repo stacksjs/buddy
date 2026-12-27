@@ -6,9 +6,30 @@ export const initialLimitsUrl = view.metric === 'limits' ? view.limitsUrl : ''
 <script client>
 const usageRoot = useRef('usageRoot')
 const limitUrl = @json(initialLimitsUrl)
+const usagePeriodValue = @json(view.period)
+const usageProfileValue = @json(view.profile)
 const limitState = state('loading')
 const limitAccounts = state([])
+const wrappedOpen = state(false)
+const wrappedLoading = state(false)
+const wrappedReport = state(null)
 let limitRequest
+
+async function toggleWrapped() {
+  const next = !wrappedOpen()
+  wrappedOpen.set(next)
+  if (!next || wrappedReport() || wrappedLoading()) return
+  wrappedLoading.set(true)
+  const periodMap = { 1: '7d', 7: '7d', 30: '30d', 90: '90d' }
+  const periodParam = periodMap[usagePeriodValue] || '30d'
+  const query = new URLSearchParams({ period: periodParam })
+  if (usageProfileValue) query.set('profile', String(usageProfileValue))
+  const data = await fetch('/api/usage/wrapped?' + query.toString(), { mode: 'same-origin' })
+    .then(response => response.ok ? response.json() : null)
+    .catch(() => null)
+  wrappedLoading.set(false)
+  if (data?.wrapped) wrappedReport.set(data.wrapped)
+}
 
 function stopLimitRequest() {
   limitRequest?.abort()
@@ -86,6 +107,10 @@ if (limitUrl) void refreshLimits()
           <a href="{{ metric.href }}" data-usage-command="{{ metric.id }}" aria-current="{{ metric.id === view.metric ? 'page' : 'false' }}" class="flex items-center px-3 min-h-11 text-xs rounded-md">{{ metric.label }}</a>
         @endforeach
       </nav>
+      <button type="button" data-usage-wrapped-toggle @click="toggleWrapped" :aria-expanded="wrappedOpen() ? 'true' : 'false'" class="flex gap-1.5 items-center px-3 min-h-11 text-xs border border-black/10 rounded-lg dark:border-white/15">
+        <span class="inline-block size-4 i-hugeicons-sparkles" aria-hidden="true"></span>
+        <span>Wrapped</span>
+      </button>
       @if(view.metric === 'limits')
         <button type="button" @click="refreshLimits" :aria-disabled="limitState() === 'loading' ? 'true' : null" aria-label="Refresh limits" title="Refresh limits" class="flex items-center justify-center size-11 rounded-lg">
           <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
@@ -98,6 +123,26 @@ if (limitUrl) void refreshLimits()
     </header>
 
     <div data-usage-content>
+      <section data-usage-wrapped-panel :if="wrappedOpen()" aria-label="Harness Wrapped summary" class="grid gap-3 mb-6 p-4 border border-black/10 rounded-xl dark:border-white/15">
+        <div class="flex gap-2 items-center justify-between">
+          <h2 class="font-semibold text-sm">Harness Wrapped</h2>
+          <span class="text-neutral-600 text-xs dark:text-neutral-300" :if="wrappedReport()" :text="'Period: ' + wrappedReport().period"></span>
+        </div>
+        <p role="status" :if="wrappedLoading()" class="text-neutral-600 text-xs dark:text-neutral-300">Building activity summary...</p>
+        <div :if="!wrappedLoading() && wrappedReport()" class="grid gap-3">
+          <dl class="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Sessions</dt><dd class="font-semibold tabular-nums text-sm" :text="String(wrappedReport().sessions)"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Turns</dt><dd class="font-semibold tabular-nums text-sm" :text="String(wrappedReport().turns)"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Active days</dt><dd class="font-semibold tabular-nums text-sm" :text="String(wrappedReport().activeDays)"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Longest streak</dt><dd class="font-semibold tabular-nums text-sm" :text="wrappedReport().longestStreakDays + 'd'"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Est. value</dt><dd class="font-semibold tabular-nums text-sm" :text="wrappedReport().formattedEstimatedCost"></dd></div>
+          </dl>
+          <ul :if="wrappedReport().highlights && wrappedReport().highlights.length" class="grid gap-1 text-neutral-700 text-xs dark:text-neutral-300">
+            <li :for="highlight in wrappedReport().highlights" :text="highlight"></li>
+          </ul>
+          <p :if="!wrappedReport().turns" class="text-neutral-600 text-xs dark:text-neutral-300">No recorded sessions in this window yet.</p>
+        </div>
+      </section>
       <form action="/usage" method="GET" class="flex flex-wrap gap-2 items-end" aria-label="Usage filters">
         <input type="hidden" name="metric" value="{{ view.metric }}">
         <input type="hidden" name="from" value="{{ view.from }}">
@@ -173,6 +218,9 @@ if (limitUrl) void refreshLimits()
               <div class="grid gap-1">
                 <h2 id="usage-summary" class="font-semibold text-sm">{{ view.totalLabel }}</h2>
                 <p class="font-semibold tabular-nums text-3xl" data-usage-total>{{ view.total }}</p>
+                @if(view.estimatedCost)
+                  <p class="text-neutral-600 text-xs tabular-nums dark:text-neutral-300" data-usage-estimated-cost>Est. API value: {{ view.estimatedCost }}</p>
+                @endif
                 <p class="text-neutral-600 text-xs dark:text-neutral-300">{{ view.sessions }} {{ view.sessions === 1 ? 'session' : 'sessions' }}</p>
               </div>
               @if(view.nativeSessions)

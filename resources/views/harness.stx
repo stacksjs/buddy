@@ -479,6 +479,30 @@ defineClientPayload({
         >{{ sessionBranch }}</span>
       @endif
       <div data-header-actions>
+        <span
+          data-host-health-pill
+          hidden
+          :hidden="!hostHealthSeverity()"
+          :data-severity="hostHealthSeverity()"
+          :title="hostHealthSummary()"
+          role="status"
+          class="hidden sm:inline-flex gap-1 items-center px-2 py-1 text-[11px] font-medium rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+        >
+          <span class="inline-block size-3.5 i-hugeicons-alert-02" aria-hidden="true"></span>
+          <span class="truncate max-w-36" :text="hostHealthSummary()"></span>
+        </span>
+        <a
+          data-header-triage
+          hidden
+          :hidden="!triageNextHref()"
+          :href="triageNextHref() || '#'"
+          :title="triageTooltip()"
+          aria-label="Jump to next thread needing attention"
+          class="harness-icon-button relative"
+        >
+          <span class="inline-block size-4 i-hugeicons-inbox-check" aria-hidden="true"></span>
+          <span class="sr-only" :text="triageTooltip()"></span>
+        </a>
         @if(hasProfiles)
           <button type="button" data-thread-search-toggle @click="openThreadSearch" aria-label="Search threads" title="Search threads" aria-haspopup="dialog" :aria-keyshortcuts="shortcutKeys('thread.search')" class="harness-icon-button">
             <span class="inline-block size-4 i-hugeicons-search-01" aria-hidden="true"></span>
@@ -2143,6 +2167,10 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   const ssrInterrupted = state(initialInterrupted)
   const followingTranscript = state(true)
   const transcriptAnnouncement = state('')
+  const hostHealthSummary = state('')
+  const hostHealthSeverity = state('')
+  const triageNextHref = state('')
+  const triageTooltip = state('Next thread needing attention')
   const responseByTurn = new Map()
   const changedResponses = new Set()
   const readyFinalResponses = new Map()
@@ -11422,6 +11450,26 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       useEventListener('scroll', fitComposerKeyboardViewport, { target: view })
       fitComposerKeyboardViewport()
     }
+    void fetch('/api/host/health', { mode: 'same-origin' })
+      .then(response => response.ok ? response.json() : null)
+      .then((data) => {
+        if (!data || !Array.isArray(data.warnings) || data.warnings.length === 0) return
+        const hasCritical = data.warnings.some(item => item.severity === 'critical')
+        hostHealthSeverity.set(hasCritical ? 'critical' : 'warning')
+        hostHealthSummary.set(data.summary || data.warnings[0]?.message || 'Host load high')
+      })
+      .catch(() => {})
+    const triageQuery = new URLSearchParams()
+    if (typeof activeSessionId === 'number' && activeSessionId > 0) triageQuery.set('exclude', String(activeSessionId))
+    void fetch('/api/triage?' + triageQuery.toString(), { mode: 'same-origin' })
+      .then(response => response.ok ? response.json() : null)
+      .then((data) => {
+        const next = data?.nextItem
+        if (!next || !next.href || (next.category !== 'approval' && next.category !== 'input' && next.category !== 'failed')) return
+        triageNextHref.set(next.href)
+        triageTooltip.set('Triage: ' + next.title + ' (' + next.category + ')')
+      })
+      .catch(() => {})
   })
 
   function toggleTerminalKeyboardModifier(modifier) {
