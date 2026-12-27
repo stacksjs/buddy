@@ -1835,7 +1835,11 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       return new Response(pairingPage(null, '/', isPaired), { headers: pairingHeaders })
     }
 
-    const form = await request.formData().catch(() => null)
+    // Anyone who can reach the host can post here, so read only what a code needs.
+    const body = await readRepositoryBody(request, 16 * 1024)
+    const form = body === null ? null : await new Response(body, {
+      headers: { 'content-type': request.headers.get('content-type') ?? '' },
+    }).formData().catch(() => null)
     if (!form) return new Response(pairingPage('that form did not arrive intact'), { status: 400, headers: pairingHeaders })
 
     const destination = pairingReturn(form.get('next'))
@@ -2879,6 +2883,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     async fetch(request, srv) {
       const url = new URL(request.url)
       // Serve preserves Host and sets both forwarding headers over loopback.
+    // Bun's development error page shows source code and paths to whoever asked.
+    development: false,
+    error(error) {
+      console.error('[http] request failed:', error)
+      return new Response('Harness could not handle this request.', { status: 500, headers: { 'cache-control': 'no-store' } })
+    },
       // Reconstruct HTTPS only for a paired host's tailnet authority.
       if (access && url.protocol === 'http:' && request.headers.get('x-forwarded-proto') === 'https'
         && isLoopbackHost(srv?.requestIP(request)?.address ?? '')) {
@@ -2891,6 +2901,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           }
         }
       }
+
+      // Without access control, being on this machine is the only credential.
+      // A page elsewhere can point its own domain at 127.0.0.1 and would then
+      // be same-origin with everything here, so the name has to be local too.
+      if (!access && !isLoopbackHost(url.hostname))
+        return new Response('Open Harness at http://127.0.0.1 on its host.', { status: 403, headers: { 'cache-control': 'no-store' } })
 
       if (url.pathname === desktopTailnetPath) {
         const reply = (error: string, status: number) => Response.json({ error }, { status, headers: { 'cache-control': 'no-store' } })
