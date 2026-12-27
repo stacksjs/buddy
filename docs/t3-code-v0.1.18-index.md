@@ -61,9 +61,9 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | --- | --- | --- |
 | Bitbucket and Azure DevOps pull requests, and combined pull requests | `forge-adapters.ts` | v0.1.18 |
 | Nothing: replaced by `hosted-pull-requests.ts` | `forge-ci-automerge.ts` | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) |
-| Pull request review guides | `pr-review-guide.ts` | v0.1.19 |
-| Interface translations | `i18n-catalog.ts`, `settings-i18n.ts` | [#41463](https://github.com/pingdotgg/t3code/pull/41463) |
-| Custom frontend folder | `custom-frontend.ts` | [#51214](https://github.com/pingdotgg/t3code/pull/51214) |
+| Pull request review guides | `pr-review-guide.ts` | v0.1.19. This module groups files by name and adds fixed notes. In T3 an agent writes the guide, so this needs replacing, not connecting. |
+| Interface translations | `i18n-catalog.ts`, `settings-i18n.ts` | [#41463](https://github.com/pingdotgg/t3code/pull/41463). The catalog has 20 strings, a small part of the interface. |
+| Custom frontend folder | `custom-frontend.ts` | [#51214](https://github.com/pingdotgg/t3code/pull/51214). T3 offers it on the desktop only, with approval for each checkout and signed responses. This module has neither. |
 | MCP apps | `mcp-apps.ts` | v0.1.18 |
 | Sign-in for protected dev servers, and preview access policy | `preview-auth.ts`, `preview-policy.ts` | Harness only. T3's [#44008](https://github.com/pingdotgg/t3code/pull/44008) unlocks encrypted files instead. |
 | Browser profiles for previews | `browser-profile-import.ts` | v0.1.19 |
@@ -71,8 +71,8 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Home widgets and the milestone feed | `home-widgets.ts`, `milestones.ts` | v0.1.19 |
 | Projects with several repositories | `subagents-and-multirepo.ts` | [#49751](https://github.com/pingdotgg/t3code/pull/49751) |
 | Hosted relay | `hosted-relay.ts` | v0.1.18 |
-| Context budget advice | `context-budget.ts` | v0.1.19 |
-| Live delta coalescing and idle compaction | `stream-and-compaction.ts` | v0.1.19 |
+| Context budget advice | `context-budget.ts` | Harness only. It estimates from text length, and Harness already shows the figures agents report. T3's context budget is a check on its own repository. |
+| Live delta coalescing | `stream-and-compaction.ts` | v0.1.19. Its idle compaction duplicates what Harness already does for Claude. |
 | Cross-environment search and environment rename | `workspace-parity.ts`, `thread-capabilities.ts` | [#49799](https://github.com/pingdotgg/t3code/pull/49799) |
 
 ## Missing
