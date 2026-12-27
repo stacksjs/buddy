@@ -10301,8 +10301,10 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     })
   }
   let transcriptHighlighter
+  let stopFollowingSize
   onDestroy(() => {
     cancelAnimationFrame(transcriptFrame)
+    stopFollowingSize?.()
     transcriptHighlighter?.stop()
   })
 
@@ -12870,6 +12872,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
       if (citeButton) stopAssistantSelection = codec.watchAssistantSelection(
         transcript, citeButton, sessionId, canCiteAssistant, citation => selectedAssistantCitation.set(citation),
       )
+      stopFollowingSize = codec.followTranscriptSize(transcript, followingTranscript)
       transcriptHighlighter = createTranscriptHighlighter(transcript)
       transcriptHighlighter?.update(transcript)
     }

@@ -64,7 +64,7 @@ export { composerFileStatus, createComposerFileActions, releaseComposerUploads, 
 export { discardComposerDraft, expireComposerDraft, persistDraftUndo, restoreComposerDraft, wasComposerDraftDiscarded, watchSidebarDrafts } from './packages/server/src/browser-composer-drafts'
 export { loadRepositoryStatus, loadWorkspaceDiffContext, loadWorkspaceReviewOptions, observeTurnFiles, watchWorkspaceChanges } from './packages/server/src/browser-workspace-changes'
 export { copyWorkspaceDiffLink, currentWorkspaceDiffLink, expandWorkspaceDiffGap, focusWorkspaceDiffFile, hasWorkspaceDiffLine, isTestChangedFile, moveWorkspaceDiffLine, moveWorkspaceDiffTreeFocus, observeWorkspaceDiffLineLayout, parseWorkspacePatch, revealWorkspaceDiffContext, revealWorkspaceDiffLine, revealWorkspaceDiffTreeSelection, workspaceDiffContextKey, workspaceDiffLinkedRows, workspaceDiffRows, workspaceDiffTreeRows } from './packages/server/src/browser-diff'
-export { closeTranscriptMenu, useTranscriptControl } from './packages/server/src/browser-transcript-controls'
+export { closeTranscriptMenu, followTranscriptSize, useTranscriptControl } from './packages/server/src/browser-transcript-controls'
 export { MAX_COMPOSER_ATTACHMENTS, maxSnoozePresets, snoozeUntilWoken } from '@harness/contract'
 export { watchUsageLimit } from './packages/server/src/browser-usage-limit'
 export { chosenSnoozeTime, createSnoozeEditor, threadSnoozeChoices } from './packages/server/src/browser-thread-snooze'

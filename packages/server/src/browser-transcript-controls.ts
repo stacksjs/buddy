@@ -3,6 +3,21 @@ import { alignedTable, fenced } from './aligned-table'
 import { writeClipboardText } from './browser-clipboard'
 import { setTranscriptCodeWrap } from './transcript-markdown'
 
+/**
+ * Keep the newest message in view when the pane itself changes height, such as
+ * when the composer below it grows. Returns what stops it.
+ */
+export function followTranscriptSize(transcript: HTMLElement, following: () => boolean): () => void {
+  let height = transcript.clientHeight
+  const observer = new ResizeObserver(() => {
+    if (transcript.clientHeight === height) return
+    height = transcript.clientHeight
+    if (following()) transcript.scrollTop = transcript.scrollHeight
+  })
+  observer.observe(transcript)
+  return () => observer.disconnect()
+}
+
 function tableCell(node: Node, markdown: boolean): string {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent ?? ''
