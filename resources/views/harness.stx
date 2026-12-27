@@ -8550,7 +8550,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     link.href = '/settings/about/licenses?' + new URLSearchParams({ from })
   }
 
-  function focusSettingsHeading() {
+  function focusSettingsHeading(opening = false) {
     if (settingsSelection() !== 'environments') cancelEnvironmentConnection()
     if (settingsSelection() === 'environments' && composerDraftTools)
       loadSavedEnvironments(settingsDialogRef.current?.ownerDocument.defaultView)
@@ -8566,8 +8566,10 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     else snoozePreviewTimer.pause()
     void nextTick(() => {
       if (settingsPanel.current) settingsPanel.current.scrollTop = 0
-      const heading = settingsDialogRef.current?.querySelector(`[data-settings-section="${settingsSelection()}"]`)
-      heading?.focus({ preventScroll: true })
+      const dialog = settingsDialogRef.current
+      // Someone already typing in the search keeps their place.
+      if (opening && dialog?.ownerDocument.activeElement?.matches('[data-settings-search]')) return
+      dialog?.querySelector(`[data-settings-section="${settingsSelection()}"]`)?.focus({ preventScroll: true })
     })
   }
 
@@ -8582,7 +8584,7 @@ import { searchSettings } from '../../packages/server/src/settings-location'
     annotateDriverPickers()
     const box = settingsDriverRef.current
     if (box) box.value = defaultDriver()
-    focusSettingsHeading()
+    focusSettingsHeading(true)
   }
 
   function editSnoozeSettings() {

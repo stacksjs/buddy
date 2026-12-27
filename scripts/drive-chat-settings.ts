@@ -144,13 +144,22 @@ try {
     await page.getByRole('button', { name: 'Send', exact: true }).click()
   }
 
-  // Finding a setting does not wait for the workspace's own code to load.
+  // Someone quick can search as Settings opens, before the workspace's own code loads.
   const early = await page.context().newPage()
+  await early.addInitScript(() => {
+    const showModal = HTMLDialogElement.prototype.showModal
+    HTMLDialogElement.prototype.showModal = function () {
+      showModal.call(this)
+      this.querySelector<HTMLElement>('[data-settings-search]')?.focus()
+    }
+  })
   await early.route(/\/codec\.[0-9a-f]+\.js/u, route => route.abort())
   await early.goto(settings.replace('/settings/chat', '/settings/general'))
-  await early.getByRole('searchbox', { name: 'Search settings' }).fill('tool calls')
+  await early.getByRole('searchbox', { name: 'Search settings' }).waitFor()
+  await early.waitForTimeout(300)
+  await early.keyboard.type('tool calls')
   await early.getByRole('button', { name: 'General', exact: true }).waitFor({ state: 'hidden' })
-  await early.getByRole('searchbox', { name: 'Search settings' }).press('Enter')
+  await early.keyboard.press('Enter')
   await early.waitForURL(settings)
   await early.close()
 
