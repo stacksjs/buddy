@@ -298,6 +298,7 @@ class NativePty implements PtyBackend {
   private readonly pid: number
   private readonly poll: ReturnType<typeof setInterval>
   private readonly readBuf = new Uint8Array(65536)
+  private readonly input: Uint8Array[] = []
   private readonly decoder = new TextDecoder('utf-8', { fatal: false })
 
   get processId(): number | undefined { return this.finished ? undefined : this.pid }
@@ -337,6 +338,7 @@ class NativePty implements PtyBackend {
     // drain runs again after an exit is seen, so the shell's last bytes are
     // delivered before the exit is.
     this.poll = setInterval(() => {
+      this.flushInput()
       this.drain()
       const code = shim.harness_poll_exit(this.pid)
       if (code >= 0) {
@@ -380,8 +382,21 @@ class NativePty implements PtyBackend {
 
   write(data: string): void {
     if (this.finished) return
-    const buf = new TextEncoder().encode(data)
-    this.native.io.write(this.master, this.native.ptr(buf), BigInt(buf.length))
+    this.input.push(new TextEncoder().encode(data))
+    this.flushInput()
+  }
+
+  // The terminal takes about a kilobyte at a time and the descriptor does not
+  // block, so a paste is written in parts. What it refuses now waits for the
+  // next tick instead of being lost.
+  private flushInput(): void {
+    while (this.input.length && !this.finished) {
+      const next = this.input[0]!
+      const written = Number(this.native.io.write(this.master, this.native.ptr(next), BigInt(next.length)))
+      if (written <= 0 && next.length) return
+      if (written < next.length) this.input[0] = next.subarray(written)
+      else this.input.shift()
+    }
   }
 
   resize(cols: number, rows: number): void {
