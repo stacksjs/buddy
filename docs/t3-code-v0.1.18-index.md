@@ -6,11 +6,12 @@ Code adapted from the reference names its source file and commit in a header com
 
 ## Shipped
 
-Status uses the same words as the parity inventory. `scripts/drive-workspace-tools.ts` checks these in Chromium in both appearances, except for Copilot, which has driver tests, and notifications, which `scripts/drive-thread-notifications.ts` covers. WebKit, macOS Craft, and installed phone apps remain open for every row.
+Status uses the same words as the parity inventory. `scripts/drive-workspace-tools.ts` checks these in Chromium in both appearances, except for Copilot, which has driver tests, Muse Code, which `scripts/drive-agent-picker.ts` covers, and notifications, which `scripts/drive-thread-notifications.ts` covers. WebKit, macOS Craft, and installed phone apps remain open for every row.
 
 | Feature | Status | Notes | Reference | Harness |
 | --- | --- | --- | --- | --- |
 | GitHub Copilot as an agent | partial | Runs `copilot` over ACP with streaming, tools, and approvals. Checked with a fixture CLI only. A signed-out CLI is reported when a thread starts, not in Settings. MCP servers that run as local processes are left out because Copilot refuses them from a client. A model list, forking, compaction, steering, plan limits, and history import from the reference SDK driver remain open. | v0.1.18 | [`38e82907`](https://github.com/stacksjs/harness/commit/38e82907) |
+| Muse Code as an agent | partial | Runs `muse serve` with streaming, tools, approvals, questions, steering, sub-agents, compaction, resume, images, MCP servers, and a choice of model, effort, and access. Tests replay recorded sessions, and `scripts/drive-agent-picker.ts` runs a thread in Chromium against a stand-in CLI. Not yet run against the real CLI. Muse Code does not report whether it is signed in, so a signed-out account shows up on the first message. Plan limits, generated commit text, and the task list from the reference driver remain open. Muse Code has no native fork or rewind. | v0.1.18 | [`c568b63d`](https://github.com/stacksjs/harness/commit/c568b63d) |
 | Chinese and Korean text encodings | implemented | GB18030 and EUC-KR text opens in previews and Changes. Unit tests cover truncated characters and patches. | v0.1.18 | [`7cbff102`](https://github.com/stacksjs/harness/commit/7cbff102) |
 | Copy paths from Files | implemented | Each file and folder row and the open file have a copy button. | [#43360](https://github.com/pingdotgg/t3code/pull/43360) | [`5dd9b712`](https://github.com/stacksjs/harness/commit/5dd9b712) |
 | Quote selected file lines | implemented | A selection or chosen line becomes a file link and a code block in the draft. | v0.1.18 | [`5dd9b712`](https://github.com/stacksjs/harness/commit/5dd9b712) |
