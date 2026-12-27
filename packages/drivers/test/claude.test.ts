@@ -740,7 +740,7 @@ describe('Driver registry', () => {
     // produces "no driver for codex", which the user cannot act on.
     for (const kind of driverKinds())
       expect(resolveDriver(kind)?.kind).toBe(kind)
-    expect(driverKinds().sort()).toEqual(['antigravity', 'claude', 'codex', 'copilot', 'cursor', 'fx', 'grok', 'kiro', 'muse', 'opencode', 'pi'])
+    expect(driverKinds().sort()).toEqual(['acp', 'antigravity', 'claude', 'codex', 'copilot', 'cursor', 'fx', 'grok', 'kiro', 'muse', 'opencode', 'pi'])
   })
 
   it('returns null for a kind this build does not ship', () => {
