@@ -264,7 +264,9 @@ export const KiroDriver: Driver = {
     // whoami succeeds and expose only the catalog, never identity details.
     if (!options?.includeModels) return { ...installed, ...auth }
     const [available, template] = await Promise.all([
-      runQuiet(executable, modelListArgs, undefined, environment),
+      // Kiro asks its service for this list. Giving up early would replace every
+      // model with "Kiro default".
+      runQuiet(executable, modelListArgs, undefined, environment, 15),
       probeKiroConfigTemplate(executable, acpArgs, config).catch(() => undefined),
     ])
     const agents = agentCatalog(template)

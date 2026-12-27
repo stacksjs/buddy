@@ -82,7 +82,7 @@ async function probeBinary(binary: string, home?: string, environment = process.
  * missing binary resolves `ok: false` rather than throwing, because probes
  * must not crash.
  */
-export function runQuiet(binary: string, args: string[], home?: string, environment = process.env): Promise<{ ok: boolean, output: string }> {
+export function runQuiet(binary: string, args: string[], home?: string, environment = process.env, seconds = 5): Promise<{ ok: boolean, output: string }> {
   return new Promise((resolve) => {
     const child = spawn(binary, args, {
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -93,7 +93,7 @@ export function runQuiet(binary: string, args: string[], home?: string, environm
       resolve({ ok: false, output })
       child.kill()
       child.stdout?.destroy()
-    }, 5000)
+    }, seconds * 1000)
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { output += chunk })
     child.on('error', () => { clearTimeout(timer); resolve({ ok: false, output }) })
     child.on('close', (code) => {
