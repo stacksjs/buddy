@@ -81,7 +81,8 @@ export function cloneRemote(input: unknown): { remote: string, directory: string
     pathname = url.pathname
     remote = url.href
   }
-  const directory = pathname.replace(/\/+$/u, '').split('/').at(-1)?.replace(/\.git$/iu, '')
+  const rawSegment = pathname.replace(/\/+$/u, '').split('/').at(-1)
+  const directory = rawSegment ? rawSegment.replace(/\.git$/iu, '') : undefined
   if (!directory || !/^[\p{L}\p{N}._-]+$/u.test(directory) || directory === '.' || directory === '..')
     throw new Error('The URL needs a repository name.')
   return { remote, directory }

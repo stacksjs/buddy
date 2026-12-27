@@ -11,9 +11,11 @@ import { craftUpdaterBridgeConfig, selectUpdateRelease, type DistributionTarget,
 import { planCombinedPullRequests, type CombinedPrRepoInput } from './forge-adapters'
 import { cancelForgejoAutoMerge, enableForgejoAutoMerge, listGitLabPipelineJobs, retryFailedGitLabPipelineJobs, retryGitLabJob, type ForgejoMergeMethod } from './forge-ci-automerge'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
-import { GUEST_ACCESS_SCOPES, GuestAccessStore, type GuestAccessScope } from './hosted-relay'
+import { GUEST_ACCESS_SCOPES, GuestAccessStore, isPrivateLanHost, validatePeerEnvironmentUrl, type GuestAccessScope } from './hosted-relay'
 import { JiraCloudClient } from './jira-issues'
 import { loadEffectivePolicy } from './managed-policy'
+import { renderNotebookPreview } from './notebook-preview'
+import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
 import { readRepositoryBody } from './repository-commit'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
@@ -51,6 +53,8 @@ export const operationRoutes = new Set([
   '/api/jira/issues',
   '/api/forges/gitlab/ci',
   '/api/forges/forgejo/auto-merge',
+  '/api/reviews/guide',
+  '/api/files/notebook-preview',
 ])
 
 const headers = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
@@ -61,6 +65,7 @@ export class OperationStores {
   readonly consent: NativeHistoryConsentStore
   readonly threadGroups: ThreadGroupStore
   readonly threadCapabilities: ThreadCapabilitiesStore
+  readonly reviewGuides: ReviewGuideStore
   readonly previewAuth = new PreviewAuthVault()
 
   constructor(databasePath: string) {
@@ -69,6 +74,7 @@ export class OperationStores {
     this.consent = new NativeHistoryConsentStore(this.db)
     this.threadGroups = new ThreadGroupStore(this.db)
     this.threadCapabilities = new ThreadCapabilitiesStore(this.db)
+    this.reviewGuides = new ReviewGuideStore(this.db)
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_custom_acp_agents (
         id TEXT PRIMARY KEY,
@@ -583,6 +589,39 @@ export async function respondOperations(
       return json({ error: error instanceof Error ? error.message : 'forgejo-error' }, 400)
     }
   }
+
+  if (url.pathname === '/api/reviews/guide') {
+    if (request.method === 'GET') {
+      const key = url.searchParams.get('key')?.trim() ?? ''
+      if (!key) return json({ error: 'invalid' }, 400)
+      return json({ guide: stores.reviewGuides.get(key) })
+    }
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.key !== 'string') return json({ error: 'invalid' }, 400)
+    if (body.action === 'remove') {
+      return json({ removed: stores.reviewGuides.remove(body.key) })
+    }
+    if (typeof body.patch !== 'string') return json({ error: 'invalid' }, 400)
+    const guide = buildReviewGuideFromPatch({
+      key: body.key,
+      title: typeof body.title === 'string' ? body.title : 'Review Guide',
+      patch: body.patch,
+    })
+    stores.reviewGuides.save(guide)
+    return json({ guide }, 201)
+  }
+
+  if (url.pathname === '/api/files/notebook-preview') {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
+    const body = await parseJson(request)
+    if (!body || typeof body.content !== 'string') return json({ error: 'invalid' }, 400)
+    return json(renderNotebookPreview(body.content))
+  }
+
+  // Keep private LAN helper referenced for environment link validation consumers.
+  void isPrivateLanHost
+  void validatePeerEnvironmentUrl
 
   return json({ error: 'not-found' }, 404)
 }

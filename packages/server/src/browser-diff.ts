@@ -53,8 +53,15 @@ const GENERATED_FILES = new Set([
   'flake.lock',
   'gemfile.lock',
   'go.sum',
+  'gradle-wrapper.properties',
   'gradle.lockfile',
+  'gradlew',
+  'gradlew.bat',
+  'maven-wrapper.properties',
   'mix.lock',
+  'mvnw',
+  'mvnw.cmd',
+  'next-env.d.ts',
   'npm-shrinkwrap.json',
   'package-lock.json',
   'packages.lock.json',
@@ -64,11 +71,13 @@ const GENERATED_FILES = new Set([
   'poetry.lock',
   'pubspec.lock',
   'uv.lock',
+  'worker-configuration.d.ts',
   'yarn.lock',
 ])
 const GENERATED_NAME =
-  /(\.generated\.|\.gen\.|\.g\.dart$|\.pb\.go$|_pb2(_grpc)?\.py$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.(js|css)\.map$)/
+  /(\.generated\.|\.gen\.|\.g\.dart$|\.pb\.go$|_pb2(_grpc)?\.py$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.(js|css)\.map$|\.meta$)/
 const GENERATED_DIRS = new Set(['__generated__', '_generated', 'generated'])
+const ROOM_SCHEMA_PATH = /(?:^|\/)schemas\/[^/]+\/\d+\.json$/i
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$)/i
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
@@ -103,12 +112,24 @@ const TEST_DIRS = new Set([
 ])
 
 export function isTestChangedFile(path: string): boolean {
-  const segments = path.replaceAll('\\', '/').split('/')
+  const normalized = path.replaceAll('\\', '/')
+  const segments = normalized.split('/')
   const name = segments.pop() ?? ''
   const dirs = segments.map(segment => segment.toLowerCase())
-  if (GENERATED_FILES.has(name.toLowerCase()) || GENERATED_NAME.test(name) || dirs.some(dir => GENERATED_DIRS.has(dir))) return false
+  if (GENERATED_FILES.has(name.toLowerCase()) || GENERATED_NAME.test(name) || ROOM_SCHEMA_PATH.test(normalized) || dirs.some(dir => GENERATED_DIRS.has(dir))) return false
   return MOCK_NAME.test(name) || MOCK_PREFIX.test(name) || dirs.some(dir => MOCK_DIRS.has(dir))
     || TEST_NAME.test(name) || CLASS_TEST_NAME.test(name) || dirs.some(dir => TEST_DIRS.has(dir))
+}
+
+export function isGeneratedChangedFile(path: string): boolean {
+  const normalized = path.replaceAll('\\', '/')
+  const segments = normalized.split('/')
+  const name = segments.pop() ?? ''
+  const dirs = segments.map(segment => segment.toLowerCase())
+  return GENERATED_FILES.has(name.toLowerCase())
+    || GENERATED_NAME.test(name)
+    || ROOM_SCHEMA_PATH.test(normalized)
+    || dirs.some(dir => GENERATED_DIRS.has(dir))
 }
 
 const CONTEXT_STEP = 20
@@ -369,6 +390,7 @@ export function moveWorkspaceDiffTreeFocus(event: KeyboardEvent): void {
   if (index < 0) return
   event.preventDefault()
   const current = nodes[index]
+  if (!current) return
   const expanded = current.getAttribute('aria-expanded')
   if ((key === 'ArrowRight' && expanded === 'false') || (key === 'ArrowLeft' && expanded === 'true')) {
     current.click()

@@ -44,18 +44,29 @@ function fieldMarkdown(value: unknown) {
   if (typeof validations.accept === 'string' && validations.accept) sections.push('Accepted files: ' + validations.accept)
   const options = Array.isArray(attributes.options) ? attributes.options.slice(0, templateLimit) : []
   if (type === 'checkboxes') {
-    sections.push(options.map(option => {
-      const label = text(option) || text(record(option).label)
-      return '- [ ] ' + label + (record(option).required === true ? ' (required)' : '')
-    }).join('\n'))
+    const items = options
+      .map((option) => {
+        const label = (text(option) || text(record(option).label)).trim()
+        if (!label) return ''
+        return '- [ ] ' + label + (record(option).required === true ? ' (required)' : '')
+      })
+      .filter(Boolean)
+    if (items.length) sections.push(items.join('\n'))
   }
   if (type === 'dropdown') {
     const chosen = attributes.default
     const defaults = Array.isArray(chosen) ? chosen : [chosen]
-    sections.push(attributes.multiple === true ? 'Choose one or more:' : 'Choose one:')
-    sections.push(options.map((option, index) =>
-      '- ' + (text(option) || text(record(option).label)) + (defaults.includes(index) ? ' (default)' : ''),
-    ).join('\n'))
+    const items = options
+      .map((option, index) => {
+        const label = (text(option) || text(record(option).label)).trim()
+        if (!label) return ''
+        return '- ' + label + (defaults.includes(index) ? ' (default)' : '')
+      })
+      .filter(Boolean)
+    if (items.length) {
+      sections.push(attributes.multiple === true ? 'Choose one or more:' : 'Choose one:')
+      sections.push(items.join('\n'))
+    }
   }
   sections.push(text(attributes.value))
   return sections.filter(Boolean).join('\n\n')

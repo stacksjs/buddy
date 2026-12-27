@@ -89,7 +89,7 @@ export function inspectStorage(databasePath: string): StorageStats {
 
 export function runStorageMaintenance(
   databasePath: string,
-  options: { vacuum?: boolean, pruneReceiptsOlderThanDays?: number, nowMs?: number } = {},
+  options: { vacuum?: boolean, incrementalVacuumPages?: number, pruneReceiptsOlderThanDays?: number, nowMs?: number } = {},
 ): MaintenanceResult {
   const before = inspectStorage(databasePath)
   if (!existsSync(databasePath)) {
@@ -111,7 +111,19 @@ export function runStorageMaintenance(
     }
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
     if (options.vacuum) {
-      db.exec('VACUUM')
+      const autoVacuumMode = db.query<{ auto_vacuum: number }, []>('PRAGMA auto_vacuum').get()?.auto_vacuum ?? 0
+      if (autoVacuumMode === 2) {
+        // Reclaim free pages in fewer, larger incremental batches (T3 Code #66665).
+        const batchSize = Math.min(Math.max(Math.floor(options.incrementalVacuumPages ?? 4096), 256), 32_768)
+        for (let batch = 0; batch < 16; batch++) {
+          const freelist = db.query<{ freelist_count: number }, []>('PRAGMA freelist_count').get()?.freelist_count ?? 0
+          if (freelist === 0) break
+          db.exec(`PRAGMA incremental_vacuum(${batchSize})`)
+        }
+      }
+      else {
+        db.exec('VACUUM')
+      }
       vacuumed = true
     }
   }

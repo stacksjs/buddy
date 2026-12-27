@@ -158,6 +158,52 @@ export interface LinkedEnvironment {
   routes: LinkedEnvironmentRoute[]
 }
 
+/**
+ * Determine whether a hostname refers to loopback or a private LAN / Tailscale
+ * address where plain HTTP peer linking is permitted (T3 Code #52416).
+ */
+export function isPrivateLanHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/gu, '')
+  if (!host) return false
+  if (host === 'localhost' || host === '::1' || host.endsWith('.local') || host.endsWith('.ts.net')) return true
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host)
+  if (!ipv4) return false
+  const [a, b, c, d] = ipv4.slice(1).map(Number)
+  if ([a, b, c, d].some(n => n === undefined || n < 0 || n > 255)) return false
+  if (a === 127 || a === 10) return true
+  if (a === 172 && b! >= 16 && b! <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 169 && b === 254) return true
+  // Tailscale CGNAT range 100.64.0.0/10
+  if (a === 100 && b! >= 64 && b! <= 127) return true
+  return false
+}
+
+/** Validate a linked peer environment URL, allowing plain HTTP on private LAN hosts only. */
+export function validatePeerEnvironmentUrl(raw: string): { ok: true, url: string, privateLan: boolean } | { ok: false, error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { ok: false, error: 'Environment URL is required.' }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  }
+  catch {
+    return { ok: false, error: 'Environment URL is invalid.' }
+  }
+  if (parsed.username || parsed.password || parsed.hash) {
+    return { ok: false, error: 'Environment URL must not include credentials or fragments.' }
+  }
+  const privateLan = isPrivateLanHost(parsed.hostname)
+  if (parsed.protocol === 'https:') {
+    return { ok: true, url: `${parsed.origin}${parsed.pathname.replace(/\/+$/u, '')}`, privateLan }
+  }
+  if (parsed.protocol === 'http:' && privateLan) {
+    return { ok: true, url: `${parsed.origin}${parsed.pathname.replace(/\/+$/u, '')}`, privateLan: true }
+  }
+  return { ok: false, error: 'Plain HTTP peer links are only allowed on loopback or private LAN addresses.' }
+}
+
 /** Choose the best reachable route for a linked environment with automatic failover. */
 export function selectEnvironmentRoute(
   environment: LinkedEnvironment,
