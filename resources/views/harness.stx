@@ -1164,6 +1164,7 @@ defineClientPayload({
           <span>Add project</span>
         </button>
         @endif
+        @includeWhen(activeSession, '../partials/harness-thread-subagents')
         @if(activeSession)
           <div data-context-window hidden :hidden="showContextWindow() !== true || !contextUsage()" class="grid gap-1 mt-1 mx-2 pb-2 pt-2 text-xs border-black/10 border-t dark:border-white/10">
             <div class="flex flex-wrap gap-x-2 items-baseline justify-between">
@@ -2520,6 +2521,15 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       reply: replies.find(reply => reply.parentCallId === agent.parentCallId)?.text,
     }))
   }
+
+  /** Every subagent in the thread: working ones first, then the newest. */
+  const threadSubagents = derived(() => {
+    const working = agent => agent.status === 'pending' || agent.status === 'running'
+    return Object.keys(subagentsByTurn()).map(Number).sort((a, b) => b - a)
+      .flatMap(turnId => subagentCards(turnId).reverse().map(agent => ({ ...agent, key: turnId + ':' + subagentKey(agent) })))
+      .sort((a, b) => Number(working(b)) - Number(working(a)))
+  })
+  const activeSubagents = derived(() => threadSubagents().filter(agent => agent.status === 'pending' || agent.status === 'running').length)
 
   function unmatchedSubagentReplies(turnId) {
     const agents = subagentsByTurn()[turnId] || []
