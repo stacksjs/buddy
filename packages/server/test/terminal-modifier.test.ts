@@ -39,7 +39,7 @@ test('typing during restart focuses the terminal and delivers input only to its 
       getBoundingClientRect() { return { width: 0, height: 0 } },
     }
     const dock = createTerminalDock({
-      workspaceId: 1, sessionId: 2,
+      target: { workspaceId: 1, sessionId: 2 },
       surface: () => ({ querySelectorAll: () => [viewport] }) as unknown as HTMLElement,
       visible: () => true,
       online: () => true,

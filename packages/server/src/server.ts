@@ -81,6 +81,7 @@ import { openScratchWorkspace, scratchWorkspacePath } from './scratch-workspace'
 import { licenseCatalogView, nativeLicenseVersions, readLicenseCatalog } from './open-source-licenses'
 import { settingsSection, workspaceReturn } from './settings-location'
 import { usageWorkspace } from './usage'
+import { agentLoginCommand } from './agent-login'
 import { renderSubagentAnswers, subagentTranscript } from './subagent-transcript'
 import type { HistoryProvider, NativeUsageFeed } from './native-usage'
 import { NativeUsageHistory } from './native-usage'
@@ -214,7 +215,8 @@ type ClientFrame =
   | { t: 'watch-thread-attention', enabled: boolean, resume?: EventLogCursor | null, knownSessions?: number[] }
   | { t: 'read-settings', workspaceId?: number, profileId?: number }
   | { t: 'ping' }
-  | { t: 'term-open', workspaceId: number, sessionId?: number, resumeKey?: string, resumeOnly?: true, cols?: number, rows?: number, projectScriptId?: string }
+  | { t: 'term-open', login: string, cols?: number, rows?: number }
+  | { t: 'term-open', login?: undefined, workspaceId: number, sessionId?: number, resumeKey?: string, resumeOnly?: true, cols?: number, rows?: number, projectScriptId?: string }
   | { t: 'term-input', termId: number, data: string }
   | { t: 'term-clear', termId: number }
   | { t: 'term-resize', termId: number, cols: number, rows: number }
@@ -646,7 +648,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       config.kiroApiKey === null, credentialVersion])
     const now = Date.now()
     for (const [key, value] of driverProbes) {
-      if (now - value.at >= 30_000) driverProbes.delete(key)
+      // A refresh retires every older answer for this agent, whatever detail it asked for.
+      if (now - value.at >= 30_000 || (refresh && !value.refreshed && JSON.parse(key)[0] === kind)) driverProbes.delete(key)
     }
     const cached = config.chatGptPlan ? undefined : driverProbes.get(key)
     if (cached && (!refresh || (cached.refreshed && now - cached.at < 2000))) return cached.result
@@ -1591,8 +1594,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     return { ...result, servers }
   }
 
-  const terminalScopeExists = (scope: TerminalScope) => engine.current.workspaces.has(scope.workspaceId)
-    && (scope.sessionId === undefined || engine.current.sessions.get(scope.sessionId)?.workspaceId === scope.workspaceId)
+  const terminalScopeExists = (scope: TerminalScope) => scope.login !== undefined || (engine.current.workspaces.has(scope.workspaceId)
+    && (scope.sessionId === undefined || engine.current.sessions.get(scope.sessionId)?.workspaceId === scope.workspaceId))
   terminals.prune(terminalScopeExists)
   projectSetup.prune(terminalScopeExists)
   const assetCache = new AssetCache()
@@ -2581,7 +2584,20 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         // belong to this machine only — the plain loopback case and the
         // host's own token, never a paired device.
         if (!socket.data.canUseHostPrivileges) {
-          send(socket, { t: 'term-error', message: 'terminals are local-only' })
+          send(socket, { t: 'term-error', message: 'Open Harness on its own computer to use a terminal.' })
+          return
+        }
+        const cols = Number.isFinite(frame.cols) ? Math.min(500, Math.max(20, Math.floor(frame.cols!))) : 80
+        const rows = Number.isFinite(frame.rows) ? Math.min(200, Math.max(5, Math.floor(frame.rows!))) : 24
+        if (frame.login !== undefined) {
+          // The page names the agent; the command itself is never taken from it.
+          const command = agentLoginCommand(frame.login)
+          const refusal = command ? providerRefusal(frame.login as DriverKind) : 'This agent has no sign-in command.'
+          if (!command || refusal) {
+            send(socket, { t: 'term-error', message: refusal ?? 'This agent has no sign-in command.' })
+            return
+          }
+          terminals.open(socket, { workspaceId: 0, login: frame.login as DriverKind }, 'system', { cwd: homedir(), cols, rows, command })
           return
         }
         const workspace = engine.current.workspaces.get(frame.workspaceId)
@@ -2661,8 +2677,6 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           send(socket, { t: 'term-error', message: 'This project script is no longer available.' })
           return
         }
-        const cols = Number.isFinite(frame.cols) ? Math.min(500, Math.max(20, Math.floor(frame.cols!))) : 80
-        const rows = Number.isFinite(frame.rows) ? Math.min(200, Math.max(5, Math.floor(frame.rows!))) : 24
         try {
           terminals.open(socket, scope, shellKind, { cwd, cols, rows, shell,
             useHostShellOverride: shellKind === 'system' && !frame.projectScriptId,
@@ -3635,7 +3649,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const catalogWorkspace = includeModels
           ? workspace?.trusted ? workspace : scratchDraft ? { id: 0, profileId: profile?.id ?? 0, path: workspacePath } : undefined
           : undefined
-        const refresh = includeModels && url.searchParams.get('refresh') === 'kiro'
+        // An agent someone just signed in to, or a Kiro key they just changed.
+        const refreshKind = url.searchParams.get('refresh')
         const includeUsage = url.searchParams.get('usage') === '1'
         const hostPrivileges = canUseHostPrivileges(request, url)
         if (includeUsage && !hostPrivileges)
@@ -3644,7 +3659,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const probeOptions = (kind: DriverKind) => ({ includeModels, includeUsage: includeUsage && kind === 'codex' })
         const drivers = Promise.all(driverKinds().map(async kind => ({
           kind,
-          ...await probeDriver(kind, { workspacePath }, probeOptions(kind), refresh && kind === 'kiro'),
+          ...await probeDriver(kind, { workspacePath }, probeOptions(kind), refreshKind === kind),
         })))
         const availableAccounts = accountProfileId === undefined ? [] : savedProviders.list(accountProfileId, accountProjectPath)
           .filter(({ launch }) => !launch.chatGptClientId || hostPrivileges)
@@ -3666,9 +3681,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               if (launch.kiroCredentialId && !connection) return { ...account, status: 'unauthenticated', keyConfigured: false }
               const launchConfig = connection ? { ...config, home: connection.home, kiroApiKey: connection.apiKey } : { ...config, kiroApiKey: null }
               return { ...account, ...(connection ? { keyConfigured: true } : {}),
-                ...await probeDriver(kind, { ...launchConfig, workspacePath: accountProjectPath ?? workspacePath }, probeOptions(kind), refresh, connection?.version) }
+                ...await probeDriver(kind, { ...launchConfig, workspacePath: accountProjectPath ?? workspacePath }, probeOptions(kind), refreshKind === kind, connection?.version) }
             }
-            return { ...account, ...await probeDriver(kind, { ...config, workspacePath: accountProjectPath ?? workspacePath }, probeOptions(kind)) }
+            return { ...account, ...await probeDriver(kind, { ...config, workspacePath: accountProjectPath ?? workspacePath }, probeOptions(kind), refreshKind === kind) }
           }
           catch {
             return { ...account, status: 'failed' }

@@ -41,8 +41,8 @@ type TerminalFrame =
   | { t: 'term-error', message: string, termId?: number }
 
 interface TerminalDockOptions {
-  workspaceId: number
-  sessionId: number
+  /** A thread's shell, or one agent's sign-in command on the host. */
+  target: { workspaceId: number, sessionId: number } | { login: string }
   surface: () => HTMLElement | undefined
   visible: () => boolean
   online: () => boolean
@@ -51,6 +51,7 @@ interface TerminalDockOptions {
   closed: (key: string, action: CloseAction, restartInput?: string) => void
   updateStatus: (key: string, status: PaneStatus | null) => void
   clearFailed: (key: string) => void
+  exited?: (code: number | null) => void
   openPreview?: (url: string) => void
   workspaceLinks?: boolean
   workspaceEditor?: boolean
@@ -232,8 +233,10 @@ export function createTerminalDock(options: TerminalDockOptions) {
       if (pane.id !== null || pane.status.error || [...detachedClosingPanes.values()].some(closing => closing.tab.key === pane.tab.key)) continue
       const size = dimensions(pane) ?? { cols: 100, rows: 24 }
       const projectScriptId = scriptStarts.get(pane.tab.key)
-      if (options.send({ t: 'term-open', workspaceId: options.workspaceId, sessionId: options.sessionId,
-        resumeKey: pane.tab.key, ...size, ...(projectScriptId ? { projectScriptId } : pane.tab.started ? { resumeOnly: true } : {}) })) {
+      if (options.send({ t: 'term-open', ...options.target, ...size,
+        // A sign-in ends with its connection, so there is nothing to come back to.
+        ...('login' in options.target ? {} : { resumeKey: pane.tab.key,
+          ...(projectScriptId ? { projectScriptId } : pane.tab.started ? { resumeOnly: true } : {}) }) })) {
         scriptStarts.delete(pane.tab.key)
         opening = pane
         status(pane, { busy: true })
@@ -300,6 +303,7 @@ export function createTerminalDock(options: TerminalDockOptions) {
     pane.pendingInput = ''
     status(pane, { exited: true, activity: '' })
     paint(pane)
+    options.exited?.(code)
   }
 
   function activity(pane: Pane): void {

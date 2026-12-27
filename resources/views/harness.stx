@@ -1324,7 +1324,9 @@ defineClientPayload({
         <button type="submit" class="px-3 py-1 text-[12px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-[6px]">Create</button>
       </div>
     </form>
-  </div>
+  </dialog>
+
+  @include('../partials/harness-agent-login')
 
   {{--
     Settings. Opened by Cmd+, — as the app-menu item in the desktop window
@@ -7715,22 +7717,6 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }
   }
 
-  // Each CLI's own login flow, run in the workspace terminal. The CLIs hold
-  // their credentials; harness only starts the conversation.
-  const LOGIN_COMMANDS = {
-    claude: 'claude auth login',
-    codex: 'codex login',
-    opencode: 'opencode auth login',
-    cursor: 'cursor-agent login',
-    grok: 'grok login',
-    kiro: 'kiro-cli login',
-    pi: 'pi',
-    copilot: 'copilot login',
-    antigravity: 'agy login',
-    muse: 'muse login',
-    fx: 'fx login',
-  }
-
   // Live feedback on what each driver can actually do right now: the server
   // probes the CLIs (installed? signed in? version?) and both pickers carry
   // the answer in their option labels, with unusable agents disabled — a
@@ -7759,7 +7745,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     const workspace = Number(activeWorkspaceId) || draftProject?.id || 0
     const modelsQuery = canCompose && (!activeSessionId || draftPickerOpen() || effortsLoading) ? '&models=1' : ''
     const scratchQuery = !workspace && (draftWithoutProject || settingsSelection() === 'providers') ? '&scope=scratch' : ''
-    const url = `/drivers?workspace=${workspace}&profile=${Number(providerProfileId) || Number(activeProfile) || 0}${modelsQuery}${scratchQuery}${refresh === true ? '&refresh=kiro' : ''}`
+    const url = `/drivers?workspace=${workspace}&profile=${Number(providerProfileId) || Number(activeProfile) || 0}${modelsQuery}${scratchQuery}${refresh ? '&refresh=' + (refresh === true ? 'kiro' : refresh) : ''}`
     if (providerCatalogRequest?.url === url && !providerCatalogRequest.controller.signal.aborted) return
     providerCatalogRequest?.controller.abort()
     providerUpdateRequest?.abort()
@@ -8061,29 +8047,64 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     codexUsageState.set('ready')
   }
 
-  // Log in = run the CLI's own login flow where it expects to run: a
-  // terminal. Opens the workspace terminal and types the command; the CLI
-  // takes it from there (device codes, browser hand-offs, whatever it does).
-  function loginAgent(event) {
-    const kind = event.currentTarget.dataset.kind
-    const command = LOGIN_COMMANDS[kind]
-    if (!command) return
-    if (!Number(activeWorkspaceId)) {
-      stxAlert(`Open a workspace first — the login runs in its terminal. Or run \`${command}\` in any terminal yourself.`)
-      return
-    }
-    if (!sessionOnline() || terminalBusy()) {
-      stxAlert('Wait for the workspace terminal to connect, then try logging in again.')
-      return
-    }
-    closeSettings()
-    if (!termOpen()) toggleTerminal()
-    addTerminalTab()
-    const tab = activeTerminalTab()
-    // The controller holds this input for the selected pane until its PTY binds.
-    if (tab) terminalController()?.input(tab, `${command}
-`)
+  const agentLoginDialog = useRef('agentLoginDialogBox')
+  const agentLoginSurface = useRef('agentLoginSurface')
+  const agentLoginKind = state('')
+  const agentLoginPhase = state('')
+  const agentLoginMessage = state('')
+  const agentLoginName = derived(() => DRIVER_LABELS[agentLoginKind()] || agentLoginKind())
+  const agentLoginStatus = derived(() => {
+    if (agentLoginPhase() === 'failed') return agentLoginMessage()
+    if (agentLoginPhase() === 'finished') return 'The sign-in command finished.'
+    return agentLoginPhase() === 'running' ? 'Follow the steps above. This runs on the Harness host.' : 'Starting...'
+  })
+  let agentLogin
+
+  async function runAgentLogin() {
+    agentLogin?.dispose()
+    agentLogin = undefined
+    agentLoginMessage.set('')
+    agentLoginPhase.set('connecting')
+    const kind = agentLoginKind()
+    const { startAgentLogin } = await import(codecUrl)
+    if (!agentLoginDialog.current?.open || agentLoginKind() !== kind || agentLogin) return
+    agentLogin = startAgentLogin({
+      url: serverUrl,
+      kind,
+      surface: () => agentLoginSurface.current,
+      changed: (phase, message) => {
+        agentLoginMessage.set(message)
+        agentLoginPhase.set(phase)
+      },
+    })
   }
+
+  function loginAgent(event) {
+    if (agentLoginDialog.current?.open) return
+    agentLoginKind.set(event.currentTarget.dataset.kind)
+    agentLoginDialog.current?.showModal()
+    void runAgentLogin()
+  }
+
+  function retryAgentLogin() { void runAgentLogin() }
+  function closeAgentLogin() { agentLoginDialog.current?.close() }
+  function agentLoginKeydown(event) { agentLogin?.keydown(event) }
+  function agentLoginScrolled(event) { agentLogin?.track(event) }
+  function agentLoginSelection() { agentLogin?.selectionChanged() }
+  function agentLoginPaste(event) {
+    event.preventDefault()
+    agentLogin?.paste(event.clipboardData?.getData('text/plain') || '')
+  }
+
+  // Closing ends the command. The agent is checked again either way, because
+  // some of these CLIs save the account before they exit.
+  function finishAgentLogin() {
+    agentLogin?.dispose()
+    agentLogin = undefined
+    agentLoginPhase.set('')
+    void annotateDriverPickers(agentLoginKind())
+  }
+  onUnmounted(() => agentLogin?.dispose())
 
   requestAnimationFrame(() => {
     annotateDriverPickers()
@@ -12658,7 +12679,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     }))
 
     const terminal = createTerminalDock({
-      workspaceId: Number(activeWorkspaceId), sessionId,
+      target: { workspaceId: Number(activeWorkspaceId), sessionId },
       surface: () => termSurface.current, visible: termOpen, online: sessionOnline,
       send: frame => sendFrame(frame),
       started(key) {

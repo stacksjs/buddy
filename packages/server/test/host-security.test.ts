@@ -42,6 +42,43 @@ function requestAs(hostHeader: string, path = '/'): Promise<number> {
   })
 }
 
+describe('agent sign-in', () => {
+  it('runs the host command for a known agent and nothing the page sends', async () => {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'fx'), '#!/bin/sh\necho "signing in with $1"\nread code\necho "code was $code"\n', { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+      host = await serve({ port: 0, databasePath, policy: () => mergePolicies(null, { blockedProviders: ['cursor'] }) })
+      const client = await TestClient.connect(`ws://127.0.0.1:${host.server.port}/ws`)
+      let output = ''
+      const outputUntil = async (text: string) => {
+        while (!output.includes(text)) {
+          const frame = await client.until('term-data', 'term-exit')
+          if (frame.t !== 'term-data') throw new Error(`${frame.t} before "${text}" in ${output}`)
+          output += frame.data
+        }
+      }
+
+      for (const login of ['rm -rf ~', 'constructor', 'cursor']) {
+        client.send({ t: 'term-open', login })
+        expect(await client.until('term-opened', 'term-error')).toMatchObject({ t: 'term-error' })
+      }
+
+      client.send({ t: 'term-open', login: 'fx', cols: 80, rows: 24 })
+      const opened = await client.until('term-opened')
+      await outputUntil('signing in with login')
+      client.send({ t: 'term-input', termId: opened.termId, data: '1234\r' })
+      await outputUntil('code was 1234')
+      expect(await client.until('term-exit')).toMatchObject({ code: 0 })
+    }
+    finally {
+      process.env.PATH = path
+    }
+  }, 15_000)
+})
+
 describe('managed policy', () => {
   const files = () => ({ managedPath: join(dir, 'managed.json'), userPath: join(dir, 'user.json') })
 

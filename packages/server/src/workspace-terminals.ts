@@ -1,3 +1,4 @@
+import type { DriverKind } from '@harness/contract'
 import type { PtyOptions } from './pty'
 import type { ProjectScript } from './project-scripts'
 import type { SavedTerminalScope, TerminalHistoryStore } from './terminal-history'
@@ -6,7 +7,9 @@ import { Pty } from './pty'
 import { terminalHistory } from './terminal-history'
 
 export interface TerminalScope {
+  /** 0 for a sign-in, which belongs to the host rather than to a project. */
   workspaceId: number
+  login?: DriverKind
   sessionId?: number
   resumeKey?: string
 }

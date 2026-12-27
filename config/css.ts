@@ -2029,6 +2029,7 @@ const TERMINAL_PANEL = `
   --t-color-12: #4dc4ff; --t-color-13: #de73ff; --t-color-14: #4cd1e0;
   --t-color-15: #ffffff;
 }
+[data-agent-login-terminal] { block-size: min(24rem, 55dvh); }
 [data-terminal-resize] {
   display: grid; place-items: center; flex: 0 0 7px; cursor: ns-resize; touch-action: none;
 }
