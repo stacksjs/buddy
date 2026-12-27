@@ -37,7 +37,16 @@ buddy stacks --runtime 0.75.635 --version
 
 ## Generate files in the background
 
-Automatic generation requires Stacks 0.75.636 or later in each project you want to watch. Add `config/buddy.json` to those projects.
+Automatic generation requires Stacks 0.75.636 or later in each project you want to watch. Enable watching for the current project (writes `config/buddy.json`, registers the project, and starts the background daemon):
+
+```sh
+buddy stacks daemon:watch
+buddy stacks daemon:status
+buddy stacks daemon:trigger
+buddy stacks daemon:unwatch
+```
+
+Or add `config/buddy.json` manually:
 
 ```json
 {
@@ -48,7 +57,7 @@ Automatic generation requires Stacks 0.75.636 or later in each project you want 
 }
 ```
 
-Start the background process once for the machine.
+Start or inspect the background process at any time:
 
 ```sh
 buddy stacks daemon:start

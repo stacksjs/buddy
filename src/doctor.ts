@@ -1,4 +1,5 @@
 import type { BuddyConfig } from './types'
+import type { StacksDaemonState } from './stacks-cli'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -9,6 +10,7 @@ import { resolveAiProvider } from './ai/client'
 import { findConfigFile, isStacksProject } from './config'
 import { validateConfig } from './config-validation'
 import { PROVIDER_TOKEN_ENV, resolveProviderToken } from './git/provider'
+import { readStacksDaemonState, readStacksGenerationConfig } from './stacks-cli'
 
 /** One thing that was checked. */
 export interface DoctorCheck {
@@ -36,6 +38,8 @@ export interface DoctorEnvironment {
   configLoadError?: string
   /** The config file `--config` named, when it is not the one Buddy finds */
   configFile?: string
+  /** Optional Stacks daemon state override for deterministic diagnostics tests. */
+  daemonState?: StacksDaemonState | null
 }
 
 /** Analyzers backed by a binary, and the binary each needs. */
@@ -132,6 +136,33 @@ export async function diagnose(
           detail: `${issues.length} problem(s): ${issues.slice(0, 3).map(issue => `${issue.path} ${issue.message}`).join('; ')}`,
           remediation: `Fix the paths reported above in ${configFile ?? 'your configuration'}.`,
         })
+  }
+
+  if (stacksRepo) {
+    const genConfig = readStacksGenerationConfig(cwd)
+    if (!genConfig) {
+      checks.push({
+        name: 'stacks watcher',
+        status: 'warn',
+        detail: 'background generation is not enabled in config/buddy.json',
+        remediation: 'Run `buddy stacks daemon:watch` to enable automatic background generation for this project.',
+      })
+    }
+    else {
+      const daemon = environment.daemonState !== undefined ? environment.daemonState : readStacksDaemonState(env)
+      checks.push(daemon
+        ? {
+            name: 'stacks watcher',
+            status: 'ok',
+            detail: `watching (${genConfig.tasks.join(', ')}); daemon active (pid ${daemon.pid})`,
+          }
+        : {
+            name: 'stacks watcher',
+            status: 'warn',
+            detail: `config/buddy.json enables background generation (${genConfig.tasks.join(', ')}), but the Stacks daemon is not running`,
+            remediation: 'Run `buddy stacks daemon:start` to start the background watcher.',
+          })
+    }
   }
 
   const usesPantry = ['deps.yaml', 'deps.yml', 'pantry.lock'].some(file => existsSync(join(cwd, file)))
