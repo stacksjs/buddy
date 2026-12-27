@@ -2,7 +2,7 @@
 const view = $props
 </script>
 
-<main data-harness-shell data-shared-thread class="text-neutral-900 dark:text-neutral-100">
+<main data-harness-shell data-shared-thread class="min-h-dvh text-neutral-900 dark:text-neutral-100">
   <div class="mx-auto pb-10 pt-6 px-4 sm:px-7 max-w-3xl">
     @if(view.thread)
       <header class="pb-4 border-b border-black/10 dark:border-white/15">
