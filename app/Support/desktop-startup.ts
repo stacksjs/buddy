@@ -1,10 +1,17 @@
 import type { DesktopSshConnection } from './desktop-ssh'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import process from 'node:process'
+import { dataRoot } from '@harness/server/app-root'
 import { directOrigin } from '@harness/server/direct-environment'
 import { desktopSshConnection } from './desktop-ssh'
 
 export type DesktopStartup = { kind: 'direct', origin: string } | DesktopSshConnection
+
+/** Where the environment the window opens is saved. */
+export function desktopStartupPath(): string {
+  return process.env.HARNESS_DESKTOP_STARTUP_FILE || join(dataRoot(), 'storage/private/desktop-startup')
+}
 
 export async function readDesktopStartup(path: string): Promise<DesktopStartup | undefined> {
   try {

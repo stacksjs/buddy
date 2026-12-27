@@ -22,7 +22,7 @@ import { findDenShell } from './pty'
 import type { EventLogCursor, HarnessState, HostLease, SessionState } from '@harness/engine'
 import { checkpointReviewRepositories, claimDatabase, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, usageLimitDeadline, workspaceSettings } from '@harness/engine'
 import { AccessControl, isLoopbackHost, matchesLoopbackTlsOrigin, sessionCookie, writeLocalToken } from './access'
-import { appRoot } from './app-root'
+import { appRoot, defaultDatabasePath } from './app-root'
 import { toSvg } from 'ts-qr-codes'
 import type { DesktopTailnetState, EnvironmentRouteFailure } from './direct-environment'
 import { desktopEnvironmentSwitchPath, desktopSshSwitchPath, desktopTailnetPath, directOrigin, environmentOpenPath, environmentProbePath, environmentReturnPath, environmentsPath, environmentVerifyPath, isEnvironmentId, tailnetHttpsOrigin } from './direct-environment'
@@ -325,7 +325,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   }
 
   // After the bind check, so a refused start leaves no database behind.
-  const databasePath = options.databasePath ?? 'database/stacks.sqlite'
+  const databasePath = options.databasePath ?? defaultDatabasePath()
   const lease = claim(databasePath)
   const attachments = new QuestionAttachments(resolve(databasePath + '.harness-attachments'))
   const composerAttachments = new ComposerAttachments(resolve(databasePath + '.harness-composer-files'), () => engine.current)

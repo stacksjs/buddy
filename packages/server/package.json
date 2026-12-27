@@ -6,6 +6,8 @@
   "description": "HTTP + WebSocket surface over the harness engine.",
   "exports": {
     ".": "./src/index.ts",
+    "./app-root": "./src/app-root.ts",
+    "./app-update": "./src/app-update.ts",
     "./direct-environment": "./src/direct-environment.ts"
   },
   "dependencies": {

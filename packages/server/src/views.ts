@@ -1,4 +1,5 @@
-import { appRoot } from './app-root'
+import type { AppUpdateView } from './app-update'
+import { appRoot, dataRoot } from './app-root'
 import type { DesktopTailnetState } from './direct-environment'
 /**
  * Server-rendered views.
@@ -561,6 +562,7 @@ export async function renderHarnessTemplate(path: string, props: Record<string, 
   return cachedRenderer.renderView(path, props, {
     ...cachedRenderer.ui,
     ...options,
+    stateDir: join(dataRoot(), 'storage/framework/stx'),
     buildMode: 'serve',
     componentsDir: cachedRenderer.componentsDir,
   })

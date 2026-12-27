@@ -1,5 +1,6 @@
 import type { Engine as EngineType } from '@harness/engine'
 import { Engine, reduce, runningHost, SqliteStore } from '@harness/engine'
+import { defaultDatabasePath } from '@harness/server/app-root'
 
 /**
  * The engine, for commands that run outside the server.
@@ -13,7 +14,7 @@ import { Engine, reduce, runningHost, SqliteStore } from '@harness/engine'
  * drifts from the first.
  */
 
-export const DB_PATH = 'database/stacks.sqlite'
+export const DB_PATH = defaultDatabasePath()
 
 export async function boot(): Promise<EngineType> {
   const engine = new Engine({ store: new SqliteStore(DB_PATH), reducer: reduce })

@@ -41,7 +41,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
 import { dirname, join } from 'node:path'
-import process from 'node:process'
+import { dataRoot } from './app-root'
 
 /** How long a pairing code is worth typing. */
 const PAIRING_TTL_MS = 5 * 60_000
@@ -308,7 +308,7 @@ export function sessionCookie(token: string, secure: boolean): string {
  * an env var is visible in `ps` output on some systems.
  */
 export function localTokenPath(): string {
-  return join(process.cwd(), 'storage', 'private', 'harness.token')
+  return join(dataRoot(), 'storage', 'private', 'harness.token')
 }
 
 /**
