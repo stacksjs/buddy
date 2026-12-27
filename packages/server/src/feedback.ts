@@ -34,11 +34,18 @@ export interface FeedbackReport {
 }
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
-  [/\b(sk-[a-zA-Z0-9_-]{12,}|gh[pousr]_[a-zA-Z0-9]{16,}|glpat-[a-zA-Z0-9_-]{12,}|xox[baprs]-[a-zA-Z0-9-]{12,}|hgl_[a-zA-Z0-9_-]{16,})\b/gu, '[REDACTED_TOKEN]'],
-  [/(Bearer\s+)[A-Za-z0-9._~+/-]{12,}/giu, '$1[REDACTED]'],
-  [/([a-z][a-z0-9+.-]*:\/\/[^:\s/]+:)[^@\s/]+@/giu, '$1[REDACTED]@'],
-  [/\/Users\/[^/\s]+/gu, '~'],
-  [/\/home\/[^/\s]+/gu, '~'],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu, '[REDACTED_KEY]'],
+  // Tokens whose own shape gives them away.
+  [/\b(?:sk-[\w-]{12,}|(?:sk|rk|pk)_(?:live|test)_\w{12,}|gh[pousr]_\w{16,}|github_pat_\w{20,}|glpat-[\w-]{12,}|xox[abeprs]-[\w-]{12,}|xapp-[\w-]{12,}|npm_\w{20,}|hf_\w{20,}|AIza[\w-]{30,}|ya29\.[\w-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|ATATT[\w=-]{20,}|hgl_[\w-]{16,})/gu, '[REDACTED_TOKEN]'],
+  [/\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?/gu, '[REDACTED_TOKEN]'],
+  [/\b(Bearer|Basic|token)(\s+)[\w.~+/=-]{12,}/giu, '$1$2[REDACTED]'],
+  [/([a-z][a-z0-9+.-]*:\/\/[^:\s/@]*:)[^@\s/]+@/giu, '$1[REDACTED]@'],
+  // Anything named like a secret, however it is written: env files, JSON, flags, headers, and query strings.
+  [/((?:[\w-]*(?:api[_-]?key|secret|passwd|password|passphrase|credential|private[_-]?key|access[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|_token|cookie))["']?\s*[:=]\s*["']?)(?!\[REDACTED)[^\s"',;&]{4,}/giu, '$1[REDACTED]'],
+  [/(--?[\w-]*(?:key|secret|password|token|credential)\s+["']?)(?!\[REDACTED)[^\s"'-][^\s"']{3,}/giu, '$1[REDACTED]'],
+  [/\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gu, '[EMAIL]'],
+  [/\/(?:Users|home)\/[^/\s"']+/gu, '~'],
+  [/\b[A-Z]:\\+Users\\+[^\\\s"']+/giu, '~'],
 ]
 
 export function sanitizeDiagnosticText(input: string): string {
