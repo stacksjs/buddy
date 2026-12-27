@@ -2127,8 +2127,10 @@ const pickerState = await page.evaluate(async () => ({
   probes: await fetch('/drivers').then(r => r.json()),
 }))
 check('header shows the session driver', pickerState.headerChip === 'claude')
-check('driver probes answer for every kind', pickerState.probes.drivers.length === driverKinds().length
-  && driverKinds().every(kind => pickerState.probes.drivers.some((driver: any) =>
+// Custom agents are accounts of their own, so there is no one CLI to probe.
+const installedKinds = driverKinds().filter(kind => kind !== 'acp')
+check('driver probes answer for every kind', pickerState.probes.drivers.length === installedKinds.length
+  && installedKinds.every(kind => pickerState.probes.drivers.some((driver: any) =>
     driver.kind === kind && driver.status === (kind === 'codex' ? 'unauthenticated' : 'ready'))))
 const sessionCountBeforeHandoff = harness.engine.current.sessions.size
 const handoffDialog = page.getByRole('dialog', { name: 'Agent and model' })
@@ -2213,8 +2215,8 @@ const agentRows = await page.evaluate(() => [...document.querySelectorAll('[data
   state: row.querySelector('[data-agent-state]')?.textContent,
   loginShown: !(row.querySelector('[data-agent-login]') as HTMLElement).hidden,
 })))
-check('login shows only for the signed-out CLI', agentRows.length === driverKinds().length
-  && driverKinds().every(kind => agentRows.some(row => row.kind === kind
+check('login shows only for the signed-out CLI', agentRows.length === installedKinds.length
+  && installedKinds.every(kind => agentRows.some(row => row.kind === kind
     && row.state === (kind === 'codex' ? 'signed out' : 'ready') && row.loginShown === (kind === 'codex'))))
 await page.getByRole('list', { name: 'Project provider accounts' }).getByText('Claude Code · Personal').waitFor()
 await page.getByRole('list', { name: 'Project provider accounts' }).getByText('ChatGPT plan · Design Review').waitFor()
