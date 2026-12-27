@@ -12,7 +12,7 @@
  */
 
 import type { ApprovalSelection, CombinedWorktreeIntent, CommandEnvelope, ComposerAttachment, DriverKind, GitBranchAttempt, HarnessEvent, InputQuestion, InputResponse, PermissionMode, RepositoryCheckpoint, SteeringOutcome } from '@harness/contract'
-import type { BackgroundSubagentEvent, ChatGptCredentialStore, Driver, ProviderEvent, ProviderInstance, StartTurnInput } from '@harness/drivers'
+import type { BackgroundSubagentEvent, ChatGptCredentialStore, Driver, ProviderCommand, ProviderEvent, ProviderInstance, StartTurnInput } from '@harness/drivers'
 import type { Engine, HarnessState, SessionState } from '@harness/engine'
 import { existsSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
@@ -179,6 +179,7 @@ export class ProviderRuntime {
 
   /** Threads with activity the database refused, told once it accepts writes again. */
   private readonly unsaved = new Set<number>()
+  private readonly lastCommands = new Map<number, ProviderCommand[]>()
   private stopping = false
 
   /** Dispatch a provider-originated command. A refusal does not stop the agent. */
@@ -1428,9 +1429,17 @@ export class ProviderRuntime {
     }
   }
 
+  /** Commands the thread's agent announced. The last list outlives an agent that was stopped while idle. */
+  availableCommands(sessionId: number): ProviderCommand[] {
+    return this.sessions.get(sessionId)?.instance.availableCommands?.() ?? this.lastCommands.get(sessionId) ?? []
+  }
+
   async stopSession(sessionId: number): Promise<void> {
     const running = this.sessions.get(sessionId)
     if (!running) return
+    const commands = running.instance.availableCommands?.()
+    if (commands?.length) this.lastCommands.set(sessionId, commands)
+    else this.lastCommands.delete(sessionId)
     running.abandoned = true
     this.sessions.delete(sessionId)
     await running.instance.stop()

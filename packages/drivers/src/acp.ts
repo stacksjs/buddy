@@ -22,7 +22,7 @@
 import type { ApprovalSelection, DriverKind, InputAnswer, ModelTurnSelection, SteeringOutcome, ToolApprovalChoice } from '@harness/contract'
 import { offeredToolApproval } from '@harness/contract'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { Driver, DriverConfig, ForkInput, ForkResult, ProbeResult, ProviderEvent, ProviderInstance, ResolvedMcpServer, StartTurnInput } from './types'
+import type { Driver, DriverConfig, ForkInput, ForkResult, ProbeResult, ProviderCommand, ProviderEvent, ProviderInstance, ResolvedMcpServer, StartTurnInput } from './types'
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { kiroEnvironment } from './account-environment'
@@ -32,6 +32,7 @@ import { EventQueue } from './event-queue'
 import { acpInputForm } from './input-questions'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
 import { endProcess, settledWithin, STOP_TIMEOUT } from './process-exit'
+import { providerCommands } from './provider-commands'
 
 /** JSON-RPC frames, only as much of them as this driver reads. */
 interface Frame {
@@ -388,6 +389,7 @@ class AcpInstance implements ProviderInstance {
    * already has — emitting them would duplicate every prior turn on resume.
    */
   private replaying = false
+  private commands: ProviderCommand[] = []
 
   constructor(
     private readonly binary: string,
@@ -563,6 +565,10 @@ class AcpInstance implements ProviderInstance {
     })
   }
 
+  availableCommands(): ProviderCommand[] {
+    return this.commands
+  }
+
   private onNotification(frame: Frame, shouldIgnoreUpdate?: AcpUpdateFilter): void {
     if (frame.method !== 'session/update') {
       // A vendor notification never reaches the transcript, but it can say who
@@ -573,6 +579,10 @@ class AcpInstance implements ProviderInstance {
     if (this.sessionId && frame.params?.sessionId && frame.params.sessionId !== this.sessionId) return
     const update = frame.params?.update
     if (update?.sessionUpdate === 'config_option_update') this.updateConfigOptions(update.configOptions)
+    if (update?.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+      this.commands = providerCommands('/', update.availableCommands
+        .map((command: any) => ({ name: command?.name, description: command?.description, argumentHint: command?.input?.hint })))
+    }
     // Internal tool calls can start during replay and finish during a new turn.
     if (shouldIgnoreUpdate?.(frame.params, frame.method)) return
     if (this.replaying || this.compacting) return

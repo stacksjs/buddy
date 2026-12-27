@@ -9,7 +9,6 @@ import {
 import {
   contextWindowTokensFor,
   evaluatePrSettleRules,
-  filterComposerCommands,
   mergeEnvironmentSearchResults,
   shouldAutoCompactOnOverflow,
   validateProviderAttachment,
@@ -82,12 +81,6 @@ describe('thread, composer, transcript, and model parity helpers', () => {
       { sessionId: 3, prState: 'closed', prSettledAtMs: now - 120_000, activeTurn: false, dirtyWorktree: false },
     ], { settleOnMerged: true, settleOnClosed: false, gracePeriodMs: 60_000 }, now)
     expect(settled).toEqual([{ sessionId: 1, reason: 'pr-merged' }])
-  })
-
-  it('filters built-in slash commands and custom skills', () => {
-    const hits = filterComposerCommands('/dep', [{ name: 'deploy', description: 'Deploy to staging' }])
-    expect(hits[0]).toMatchObject({ name: 'deploy', source: 'skill' })
-    expect(filterComposerCommands('/com')[0]?.name).toBe('compact')
   })
 
   it('validates per-provider attachments, URL elicitation, context windows, and overflow compaction', () => {

@@ -30,6 +30,7 @@ export type {
   ReadHandoffHistory,
   ResolvedMcpServer,
   ProbeResult,
+  ProviderCommand,
   ProviderEvent,
   ProviderInstance,
   ProviderModel,

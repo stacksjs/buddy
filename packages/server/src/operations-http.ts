@@ -43,7 +43,6 @@ import { prepareReadAloudSegments, renderTableAsSvgImage } from './transcript-re
 import { buildTriagePrompt, buildTriageQueue } from './triage'
 import type { UsageLog } from './usage-turns'
 import { NATIVE_CONSENT_SCOPES, NativeHistoryConsentStore, type NativeConsentScope } from './usage-consent'
-import { filterComposerCommands } from './workspace-parity'
 import { computeHarnessWrapped, type WrappedPeriod } from './wrapped'
 
 export const operationRoutes = new Set([
@@ -56,7 +55,6 @@ export const operationRoutes = new Set([
   '/api/forges/plan-combined-pr',
   '/api/desktop/update-check',
   '/api/locale/menus',
-  '/api/composer/commands',
   '/api/composer/secrets',
   '/api/composer/attach-folder',
   '/api/composer/suggestions',
@@ -323,12 +321,6 @@ export async function respondOperations(
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
     const locale = url.searchParams.get('locale')
     return json({ menus: localizedDesktopMenus(locale) })
-  }
-
-  if (url.pathname === '/api/composer/commands') {
-    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
-    const query = url.searchParams.get('q') ?? ''
-    return json({ commands: filterComposerCommands(query) })
   }
 
   if (url.pathname === '/api/composer/secrets') {

@@ -16,7 +16,7 @@
  * from, which is how a harness session survives a server restart.
  */
 
-import type { ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, ProbeResult, ProviderEvent, ProviderInstance, ProviderModel, ProviderUsage, StartTurnInput } from './types'
+import type { ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, ProbeResult, ProviderCommand, ProviderEvent, ProviderInstance, ProviderModel, ProviderUsage, StartTurnInput } from './types'
 import type { ApprovalSelection, InputAnswer, PermissionMode, ProviderContextUsage, SteeringOutcome, UsageLimitStop } from '@harness/contract'
 import { codexApproval } from './codex-approval'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -38,6 +38,7 @@ import { prepareMcpConsent } from './mcp-consent'
 import type { McpConsentResponse } from './mcp-consent'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
 import { endProcess, settledWithin, STOP_TIMEOUT } from './process-exit'
+import { providerCommands } from './provider-commands'
 
 /** JSON-RPC frames, only as much of them as this driver reads. */
 interface Frame {
@@ -429,6 +430,14 @@ class CodexInstance implements ProviderInstance {
     }
   }
 
+  private async readSkills(): Promise<ProviderCommand[]> {
+    const { result } = await this.request('skills/list', { cwds: [this.config.workspacePath] })
+    const entries = Array.isArray(result?.data) ? result.data : []
+    return providerCommands('$', entries.flatMap((entry: any) => Array.isArray(entry?.skills) ? entry.skills : [])
+      .filter((skill: any) => skill?.enabled !== false)
+      .map((skill: any) => ({ name: skill?.name, description: skill?.interface?.shortDescription ?? skill?.shortDescription ?? skill?.description })))
+  }
+
   private async readModels(): Promise<ProviderModel[]> {
     // Match the upstream app-server pagination. A repeated cursor cannot make
     // forward progress, so abort that read without changing account status.
@@ -491,11 +500,12 @@ class CodexInstance implements ProviderInstance {
           : 'Run `codex login` on this machine.'
         return { status: 'unauthenticated', message }
       }
-      const [models, usage] = await Promise.all([
+      const [models, commands, usage] = await Promise.all([
         includeModels ? this.probeResponse(this.readModels(), 2500).catch(() => undefined) : undefined,
+        includeModels ? this.probeResponse(this.readSkills(), 2500).catch(() => undefined) : undefined,
         includeUsage ? this.readUsage(accountResponse.account, accountResponse.requiresOpenaiAuth) : undefined,
       ])
-      return { status: 'ready', ...(models ? { models } : {}), ...(usage ? { usage } : {}) }
+      return { status: 'ready', ...(models ? { models } : {}), ...(commands?.length ? { commands } : {}), ...(usage ? { usage } : {}) }
     }
     catch {
       return { status: 'failed', message: 'Could not initialize codex app-server while checking account status.' }

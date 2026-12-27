@@ -1,6 +1,6 @@
 /**
- * Cross-environment thread search, PR-triggered thread settlement, composer
- * slash commands/skills, provider media capability checks, URL elicitation
+ * Cross-environment thread search, PR-triggered thread settlement,
+ * provider media capability checks, URL elicitation
  * validation, and multi-provider context window / overflow compaction helpers.
  */
 
@@ -73,42 +73,6 @@ export function evaluatePrSettleRules(
       out.push({ sessionId: thread.sessionId, reason: 'pr-closed' })
   }
   return out
-}
-
-export interface ComposerSlashCommand {
-  name: string
-  description: string
-  source: 'built-in' | 'skill'
-  usage?: string
-}
-
-export const BUILT_IN_SLASH_COMMANDS: readonly ComposerSlashCommand[] = [
-  { name: 'compact', description: 'Compact the current provider conversation context', source: 'built-in', usage: '/compact [instructions]' },
-  { name: 'clear', description: 'Start a fresh provider conversation in this thread', source: 'built-in' },
-  { name: 'diff', description: 'Open the Changes diff view for the active workspace', source: 'built-in' },
-  { name: 'fork', description: 'Fork this thread from the latest completed response', source: 'built-in' },
-  { name: 'model', description: 'Switch the model or reasoning effort for the next turn', source: 'built-in' },
-  { name: 'pr', description: 'Create or inspect the linked pull request for this branch', source: 'built-in' },
-  { name: 'review', description: 'Ask the agent to review current workspace changes', source: 'built-in' },
-]
-
-export function filterComposerCommands(
-  query: string,
-  skills: readonly { name: string, description: string }[] = [],
-): ComposerSlashCommand[] {
-  const needle = query.trim().replace(/^\/+/, '').toLowerCase()
-  const all: ComposerSlashCommand[] = [
-    ...BUILT_IN_SLASH_COMMANDS,
-    ...skills.map(skill => ({ name: skill.name, description: skill.description, source: 'skill' as const })),
-  ]
-  if (!needle) return all
-  return all
-    .filter(item => item.name.toLowerCase().includes(needle) || item.description.toLowerCase().includes(needle))
-    .sort((a, b) => {
-      const aStarts = a.name.toLowerCase().startsWith(needle) ? 0 : 1
-      const bStarts = b.name.toLowerCase().startsWith(needle) ? 0 : 1
-      return aStarts - bStarts || a.name.localeCompare(b.name)
-    })
 }
 
 export interface ProviderMediaCapabilities {

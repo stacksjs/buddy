@@ -639,7 +639,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   // ready, which is the only actionable part of a missing runtime or a check
   // that ran out of time. Every driver writes these without naming a path, so
   // forwarding them keeps the catalog's no-paths guarantee.
-  type PublicProbe = Pick<ProbeResult, 'status' | 'version' | 'message' | 'models' | 'agents' | 'usage' | 'authentication'>
+  type PublicProbe = Pick<ProbeResult, 'status' | 'version' | 'message' | 'models' | 'commands' | 'agents' | 'usage' | 'authentication'>
     & { compatibility?: ReturnType<typeof providerCompatibility> }
   const driverProbes = new Map<string, { at: number, refreshed: boolean, result: Promise<PublicProbe> }>()
 
@@ -660,13 +660,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       const driver = resolveDriver(kind)
       if (!driver) return { status: 'unavailable' }
       try {
-        const { status, version, message, models, agents, usage, authentication } = await driver.probe(config, { includeModels, includeUsage })
+        const { status, version, message, models, commands, agents, usage, authentication } = await driver.probe(config, { includeModels, includeUsage })
         // A ready CLI can still be a version that refuses every send, so the
         // rating rides along with the status rather than replacing it.
         const compatibility = providerCompatibility(kind, version)
         return { status, version, ...(compatibility ? { compatibility } : {}),
           ...(message && status !== 'ready' ? { message } : {}), ...(authentication ? { authentication } : {}), ...(includeModels && models ? { models } : {}),
-          ...(includeModels && agents ? { agents } : {}), ...(includeUsage && usage ? { usage } : {}) }
+          ...(includeModels && commands ? { commands } : {}), ...(includeModels && agents ? { agents } : {}), ...(includeUsage && usage ? { usage } : {}) }
       }
       catch {
         return { status: 'failed' }
@@ -3478,6 +3478,14 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             canStartWorktree: layout ? canUseHostPrivileges(request, url) : hasProjectRepository || repositories.length > 0,
           }, { headers }))
           .catch(() => Response.json({ error: 'Could not read project repositories.' }, { status: 503, headers }))
+      }
+
+      if (request.method === 'GET' && url.pathname === '/threads/commands') {
+        if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
+        const sessionId = Number(url.searchParams.get('session'))
+        const headers = { 'cache-control': 'private, no-store' }
+        if (!engine.current.sessions.has(sessionId)) return new Response(null, { status: 404, headers })
+        return Response.json({ commands: runtime.availableCommands(sessionId) }, { headers })
       }
 
       if (request.method === 'GET' && /^\/workspace-files\/(?:search|tree|preview|content|download|terminal-target)$/u.test(url.pathname)) {

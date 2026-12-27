@@ -684,7 +684,7 @@ if (process.argv.includes('--version')) {
   for await (const line of createInterface({ input: process.stdin })) {
     const frame = JSON.parse(line);
     if (frame.method === 'initialize') console.log(JSON.stringify({ id: frame.id, result: {} }));
-    if (frame.method !== 'account/read' && frame.method !== 'model/list' && frame.method !== 'config/read' && frame.method !== 'account/rateLimits/read') continue;
+    if (frame.method !== 'account/read' && frame.method !== 'model/list' && frame.method !== 'skills/list' && frame.method !== 'config/read' && frame.method !== 'account/rateLimits/read') continue;
     const path = process.env.CODEX_HOME;
     if (!path || realpathSync(dirname(path)) !== process.cwd()) process.exit(1);
     if (frame.method === 'config/read') {
@@ -719,6 +719,14 @@ if (process.argv.includes('--version')) {
           } : {}),
         },
       }));
+      continue;
+    }
+    if (frame.method === 'skills/list') {
+      console.log(JSON.stringify({ id: frame.id, result: { data: [{ cwd: frame.params.cwds[0], errors: [], skills: [
+        { name: 'release-notes', description: 'Long text for the model.', interface: { shortDescription: 'Draft release notes' }, enabled: true },
+        { name: 'retired', description: 'Turned off by its owner.', enabled: false },
+        { name: 'two words', description: 'Cannot be typed as one word.', enabled: true },
+      ] }] } }));
       continue;
     }
     if (frame.method === 'model/list') {
@@ -771,6 +779,7 @@ if (process.argv.includes('--version')) {
         { id: 'work-account-small', name: 'work-account-small', isDefault: false, reasoningEfforts: [], speedTiers: [{ id: 'fast', name: 'Fast' }] },
       ])
       expect(catalogs[1].models?.map(model => model.id)).toEqual(['personal-account', 'personal-account-small'])
+      expect(catalogs[0].commands).toEqual([{ prefix: '$', name: 'release-notes', description: 'Draft release notes' }])
       expect((await CodexDriver.probe({ binaryPath, workspacePath, home: 'signed-out' }, { includeModels: true })).models).toBeUndefined()
       const failedCatalog = await CodexDriver.probe({ binaryPath, workspacePath, home: 'model-error' }, { includeModels: true })
       expect(failedCatalog.status).toBe('ready')

@@ -29,7 +29,8 @@ const foreignReply = 'Only the other profile has this fixture answer.'
 const revokedReply = 'This fixture answer belongs to the former trusted project.'
 const startHost = () => serve({ port: 0, databasePath, resolveDriver: () => ({
   kind: 'codex',
-  async probe() { return { status: 'ready' } },
+  async probe() { return { status: 'ready', models: [{ id: 'fixture', name: 'Fixture', isDefault: true, reasoningEfforts: [], speedTiers: [] }],
+    commands: [{ prefix: '$', name: 'release-notes', description: 'Draft release notes from merged work' }] } },
   async create() {
     return {
       async *startTurn({ text }): AsyncIterable<ProviderEvent> {
@@ -40,6 +41,7 @@ const startHost = () => serve({ port: 0, databasePath, resolveDriver: () => ({
         yield { type: 'turn-complete', finalResponse: reply, tokensIn: 1, tokensOut: 1, costMicros: 0 }
       },
       async stop() {},
+      availableCommands: () => [{ prefix: '/', name: 'review', description: 'Check the current changes', argumentHint: '<branch>' }],
     }
   },
 }) })
@@ -48,7 +50,7 @@ const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const colorScheme = process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light'
 const output = process.env.HARNESS_SCREENSHOT_DIR
 if (output) mkdirSync(output, { recursive: true })
-const browser = await engine.launch()
+const browser = await engine.launch(process.env.HARNESS_BROWSER_PATH ? { executablePath: process.env.HARNESS_BROWSER_PATH } : {})
 
 try {
   const at = 1770000000000
@@ -90,6 +92,20 @@ try {
   const menu = page.getByRole('listbox', { name: 'Files and threads' })
   const conversation = page.getByRole('region', { name: 'Conversation' })
   const linked = `[Build notes](/s/${source})`
+  const commands = page.getByRole('listbox', { name: 'Commands' })
+  await editor.fill('/')
+  await commands.getByRole('option', { name: /\/review <branch>/ }).waitFor()
+  assert.deepEqual(await commands.getByRole('option').evaluateAll(rows => rows.map(row => row.children[1]!.textContent)), ['/clear', '/compact', '/review <branch>'])
+  if (output) await page.screenshot({ path: join(output, 'command-picker-desktop.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  if (output) await page.screenshot({ path: join(output, 'command-picker-phone.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await editor.pressSequentially('rev')
+  await editor.press('Enter')
+  assert.equal(await editor.inputValue(), '/review ')
+  await editor.fill('Use $rel')
+  await page.getByRole('listbox', { name: 'Skills' }).getByRole('option', { name: /release-notes/ }).click()
+  assert.equal(await editor.inputValue(), 'Use $release-notes ')
   await editor.fill('Review @Build')
   await menu.getByRole('option', { name: /Build notes/ }).waitFor()
   await menu.getByRole('option', { name: /Build checklist/ }).waitFor()

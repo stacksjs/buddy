@@ -26,6 +26,7 @@ import { claudePermissionFallback } from './claude-permissions'
 import { generateClaudeCommitMessage, generateClaudePullRequestText } from './commit-message'
 import { PREVIEW_THREAD_ENV } from './preview-owner'
 import { settledWithin, STOP_TIMEOUT } from './process-exit'
+import { providerCommands } from './provider-commands'
 import { EventQueue } from './event-queue'
 import { handoffHistoryInput, handoffHistoryTool } from './handoff-history-tool'
 import { toolInputQuestions } from './input-questions'
@@ -1051,10 +1052,10 @@ export const ClaudeDriver: Driver = {
         },
       })
 
-      const { account, models } = await run.initializationResult()
+      const { account, models, commands } = await run.initializationResult()
       if (claudeAuthStatus(account) === 'unauthenticated')
         return { status: 'unauthenticated', message: 'Run `claude auth login` on this machine.' }
-      return { status: 'ready', ...(probeOptions?.includeModels ? { models: claudeModels(models) } : {}) }
+      return { status: 'ready', ...(probeOptions?.includeModels ? { models: claudeModels(models), commands: providerCommands('/', commands) } : {}) }
     }
     catch (error) {
       return claudeProbeFailure(error, abort.signal.aborted)

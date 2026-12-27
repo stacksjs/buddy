@@ -31,7 +31,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } })
   else if (method === 'session/new') {
     if (process.env.COPILOT_FIXTURE_SIGNED_OUT) send({ id, error: { code: -32000, message: 'Authentication required' } })
-    else send({ id, result: { sessionId } })
+    else {
+      send({ id, result: { sessionId } })
+      send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: 'review', description: 'Check the changes', input: { hint: '<branch>' } }] } } })
+    }
   }
   else if (method === 'session/load') {
     if (process.env.COPILOT_FIXTURE_SIGNED_OUT) send({ id, error: { code: -32000, message: 'Authentication required' } })
@@ -100,6 +104,20 @@ it('keeps a subagent\'s text out of the main reply', async () => {
     expect(reply(await collect(instance.startTurn({ text: 'delegate' })))).toBe('Asking a helper. Unannounced. Done.')
     const meta = cli.calls().find(call => call.method === 'initialize').params.clientCapabilities._meta
     expect(meta['github.com/copilot'].events).toContain('assistant.message_delta')
+  }
+  finally {
+    await instance.stop()
+    cli.cleanup()
+  }
+})
+
+it('keeps the commands the agent announces before its first turn', async () => {
+  const cli = testCli()
+  const instance = await CopilotDriver.create(cli.config)
+  try {
+    expect(instance.availableCommands?.()).toEqual([])
+    await collect(instance.startTurn({ text: 'hello' }))
+    expect(instance.availableCommands?.()).toEqual([{ prefix: '/', name: 'review', description: 'Check the changes', argumentHint: '<branch>' }])
   }
   finally {
     await instance.stop()

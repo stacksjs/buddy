@@ -121,11 +121,6 @@ describe('host-privileged operational HTTP routes', () => {
       const localeUrl = new URL('http://127.0.0.1/api/locale/menus?locale=de')
       const localeRes = await respondOperations(stores, state, dbPath, new Request(localeUrl), localeUrl)
       expect(await localeRes.json()).toMatchObject({ menus: { settings: 'Einstellungen' } })
-
-      const cmdUrl = new URL('http://127.0.0.1/api/composer/commands?q=comp')
-      const cmdRes = await respondOperations(stores, state, dbPath, new Request(cmdUrl), cmdUrl)
-      const cmdData = await cmdRes.json() as { commands: { name: string }[] }
-      expect(cmdData.commands[0]?.name).toBe('compact')
     }
     finally {
       stores.close()

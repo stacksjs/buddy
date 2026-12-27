@@ -827,12 +827,6 @@ defineClientPayload({
         <p role="status">Your next message starts a fresh session</p>
         <button type="button" @click="keepCurrentProviderSession" class="px-2 min-h-8 font-medium hover:bg-black/5 dark:hover:bg-white/10 rounded-md">Keep current session</button>
       </div>
-      <div data-clear-command-menu hidden :hidden="!offerClearCommand()" aria-label="Composer commands" role="group" class="px-1 py-1 text-[13px]">
-        <button type="button" data-clear-command ref="clearCommandBox" @click="armFreshProviderSession" class="flex gap-2 items-center px-2 min-h-9 w-full text-start hover:bg-black/5 dark:hover:bg-white/10 rounded-md">
-          <kbd class="font-medium font-mono">/clear</kbd>
-          <span class="text-neutral-600 dark:text-neutral-300">Start a fresh session</span>
-        </button>
-      </div>
       @include('../partials/harness-composer-file-menu')
       @include('../partials/harness-composer-attachments')
       @include('../partials/harness-composer-terminal-excerpts')
@@ -2775,12 +2769,6 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     : draftProject ? `project:${draftProject.id}` : 'projectless'
   const storedFreshSession = useLocalStorage(`harness.fresh-session:${activeProfile || 0}:${promptScope}`, '')
   const freshSessionArmed = derived(() => Boolean(sessionId && typeof storedFreshSession() === 'string' && storedFreshSession()))
-  const clearCommandBox = useRef('clearCommandBox')
-  const offerClearCommand = derived(() => {
-    const text = composerText().trim().toLowerCase()
-    return Boolean(sessionId && runningTurnId() > 0 && !editingFollowUp()
-      && !approvalFeedbackTarget() && text.startsWith('/') && '/clear'.startsWith(text))
-  })
   function currentDraftId() {
     // SSR already validated the ID on this workspace route. Read it here so
     // rendering and caching the shell never depends on it.
@@ -7543,6 +7531,44 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
 
   const effortAnnouncement = state('')
   let effortSteps = 0
+  let agentDetailsWanted = false
+  // An open thread loads its agent's models and commands only when they are needed.
+  async function loadAgentDetails() {
+    if (selectedDraftAccount()?.models) return
+    agentDetailsWanted = true
+    try { await annotateDriverPickers() }
+    finally { agentDetailsWanted = false }
+  }
+
+  // Agents that announce commands do it in the conversation, so the host asks
+  // the open one. The others list theirs with their models.
+  let composerCommandsRead
+  function composerCommands() {
+    const key = draftProvider() + (pendingProviderSwitch() || !(runningTurnId() > 0) ? '' : ':open')
+    if (composerCommandsRead?.key !== key || Date.now() - composerCommandsRead.at > 30_000)
+      composerCommandsRead = { key, at: Date.now(), result: readComposerCommands(key.endsWith(':open')) }
+    return composerCommandsRead.result
+  }
+
+  async function readComposerCommands(open) {
+    const [announced] = await Promise.all([
+      open ? fetch('/threads/commands?session=' + sessionId).then(response => response.ok ? response.json() : null).catch(() => null) : null,
+      loadAgentDetails(),
+    ])
+    const own = open && runningTurnId() > 0 ? composerDraftTools.harnessCommands(currentDriver()) : []
+    const commands = [...own, ...(announced?.commands || []), ...(selectedDraftAccount()?.commands || [])]
+    return commands.filter((command, index) => commands.findIndex(other => other.prefix === command.prefix && other.name === command.name) === index)
+  }
+
+  const composerMenuIcons = { file: 'i-hugeicons-file-02', thread: 'i-hugeicons-message-01', command: 'i-hugeicons-command-line', skill: 'i-hugeicons-magic-wand-01' }
+  function composerMenuLabel() {
+    const kinds = new Set((composerFileMenu()?.items || []).map(item => item.kind))
+    if (kinds.has('command')) return 'Commands'
+    if (kinds.has('skill')) return 'Skills'
+    if (kinds.has('thread')) return kinds.has('file') ? 'Files and threads' : 'Threads'
+    return 'Workspace files'
+  }
+
   let effortsLoading = false
   function applyEffortSteps() {
     const model = selectedDraftModel()
@@ -7564,7 +7590,7 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     effortSteps += direction
     if (effortsLoading) return
     effortsLoading = true
-    try { if (!selectedDraftAccount()?.models) await annotateDriverPickers() }
+    try { await loadAgentDetails() }
     finally {
       effortsLoading = false
       applyEffortSteps()
@@ -7836,16 +7862,22 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
   async function annotateDriverPickers(refresh = false) {
     if (workspaceStatusPaused) return
     const workspace = Number(activeWorkspaceId) || draftProject?.id || 0
-    const modelsQuery = canCompose && (!activeSessionId || draftPickerOpen() || effortsLoading) ? '&models=1' : ''
+    const modelsQuery = canCompose && (!activeSessionId || draftPickerOpen() || agentDetailsWanted) ? '&models=1' : ''
     const scratchQuery = !workspace && (draftWithoutProject || settingsSelection() === 'providers') ? '&scope=scratch' : ''
     const url = `/drivers?workspace=${workspace}&profile=${Number(providerProfileId) || Number(activeProfile) || 0}${modelsQuery}${scratchQuery}${refresh ? '&refresh=' + (refresh === true ? 'kiro' : refresh) : ''}`
-    if (providerCatalogRequest?.url === url && !providerCatalogRequest.controller.signal.aborted) return
+    if (providerCatalogRequest?.url === url && !providerCatalogRequest.controller.signal.aborted) return providerCatalogRequest.finished
     providerCatalogRequest?.controller.abort()
     providerUpdateRequest?.abort()
     availableProviderUpdates.set([])
     const controller = new AbortController()
     const request = { url, controller }
     providerCatalogRequest = request
+    request.finished = readProviderCatalog(request, Boolean(modelsQuery))
+    return request.finished
+  }
+
+  async function readProviderCatalog(request, modelsQuery) {
+    const { url, controller } = request
     if (!defaultProviders().length) providerCatalog.set('loading')
     const favoritesRevision = modelFavoritesRevision
     // During document replacement WebKit rejects new non-keepalive reads
@@ -10826,12 +10858,15 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     validateTerminalFont = composerDraftTools.validateTerminalFont
     const projectId = Number(activeWorkspaceId || draftProject?.id) || 0
     const profileId = Number(providerProfileId || activeProfile)
-    if ((projectId && !activeScratchSession) || profileId) {
+    if (canCompose || (projectId && !activeScratchSession) || profileId) {
       fileMentionPicker = composerDraftTools.createFileMentionPicker({
         editor: () => promptRef.current,
         popup: () => composerFilePopup.current,
         scope: projectId && !activeScratchSession ? (sessionId ? { session: String(sessionId) } : { workspace: String(projectId) }) : undefined,
         threads: profileId ? { profile: String(profileId), ...(sessionId ? { session: String(sessionId) } : {}) } : undefined,
+        commands: composerCommands,
+        // Starting fresh has a banner to confirm or undo it, so there is nothing to send first.
+        run: name => name === '/clear' && !editingFollowUp() ? (armFreshProviderSession(), true) : false,
         updateMenu: menu => composerFileMenu.set(menu),
         inserted: promptEdited,
       })
@@ -11402,11 +11437,6 @@ import { diffColorSchemeFromCookie, writeDiffColorScheme } from '../../packages/
     if (command === 'composer.sendAndNewThread' || (!sessionId && command === 'composer.startBackground')) {
       event.preventDefault()
       if (!event.repeat) submitComposerPrompt(followUpPreference(), true)
-      return
-    }
-    if (event.key === 'ArrowDown' && offerClearCommand()) {
-      event.preventDefault()
-      clearCommandBox.current?.focus()
       return
     }
     if (!command && event.key === 'Enter' && !event.altKey && primary && !editingFollowUp()) {

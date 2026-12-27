@@ -78,6 +78,16 @@ export interface DriverProbeOptions {
   includeUsage?: boolean
 }
 
+/** A command or skill the agent itself runs when a message names it. */
+export interface ProviderCommand {
+  /** `/` starts the message. `$` names a skill anywhere in it. */
+  prefix: '/' | '$'
+  name: string
+  description?: string
+  /** What may follow the name, such as `<file>`. */
+  argumentHint?: string
+}
+
 export interface ProbeResult {
   /**
    * `unavailable` is a first-class state, not a failure. A driver whose binary
@@ -90,6 +100,7 @@ export interface ProbeResult {
   message?: string
   authentication?: 'native-login' | 'api-key'
   models?: ProviderModel[]
+  commands?: ProviderCommand[]
   agents?: ProviderAgentOption[]
   usage?: ProviderUsage
 }
@@ -196,6 +207,8 @@ export interface ProviderInstance {
   stopSubagent?: (launch: NativeSubagentLaunch) => Promise<boolean>
   /** A native connection is still processing child tasks after its root result. */
   hasBackgroundSubagents?: () => boolean
+  /** Commands the open conversation accepts now. An agent can announce them before its first turn. */
+  availableCommands?: () => ProviderCommand[]
   /** A compatible prompt can enter the retained native input stream. */
   canReuseBackgroundQuery?: () => boolean
   /** Accepts structured history and can fall back to the attributed prompt. */
