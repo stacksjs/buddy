@@ -19,6 +19,7 @@ import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry }
 import { buildSanitizedDiagnosticTrace, FEEDBACK_CATEGORIES, FeedbackStore, type FeedbackCategory } from './feedback'
 import { HomeWidgetStore } from './home-widgets'
 import { GUEST_ACCESS_SCOPES, GuestAccessStore, isPrivateLanHost, validatePeerEnvironmentUrl, type GuestAccessScope } from './hosted-relay'
+import { conditionalCompressedJson } from './http-caching'
 import { JiraCloudClient } from './jira-issues'
 import { LinearAccountStore } from './linear-accounts'
 import { loadEffectivePolicy } from './managed-policy'
@@ -29,6 +30,7 @@ import { buildReviewGuideFromPatch, ReviewGuideStore } from './pr-review-guide'
 import { evaluatePrWatchSnapshot, parseUsageLimitReset, PrWatchStore, UsageLimitRecoveryStore, type PrWatchSnapshot, type PrWatchTrigger } from './pr-watch-and-recovery'
 import { PreviewAuthVault, renderMarkdownFilePreview } from './preview-auth'
 import { readRepositoryBody } from './repository-commit'
+import { EventLoopStallMonitor } from './runtime-resilience'
 import { exportSettingsBundle, importSettingsBundle, localizedDesktopMenus, type EnvironmentScopedPreferences } from './settings-i18n'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { normalizeQuestionTopic, resolveThreadMcpServers, resolveThreadSkills, ThreadCapabilitiesStore } from './thread-capabilities'
@@ -108,6 +110,7 @@ export class OperationStores {
   readonly secretRequests = new SecretRequestStore()
   readonly milestones = new MilestoneHub()
   readonly previewAuth = new PreviewAuthVault()
+  readonly eventLoop = new EventLoopStallMonitor()
 
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
@@ -154,6 +157,7 @@ export class OperationStores {
   }
 
   close() {
+    this.eventLoop.stop()
     this.db.close()
   }
 }
@@ -369,11 +373,12 @@ export async function respondOperations(
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
     const sample = sampleHostTelemetry(process.cwd())
     const warnings = evaluateHostWarnings(sample)
-    return json({
+    return conditionalCompressedJson(request, {
       telemetry: sample,
       summary: formatHostTelemetrySummary(sample),
       warnings,
-    })
+      eventLoop: stores.eventLoop.snapshot(),
+    }, { headers })
   }
 
   if (url.pathname === '/api/usage/consent') {
