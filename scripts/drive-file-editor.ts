@@ -43,10 +43,6 @@ const output = process.env.HARNESS_SCREENSHOT_DIR
 if (output) mkdirSync(output, { recursive: true })
 const engine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
 const browser = await engine.launch(process.env.HARNESS_BROWSER_PATH ? { executablePath: process.env.HARNESS_BROWSER_PATH } : {})
-const waitUntil = async (what: string, ready: () => boolean) => {
-  for (let attempt = 0; attempt < 100 && !ready(); attempt++) await Bun.sleep(50)
-  assert.ok(ready(), what)
-}
 
 try {
   let next = 0
@@ -78,6 +74,11 @@ try {
     await entry(name).click()
     await files.getByRole('heading', { name, exact: true }).waitFor()
   }
+  // The editor takes focus once it has placed the cursor.
+  const edit = async () => {
+    await button('Edit').click()
+    await files.locator('[data-workspace-file-text]:focus').waitFor()
+  }
 
   // Markdown and notebooks open formatted, with their source one press away.
   await open('README.md')
@@ -90,8 +91,7 @@ try {
 
   // A save writes the file, keeps its line endings, and updates the page.
   await open('README.md')
-  await button('Edit').click()
-  assert.equal(await editor.evaluate(element => element === document.activeElement), true)
+  await edit()
   await editor.fill('# Reading list\n\nThree books.\n')
   await files.getByText('Unsaved changes').waitFor()
   await editor.press('Control+s')
@@ -100,14 +100,14 @@ try {
   await button('Preview').click()
   await formatted.getByText('Three books.').waitFor()
   await open('a.ts')
-  await button('Edit').click()
+  await edit()
   await editor.fill('const a = 1\nconst b = 3\n')
   await button('Save').click()
   await files.getByText('Saved.', { exact: true }).waitFor()
   assert.equal(onDisk('a.ts'), 'const a = 1\r\nconst b = 3\r\n')
 
   // Unsaved text survives opening another file and reloading the page.
-  await button('Edit').click()
+  await edit()
   await editor.fill('const mine = 1\n')
   if (output) await page.screenshot({ path: join(output, 'file-editor.png'), animations: 'disabled' })
   await open('README.md')
@@ -128,7 +128,7 @@ try {
   await files.getByText('Saved.', { exact: true }).waitFor()
   assert.equal(onDisk('a.ts'), 'const mine = 1\n')
 
-  await button('Edit').click()
+  await edit()
   await editor.fill('throw away\n')
   await button('Discard').click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Discard changes' }).click()
@@ -137,7 +137,7 @@ try {
 
   // On a phone the editor fills the pane and its buttons are touch sized.
   await page.setViewportSize({ width: 390, height: 844 })
-  await button('Edit').click()
+  await edit()
   const bounds = (await button('Save').boundingBox())!
   assert.ok(bounds.height >= 44, 'Save is touch sized')
   if (output) await page.screenshot({ path: join(output, 'file-editor-phone.png'), animations: 'disabled' })
