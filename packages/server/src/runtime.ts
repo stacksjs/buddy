@@ -566,6 +566,9 @@ export class ProviderRuntime {
           if (!mimeType) throw new Error(`Attachment "${file.name}" is unreadable. Attach it again and resend.`)
           acpImages.push({ path, mimeType })
         }
+      // These depend on the original conversation, not on what was said in it.
+      const requireResume = Boolean(returning || session.importedNative || nativeFork || resumeSessionAt || turn.replacesTurnId !== undefined || restartedTurn
+        || (running.savedLaunch?.kiroCredentialId && providerSessionId))
         else fileReferences.push(JSON.stringify(path))
       }
       if (running.abandoned || running.interrupted || running.turnId !== turnId) return
@@ -643,8 +646,7 @@ export class ProviderRuntime {
         // undefined, so an empty string must not be passed through as a resume
         // target.
         providerSessionId,
-        ...(returning || session.importedNative || nativeFork || resumeSessionAt || turn.replacesTurnId !== undefined || restartedTurn
-          || (running.savedLaunch?.kiroCredentialId && providerSessionId) ? { requireResume: true } : {}),
+        ...(requireResume ? { requireResume: true } : {}),
         ...(restartedTurn ? { restartContinuation: true } : {}),
         ...(providerSessionId && driverKind !== 'claude' && driverKind !== 'codex' ? { reportResumedSession: true } : {}),
         ...claudeResume,
@@ -663,7 +665,16 @@ export class ProviderRuntime {
             if (!returning) throw new Error('The provider could not reopen the conversation.')
             // Resume ended before the provider accepted either history or the
             // request. A fresh attempt can include the entire saved history.
-            await this.record({ type: 'thread.session.set', sessionId, providerSessionId: '' })
+            if (returning) await this.record({ type: 'thread.session.set', sessionId, providerSessionId: '' })
+            else if (providerSessionId && !requireResume && !compaction) {
+              await this.record({ type: 'thread.conversation.lost', sessionId, turnId, providerSessionId })
+              await this.emit({
+                type: 'thread.notice',
+                sessionId,
+                message: `${providerNames[driverKind] ?? driverKind} could not reopen its saved conversation. Harness started a new one and gave it this thread's history.`,
+              })
+            }
+            else throw new Error('The provider could not reopen the conversation.')
             try {
               await this.stopSession(sessionId)
             }
@@ -671,7 +682,7 @@ export class ProviderRuntime {
               await this.emit({ type: 'thread.error', sessionId, turnId, message: 'Could not close the previous provider connection. Send again to retry.' })
               return
             }
-            return this.runTurn(sessionId, turnId, text)
+            return this.runTurn(sessionId, turnId, text, allowProjectCommands)
 
           case 'session-bound':
             if (restartedTurn && event.providerSessionId !== providerSessionId)

@@ -251,6 +251,8 @@ export type InternalCommand =
   | { type: 'thread.checkpoint.restore-failed', sessionId: number, checkpointId: number, message: string }
   | { type: 'thread.checkpoint.capture', sessionId: number, turnId: number, kind: 'turn-start' | 'turn-end' | 'manual', vcsRef: string, tree?: string, repositories?: RepositoryCheckpoint[] }
   | { type: 'thread.session.set', sessionId: number, providerSessionId: string, turnId?: number }
+  /** The provider no longer has this thread's conversation, so the next launch must carry the history. */
+  | { type: 'thread.conversation.lost', sessionId: number, turnId: number, providerSessionId: string }
   | { type: 'thread.handoff.claim', sessionId: number, turnId: number, providerSessionId: string }
   | { type: 'thread.error', sessionId: number, message: string, turnId?: number }
   /** Something the user should know about a turn that carries on regardless. */

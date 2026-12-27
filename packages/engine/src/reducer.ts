@@ -1851,6 +1851,18 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       }]
     }
 
+    case 'thread.conversation.lost': {
+      const session = state.sessions.get(command.sessionId)
+      const turn = session?.turns.at(-1)
+      if (!session || turn?.id !== command.turnId || turn.status !== 'running' || session.providerSessionId !== command.providerSessionId) return []
+      return [{
+        sessionId: session.id,
+        commandId,
+        at,
+        payload: { type: 'session.conversation-lost', afterTurnId: session.turns.at(-2)?.id ?? 0 },
+      }]
+    }
+
     case 'thread.session.set': {
       const turn = state.sessions.get(command.sessionId)?.turns.at(-1)
       if (command.turnId !== undefined && (turn?.id !== command.turnId || turn.status !== 'running')) return []

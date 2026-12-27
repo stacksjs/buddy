@@ -157,6 +157,8 @@ export type EventPayload =
   /** Worth telling the user, but nothing stopped. The next turn clears it. */
   | { type: 'session.noticed', message: string }
   | { type: 'session.provider-bound', providerSessionId: string, turnId?: number }
+  /** The provider could not reopen its conversation. A new one gets the turns through `afterTurnId`. */
+  | { type: 'session.conversation-lost', afterTurnId: number }
   | { type: 'session.fork-finished', providerSessionId: string, copiedProviderTurnIds?: Record<string, string> }
   | { type: 'session.fork-portable' }
   | { type: 'session.fork-failed', message: string }

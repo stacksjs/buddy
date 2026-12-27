@@ -33,7 +33,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (process.env.COPILOT_FIXTURE_SIGNED_OUT) send({ id, error: { code: -32000, message: 'Authentication required' } })
     else send({ id, result: { sessionId } })
   }
-  else if (method === 'session/load') send({ id, result: {} })
+  else if (method === 'session/load') {
+    if (process.env.COPILOT_FIXTURE_SIGNED_OUT) send({ id, error: { code: -32000, message: 'Authentication required' } })
+    else if (params.sessionId === 'gone') send({ id, error: { code: -32002, message: 'Session not found' } })
+    else send({ id, result: {} })
+  }
   else if (method === 'session/prompt') {
     const text = params.prompt[0].text
     if (text === 'lose the session') lost = true
@@ -140,11 +144,26 @@ it('says how to sign in when Copilot refuses a session', async () => {
   process.env.COPILOT_FIXTURE_SIGNED_OUT = '1'
   const instance = await CopilotDriver.create(cli.config)
   try {
-    expect((await collect(instance.startTurn({ text: 'hello' }))).at(-1))
-      .toEqual({ type: 'error', message: 'Authentication required. Run `copilot login` to connect your account.' })
+    // Signing in brings a saved conversation back, so it must not be replaced.
+    for (const providerSessionId of [undefined, 'copilot-fixture'])
+      expect((await collect(instance.startTurn({ text: 'hello', providerSessionId }))).at(-1))
+        .toEqual({ type: 'error', message: 'Authentication required. Run `copilot login` to connect your account.' })
   }
   finally {
     delete process.env.COPILOT_FIXTURE_SIGNED_OUT
+    await instance.stop()
+    cli.cleanup()
+  }
+})
+
+it('does not answer from an empty conversation when the saved one is gone', async () => {
+  const cli = testCli()
+  const instance = await CopilotDriver.create(cli.config)
+  try {
+    expect(await collect(instance.startTurn({ text: 'hello', providerSessionId: 'gone' }))).toEqual([{ type: 'resume-unavailable' }])
+    expect(cli.calls().filter(call => call.method === 'session/new' || call.method === 'session/prompt')).toEqual([])
+  }
+  finally {
     await instance.stop()
     cli.cleanup()
   }

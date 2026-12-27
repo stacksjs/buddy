@@ -181,11 +181,12 @@ describe('Muse Code sessions', () => {
   })
 
   it('reports a missing conversation before sending the message', async () => {
-    const events = await collect((await open()).startTurn({ text: 'hello', providerSessionId: 'gone', requireResume: true }))
-    expect(events).toEqual([{ type: 'resume-unavailable' }])
+    for (const requireResume of [true, undefined]) {
+      const events = await collect((await open()).startTurn({ text: 'hello', providerSessionId: 'gone', requireResume }))
+      expect(events).toEqual([{ type: 'resume-unavailable' }])
+    }
+    expect(sent('session/start')).toEqual([])
     expect(sent('turn/start')).toEqual([])
-    const fresh = await collect((await open()).startTurn({ text: 'hello', providerSessionId: 'gone' }))
-    expect(fresh.map(event => event.type)).toEqual(['session-bound', 'steering-ready', 'assistant-delta', 'turn-complete'])
   })
 
   it('explains a signed-out account and recovers after a crash', async () => {

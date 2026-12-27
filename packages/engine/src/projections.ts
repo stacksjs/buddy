@@ -782,6 +782,16 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       break
     }
 
+    case 'session.conversation-lost': {
+      const session = state.sessions.get(event.sessionId)
+      if (session) {
+        forgetProviderConversation(session)
+        session.providerSessionId = ''
+        session.handoff = { afterTurnId: p.afterTurnId, pending: true }
+      }
+      break
+    }
+
     case 'session.permission-changed': {
       const session = state.sessions.get(event.sessionId)
       if (session && isPermissionMode(p.mode)) {

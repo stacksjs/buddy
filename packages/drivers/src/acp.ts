@@ -676,7 +676,8 @@ class AcpInstance implements ProviderInstance {
     return queue
   }
 
-  private async loadSession(providerSessionId: string, queue: EventQueue): Promise<void> {
+  /** Reopen a saved conversation. The refusal is returned when signing in would fix it. */
+  private async loadSession(providerSessionId: string, queue: EventQueue): Promise<string | undefined> {
     this.replaying = true
     const revision = this.configRevision
     try {
@@ -691,10 +692,17 @@ class AcpInstance implements ProviderInstance {
         this.sessionId = providerSessionId
         if (revision === this.configRevision) this.updateConfigOptions(loaded.result?.configOptions)
       }
+      if (loaded.error?.code === AUTH_REQUIRED) return this.sessionError(loaded.error)
     }
     finally {
       this.replaying = false
     }
+  }
+
+  private sessionError(error: NonNullable<Frame['error']>): string {
+    const message = readableAcpError(error)
+    const hint = error.code === AUTH_REQUIRED ? this.behavior.loginHint : undefined
+    return hint ? `${message.replace(/[.\s]+$/u, '')}. ${hint}` : message
   }
 
   private modelOption(): AcpSelectOption | undefined {
@@ -763,8 +771,12 @@ class AcpInstance implements ProviderInstance {
       queue.finish({ type: 'error', message: 'The agent does not advertise native compaction.' })
       return
     }
-    if (providerSessionId && !this.sessionId) await this.loadSession(providerSessionId, queue)
+    const refusal = providerSessionId && !this.sessionId ? await this.loadSession(providerSessionId, queue) : undefined
     if (queue.closed || this.queue !== queue) return
+    if (refusal) {
+      queue.finish({ type: 'error', message: refusal })
+      return
+    }
     if (!this.sessionId || this.sessionId !== providerSessionId) {
       queue.finish({ type: 'resume-unavailable' })
       return
@@ -809,8 +821,18 @@ class AcpInstance implements ProviderInstance {
     // Resume the provider's own session when we have one, so a restarted server
     // continues the conversation instead of starting a stranger.
     if (input.providerSessionId && !this.sessionId) {
-      await this.loadSession(input.providerSessionId, queue)
+      const refusal = await this.loadSession(input.providerSessionId, queue)
       if (queue.closed || this.queue !== queue) return
+      if (refusal) {
+        queue.finish({ type: 'error', message: refusal })
+        return
+      }
+      // The host decides what replaces it. Opening an empty conversation here
+      // would drop everything said so far without telling anyone.
+      if (!this.sessionId) {
+        queue.finish({ type: 'resume-unavailable' })
+        return
+      }
     }
     if ((input.requireResume && input.providerSessionId && this.sessionId !== input.providerSessionId)
       || (input.restartContinuation && !input.providerSessionId)) {
@@ -827,9 +849,7 @@ class AcpInstance implements ProviderInstance {
       })
       if (queue.closed || this.queue !== queue) return
       if (created.error) {
-        const message = readableAcpError(created.error)
-        const hint = created.error.code === AUTH_REQUIRED ? this.behavior.loginHint : undefined
-        queue.finish({ type: 'error', message: hint ? `${message.replace(/[.\s]+$/u, '')}. ${hint}` : message })
+        queue.finish({ type: 'error', message: this.sessionError(created.error) })
         return
       }
       this.sessionId = created.result?.sessionId ?? null

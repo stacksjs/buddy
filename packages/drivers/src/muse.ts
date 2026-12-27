@@ -221,7 +221,9 @@ export class MuseInstance implements ProviderInstance {
     const opened = this.sessionId !== undefined
     const resumed = !opened && input.providerSessionId !== undefined && await this.resume(host, input.providerSessionId)
     if (queue.closed) return
-    if ((input.requireResume && input.providerSessionId && this.sessionId !== input.providerSessionId)
+    // Never answer from an empty conversation in place of the saved one.
+    if ((!opened && !resumed && input.providerSessionId)
+      || (input.requireResume && input.providerSessionId && this.sessionId !== input.providerSessionId)
       || (input.restartContinuation && !input.providerSessionId)) {
       queue.finish({ type: 'resume-unavailable' })
       return
