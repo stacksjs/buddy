@@ -89,6 +89,9 @@ function prepareDatabase(path: string): void {
   db.close()
 }
 
+/** The most a test waits for something that should arrive. It goes on as soon as it does. */
+const arrival = 30_000
+
 class Client {
   private socket: WebSocket
   events: any[] = []
@@ -129,37 +132,37 @@ class Client {
     return null
   }
 
-  async waitFor(type: string, timeoutMs = 3000, matches?: (payload: any) => boolean): Promise<any> {
+  async waitFor(type: string, timeoutMs = arrival, matches?: (payload: any) => boolean): Promise<any> {
     const frame = await this.waitForFrame(frame => frame?.t === 'event' && frame.event.payload.type === type
       && (!matches || matches(frame.event.payload)), timeoutMs)
     return frame?.event.payload ?? null
   }
 
   waitForDispatch(id: string): Promise<{ t: 'dispatched' | 'rejected', replayed?: boolean } | null> {
-    return this.waitForFrame(frame => (frame?.t === 'dispatched' || frame?.t === 'rejected') && frame.id === id, 3000)
+    return this.waitForFrame(frame => (frame?.t === 'dispatched' || frame?.t === 'rejected') && frame.id === id, arrival)
   }
 
   waitForRejection(id: string): Promise<unknown> {
-    return this.waitForFrame(frame => frame?.t === 'rejected' && frame.id === id, 3000)
+    return this.waitForFrame(frame => frame?.t === 'rejected' && frame.id === id, arrival)
   }
 
   async readSettings(): Promise<HostSettings | null> {
     this.send({ t: 'read-settings' })
-    const frame = await this.waitForFrame(frame => frame?.t === 'host-settings', 3000)
+    const frame = await this.waitForFrame(frame => frame?.t === 'host-settings', arrival)
     return frame?.settings ?? null
   }
 
   /** The host's own answers and one project's, which travel apart. */
   async readProjectSettings(workspaceId: number): Promise<{ settings: HostSettings, projectSettings: Partial<HostSettings> } | null> {
     this.send({ t: 'read-settings', workspaceId })
-    const frame = await this.waitForFrame(frame => frame?.t === 'host-settings' && frame.workspaceId === workspaceId, 3000)
+    const frame = await this.waitForFrame(frame => frame?.t === 'host-settings' && frame.workspaceId === workspaceId, arrival)
     return frame ? { settings: frame.settings, projectSettings: frame.projectSettings } : null
   }
 
   /** The host's own answers and one profile's, which travel apart too. */
   async readProfileSettings(profileId: number): Promise<{ settings: HostSettings, profileSettings: Partial<HostSettings> } | null> {
     this.send({ t: 'read-settings', profileId })
-    const frame = await this.waitForFrame(frame => frame?.t === 'host-settings' && frame.profileId === profileId, 3000)
+    const frame = await this.waitForFrame(frame => frame?.t === 'host-settings' && frame.profileId === profileId, arrival)
     return frame ? { settings: frame.settings, profileSettings: frame.profileSettings } : null
   }
 
@@ -354,7 +357,7 @@ it('persists late child activity after the root result and rejects it after the 
       id, at: 5, command: { type: 'session.turn.start', sessionId, text },
     } })
     send('start-background', 'Launch worker')
-    const root = await client.waitFor('turn.completed', 25_000)
+    const root = await client.waitFor('turn.completed')
     expect(root).toBeTruthy()
     expect(report).toBeDefined()
     const child = `http://127.0.0.1:${port}/s/${sessionId}/subagents/${root.turnId}/${task.taskId}`
@@ -393,8 +396,8 @@ it('persists late child activity after the root result and rejects it after the 
     expect(await report?.(task.providerSessionId, {
       type: 'subagent-update', update: { ...task, kind: 'changed', status: 'stopped', summary: 'Read after root' },
     })).toBe(true)
-    expect(await client.waitFor('subagent.delta', 25_000)).toMatchObject({ turnId: root.turnId, text: 'Late child reply' })
-    expect(await client.waitFor('subagent.updated', 25_000, p => p.subagent.status === 'stopped')).toMatchObject({ turnId: root.turnId })
+    expect(await client.waitFor('subagent.delta')).toMatchObject({ turnId: root.turnId, text: 'Late child reply' })
+    expect(await client.waitFor('subagent.updated', arrival, p => p.subagent.status === 'stopped')).toMatchObject({ turnId: root.turnId })
 
     expect(await childPage()).toMatch(/>Stopped<\/p>/)
     expect(await childPage()).not.toContain('Stop requested.')
@@ -405,7 +408,7 @@ it('persists late child activity after the root result and rejects it after the 
     })()
     expect(await adopt?.(task.providerSessionId, task.taskId, continuation)).toBe(false)
     send('another-foreground', 'New prompt')
-    expect(await client.waitFor('turn.completed', 25_000, p => p.turnId !== root.turnId)).toBeTruthy()
+    expect(await client.waitFor('turn.completed', arrival, p => p.turnId !== root.turnId)).toBeTruthy()
     expect(await report?.(task.providerSessionId, { type: 'subagent-delta', parentCallId: 'launch', text: 'Stale child reply' })).toBe(false)
     expect(harness.engine.current.sessions.get(sessionId)?.turns[0]?.subagentReplies)
       .toEqual([{ parentCallId: 'launch', text: 'Late child reply' }])
@@ -454,16 +457,16 @@ it('drains a compatible queued prompt without closing the SDK stream of its back
     client.send({ t: 'dispatch', envelope: { id: 'retained-launch', at: 5, command: {
       type: 'session.turn.start', sessionId, text: 'Launch worker',
     } } })
-    const child = await client.waitFor('subagent.updated', 25_000)
+    const child = await client.waitFor('subagent.updated')
     client.send({ t: 'dispatch', envelope: { id: 'retained-follow-up', at: 6, command: {
       type: 'session.queue.add', sessionId, text: 'Queued follow-up',
     } } })
-    await client.waitFor('queue.added', 25_000)
+    await client.waitFor('queue.added')
     releaseRoot.resolve()
-    const next = await client.waitFor('turn.completed', 25_000, p => p.turnId !== child.turnId)
+    const next = await client.waitFor('turn.completed', arrival, p => p.turnId !== child.turnId)
     expect(next.finalResponse).toBe('Follow-up reply')
     expect(queries).toBe(1)
-    expect(await client.waitFor('subagent.delta', 25_000)).toMatchObject({ turnId: child.turnId, text: 'Child reply after the follow-up\n\n' })
+    expect(await client.waitFor('subagent.delta')).toMatchObject({ turnId: child.turnId, text: 'Child reply after the follow-up\n\n' })
     const session = harness.engine.current.sessions.get(sessionId)
     expect(session?.turns.map(turn => [turn.prompt, turn.response, turn.status])).toEqual([
       ['Launch worker', 'Worker launched', 'complete'],
@@ -566,13 +569,13 @@ describe('thread permission policy', () => {
       expect(harness.engine.current.sessions.get(sessionId)?.permissionMode).toBe('auto-accept-edits')
       send('permission-first', { type: 'session.turn.start', sessionId, text: 'Review first' })
       expect(await client.waitForDispatch('permission-first')).toMatchObject({ t: 'dispatched' })
-      const first = await client.waitFor('turn.completed', 10_000)
+      const first = await client.waitFor('turn.completed')
       if (!first) throw new Error(JSON.stringify(client.events))
       expect(first.turnId).toBe(1)
       send('permission-mode-change', { type: 'session.permission.set', sessionId, mode: 'full-access' })
       expect(await client.waitFor('session.permission-changed')).toMatchObject({ mode: 'full-access' })
       send('permission-second', { type: 'session.turn.start', sessionId, text: 'Review again' })
-      expect(await client.waitFor('turn.completed', 10_000, event => event.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
       const fallback = { requested: 'full-access', effective: 'auto', reason: 'settings' }
       expect(await client.waitFor('session.permission-fallback')).toMatchObject({ fallback })
       expect(launches).toEqual([{ mode: 'auto-accept-edits', autoApprove: false }, { mode: 'full-access', autoApprove: false }])
@@ -587,7 +590,7 @@ describe('thread permission policy', () => {
       send('above-permission-ceiling', { type: 'session.permission.set', sessionId, mode: 'auto' })
       expect(await client.waitForRejection('above-permission-ceiling')).toMatchObject({ message: expect.stringContaining('restricted') })
       send('permission-after-restart', { type: 'session.turn.start', sessionId, text: 'Review after restart' })
-      expect(await client.waitFor('turn.completed', 10_000, event => event.turnId === 3)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 3)).toBeTruthy()
       expect(launches.at(-1)).toEqual({ mode: 'approval-required', autoApprove: false })
       expect(resumes.at(-1)).toBe('permission-native-thread')
     }
@@ -902,7 +905,7 @@ describe('composer attachments', () => {
       expect(await send('queue-files', queue)).toMatchObject({ t: 'dispatched', replayed: true })
       expect((await fetch(`${root}/${second.id}?${params(sessionScope)}`, { method: 'DELETE' })).status).toBe(409)
       firstTurn.resolve()
-      expect(await client.waitFor('turn.completed', 3000, turn => turn.turnId === 2)).not.toBeNull()
+      expect(await client.waitFor('turn.completed', arrival, turn => turn.turnId === 2)).not.toBeNull()
       expect(delivered).toHaveLength(2)
       for (const [index, contents] of ['first attachment contents', 'second attachment contents'].entries()) {
         const path = JSON.parse(delivered[index]!.text.split('- ')[1]!) as string
@@ -966,7 +969,7 @@ describe('fork recovery', () => {
       dispatch('claude-source-first', { type: 'session.turn.start', sessionId, text: 'Original first prompt' })
       expect(await client.waitFor('turn.completed')).toMatchObject({ providerTurnId: 'response-1' })
       dispatch('claude-source-later', { type: 'session.turn.start', sessionId, text: 'Later parent prompt' })
-      expect(await client.waitFor('turn.completed', 3000, p => p.turnId === 2)).toMatchObject({ providerTurnId: 'response-2' })
+      expect(await client.waitFor('turn.completed', arrival, p => p.turnId === 2)).toMatchObject({ providerTurnId: 'response-2' })
       const command = { type: 'session.fork' as const, sessionId, turnId: 1 }
       dispatch('claude-source-fork', command)
       const forkId = await client.subscribeCreatedSession('claude-source-fork')
@@ -975,7 +978,7 @@ describe('fork recovery', () => {
       expect(harness.engine.current.sessions.get(forkId)?.turns).toHaveLength(1)
       expect(harness.engine.current.sessions.get(sessionId)?.turns[0]?.providerTurnId).toBe('response-1')
       dispatch('claude-fork-follow-up', { type: 'session.turn.start', sessionId: forkId, text: 'Continue in the fork' })
-      expect(await client.waitFor('turn.completed', 3000, p => p.providerTurnId === 'response-3')).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, p => p.providerTurnId === 'response-3')).toBeTruthy()
       if (available) expect(delivered[2]).toMatchObject({ text: 'Continue in the fork', providerSessionId: 'fork-1', requireResume: true })
       else {
         expect(delivered[2]?.providerSessionId).toBeUndefined()
@@ -1097,7 +1100,7 @@ describe('manual compaction', () => {
       expect(compactions).toHaveLength(0)
       first.resolve()
 
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 3)).toMatchObject({ turnId: 3, contextCompacted: true })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 3)).toMatchObject({ turnId: 3, contextCompacted: true })
       expect(compactions).toEqual(['saved-conversation'])
       expect(prompts.map(prompt => prompt.text)).toEqual(['The first request.'])
       client.close()
@@ -1105,11 +1108,11 @@ describe('manual compaction', () => {
       harness = await serve({ port, databasePath, resolveDriver })
       client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
       client.send({ t: 'subscribe', sessionId })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 3)).toMatchObject({ contextCompacted: true })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 3)).toMatchObject({ contextCompacted: true })
       send('queued-compact', queued)
       expect(await client.waitForDispatch('queued-compact')).toMatchObject({ replayed: true })
       send('after-compact', { type: 'session.turn.start', sessionId, text: 'The next request.' })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 4)).toMatchObject({ turnId: 4 })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 4)).toMatchObject({ turnId: 4 })
       expect(prompts[1]).toMatchObject({ text: 'The next request.', providerSessionId: 'saved-conversation' })
       expect(compactions).toHaveLength(1)
       expect(harness.engine.current.sessions.get(sessionId)?.turns[2]).toMatchObject({ prompt: '/compact', contextCompacted: true })
@@ -1169,7 +1172,7 @@ describe('Claude idle compaction', () => {
         expect(await client.waitFor('turn.completed')).toMatchObject({ turnId: 1, contextUsage: { usedTokens: 220_000 } })
 
         if (scenario === 'scheduled') {
-          expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 2)).toMatchObject({ contextCompacted: true })
+          expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 2)).toMatchObject({ contextCompacted: true })
           expect(client.payloads('turn.started').at(-1)).toMatchObject({ automaticCompaction: true })
           expect(order).toEqual([['Seed context', undefined], ['/compact', 'claude-context']])
           return
@@ -1206,7 +1209,7 @@ describe('Claude idle compaction', () => {
         }
 
         const shouldCompact = scenario !== 'keep' && scenario !== 'off'
-        expect(await client.waitFor('turn.completed', 3000, event => event.turnId === (shouldCompact ? 3 : 2))).toBeTruthy()
+        expect(await client.waitFor('turn.completed', arrival, event => event.turnId === (shouldCompact ? 3 : 2))).toBeTruthy()
         send('idle-return', command)
         expect(await client.waitForDispatch('idle-return')).toMatchObject({ t: 'dispatched' })
         expect(order).toEqual<unknown>([
@@ -1257,11 +1260,11 @@ describe('Claude automatic compaction threshold', () => {
       send('threshold-set', { type: 'settings.update', changes: { claudeAutoCompactAfter: 300_000 } })
       expect(await client.waitForDispatch('threshold-set')).toMatchObject({ t: 'dispatched' })
       send('threshold-custom', { type: 'session.turn.start', sessionId, text: 'Continue with the selected window.' })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
       send('threshold-clear', { type: 'settings.update', changes: { claudeAutoCompactAfter: null } })
       expect(await client.waitForDispatch('threshold-clear')).toMatchObject({ t: 'dispatched' })
       send('threshold-default', { type: 'session.turn.start', sessionId, text: 'Continue with the default again.' })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 3)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 3)).toBeTruthy()
       expect(launches).toEqual([undefined, 300_000, undefined])
       expect(bindings).toEqual([undefined, 'threshold-conversation', 'threshold-conversation'])
     }
@@ -1358,16 +1361,16 @@ describe('Claude account compaction preferences', () => {
         send(label, { type: 'session.create', workspaceId: profileId, driverKind: 'claude', providerInstanceId })
         const sessionId = await host.subscribeCreatedSession(label)
         send(`${label}-seed`, { type: 'session.turn.start', sessionId, text: 'Seed the account context' })
-        expect(await host.waitFor('turn.completed', 3000, event => event.turnId === 1)).toBeTruthy()
+        expect(await host.waitFor('turn.completed', arrival, event => event.turnId === 1)).toBeTruthy()
         host.events = []
         send(`${label}-continue`, { type: 'session.turn.start', sessionId, text: 'Continue the account thread', compactAfterTurnId: 1 })
-        expect(await host.waitFor('turn.completed', 3000, event => event.turnId === (providerInstanceId === 1 ? 3 : 2))).toBeTruthy()
+        expect(await host.waitFor('turn.completed', arrival, event => event.turnId === (providerInstanceId === 1 ? 3 : 2))).toBeTruthy()
         host.events = []
         if (providerInstanceId === 2) {
           send('compaction-personal-inherit', { ...localEdit, providerInstanceId, changes: { autoCompactAfter: null } })
           expect(await host.waitForDispatch('compaction-personal-inherit')).toMatchObject({ t: 'dispatched' })
           send(`${label}-inherit`, { type: 'session.turn.start', sessionId, text: 'Continue with the host window' })
-          expect(await host.waitFor('turn.completed', 3000, event => event.turnId === 3)).toBeTruthy()
+          expect(await host.waitFor('turn.completed', arrival, event => event.turnId === 3)).toBeTruthy()
         }
       }
       expect(compactions).toEqual(['claude-work-fixture'])
@@ -1375,7 +1378,7 @@ describe('Claude account compaction preferences', () => {
       send('compaction-work-beta', { ...localEdit, changes: { idleCompaction: 'beforeCacheExpires' } })
       expect(await host.waitForDispatch('compaction-work-beta')).toMatchObject({ t: 'dispatched' })
       send('compaction-work-refresh', { type: 'session.turn.start', sessionId: workSessionId, text: 'Refresh the beta account cache' })
-      expect(await host.waitFor('turn.completed', 3000, event => event.turnId === 5 && event.contextCompacted)).toBeTruthy()
+      expect(await host.waitFor('turn.completed', arrival, event => event.turnId === 5 && event.contextCompacted)).toBeTruthy()
       expect(compactions).toEqual(['claude-work-fixture', 'claude-work-fixture'])
       expect(Object.fromEntries(launches)).toEqual({ 'claude-work-fixture': [300_000], 'claude-personal-fixture': [undefined, 400_000] })
     }
@@ -1420,15 +1423,15 @@ describe('fresh provider session', () => {
     const freshPrompt = 'Take an independent look.'
     try {
       send('fresh-source', { type: 'session.turn.start', sessionId, text: oldPrompt })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 1)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 1)).toBeTruthy()
       send('fresh-slash', { type: 'session.turn.start', sessionId, text: '/clear' })
       expect(await client.waitForRejection('fresh-slash')).toBeTruthy()
       const fresh: Command = mode === 'direct'
         ? { type: 'session.turn.start', sessionId, text: freshPrompt, freshContext: true }
         : { type: 'session.handoff', sessionId, driverKind: 'codex', afterTurnId: 1, text: freshPrompt, freshContext: true }
       send('fresh-entry', fresh)
-      expect(await client.waitFor('turn.started', 3000, event => event.turnId === 2)).toMatchObject({ freshContext: true })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.started', arrival, event => event.turnId === 2)).toMatchObject({ freshContext: true })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
       expect(calls).toHaveLength(2)
       expect(calls[1]?.input.text).toBe(freshPrompt)
       expect(calls[1]?.input.historicalContext).toBeUndefined()
@@ -1442,7 +1445,7 @@ describe('fresh provider session', () => {
       harness = await serve(options)
       client = await Client.connect(url)
       client.send({ t: 'subscribe', sessionId })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
       send('fresh-entry', fresh)
       expect(await client.waitForDispatch('fresh-entry')).toMatchObject({ replayed: true })
       expect(harness.engine.current.sessions.get(sessionId)?.turns.map(turn => turn.prompt)).toEqual([oldPrompt, freshPrompt])
@@ -1452,7 +1455,7 @@ describe('fresh provider session', () => {
         type: 'session.handoff', sessionId, driverKind: mode === 'direct' ? 'codex' : 'claude',
         afterTurnId: 2, text: 'Continue across providers.',
       })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 3)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 3)).toBeTruthy()
       expect(calls[2]?.input.text).toContain(freshPrompt)
       expect(calls[2]?.input.text).not.toContain(oldPrompt)
       expect(calls[2]?.input.providerSessionId).toBeUndefined()
@@ -1462,7 +1465,7 @@ describe('fresh provider session', () => {
         type: 'session.handoff', sessionId, driverKind: mode === 'direct' ? 'claude' : 'codex',
         afterTurnId: 3, text: 'Return to the fresh conversation.',
       })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 4)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 4)).toBeTruthy()
       expect(calls[3]?.nativeId).toBe(freshNativeId)
       expect(calls[3]?.input.text).not.toContain(oldPrompt)
     }
@@ -1515,12 +1518,12 @@ describe('fresh provider session', () => {
       client = await Client.connect(url)
       client.send({ t: 'subscribe', sessionId })
       expect(await client.waitFor('turn.interrupted')).toBeTruthy()
-      expect(await client.waitFor('turn.started', 10_000, event => event.turnId === 2)).toMatchObject({ restartedFromTurnId: 1 })
-      expect(await client.waitFor('turn.completed', 10_000, event => event.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.started', arrival, event => event.turnId === 2)).toMatchObject({ restartedFromTurnId: 1 })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
       expect(harness.engine.current.sessions.get(sessionId)?.followUps).toMatchObject({ held: true, entries: [{ freshContext: true }] })
       send('fresh-resume', { type: 'session.queue.send', sessionId, id: 'fresh-queued' })
-      expect(await client.waitFor('turn.started', 10_000, event => event.turnId === 3)).toMatchObject({ freshContext: true })
-      expect(await client.waitFor('turn.completed', 10_000, event => event.turnId === 3)).toBeTruthy()
+      expect(await client.waitFor('turn.started', arrival, event => event.turnId === 3)).toMatchObject({ freshContext: true })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 3)).toBeTruthy()
       expect(harness.engine.current.sessions.get(sessionId)?.providerSessionId).toBe('native-queued-3')
       expect(bindings).toEqual([undefined, 'native-queued-1', undefined])
     }
@@ -1562,7 +1565,7 @@ describe('provider handoff', () => {
     let client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
     const { sessionId } = await bootstrap(client, dir, false, undefined, 'codex')
     const send = (id: string, command: Command) => client.send({ t: 'dispatch', envelope: { id, at: 10, command } })
-    const completed = (turnId: number) => client.waitFor('turn.completed', 3000, event => event.turnId === turnId)
+    const completed = (turnId: number) => client.waitFor('turn.completed', arrival, event => event.turnId === turnId)
     try {
       send('history-original', { type: 'session.turn.start', sessionId, text: 'Save a long response.' })
       expect(await completed(1)).toBeTruthy()
@@ -1672,7 +1675,7 @@ describe('provider handoff', () => {
     await send('switch-session', { type: 'session.create', workspaceId, driverKind: 'codex', providerInstanceId: 1, model: 'source-model' })
     let client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
     const tell = (id: string, command: Command) => client.send({ t: 'dispatch', envelope: { id, at: 10, command } })
-    const completed = (turnId: number) => client.waitFor('turn.completed', 3000, event => event.turnId === turnId)
+    const completed = (turnId: number) => client.waitFor('turn.completed', arrival, event => event.turnId === turnId)
     const forgedMode = {
       resumeCodexSession: true,
       handoffLabels: { from: { modelName: 'Forged origin' }, to: { modelName: 'Forged destination' } },
@@ -1709,7 +1712,7 @@ describe('provider handoff', () => {
       const switched = await client.waitFor('session.provider-switched')
       expect(switched).toMatchObject({ providerInstanceId: 2 })
       expect(switched?.resumeNative).toBe(native ? true : undefined)
-      expect((await client.waitFor('turn.started', 3000, event => event.turnId === 2))?.providerHandoff).toEqual(handoff)
+      expect((await client.waitFor('turn.started', arrival, event => event.turnId === 2))?.providerHandoff).toEqual(handoff)
       expect(await completed(2)).toBeTruthy()
       expect(modelCatalogProbes).toBe(mode === 'fresh' ? 0 : 2)
       expect(calls[1]?.home).toBe(destinationHome)
@@ -1778,7 +1781,7 @@ describe('provider handoff', () => {
       expect(harness.engine.current.sessions.get(sessionId)?.modelName).toBe('Second display name')
 
       send('label-unknown', { type: 'session.turn.start', sessionId, text: 'Try an unknown model.', modelSelection: { model: 'fixture/unknown' } })
-      expect(await client.waitFor('turn.started', 3000, event => event.turnId === 2)).toMatchObject({ modelSelection: { model: 'fixture/unknown' } })
+      expect(await client.waitFor('turn.started', arrival, event => event.turnId === 2)).toMatchObject({ modelSelection: { model: 'fixture/unknown' } })
       expect(harness.engine.current.sessions.get(sessionId)?.modelName).toBeUndefined()
       expect(catalogReads).toBe(1)
 
@@ -1834,7 +1837,7 @@ describe('provider handoff', () => {
     const { sessionId } = await bootstrap(client)
     const send = (id: string, command: Command) => client.send({ t: 'dispatch', envelope: { id, at: 10, command } })
     const tell = (id: string, text: string) => send(id, { type: 'session.turn.start', sessionId, text })
-    const completed = (turnId: number) => client.waitFor('turn.completed', 3000, event => event.turnId === turnId)
+    const completed = (turnId: number) => client.waitFor('turn.completed', arrival, event => event.turnId === turnId)
     const restart = async () => {
       client.close()
       harness.stop()
@@ -1954,7 +1957,7 @@ describe('provider handoff', () => {
     const { sessionId } = await bootstrap(client)
     const send = (id: string, command: Command) => client.send({ t: 'dispatch', envelope: { id, at: 10, command } })
     const tell = (id: string, text: string) => send(id, { type: 'session.turn.start', sessionId, text })
-    const completed = (turnId: number) => client.waitFor('turn.completed', 3000, event => event.turnId === turnId)
+    const completed = (turnId: number) => client.waitFor('turn.completed', arrival, event => event.turnId === turnId)
     try {
       tell('slash-source', 'Keep the source context.')
       expect(await completed(1)).toBeTruthy()
@@ -2042,13 +2045,13 @@ describe('provider handoff', () => {
       expect(await client.waitForDispatch('handoff-switch')).toMatchObject({ t: 'dispatched', replayed: true })
       expect(inputs).toHaveLength(2)
       send('handoff-retry', { type: 'session.turn.start', sessionId, text: 'Retry the continuation.' })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 3)).toMatchObject({ turnId: 3 })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 3)).toMatchObject({ turnId: 3 })
       expect(inputs[2]?.providerSessionId).toBeUndefined()
       expect(inputs[2]?.text).toBe('Retry the continuation.')
       expect(JSON.stringify(inputs[2]?.historicalContext?.items)).toContain('The original request.')
       expect(JSON.stringify(inputs[2]?.historicalContext?.items)).not.toContain('Continue elsewhere.')
       send('handoff-follow-up', { type: 'session.turn.start', sessionId, text: 'Follow up without repeating context.' })
-      expect(await client.waitFor('turn.completed', 3000, event => event.turnId === 4)).toMatchObject({ turnId: 4 })
+      expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 4)).toMatchObject({ turnId: 4 })
       expect(inputs[3]).toMatchObject({ text: 'Follow up without repeating context.', providerSessionId: 'replacement-native-id' })
       expect(harness.engine.current.sessions.get(sessionId)?.turns.map(turn => turn.prompt)).toEqual([
         'The original request.', 'Continue elsewhere.', 'Retry the continuation.', 'Follow up without repeating context.',
@@ -2455,7 +2458,7 @@ describe('a turn drives the provider', () => {
       client.send({ t: 'dispatch', envelope: {
         id: 'turned-off-turn', at: 7, command: { type: 'session.turn.start', sessionId, text: 'while it is off' },
       } })
-      expect(await client.waitFor('session.failed', 3000, payload => String(payload.message).includes('turned off')))
+      expect(await client.waitFor('session.failed', arrival, payload => String(payload.message).includes('turned off')))
         .toMatchObject({ message: expect.stringContaining('Providers settings') })
       expect(launched).toHaveLength(1)
 
@@ -2509,7 +2512,7 @@ describe('a turn drives the provider', () => {
       client.send({ t: 'dispatch', envelope: {
         id: 'removed-account-turn', at: 7, command: { type: 'session.turn.start', sessionId, text: 'another turn' },
       } })
-      expect(await client.waitFor('session.failed', 3000, payload => String(payload.message).includes('no longer available')))
+      expect(await client.waitFor('session.failed', arrival, payload => String(payload.message).includes('no longer available')))
         .toMatchObject({ message: expect.stringContaining('account is no longer available') })
       expect(launched).toHaveLength(1)
     }
@@ -3006,7 +3009,7 @@ describe('a session can have a checkout of its own', () => {
       const workspaceId = derivedId('c_w')
       const dispatch = (id: string, command: Command) => client.send({ t: 'dispatch', envelope: { id, at: 5, command } })
       dispatch('automatic-cleanup-prepare', { type: 'session.turn.start', sessionId, text: 'Prepare checkout.' })
-      expect(await client.waitFor('turn.completed', 5000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       const http = `http://127.0.0.1:${port}`
       const saved = await fetch(`${http}/s/${sessionId}/project-scripts`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
@@ -3089,7 +3092,7 @@ describe('a session can have a checkout of its own', () => {
       expect(existsSync(marker)).toBe(false)
       const dispatch = (id: string, command: Command) => client.send({ t: 'dispatch', envelope: { id, at: 5, command } })
       dispatch('before-settlement', { type: 'session.turn.start', sessionId, text: 'Prepare an isolated checkout.' })
-      expect(await client.waitFor('turn.completed', 5000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       const checkout = harness.engine.current.sessions.get(sessionId)!.worktreePath
       expect(checkout).not.toBe(workspace)
       const settle = { type: 'session.organize', sessionId, action: 'settle' } as const
@@ -3191,7 +3194,7 @@ describe('a session can have a checkout of its own', () => {
       const dispatch = (id: string, command: Command, socket = host) => socket.send({ t: 'dispatch', envelope: { id, at: 5, command } })
       const settle = { type: 'session.organize', sessionId, action: 'settle' } as const
       dispatch('authorized-prepare', { type: 'session.turn.start', sessionId, text: 'Prepare an isolated checkout.' })
-      expect(await host.waitFor('turn.completed', 5000)).toBeTruthy()
+      expect(await host.waitFor('turn.completed')).toBeTruthy()
       dispatch('shared-thread', { type: 'session.create', workspaceId: derivedId('c_w'), driverKind: 'claude' })
       const shared = await host.subscribeCreatedSession('shared-thread')
       dispatch('shared-settle', { ...settle, sessionId: shared })
@@ -3279,9 +3282,9 @@ describe('a session can have a checkout of its own', () => {
       expect(running).toMatchObject({ name: 'Fixture setup', status: 'running' })
       expect(running).not.toHaveProperty('command')
       if (waitForSetup) expect(launches).toHaveLength(0)
-      else expect(await client.waitFor('turn.completed', 5000)).toBeTruthy()
+      else expect(await client.waitFor('turn.completed')).toBeTruthy()
       writeFileSync(gate, '')
-      expect(await client.waitFor('turn.completed', 5000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       let setup = running
       for (let attempt = 0; attempt < 100 && setup.status === 'running'; attempt++) {
         await Bun.sleep(20)
@@ -3290,23 +3293,23 @@ describe('a session can have a checkout of its own', () => {
       expect(setup).toMatchObject({ status: 'completed', exitCode: 0, resumeKey: running.resumeKey })
       expect(launches).toEqual<unknown>([harness.engine.current.sessions.get(sessionId)?.worktreePath])
       turn('setup-second-turn')
-      expect(await client.waitFor('turn.completed', 8000, payload => payload.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, payload => payload.turnId === 2)).toBeTruthy()
       expect(readFileSync(started, 'utf8')).toBe('started\n')
 
       const checkout = launches[0]!
       rmSync(gate)
       rmSync(checkout, { recursive: true })
       turn('setup-restored-turn')
-      expect(await client.waitFor('session.worktree-restored', 8000)).toBeTruthy()
+      expect(await client.waitFor('session.worktree-restored')).toBeTruthy()
       for (let attempt = 0; attempt < 300 && readFileSync(started, 'utf8') === 'started\n'; attempt++) await Bun.sleep(20)
       expect(readFileSync(started, 'utf8')).toBe('started\nstarted\n')
       const runningAgain = await (await fetch(`${base}/project-setup`)).json()
       expect(runningAgain).toMatchObject({ name: 'Fixture setup', status: 'running' })
       expect(runningAgain.resumeKey).not.toBe(running.resumeKey)
       if (waitForSetup) expect(launches).toEqual([checkout])
-      else expect(await client.waitFor('turn.completed', 8000, payload => payload.turnId === 3)).toBeTruthy()
+      else expect(await client.waitFor('turn.completed', arrival, payload => payload.turnId === 3)).toBeTruthy()
       writeFileSync(gate, '')
-      expect(await client.waitFor('turn.completed', 8000, payload => payload.turnId === 3)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, payload => payload.turnId === 3)).toBeTruthy()
       expect(launches).toEqual([checkout, checkout])
       turn('setup-restored-turn')
       for (let attempt = 0; attempt < 100 && !client.events.some(frame => frame.id === 'setup-restored-turn' && frame.replayed); attempt++) await Bun.sleep(20)
@@ -3340,19 +3343,19 @@ describe('a session can have a checkout of its own', () => {
       const message = (client: Client, id: string, type: 'session.turn.start' | 'session.queue.add') =>
         client.send({ t: 'dispatch', envelope: { id, at: 5, command: { type, sessionId, text: 'Work in isolation.' } } })
       message(host, 'queue-setup-first', 'session.turn.start')
-      expect(await host.waitFor('turn.completed', 8000)).toBeTruthy()
+      expect(await host.waitFor('turn.completed')).toBeTruthy()
       expect(readFileSync(marker, 'utf8')).toBe('ready\n')
       const checkout = harness.engine.current.sessions.get(sessionId)!.worktreePath
 
       rmSync(checkout, { recursive: true })
       message(device, 'queue-setup-device', 'session.queue.add')
-      expect(await host.waitFor('turn.completed', 8000, payload => payload.turnId === 2)).toBeTruthy()
+      expect(await host.waitFor('turn.completed', arrival, payload => payload.turnId === 2)).toBeTruthy()
       expect(existsSync(checkout)).toBe(true)
       expect(readFileSync(marker, 'utf8')).toBe('ready\n')
 
       rmSync(checkout, { recursive: true })
       message(host, 'queue-setup-host', 'session.queue.add')
-      expect(await host.waitFor('turn.completed', 8000, payload => payload.turnId === 3)).toBeTruthy()
+      expect(await host.waitFor('turn.completed', arrival, payload => payload.turnId === 3)).toBeTruthy()
       expect(readFileSync(marker, 'utf8')).toBe('ready\nready\n')
       using db = new Database(databasePath, { readonly: true })
       expect(db.query('SELECT id FROM harness_host_messages').all()).toEqual([])
@@ -3393,7 +3396,7 @@ describe('a session can have a checkout of its own', () => {
       expect(saved.status).toBe(201)
       const turn = (id: string) => client.send({ t: 'dispatch', envelope: { id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'Work in isolation.' } } })
       turn('setup-before-rewind')
-      expect(await client.waitFor('turn.completed', 20_000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       const first = await setup()
       expect(first).toMatchObject({ status: 'completed', exitCode: 0 })
       const session = harness.engine.current.sessions.get(sessionId)!
@@ -3402,7 +3405,7 @@ describe('a session can have a checkout of its own', () => {
       rmSync(session.worktreePath, { recursive: true })
       client.send({ t: 'dispatch', envelope: { id: 'setup-file-rewind', at: 6, command: { type: 'session.checkpoint.revert', sessionId, checkpointId } } })
       expect(await client.waitForDispatch('setup-file-rewind')).toMatchObject({ t: 'dispatched' })
-      const restored = await client.waitFor('checkpoint.restored', 20_000)
+      const restored = await client.waitFor('checkpoint.restored')
       expect(client.payloads('checkpoint.restore-failed')).toEqual([])
       expect(restored).toMatchObject({ checkpointId })
       expect(client.payloads('session.worktree-restored')).toHaveLength(1)
@@ -3420,7 +3423,7 @@ describe('a session can have a checkout of its own', () => {
       for (let attempt = 0; attempt < 100 && !client.events.some(frame => frame.t === 'term-opened'); attempt++) await Bun.sleep(20)
       expect(client.events.find(frame => frame.t === 'term-opened')).toMatchObject({ exit: { code: 0 } })
       turn('setup-after-rewind')
-      expect(await client.waitFor('turn.completed', 20_000, payload => payload.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, payload => payload.turnId === 2)).toBeTruthy()
       expect(await setup()).toMatchObject({ status: 'completed', resumeKey: pending.resumeKey, exitCode: 0 })
       expect(readFileSync(marker, 'utf8')).toBe('ready\nready\n')
       expect(readFileSync(join(workspace, 'app.txt'), 'utf8')).toBe('original\n')
@@ -3448,7 +3451,7 @@ describe('a session can have a checkout of its own', () => {
       const id = (await saved.json()).script.id
       const turn = (id: string) => client.send({ t: 'dispatch', envelope: { id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'Work in isolation.' } } })
       turn('setup-failure')
-      expect(await client.waitFor('session.failed', 5000)).toMatchObject({ message: expect.stringContaining('exited with code 7') })
+      expect(await client.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('exited with code 7') })
       const failed = await (await fetch(`${base}/project-setup`)).json()
       expect(failed).toMatchObject({ status: 'failed', exitCode: 7 })
       expect(client.payloads('turn.completed')).toHaveLength(0)
@@ -3463,7 +3466,7 @@ describe('a session can have a checkout of its own', () => {
       client.send({ t: 'subscribe', sessionId })
       expect(await (await fetch(`${base}/project-setup`)).json()).toMatchObject({ status: 'interrupted', resumeKey: failed.resumeKey })
       turn('setup-no-effect-replay')
-      expect(await client.waitFor('session.failed', 5000, payload => payload.message.includes('was interrupted'))).toBeTruthy()
+      expect(await client.waitFor('session.failed', arrival, payload => payload.message.includes('was interrupted'))).toBeTruthy()
       expect(client.payloads('turn.completed')).toHaveLength(0)
       expect((await post({ action: 'save', id, script: { ...script, command: "printf 'fixture setup recovered\\n'" } })).status).toBe(200)
       expect((await post({ action: 'retry-setup' })).status).toBe(204)
@@ -3474,7 +3477,7 @@ describe('a session can have a checkout of its own', () => {
       expect(opened).toMatchObject({ exit: { code: null } })
       expect(JSON.stringify(opened.checkpoint)).toContain('fixture setup output')
       turn('setup-explicit-retry')
-      expect(await client.waitFor('turn.completed', 5000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       expect(await (await fetch(`${base}/project-setup`)).json()).toMatchObject({ status: 'completed', exitCode: 0 })
     }
     finally { client.close() }
@@ -3506,7 +3509,7 @@ describe('a session can have a checkout of its own', () => {
     const client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
     const { sessionId } = await bootstrapIsolated(client, workspace)
     client.send({ t: 'dispatch', envelope: { id: 'c_turn', at: 5, command: { type: 'session.turn.start', sessionId, text: 'edit' } } })
-    expect(await client.waitFor('turn.completed', 10_000)).toBeTruthy()
+    expect(await client.waitFor('turn.completed')).toBeTruthy()
 
     const session = harness.engine.current.sessions.get(sessionId)!
     expect(session.branch).toBe(`harness/session-${sessionId}`)
@@ -3573,7 +3576,7 @@ describe('a session can have a checkout of its own', () => {
     const client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
     const { sessionId } = await bootstrapIsolated(client, workspace)
     client.send({ t: 'dispatch', envelope: { id: 'c_t1', at: 5, command: { type: 'session.turn.start', sessionId, text: 'one' } } })
-    expect(await client.waitFor('turn.completed', 12_000)).toBeTruthy()
+    expect(await client.waitFor('turn.completed')).toBeTruthy()
     const session = harness.engine.current.sessions.get(sessionId)!
     const first = session.worktreePath
     if (scenario !== 'present') rmSync(first, { recursive: true })
@@ -3582,18 +3585,18 @@ describe('a session can have a checkout of its own', () => {
       expect(deleted.status).toBe(0)
       const checkpointId = session.checkpoints.find(checkpoint => checkpoint.kind === 'turn-start')!.id
       client.send({ t: 'dispatch', envelope: { id: 'reject-file-recovery', at: 6, command: { type: 'session.checkpoint.revert', sessionId, checkpointId } } })
-      expect(await client.waitFor('checkpoint.restore-failed', 8000)).toMatchObject({ checkpointId, message: expect.stringContaining('branch') })
+      expect(await client.waitFor('checkpoint.restore-failed')).toMatchObject({ checkpointId, message: expect.stringContaining('branch') })
       expect(existsSync(first)).toBe(false)
     }
     if (scenario === 'missing before file rewind') {
       const checkpointId = session.checkpoints.find(checkpoint => checkpoint.kind === 'turn-start')!.id
       client.send({ t: 'dispatch', envelope: { id: 'file-recovery', at: 6, command: { type: 'session.checkpoint.revert', sessionId, checkpointId } } })
-      expect(await client.waitFor('checkpoint.restored', 8000)).toMatchObject({ checkpointId })
+      expect(await client.waitFor('checkpoint.restored')).toMatchObject({ checkpointId })
       expect(existsSync(first)).toBe(true)
     }
 
     client.send({ t: 'dispatch', envelope: { id: 'c_t2', at: 6, command: { type: 'session.turn.start', sessionId, text: 'two' } } })
-    expect(await client.waitFor('turn.completed', 8000, event => event.turnId === 2)).toBeTruthy()
+    expect(await client.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
 
     expect(harness.engine.current.sessions.get(sessionId)!.worktreePath).toBe(first)
     expect(client.payloads('session.isolated')).toHaveLength(1)
@@ -3650,11 +3653,11 @@ describe('a session can have a checkout of its own', () => {
         id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'Fixture turn' },
       } })
       turn(device, 'layout-device')
-      expect(await device.waitFor('session.failed', 6000)).toMatchObject({ message: expect.stringContaining('trusted Harness host') })
+      expect(await device.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('trusted Harness host') })
       expect(existsSync(log)).toBe(false)
       expect(opened).toEqual([])
       turn(host, 'layout-host')
-      expect(await host.waitFor('turn.completed', 8000)).toBeTruthy()
+      expect(await host.waitFor('turn.completed')).toBeTruthy()
       const ready = harness.engine.current.sessions.get(sessionId)?.combinedWorktree
       expect(ready?.checkouts).toHaveLength(1)
       expect(opened).toEqual<unknown>([ready?.path])
@@ -3665,7 +3668,7 @@ describe('a session can have a checkout of its own', () => {
         expect(JSON.stringify(events)).not.toContain('layout-fixture.log')
       }
       turn(device, 'layout-device-resume')
-      expect(await device.waitFor('turn.completed', 8000, event => event.turnId === 3)).toBeTruthy()
+      expect(await device.waitFor('turn.completed', arrival, event => event.turnId === 3)).toBeTruthy()
       expect(readFileSync(log, 'utf8')).toBe('created\n')
       host.send({ t: 'dispatch', envelope: { id: 'layout-delete', at: 8, command: { type: 'profile.delete', profileId: derivedId('c_p') } } })
       expect(await host.waitForDispatch('layout-delete')).toMatchObject({ t: 'dispatched' })
@@ -3735,7 +3738,7 @@ describe('a session can have a checkout of its own', () => {
         id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'Use the custom layout' },
       } })
       start('layout-initial')
-      expect(await client.waitFor('session.failed', 8000)).toMatchObject({ message: expect.stringContaining('record the checkout') })
+      expect(await client.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('record the checkout') })
       const path = harness.engine.current.sessions.get(sessionId)?.worktreeIntent?.path
       expect(path && existsSync(path)).toBe(true)
       client.close()
@@ -3749,7 +3752,7 @@ describe('a session can have a checkout of its own', () => {
       expect(harness.engine.current.sessions.get(sessionId)?.worktreePath).toBe(path)
       client.send({ t: 'subscribe', sessionId })
       start('layout-recovered')
-      expect(await client.waitFor('turn.completed', 8000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       expect(readFileSync(attempts, 'utf8')).toBe('ran\n')
     }
     finally { client.close() }
@@ -3775,14 +3778,14 @@ describe('a session can have a checkout of its own', () => {
         id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'Fixture turn' },
       } })
       turn('layout-failure')
-      expect(await client.waitFor('session.failed', 6000)).toMatchObject({ message: expect.stringContaining('exit status 7') })
+      expect(await client.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('exit status 7') })
       expect(launched).toBe(false)
       expect(git('worktree', 'list', '--porcelain').match(/^worktree /gmu)).toHaveLength(1)
       const intent = harness.engine.current.sessions.get(sessionId)?.worktreeIntent
       expect(intent && existsSync(intent.path)).toBe(false)
       expect(git('branch', '--list', `harness/session-${sessionId}`)).toContain(`harness/session-${sessionId}`)
       turn('layout-failure-retry')
-      expect(await client.waitFor('session.failed', 6000, event => String(event.message).includes('failed previously'))).toBeTruthy()
+      expect(await client.waitFor('session.failed', arrival, event => String(event.message).includes('failed previously'))).toBeTruthy()
       expect(launched).toBe(false)
     }
     finally { client.close() }
@@ -3841,7 +3844,7 @@ describe('a session can have a checkout of its own', () => {
       git(web, 'branch', branch, 'trunk')
       const turn = (id: string) => client.send({ t: 'dispatch', envelope: { id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'Work in both repositories' } } })
       turn('multi-reservation')
-      expect(await client.waitFor('session.failed', 8000)).toMatchObject({ message: expect.stringContaining('reserved worktree') })
+      expect(await client.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('reserved worktree') })
       expect(opened).toEqual([])
       const intent = harness.engine.current.sessions.get(sessionId)?.worktreeIntent
       if (!intent || !('checkouts' in intent)) throw new Error('The combined worktree was not reserved.')
@@ -3859,7 +3862,7 @@ describe('a session can have a checkout of its own', () => {
       expect(existsSync(join(intent.path, 'packages', 'web'))).toBe(false)
       client.send({ t: 'subscribe', sessionId })
       turn('multi-retry')
-      expect(await client.waitFor('turn.completed', 8000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       expect(opened).toEqual([intent.path])
       expect(readFileSync(join(intent.path, 'shared.txt'), 'utf8')).toBe('Shared project file\n')
       expect(readFileSync(join(first, 'base.txt'), 'utf8')).toBe('Chosen branch\n')
@@ -3924,7 +3927,7 @@ describe('a session can have a checkout of its own', () => {
       }
       const turn = (id: string) => client.send({ t: 'dispatch', envelope: { id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'work in isolation' } } })
       turn('worktree-first-turn')
-      expect(await client.waitFor('session.failed', 8000)).toMatchObject({ message: expect.stringContaining('Retry the turn') })
+      expect(await client.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('Retry the turn') })
       const interrupted = harness.engine.current.sessions.get(sessionId)!
       const intent = interrupted.worktreeIntent
       expect(interrupted.worktreePath).toBe('')
@@ -3951,7 +3954,7 @@ describe('a session can have a checkout of its own', () => {
       expect(harness.engine.current.sessions.get(sessionId)?.worktreePath).toBe(intent?.path ?? '')
       client.send({ t: 'subscribe', sessionId })
       turn('worktree-retry-turn')
-      expect(await client.waitFor('turn.completed', 8000)).toBeTruthy()
+      expect(await client.waitFor('turn.completed')).toBeTruthy()
       const recovered = harness.engine.current.sessions.get(sessionId)!
       expect(checkouts).toEqual([recovered.worktreePath])
       expect(recovered.worktreeIntent).toBeUndefined()
@@ -4034,7 +4037,7 @@ describe('checkpoint and revert', () => {
     // happens after it. Waiting on the completion event rather than on a delay
     // or on one file — polling `tracked.txt` passed as soon as the rewrite
     // half finished, while the removal half was still running.
-    const restored = await client.waitFor('checkpoint.restored', 8000)
+    const restored = await client.waitFor('checkpoint.restored')
     expect(restored).toBeTruthy()
 
     expect(readFileSync(join(workspace, 'tracked.txt'), 'utf8')).toBe('original\n')
@@ -4087,7 +4090,7 @@ describe('checkpoint and revert', () => {
       const client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
       const { sessionId } = await bootstrap(client, project, isolated, isolated ? { repositories: keys } : undefined)
       client.send({ t: 'dispatch', envelope: { id: 'repo_turn', at: 5, command: { type: 'session.turn.start', sessionId, text: 'edit both' } } })
-      const completed = await client.waitFor('turn.completed', 10_000)
+      const completed = await client.waitFor('turn.completed')
       expect(completed).toBeTruthy()
       if (!isolated) {
         for (const key of keys) {
@@ -4142,10 +4145,10 @@ describe('checkpoint and revert', () => {
       writeFileSync(lock, 'another process owns this lock', { flag: 'wx' })
       const command = { type: 'session.checkpoint.revert', sessionId, checkpointId } as const
       rewind.send({ t: 'dispatch', envelope: { id: 'rewind_locked', at: 6, command } })
-      expect(await rewind.waitFor('checkpoint.reverted', 3000)).toMatchObject({ checkpointId, coordinated: true })
+      expect(await rewind.waitFor('checkpoint.reverted')).toMatchObject({ checkpointId, coordinated: true })
       rewind.send({ t: 'dispatch', envelope: { id: 'rewind_concurrent_turn', at: 7, command: { type: 'session.turn.start', sessionId, text: 'do not run' } } })
       expect(await rewind.waitForRejection('rewind_concurrent_turn')).toBeTruthy()
-      expect(await rewind.waitFor('checkpoint.restore-failed', 10_000)).toMatchObject({ checkpointId, message: expect.stringContaining('web') })
+      expect(await rewind.waitFor('checkpoint.restore-failed')).toMatchObject({ checkpointId, message: expect.stringContaining('web') })
       expect(readFileSync(lock, 'utf8')).toBe('another process owns this lock')
       rmSync(lock)
       for (const [i, path] of checkouts.entries()) {
@@ -4161,7 +4164,7 @@ describe('checkpoint and revert', () => {
         writeFileSync(join(late, 'remaining.txt'), 'no baseline')
       }
       rewind.send({ t: 'dispatch', envelope: { id: 'rewind_retry', at: 8, command } })
-      const restored = await rewind.waitFor('checkpoint.restored', 10_000)
+      const restored = await rewind.waitFor('checkpoint.restored')
       expect(restored).toMatchObject({ checkpointId })
       if (!isolated) {
         expect(restored.skipped).toEqual(['late[repo]'])
@@ -4321,7 +4324,7 @@ describe('conversation rewind', () => {
       const turnId = offset + 1
       const uploads = turnId === 2 ? { scope, draft, ids: [file.id] } : undefined
       expect(await send(first, `turn-${turnId}`, { type: 'session.turn.start', sessionId, text, uploads })).toMatchObject({ t: 'dispatched' })
-      expect(await first.waitFor('turn.completed', 3000, event => event.turnId === turnId)).toBeTruthy()
+      expect(await first.waitFor('turn.completed', arrival, event => event.turnId === turnId)).toBeTruthy()
     }
     const command = { type: 'session.turn.rewind', sessionId, turnId: 2 } as const
     await harness.engine.dispatch({ id: 'edit-earlier', at: Date.now(), command })
@@ -4336,7 +4339,7 @@ describe('conversation rewind', () => {
       expect(await send(restored, 'edit-earlier', command)).toMatchObject({ t: 'dispatched', replayed: true })
       expect(checks).toEqual([])
       expect(await send(restored, 'check-edit', { ...command, verifyOnly: true })).toMatchObject({ t: 'dispatched' })
-      expect(await restored.waitFor('turn.rewind-settled', 3000, event => event.outcome === 'rewound')).toBeTruthy()
+      expect(await restored.waitFor('turn.rewind-settled', arrival, event => event.outcome === 'rewound')).toBeTruthy()
       expect(checks).toEqual([true])
       const session = harness.engine.current.sessions.get(sessionId)
       expect(session?.turns.map(turn => turn.prompt)).toEqual(['Keep this prompt'])
@@ -4355,7 +4358,7 @@ describe('conversation rewind', () => {
       expect(await send(restored, 'edit-and-send', { type: 'session.turn.start', sessionId, text: 'Edited prompt',
         uploads: { scope, draft: destination, ids: [file.id] },
       })).toMatchObject({ t: 'dispatched' })
-      expect(await restored.waitFor('turn.completed', 3000, event => event.turnId === 4)).toBeTruthy()
+      expect(await restored.waitFor('turn.completed', arrival, event => event.turnId === 4)).toBeTruthy()
       expect(started.at(-1)?.providerSessionId).toBe('native-thread')
       expect(session?.turns.map(turn => turn.id)).toEqual([1, 4])
       const download = await fetch(`${root}/${file.id}?session=${sessionId}`)
@@ -4405,7 +4408,7 @@ describe('Claude conversation rewind', () => {
     try {
       for (const turnId of [1, 2, 3]) {
         expect(await send(`claude-turn-${turnId}`, { type: 'session.turn.start', sessionId, text: `Prompt ${turnId}` })).toMatchObject({ t: 'dispatched' })
-        expect(await client.waitFor('turn.completed', 3000, point => point.turnId === turnId)).toBeTruthy()
+        expect(await client.waitFor('turn.completed', arrival, point => point.turnId === turnId)).toBeTruthy()
       }
       const command = { type: 'session.turn.rewind', sessionId, turnId: selected } as const
       expect(await send('claude-rewind', command)).toMatchObject({ t: 'dispatched', replayed: false })
@@ -4435,7 +4438,7 @@ describe('Claude conversation rewind', () => {
       }
       const continuedId = selected === 2 ? 5 : 4
       expect(await send('edited-claude-prompt', { type: 'session.turn.start', sessionId, text: 'Edited prompt' })).toMatchObject({ t: 'dispatched' })
-      expect(await client.waitFor('turn.completed', 3000, point => point.turnId === continuedId)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, point => point.turnId === continuedId)).toBeTruthy()
       if (selected === 2)
         expect(inputs.at(-1)).toMatchObject({ providerSessionId: 'native-claude-session-1', requireResume: true, resumeSessionAt: 'assistant-1' })
       else expect(inputs.at(-1)?.providerSessionId).toBeUndefined()
@@ -4660,7 +4663,7 @@ describe('queued follow-up delivery', () => {
       expect(await send('stale-excerpt', { ...edit, previousTerminalExcerptIds: [] })).toMatchObject({ t: 'rejected' })
       expect(await send('edit-excerpt', { ...edit, previousTerminalExcerptIds: [excerpt.id] })).toMatchObject({ t: 'dispatched' })
       gate.resolve()
-      expect(await client.waitFor('turn.completed', 5000, turn => turn.turnId === 2)).toBeTruthy()
+      expect(await client.waitFor('turn.completed', arrival, turn => turn.turnId === 2)).toBeTruthy()
       expect(prompts).toEqual([
         'Inspect output\n\nTerminal 2, lines 8 to 9\n~~~~\nconsole output\n~~~ <script>fixture</script>\n~~~~',
         'Terminal 2, line 12\n~~~\nsecond output\n~~~',
@@ -4732,7 +4735,7 @@ describe('queued follow-up delivery', () => {
       expect(delivered).toEqual(['First turn'])
 
       gate.resolve()
-      expect(await second.waitFor('turn.completed', 5000, event => event.turnId === 3)).toBeTruthy()
+      expect(await second.waitFor('turn.completed', arrival, event => event.turnId === 3)).toBeTruthy()
       expect(delivered).toEqual(['First turn', 'Edited follow-up', 'First follow-up'])
       expect(second.payloads('turn.started').map(event => event.queuedId)).toEqual([undefined, 'two', 'one'])
       expect(harness.engine.current.sessions.get(sessionId)?.followUps.entries).toEqual([])
@@ -4803,7 +4806,7 @@ describe('queued follow-up delivery', () => {
         id: 1, steered: [{ id: 'queued', text: 'Queued update' }],
       }])
       dispatch(first, 'ambiguous', { type: 'session.turn.steer', turnId: 1, text: 'Unconfirmed update' })
-      expect(await second.waitFor('turn.steer.requested', 3000, event => event.id === 'ambiguous')).toBeTruthy()
+      expect(await second.waitFor('turn.steer.requested', arrival, event => event.id === 'ambiguous')).toBeTruthy()
       expect(steeringCalls).toEqual(['Queued update', 'Unconfirmed update'])
       expect(started).toEqual(['Active turn'])
     }
@@ -4819,7 +4822,7 @@ describe('queued follow-up delivery', () => {
     const restored = await Client.connect(url)
     try {
       restored.send({ t: 'subscribe', sessionId })
-      expect(await restored.waitFor('turn.steer.resolved', 3000, event => event.id === 'ambiguous')).toMatchObject({ turnId: 1, outcome: 'uncertain' })
+      expect(await restored.waitFor('turn.steer.resolved', arrival, event => event.id === 'ambiguous')).toMatchObject({ turnId: 1, outcome: 'uncertain' })
       expect(harness.engine.current.sessions.get(sessionId)?.followUps).toEqual({
         held: true, entries: [{ id: 'ambiguous', text: 'Unconfirmed update', steeringIssue: 'uncertain' }],
       })
@@ -4827,7 +4830,7 @@ describe('queued follow-up delivery', () => {
       expect(await restored.waitForRejection('resume')).toBeTruthy()
       expect(started).toEqual(['Active turn'])
       dispatch(restored, 'confirm', { type: 'session.queue.send', id: 'ambiguous', confirmResend: true })
-      expect(await restored.waitFor('turn.completed', 3000, event => event.turnId === 2)).toBeTruthy()
+      expect(await restored.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
       expect(started).toEqual(['Active turn', 'Unconfirmed update'])
       expect(steeringCalls).toEqual(['Queued update', 'Unconfirmed update'])
     }
@@ -4888,7 +4891,7 @@ describe('queued follow-up delivery', () => {
       const send = { type: 'session.queue.send', id: 'held-entry' }
       dispatch(first, 'send-first', send)
       dispatch(second, 'send-second', send)
-      expect(await first.waitFor('turn.completed', 5000, event => event.turnId === 2)).toBeTruthy()
+      expect(await first.waitFor('turn.completed', arrival, event => event.turnId === 2)).toBeTruthy()
       expect(delivered).toEqual(['Interrupt me', 'Resume once'])
       expect(harness.engine.current.sessions.get(sessionId)?.followUps).toEqual({ held: false, entries: [] })
       const outcomes = await Promise.all([
@@ -4926,7 +4929,7 @@ describe('thread wake scheduling', () => {
     const first = await Client.connect(`ws://127.0.0.1:${port}/ws`)
     const { sessionId } = await bootstrap(first)
     first.send({ t: 'dispatch', envelope: { id: 'limited-turn', at: 5, command: { type: 'session.turn.start', sessionId, text: 'Refactor the parser' } } })
-    expect(await first.waitFor('session.failed', 3000)).toMatchObject({ usageLimit: { resetsAt, resume: false } })
+    expect(await first.waitFor('session.failed')).toMatchObject({ usageLimit: { resetsAt, resume: false } })
     first.send({ t: 'dispatch', envelope: { id: 'resume-at-reset', at: 6, command: { type: 'session.usage-limit.resume', sessionId, turnId: 1, resume: true } } })
     expect(await first.waitForDispatch('resume-at-reset')).toMatchObject({ t: 'dispatched' })
     first.close()
@@ -4935,7 +4938,7 @@ describe('thread wake scheduling', () => {
     harness = await serve(options)
     const second = await Client.connect(`ws://127.0.0.1:${port}/ws`)
     second.send({ t: 'subscribe', sessionId })
-    expect(await second.waitFor('turn.completed', 4000)).toMatchObject({ turnId: 2 })
+    expect(await second.waitFor('turn.completed')).toMatchObject({ turnId: 2 })
     expect(Date.now()).toBeGreaterThanOrEqual(resetsAt)
     expect(prompts).toEqual(['Refactor the parser', 'Continue where you left off.'])
     second.close()
@@ -4959,8 +4962,8 @@ describe('thread wake scheduling', () => {
     harness = await serve(options)
     const second = await Client.connect(endpoint)
     second.send({ t: 'subscribe', sessionId })
-    expect(await second.waitFor('session.navigation-changed', 3000, payload => payload.changes.snoozedUntil === until)).toBeTruthy()
-    expect(await second.waitFor('session.navigation-changed', 3000, payload => payload.changes.snoozedUntil === null)).toBeTruthy()
+    expect(await second.waitFor('session.navigation-changed', arrival, payload => payload.changes.snoozedUntil === until)).toBeTruthy()
+    expect(await second.waitFor('session.navigation-changed', arrival, payload => payload.changes.snoozedUntil === null)).toBeTruthy()
     expect(second.payloads('session.navigation-changed')).toHaveLength(2)
     expect(harness.engine.current.sessions.get(sessionId)?.navigation?.snoozedUntil).toBeNull()
     expect(harness.engine.current.sessions.get(sessionId)?.turns).toHaveLength(0)
@@ -5067,7 +5070,7 @@ describe('host settings belong to the host', () => {
       expect(await client.waitFor('settings.updated')).toMatchObject({ changes: { keepAwakeWhileAgentsWork: false } })
       expect(assertions).toEqual(['hold', 'release'])
       send('sleep-on', { type: 'settings.update', changes: { keepAwakeWhileAgentsWork: true } })
-      expect(await client.waitFor('settings.updated', 5000, payload => payload.changes.keepAwakeWhileAgentsWork === true)).toBeTruthy()
+      expect(await client.waitFor('settings.updated', arrival, payload => payload.changes.keepAwakeWhileAgentsWork === true)).toBeTruthy()
       expect(assertions).toEqual(['hold', 'release', 'hold'])
       send('sleep-off-persisted', { type: 'settings.update', changes: { keepAwakeWhileAgentsWork: false } })
       expect(await client.waitForDispatch('sleep-off-persisted')).toMatchObject({ t: 'dispatched' })
@@ -5329,7 +5332,7 @@ describe('a restart does not strand a turn', () => {
     const client = await Client.connect(`ws://127.0.0.1:${port}/ws`)
     const { sessionId } = await bootstrap(client)
     client.send({ t: 'dispatch', envelope: { id: 'c_turn', at: 5, command: { type: 'session.turn.start', sessionId, text: 'hi' } } })
-    expect(await client.waitFor('approval.requested', 10_000)).toBeTruthy()
+    expect(await client.waitFor('approval.requested')).toBeTruthy()
 
     // Stranded, exactly as it would be after a crash.
     expect(harness.engine.current.sessions.get(sessionId)!.state).toBe('awaiting-approval')
@@ -5624,8 +5627,8 @@ describe('approvals round-trip through the socket', () => {
     try {
       const { sessionId } = await bootstrap(first)
       first.send({ t: 'dispatch', envelope: { id: 'feedback-turn', at: 5, command: { type: 'session.turn.start', sessionId, text: 'Review the fixture' } } })
-      const feedbackRequest = await first.waitFor('approval.requested', 3000, event => event.requestId === 'with-feedback')
-      const plainRequest = await first.waitFor('approval.requested', 3000, event => event.requestId === 'plain')
+      const feedbackRequest = await first.waitFor('approval.requested', arrival, event => event.requestId === 'with-feedback')
+      const plainRequest = await first.waitFor('approval.requested', arrival, event => event.requestId === 'plain')
       expect(feedbackRequest.supportsFeedback).toBe(true)
       expect(plainRequest.supportsFeedback).toBeUndefined()
       second.send({ t: 'subscribe', sessionId })
@@ -5871,10 +5874,10 @@ describe('connector consent over the socket', () => {
       first.send({ t: 'dispatch', envelope: { id: 'selected', at: 7, command: { ...base, decision: 'allowed', scope: 'session' } } })
       second.send({ t: 'dispatch', envelope: { id: 'competing', at: 7, command: { ...base, decision: 'cancelled', scope: 'once' } } })
       const resolved = await first.waitFor('approval.resolved')
-      const waiting = await first.waitFor('approval.requested', 3000, event => event.requestId === 'withdrawn')
+      const waiting = await first.waitFor('approval.requested', arrival, event => event.requestId === 'withdrawn')
       expect(replies).toEqual([{ requestId: 'consent', allow: resolved.decision === 'allowed', choice: { decision: resolved.decision, scope: resolved.scope } }])
       withdraw.resolve()
-      const cancelled = await first.waitFor('approval.resolved', 3000, event => event.approvalId === waiting.approvalId)
+      const cancelled = await first.waitFor('approval.resolved', arrival, event => event.approvalId === waiting.approvalId)
       expect(cancelled).toMatchObject({ decision: 'cancelled', scope: 'once' })
       await first.waitFor('turn.completed')
       expect(harness.engine.current.sessions.get(sessionId)?.pendingApprovals).toEqual([])
