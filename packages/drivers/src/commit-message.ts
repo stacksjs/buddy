@@ -1,3 +1,4 @@
+import { claudeExecutable } from './claude-executable'
 import type { CommitMessageInput, DriverConfig, PullRequestTextInput } from './types'
 import type { Query } from '@anthropic-ai/claude-agent-sdk'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -113,7 +114,7 @@ function generateClaudeText(config: DriverConfig, signal: AbortSignal, prompt: s
       run = query({
         prompt,
         options: {
-          cwd, abortController: abort, pathToClaudeCodeExecutable: config.binaryPath, model: config.model,
+          cwd, abortController: abort, pathToClaudeCodeExecutable: claudeExecutable(config.binaryPath), model: config.model,
           persistSession: false, settingSources: [], settings: { disableAllHooks: true },
           tools: [], permissionMode: 'dontAsk', strictMcpConfig: true, mcpServers: {},
           outputFormat: { type: 'json_schema', schema: shape },

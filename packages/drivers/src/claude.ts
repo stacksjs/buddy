@@ -15,6 +15,7 @@
 import type { AccountInfo, CanUseTool, ElicitationRequest, ElicitationResult, ModelInfo, Options, PermissionResult, PermissionUpdate, Query, query as sdkQuery, resolveSettings as sdkResolveSettings, SDKMessage, SDKRateLimitInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ApprovalSelection, InputAnswer, ModelTurnSelection, PermissionMode, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
 import { offeredToolApproval } from '@harness/contract'
+import { claudeExecutable } from './claude-executable'
 import type { BackgroundSubagentEvent, ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, NativeSubagentLaunch, ProbeResult, ProviderEvent, ProviderInstance, ProviderModel, StartTurnInput } from './types'
 import { lstat, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -265,7 +266,8 @@ export class ClaudeInstance implements ProviderInstance {
     const { model, effort } = selection ?? { model: this.config.model, effort: this.config.reasoningEffort }
     if (model) options.model = model
     if (effort) options.effort = effort as Options['effort']
-    if (this.config.binaryPath) options.pathToClaudeCodeExecutable = this.config.binaryPath
+    const executable = claudeExecutable(this.config.binaryPath)
+    if (executable) options.pathToClaudeCodeExecutable = executable
     // `resume` continues the provider's own conversation. Without it every turn
     // starts a fresh Claude Code session and the agent forgets the last one.
     if (providerSessionId) options.resume = providerSessionId
@@ -1037,7 +1039,7 @@ export const ClaudeDriver: Driver = {
         options: {
           abortController: abort,
           cwd: config.workspacePath,
-          pathToClaudeCodeExecutable: config.binaryPath,
+          pathToClaudeCodeExecutable: claudeExecutable(config.binaryPath),
           persistSession: false,
           settings: { disableAllHooks: true },
           allowedTools: [],
