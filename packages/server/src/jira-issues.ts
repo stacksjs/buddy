@@ -5,6 +5,8 @@
  * workflow transitions, commenting, and issue creation.
  */
 
+import { fetchWithCredential } from './credentialed-fetch'
+
 export interface JiraCloudConfig {
   siteUrl: string
   email: string
@@ -222,7 +224,7 @@ export class JiraCloudClient {
   }
 
   private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await this.fetchImpl(`${this.siteUrl}${path}`, {
+    const response = await fetchWithCredential('Jira', this.fetchImpl, `${this.siteUrl}${path}`, {
       ...init,
       headers: {
         accept: 'application/json',

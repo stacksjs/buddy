@@ -2,6 +2,8 @@
  * GitLab CI pipeline job inspection/retry and Forgejo PR auto-merge helpers.
  */
 
+import { fetchWithCredential } from './credentialed-fetch'
+
 export interface GitLabCiConfig {
   host?: string
   projectPath: string
@@ -68,7 +70,7 @@ export async function listGitLabPipelineJobs(
   const baseUrl = normalizeGitLabBaseUrl(config.host)
   const fetchImpl = config.fetch ?? globalThis.fetch
   const url = `${baseUrl}/api/v4/projects/${encodeURIComponent(project)}/pipelines/${pipelineId}/jobs?per_page=100`
-  const response = await fetchImpl(url, {
+  const response = await fetchWithCredential('GitLab', fetchImpl, url, {
     headers: {
       'accept': 'application/json',
       'private-token': config.token.trim(),
@@ -96,7 +98,7 @@ export async function retryGitLabJob(
   const baseUrl = normalizeGitLabBaseUrl(config.host)
   const fetchImpl = config.fetch ?? globalThis.fetch
   const url = `${baseUrl}/api/v4/projects/${encodeURIComponent(project)}/jobs/${jobId}/retry`
-  const response = await fetchImpl(url, {
+  const response = await fetchWithCredential('GitLab', fetchImpl, url, {
     method: 'POST',
     headers: {
       'accept': 'application/json',
@@ -195,7 +197,7 @@ export async function enableForgejoAutoMerge(
   if (options.mergeMessageField) payload.MergeMessageField = options.mergeMessageField
   if (options.headCommitId) payload.head_commit_id = options.headCommitId
 
-  const response = await fetchImpl(url, {
+  const response = await fetchWithCredential('Forgejo', fetchImpl, url, {
     method: 'POST',
     headers: {
       'accept': 'application/json',
@@ -241,7 +243,7 @@ export async function cancelForgejoAutoMerge(
   const fetchImpl = config.fetch ?? globalThis.fetch
   const url = `${baseUrl}/api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${prNumber}/merge`
 
-  const response = await fetchImpl(url, {
+  const response = await fetchWithCredential('Forgejo', fetchImpl, url, {
     method: 'DELETE',
     headers: {
       accept: 'application/json',
