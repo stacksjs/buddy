@@ -121,6 +121,17 @@ describe('thread tags, saved views, and interactive triage queue', () => {
       ])
       expect(queue.nextItem.sessionId).toBe(1)
       expect(queue.prompt).toContain('Fix auth token [P0]')
+
+      // What someone put away is not waiting, and finished work is not a decision.
+      const next = async () => {
+        const url = new URL('http://127.0.0.1/api/triage?profile=1')
+        return (await (await respondOperations(stores, state, dbPath, new Request(url), url)).json() as typeof queue).nextItem
+      }
+      const [approval, failed] = [state.sessions.get(1)!, state.sessions.get(2)!]
+      approval.navigation = { ...approval.navigation, snoozedUntil: Date.now() + 60_000 } as typeof approval.navigation
+      expect((await next()).sessionId).toBe(2)
+      failed.navigation = { ...failed.navigation, settledAt: Date.now() } as typeof failed.navigation
+      expect(await next()).toBeNull()
     }
     finally {
       stores.close()

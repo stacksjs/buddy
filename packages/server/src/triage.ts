@@ -8,6 +8,7 @@
 
 import type { HarnessState, SessionState } from '@harness/engine'
 import { threadDisplayTitle } from '@harness/contract'
+import { threadShelf } from '@harness/engine'
 import { threadOpenHref } from './thread-workflows'
 
 export type TriageCategory = 'approval' | 'input' | 'failed' | 'running' | 'review-ready' | 'idle'
@@ -29,8 +30,11 @@ export interface TriageItem {
 export interface TriageQueueResult {
   items: TriageItem[]
   counts: Record<TriageCategory, number>
+  /** The first thread waiting on a person. Running and finished threads are listed, not jumped to. */
   nextItem: TriageItem | null
 }
+
+const needsPerson: ReadonlySet<TriageCategory> = new Set(['approval', 'input', 'failed'])
 
 function classifySession(session: SessionState): { category: TriageCategory, priority: number, summary: string } {
   const pendingCount = session.pendingApprovals?.length ?? 0
@@ -100,7 +104,8 @@ export function buildTriageQueue(
   for (const session of state.sessions.values()) {
     const workspace = state.workspaces.get(session.workspaceId)
     if (!workspace || workspace.profileId !== profileId) continue
-    if (session.navigation?.archivedAt) continue
+    // Someone already put these away; triage is for what is still on the desk.
+    if (['archived', 'snoozed', 'settled'].includes(threadShelf(session))) continue
     if (options.excludeSessionId && session.id === options.excludeSessionId) continue
 
     const { category, priority, summary } = classifySession(session)
@@ -127,7 +132,7 @@ export function buildTriageQueue(
   return {
     items,
     counts,
-    nextItem: items[0] ?? null,
+    nextItem: items.find(item => needsPerson.has(item.category)) ?? null,
   }
 }
 
