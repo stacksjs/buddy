@@ -4,7 +4,7 @@ interface Match {
 }
 
 const MESSAGE_BODY = '[data-user-prompt], [data-response], [data-steering-text]'
-const NON_MESSAGE_TEXT = 'button, summary, [hidden], [aria-hidden="true"], .sr-only'
+const NON_MESSAGE_TEXT = 'button, summary, [hidden], [aria-hidden="true"], .sr-only, [data-terminal-wrap]'
 
 function transcriptMessages(transcript: HTMLElement): HTMLElement[] {
   const hidden = transcript.dataset.toolVisibility === 'zen' ? 'full' : 'answer'

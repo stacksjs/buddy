@@ -130,7 +130,7 @@ it('gives every soft-wrapped segment the complete target and one keyboard stop',
     const html = toHtml(terminal.snapshot(true), true)
     expect(html.match(/<a data-terminal-link/g)).toHaveLength(1)
     expect(html).toContain(`href="${url}" aria-label="${url}"`)
-    expect(html.match(/<a[^>]*>([^<]*)<\/a>/u)?.[1]).toContain('\n')
+    expect(html.match(/<a[^>]*>(.*?)<\/a>/su)?.[1]).toContain('\n')
     expect(toHtml(terminal.snapshot())).not.toContain('<a ')
   }
 })

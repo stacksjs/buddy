@@ -91,10 +91,11 @@ function openSpan(style: Style): string {
  *
  * One `<span>` per run of identically-styled cells, one text line per row —
  * the container is expected to be `white-space: pre` and monospace, which is
- * what keeps a grid a grid.
+ * what keeps a grid a grid. The break inside a line that only wrapped carries
+ * `data-terminal-wrap`, so a reader can join the two halves.
  */
 export function toHtml(rows: TerminalRow[], links = false, files = false, workspaceEditor = false): string {
-  const lines: string[] = []
+  let html = ''
   const explicitUrls = links ? new Map<string, string | null>() : null
   let start = 0
   let end = 0
@@ -198,9 +199,12 @@ export function toHtml(rows: TerminalRow[], links = false, files = false, worksp
       line += '</a>'
       activeLink = null
     }
-    lines.push(line.replace(/ +$/, ''))
+    // -1 marks a row whose wrapped text was cut off, so its halves no longer meet.
+    const wraps = (rows[index + 1]?.wrapFrom ?? -1) > 0
+    html += wraps && logical ? line : line.replace(/ +$/, '')
+    if (index + 1 < rows.length) html += wraps ? '<span data-terminal-wrap>\n</span>' : '\n'
   }
-  return lines.join('\n')
+  return html
 }
 
 /** Remove only padding added after wrapping, keeping the original cell offsets. */

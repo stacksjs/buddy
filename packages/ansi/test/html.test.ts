@@ -14,6 +14,15 @@ describe('html rendering', () => {
       .toBe('<span class="t-fg-1">red red</span> plain')
   })
 
+  it('tells a wrapped line from a new one', () => {
+    const wrap = '<span data-terminal-wrap>\n</span>'
+    expect(render('abcdefgh\r\nnext', 5)).toBe(`abcde${wrap}fgh\nnext`)
+    // The space at the edge is part of the line, unlike padding after its end.
+    const terminal = new Terminal({ cols: 5, rows: 2 })
+    terminal.write('four five')
+    expect(toHtml(terminal.snapshot(), true)).toBe(`four ${wrap}five`)
+  })
+
   it('splits spans exactly where the style changes', () => {
     expect(render('\x1B[1ma\x1B[31mb\x1B[mc'))
       .toBe('<span class="t-bold">a</span><span class="t-fg-1 t-bold">b</span>c')

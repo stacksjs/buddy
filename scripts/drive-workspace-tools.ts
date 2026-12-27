@@ -141,6 +141,12 @@ try {
   await field.fill('no such output')
   await find.getByRole('status').filter({ hasText: '0/0' }).waitFor()
   assert.ok(await find.getByRole('button', { name: 'Next match' }).isDisabled())
+  // A word the terminal's edge cuts in two is still one word.
+  await terminal.focus()
+  await page.keyboard.type('printf "%$((COLUMNS - 4))s%s\\n" cut inhalf')
+  await page.keyboard.press('Enter')
+  await field.fill('cutinhalf')
+  await find.getByRole('status').filter({ hasText: '1/1' }).waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await capture('terminal-find-phone')
