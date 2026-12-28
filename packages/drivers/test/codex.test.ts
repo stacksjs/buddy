@@ -1029,6 +1029,11 @@ describe('codex thread parameters', () => {
     expect(threadStartParams({ workspacePath: WORKSPACE }).approvalPolicy).not.toBe('on-request')
   })
 
+  it('hides the skills a thread turned off', () => {
+    expect(threadStartParams({ workspacePath: WORKSPACE, hiddenSkills: ['net-mend'] }).config).toEqual({ skills: { config: [{ name: 'net-mend', enabled: false }] } })
+    expect(threadStartParams({ workspacePath: WORKSPACE, hiddenSkills: [] })).not.toHaveProperty('config')
+  })
+
   it('keeps the sandbox read-only until tool calls are approved', () => {
     expect(threadStartParams({ workspacePath: WORKSPACE }).sandbox).toBe('read-only')
     expect(threadStartParams({ workspacePath: WORKSPACE, autoApprove: true }).sandbox).toBe('workspace-write')

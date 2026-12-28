@@ -155,6 +155,7 @@ export class ClaudeInstance implements ProviderInstance {
   private pending = new Map<string, PendingPermission>()
   private readonly mcpConsents = new Map<string, { queue: EventQueue, acceptance: ElicitationResult, resolve: (result: ElicitationResult) => void }>()
   private nextRequestId = 0
+  private skills: string[] = []
 
   constructor(
     private config: DriverConfig,
@@ -291,14 +292,18 @@ export class ClaudeInstance implements ProviderInstance {
       ...(this.config.previewOwner ? { [PREVIEW_THREAD_ENV]: this.config.previewOwner } : {}),
     }
     const threshold = this.config.claudeAutoCompactAfter
-    if (threshold !== undefined) {
+    const hiddenSkills = this.config.hiddenSkills ?? []
+    if (threshold !== undefined || hiddenSkills.length) {
       options.settings = {
-        autoCompactWindow: threshold,
-        env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(threshold) },
+        ...(threshold === undefined ? {} : { autoCompactWindow: threshold, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(threshold) } }),
+        // These settings outrank the user's and the project's own files.
+        ...(hiddenSkills.length ? { skillOverrides: Object.fromEntries(hiddenSkills.map(name => [name, 'off' as const])) } : {}),
       }
     }
     return options
   }
+
+  availableSkills(): string[] { return this.skills }
 
   startTurn(input: StartTurnInput): AsyncIterable<ProviderEvent> {
     return this.beginTurn(input, false)
@@ -749,6 +754,7 @@ export class ClaudeInstance implements ProviderInstance {
           queue.push({ type: 'session-bound', providerSessionId: bound })
         }
 
+        if (message.type === 'system' && message.subtype === 'init' && Array.isArray(message.skills)) this.skills = message.skills
         if (message.type === 'system' && message.subtype === 'init')
           checkMcpSignIns = !compacting && (message.mcp_servers ?? []).some(({ name, status }) => (status === 'pending' || status === 'needs-auth') && !name.startsWith('claude.ai '))
         if (compacting && message.type === 'system' && message.subtype === 'compact_boundary') compacted = true

@@ -968,6 +968,17 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
       return [{ sessionId: session.id, commandId, at, payload: { type: 'session.mcp-changed', name: server.name, enabled } }]
     }
 
+    case 'session.skill.set': {
+      const session = state.sessions.get(command.sessionId)
+      if (!session || session.navigation?.archivedAt) throw new InvalidCommand('Choose an available thread.')
+      if (session.driverKind !== 'claude' && session.driverKind !== 'codex') throw new InvalidCommand('Only Claude Code and Codex can hide a skill.')
+      if (typeof command.name !== 'string' || !/^[^\s/$]\S{0,99}$/u.test(command.name) || typeof command.enabled !== 'boolean') throw new InvalidCommand('Choose a skill.')
+      const hidden = session.hiddenSkills ?? []
+      if (hidden.includes(command.name) !== command.enabled) return []
+      if (!command.enabled && hidden.length >= 200) throw new InvalidCommand('A thread can hide up to 200 skills.')
+      return [{ sessionId: session.id, commandId, at, payload: { type: 'session.skill-changed', name: command.name, enabled: command.enabled } }]
+    }
+
     case 'session.permission.set': {
       const session = state.sessions.get(command.sessionId)
       if (!session || session.navigation?.archivedAt || !state.workspaces.get(session.workspaceId)?.trusted)
@@ -1005,6 +1016,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
           driverKind: source.driverKind,
           ...(source.permissionMode ? { permissionMode: source.permissionMode } : {}),
           ...(source.mcpServers ? { mcpServers: source.mcpServers } : {}),
+          ...(source.hiddenSkills ? { hiddenSkills: source.hiddenSkills } : {}),
           ...(source.providerInstanceId !== undefined ? { providerInstanceId: source.providerInstanceId } : {}),
           ...sessionModel(source),
           ...(source.modelName ? { modelName: source.modelName } : {}),

@@ -193,6 +193,22 @@ it('passes the configured automatic compaction window to the Claude SDK and laun
   expect(events.at(-1)).toMatchObject({ type: 'turn-complete' })
 })
 
+it('hides the skills a thread turned off and reports the ones left', async () => {
+  const instance = new ClaudeInstance({ workspacePath: tmpdir(), hiddenSkills: ['net-mend'], claudeAutoCompactAfter: 300_000 }, ({ options }) => {
+    expect(options?.settings).toMatchObject({ autoCompactWindow: 300_000, skillOverrides: { 'net-mend': 'off' } })
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'system', subtype: 'init', session_id: 'sess_abc', skills: ['tide-check'], mcp_servers: [] }
+        yield successResult(0)
+      },
+      close() {},
+    } as unknown as Query
+  })
+  expect(instance.availableSkills()).toEqual([])
+  for await (const _ of instance.startTurn({ text: 'Go' })) { /* until it ends */ }
+  expect(instance.availableSkills()).toEqual(['tide-check'])
+})
+
 it('records the last root assistant message as the native boundary', async () => {
   const assistant = assistantWithToolUse('tool', 'Read', { path: 'note.txt' })
   const final = { ...assistant, uuid: crypto.randomUUID(), message: { content: [{ type: 'text', text: 'Finished.' }] } }

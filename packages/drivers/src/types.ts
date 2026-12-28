@@ -214,6 +214,8 @@ export interface ProviderInstance {
   hasBackgroundSubagents?: () => boolean
   /** Commands the open conversation accepts now. An agent can announce them before its first turn. */
   availableCommands?: () => ProviderCommand[]
+  /** Names of the skills the open conversation can load, for an agent that lists them apart from its commands. */
+  availableSkills?: () => string[]
   /** A compatible prompt can enter the retained native input stream. */
   canReuseBackgroundQuery?: () => boolean
   /** Accepts structured history and can fall back to the attributed prompt. */
@@ -285,6 +287,8 @@ export interface DriverConfig {
    * never has to know that harness stores references rather than secrets.
    */
   mcpServers?: ResolvedMcpServer[]
+  /** Skills the agent is not offered. Its own settings still apply to the rest. */
+  hiddenSkills?: string[]
   /**
    * When false, every tool call raises an approval request the client must
    * answer. Defaults to false — an agent harness is a code-execution surface,

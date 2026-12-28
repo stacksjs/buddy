@@ -385,6 +385,7 @@ export function viewProps(state: HarnessState, options: {
           lastError: active.state === 'failed' ? active.lastError : undefined,
           notices: active.notices ?? [],
           mcpSignIns: active.mcpSignIns ?? [],
+          hiddenSkills: active.hiddenSkills ?? [],
           usageLimit: active.state === 'failed' ? active.usageLimit : undefined,
           pendingRewind: active.pendingRewind?.checkpointId ?? 0,
           rewindNotice: active.rewindNotice ?? '',

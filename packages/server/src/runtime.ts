@@ -78,7 +78,7 @@ export interface RuntimeOptions {
 interface Running {
   instance: ProviderInstance
   /** The MCP servers it was started with. */
-  mcpVersion: string
+  toolsVersion: string
   signInToMcpServer?: (server: string) => Promise<McpSignIn>
   savedLaunch?: SavedProviderLaunch
   kiroCredentialVersion?: string
@@ -106,6 +106,13 @@ const unavailableImportedCheckout = 'The imported linked checkout is no longer a
 let counter = 0
 function commandId(prefix: string): string {
   return `${prefix}_${++counter}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+/** An agent keeps the skill list its conversation began with, so a change has to be said. */
+function hiddenSkillsNote(hidden: string[] = []): string {
+  return hidden.length
+    ? `The user turned these skills off for this thread. Do not use them or read their files, even if they are listed earlier: ${hidden.join(', ')}. Any other skill is available.`
+    : 'The user turned every skill back on for this thread.'
 }
 
 export class ProviderRuntime {
@@ -191,6 +198,7 @@ export class ProviderRuntime {
   /** Threads with activity the database refused, told once it accepts writes again. */
   private readonly unsaved = new Set<number>()
   private readonly lastCommands = new Map<number, ProviderCommand[]>()
+  private readonly lastSkills = new Map<number, string[]>()
   private stopping = false
 
   /** Dispatch a provider-originated command. A refusal does not stop the agent. */
@@ -282,9 +290,10 @@ export class ProviderRuntime {
       : undefined
     if (session?.worktreePath && !await this.ensureWorktree(sessionId, allowProjectCommands, restoreMissing)) return null
     const permissionMode = effectivePermissionMode(driverKind, session?.permissionMode, this.options.permissionCeiling)
-    // An agent reads its MCP servers when it starts, so a changed list needs a new process.
+    // An agent reads its MCP servers and skills when it starts, so a changed list needs a new process.
     const mcpServerList = session ? threadMcpServers(this.options.engine.current, session).filter(server => server.enabled) : []
-    const mcpVersion = JSON.stringify(mcpServerList)
+    const hiddenSkills = session?.hiddenSkills
+    const toolsVersion = JSON.stringify([mcpServerList, hiddenSkills ?? []])
     const existing = this.sessions.get(sessionId)
     if (existing) {
       if (existing.savedLaunch?.binaryPath !== savedLaunch?.binaryPath
@@ -301,7 +310,7 @@ export class ProviderRuntime {
       }
       if (existing.claudeAutoCompactAfter === claudeAutoCompactAfter
         && existing.kiroCredentialVersion === kiroConnection?.version
-        && existing.mcpVersion === mcpVersion
+        && existing.toolsVersion === toolsVersion
         && existing.permissionMode === permissionMode) return existing
       await this.stopSession(sessionId)
     }
@@ -419,7 +428,7 @@ export class ProviderRuntime {
     // Harness hosts this one, and gives each agent an address and token of its own.
     const mcpServers = servers.flatMap(server => server.type === 'stdio' || server.url !== agentToolsAddress ? [server]
       : this.options.agentTools ? [this.options.agentTools.connect(sessionId, server.name)] : [])
-    const config = { ...launch, mcpServers, previewOwner: this.options.previewOwner?.(sessionId) }
+    const config = { ...launch, mcpServers, ...(hiddenSkills ? { hiddenSkills } : {}), previewOwner: this.options.previewOwner?.(sessionId) }
     const instance = await driver.create(config)
     if (!this.options.engine.current.sessions.has(sessionId)) {
       await instance.stop().catch(() => {})
@@ -427,7 +436,7 @@ export class ProviderRuntime {
     }
     const running: Running = {
       instance,
-      mcpVersion,
+      toolsVersion,
       ...(driver.signInToMcpServer ? { signInToMcpServer: (server: string) => driver.signInToMcpServer!(config, server) } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(savedLaunch ? { savedLaunch } : {}),
@@ -611,7 +620,10 @@ export class ProviderRuntime {
       const prompt = nativeHistory || deferInlineHistory ? promptText : history?.inlinePrompt ?? promptText
       const attachmentNote = fileReferences.length ? `Attached files (host paths):\n${fileReferences.map(path => '- ' + path).join('\n')}` : ''
       // A command has to stay the whole message.
-      const appNotes = slashCommand || compaction || continuation ? null : this.options.mcpApps?.notes(sessionId)
+      const plainMessage = !slashCommand && !compaction && !continuation
+      const appNotes = plainMessage ? this.options.mcpApps?.notes(sessionId) : null
+      const skillNote = plainMessage && session.skillsChangedAfterTurn !== undefined && session.turns.at(-2)?.id === session.skillsChangedAfterTurn
+        ? hiddenSkillsNote(session.hiddenSkills) : ''
       const { driverKind, providerInstanceId, workspaceId } = session
       const profileId = this.options.engine.current.workspaces.get(workspaceId)?.profileId
       const readHandoffHistory = recoverable && savedHandoff && !deferInlineHistory
@@ -643,7 +655,7 @@ export class ProviderRuntime {
       }
       const events = continuation ? continuation.events : compaction ? running.instance.compact?.(session.providerSessionId, session.driverKind === 'pi'
         ? compactCommand(text, 'pi') : claudeResume) : running.instance.startTurn({
-        text: [prompt, attachmentNote, appNotes?.text].filter(Boolean).join('\n\n'),
+        text: [prompt, attachmentNote, skillNote, appNotes?.text].filter(Boolean).join('\n\n'),
         ...(nativeImages.length ? { localImages: nativeImages } : {}),
         ...(acpImages.length ? { acpImages } : {}),
         ...(turn.replacesTurnId === undefined ? {} : { requireInlineImages: true }),
@@ -1514,7 +1526,7 @@ export class ProviderRuntime {
   private async mcpSignedIn(sessionId: number, server: string): Promise<void> {
     // The next message reopens the agent, which then connects with the new sign-in.
     const running = this.sessions.get(sessionId)
-    if (running) running.mcpVersion = ''
+    if (running) running.toolsVersion = ''
     await this.emit({ type: 'thread.notice', sessionId, message: `Signed in to the MCP server "${server}".`, mcpSignIn: { server, done: true } })
   }
 
@@ -1528,12 +1540,20 @@ export class ProviderRuntime {
     return this.sessions.get(sessionId)?.instance.availableCommands?.() ?? this.lastCommands.get(sessionId) ?? []
   }
 
+  /** Skills the thread's agent last said it can load. Empty until an agent that reports them has run. */
+  availableSkills(sessionId: number): string[] {
+    const skills = this.sessions.get(sessionId)?.instance.availableSkills?.()
+    return skills?.length ? skills : this.lastSkills.get(sessionId) ?? []
+  }
+
   async stopSession(sessionId: number): Promise<void> {
     const running = this.sessions.get(sessionId)
     if (!running) return
     const commands = running.instance.availableCommands?.()
     if (commands?.length) this.lastCommands.set(sessionId, commands)
     else this.lastCommands.delete(sessionId)
+    const skills = running.instance.availableSkills?.()
+    if (skills?.length) this.lastSkills.set(sessionId, skills)
     running.abandoned = true
     this.sessions.delete(sessionId)
     this.options.agentTools?.disconnect(sessionId)
@@ -1545,6 +1565,7 @@ export class ProviderRuntime {
     creation?.cancel.abort()
     await creation?.result.catch(() => {})
     await this.stopSession(sessionId).catch(() => {})
+    this.lastSkills.delete(sessionId)
   }
 
   /** Tear every provider down. Called when the server shuts down. */

@@ -124,6 +124,7 @@ export type ClientCommand =
   | { type: 'session.permission.set', sessionId: number, mode: PermissionMode }
   /** Null returns the thread to what its profile says about this server. */
   | { type: 'session.mcp.set', sessionId: number, name: string, enabled: boolean | null }
+  | { type: 'session.skill.set', sessionId: number, name: string, enabled: boolean }
   /** Whether a thread its usage limit stopped continues once the limit resets. */
   | { type: 'session.usage-limit.resume', sessionId: number, turnId: number, resume: boolean }
   | { type: 'session.queue.add', sessionId: number, text: string, codexSelection?: CodexTurnSelection, modelSelection?: ModelTurnSelection, freshContext?: true, uploads?: ComposerUploads, terminalExcerpts?: TerminalExcerpt[] }
@@ -307,6 +308,7 @@ const clientCommandAccess: Record<ClientCommand['type'], 'host' | 'paired'> = {
   'session.turn.interrupt': 'paired',
   'session.permission.set': 'host',
   'session.mcp.set': 'host',
+  'session.skill.set': 'host',
   'session.usage-limit.resume': 'paired',
   'session.turn.steer': 'paired',
   'session.queue.add': 'paired',

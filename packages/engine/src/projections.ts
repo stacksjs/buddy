@@ -46,6 +46,10 @@ export interface SessionState {
   permissionMode?: PermissionMode
   /** MCP servers this thread turned on or off for itself, by name. The rest follow the profile. */
   mcpServers?: Record<string, boolean>
+  /** Skills this thread's agent is not offered, by name. */
+  hiddenSkills?: string[]
+  /** The last turn before those changed. The agent still has the older list in its conversation. */
+  skillsChangedAfterTurn?: number
   permissionFallback?: PermissionFallback
   providerInstanceId?: number
   /** Model override for this session. Empty means the provider's own default. */
@@ -717,6 +721,7 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
         driverKind: p.driverKind,
         ...(isPermissionMode(p.permissionMode) ? { permissionMode: p.permissionMode } : {}),
         ...(p.mcpServers ? { mcpServers: { ...p.mcpServers } } : {}),
+        ...(p.hiddenSkills?.length ? { hiddenSkills: [...p.hiddenSkills] } : {}),
         ...(p.providerInstanceId !== undefined ? { providerInstanceId: p.providerInstanceId } : {}),
         model: p.model ?? '',
         ...(p.modelName ? { modelName: p.modelName } : {}),
@@ -854,6 +859,18 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       else choices[p.name] = p.enabled
       if (Object.keys(choices).length) session.mcpServers = choices
       else delete session.mcpServers
+      break
+    }
+
+    case 'session.skill-changed': {
+      const session = state.sessions.get(event.sessionId)
+      if (!session) break
+      const others = (session.hiddenSkills ?? []).filter(name => name !== p.name)
+      const hidden = p.enabled ? others : [...others, p.name]
+      if (hidden.length) session.hiddenSkills = hidden
+      else delete session.hiddenSkills
+      const last = session.turns.at(-1)
+      if (last) session.skillsChangedAfterTurn = last.id
       break
     }
 

@@ -3935,7 +3935,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const sessionId = Number(url.searchParams.get('session'))
         const headers = { 'cache-control': 'private, no-store' }
         if (!engine.current.sessions.has(sessionId)) return new Response(null, { status: 404, headers })
-        return Response.json({ commands: runtime.availableCommands(sessionId) }, { headers })
+        return Response.json({ commands: runtime.availableCommands(sessionId), skills: runtime.availableSkills(sessionId) }, { headers })
       }
 
       if (request.method === 'GET' && /^\/workspace-files\/(?:search|tree|preview|content|download|terminal-target)$/u.test(url.pathname)) {

@@ -485,15 +485,20 @@ it('drains a compatible queued prompt without closing the SDK stream of its back
 describe('MCP servers for a thread', () => {
   it('restarts the agent, in the same conversation, only when its servers changed', async () => {
     const launches: string[][] = []
+    const hidden: Array<string[] | undefined> = []
+    const texts: string[] = []
     const resumes: Array<string | undefined> = []
     harness = await serve({ port, databasePath: join(dir, 'test.sqlite'), resolveDriver: () => ({
       kind: 'claude',
       async probe() { return { status: 'ready' } },
       async create(config) {
         launches.push((config.mcpServers ?? []).map(server => server.name))
+        hidden.push(config.hiddenSkills)
         return {
+          availableSkills: () => ['net-mend', 'tide-check'],
           async *startTurn(input) {
             resumes.push(input.providerSessionId)
+            texts.push(input.text)
             if (!input.providerSessionId) yield { type: 'session-bound', providerSessionId: 'mcp-native-thread' }
             yield { type: 'turn-complete', tokensIn: 1, tokensOut: 1, costMicros: 0 }
           },
@@ -522,6 +527,18 @@ describe('MCP servers for a thread', () => {
       await turn()
       expect(launches).toEqual([['tracker', 'database'], ['tracker']])
       expect(resumes).toEqual([undefined, 'mcp-native-thread', 'mcp-native-thread'])
+      // A hidden skill reaches the agent the same way, and what it listed stays known.
+      await send({ type: 'session.skill.set', sessionId, name: 'net-mend', enabled: false })
+      await turn()
+      expect(hidden).toEqual([undefined, undefined, ['net-mend']])
+      expect(texts.at(-1)).toStartWith('Go\n\nThe user turned these skills off for this thread.')
+      expect(texts.at(-1)).toContain('listed earlier: net-mend.')
+      await turn()
+      expect(texts.at(-1)).toBe('Go')
+      expect(hidden).toHaveLength(3)
+      expect(runtime.availableSkills(sessionId)).toEqual(['net-mend', 'tide-check'])
+      await runtime.stopSession(sessionId)
+      expect(await (await fetch(`http://127.0.0.1:${port}/threads/commands?session=${sessionId}`)).json()).toMatchObject({ skills: ['net-mend', 'tide-check'] })
     }
     finally { client.close() }
   }, 20_000)

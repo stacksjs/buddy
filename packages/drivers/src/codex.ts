@@ -244,6 +244,8 @@ function scopedThreadConfig(config: DriverConfig, extra?: Record<string, unknown
   // Scope ownership to commands run by the thread, through Codex's shell policy.
   const overrides = { ...extra }
   if (config.previewOwner) overrides[`shell_environment_policy.set.${PREVIEW_THREAD_ENV}`] = config.previewOwner
+  // The thread's own layer sits above the user's config.toml, so a name here hides the skill either way.
+  if (config.hiddenSkills?.length) overrides.skills = { config: config.hiddenSkills.map(name => ({ name, enabled: false })) }
   return Object.keys(overrides).length ? { config: overrides } : {}
 }
 
