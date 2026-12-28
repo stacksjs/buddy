@@ -3,10 +3,13 @@ name: Release
 # A tag ships everything at once: the Mac installer, the phone app to TestFlight,
 # and a GitHub release whose notes are written from the commits. Pantry signs,
 # uploads and publishes. The release appears only once both apps are through.
+# Started by hand, it sends the phone app alone to TestFlight, to try a version
+# before it is tagged.
 on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,6 +21,7 @@ concurrency:
 jobs:
   macos:
     name: Mac installer
+    if: github.event_name == 'push'
     runs-on: macos-15
     timeout-minutes: 30
 
@@ -48,7 +52,7 @@ jobs:
         with:
           name: release-macos
           path: |
-            storage/framework/desktop-dmg/Harness-*.dmg
+            storage/framework/desktop-dmg/Buddy-*.dmg
             storage/framework/desktop-dmg/update.json
           if-no-files-found: error
           retention-days: 7
@@ -58,7 +62,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      BUNDLE_ID: com.stacksjs.harness
+      BUNDLE_ID: sh.buddy.mobile
       # Apple refuses a build number it has seen for a version. A rerun keeps its
       # number, and Pantry then takes the build already uploaded.
       STACKS_IOS_BUILD_NUMBER: ${{ github.run_number }}
@@ -77,7 +81,12 @@ jobs:
           install: 'false'
 
       - name: Verify Release Version
-        run: test "v$(bun -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+        id: version
+        run: |
+          version=$(bun -p "require('./package.json').version")
+          # Without a pushed tag, one in this checkout alone marks where the notes end.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then test "v$version" = "$GITHUB_REF_NAME"; else git tag "v$version"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
@@ -110,6 +119,7 @@ jobs:
       - name: Archive and Sign
         id: archive
         env:
+          VERSION: ${{ steps.version.outputs.version }}
           SIGN_ID: ${{ steps.pantry.outputs.apple-signing-identity }}
           PROFILE_PATH: ${{ steps.pantry.outputs.apple-signing-provisioning-profile }}
         run: |
@@ -125,8 +135,8 @@ jobs:
             cp "$PROFILE_PATH" "$directory/$profile_uuid.mobileprovision"
           done
 
-          archive="$RUNNER_TEMP/Harness.xcarchive"
-          xcodebuild archive -project storage/framework/mobile/ios/Harness.xcodeproj -scheme Harness \
+          archive="$RUNNER_TEMP/Buddy.xcarchive"
+          xcodebuild archive -project storage/framework/mobile/ios/Buddy.xcodeproj -scheme Buddy \
             -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
             DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$SIGN_ID" \
             PROVISIONING_PROFILE_SPECIFIER="$profile_name"
@@ -141,10 +151,9 @@ jobs:
             -c "Add :provisioningProfiles:$BUNDLE_ID string $profile_name" "$options"
           xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export"
 
-          plist="$archive/Products/Applications/Harness.app/Info.plist"
-          test "v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$GITHUB_REF_NAME"
+          plist="$archive/Products/Applications/Buddy.app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$VERSION"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = "$STACKS_IOS_BUILD_NUMBER"
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           echo "ipa=$(find "$RUNNER_TEMP/export" -name '*.ipa' | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Deliver to TestFlight
@@ -152,12 +161,12 @@ jobs:
         with:
           version: '0.11.231'
           install: 'false'
-          release-tag: ${{ github.ref_name }}
+          release-tag: v${{ steps.version.outputs.version }}
           release-app-store: 'true'
           release-app-store-platform: ios
           release-app-store-package: ${{ steps.archive.outputs.ipa }}
           release-app-store-bundle-id: ${{ env.BUNDLE_ID }}
-          release-app-store-version: ${{ steps.archive.outputs.version }}
+          release-app-store-version: ${{ steps.version.outputs.version }}
           release-app-store-build-number: ${{ env.STACKS_IOS_BUILD_NUMBER }}
           release-app-store-retry-existing: 'true'
           release-app-store-testflight-group: Internal Testers
