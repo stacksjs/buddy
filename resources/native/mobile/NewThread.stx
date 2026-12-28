@@ -1,0 +1,93 @@
+<script client>
+import type { CompanionAgent, CompanionHost } from '../harness-client'
+import { activeHost, command, host, openHost, readAgents } from '../harness-client'
+
+const lastChoice = 'harness-new-thread'
+const entry = activeHost()
+const projects = state<CompanionHost['projects']>([])
+const agents = state<CompanionAgent[]>([])
+const project = state<number | null>(null)
+const agent = state('')
+const message = state('')
+const problem = state('')
+const loading = state(true)
+const busy = state(false)
+
+async function load(): Promise<void> {
+  if (!entry) return
+  try {
+    const { details, profileId } = await openHost(entry)
+    if (profileId === null) return
+    const held = host().snapshots.get<{ project?: number, agent?: string }>(lastChoice)
+    const found = details.projects.filter(item => item.profileId === profileId)
+    projects.set(found)
+    project.set((found.find(item => item.id === held?.project && item.trusted) ?? found.find(item => item.trusted))?.id ?? null)
+    const offered = await readAgents(entry, profileId)
+    agents.set(offered)
+    agent.set((offered.find(item => item.key === held?.agent) ?? offered[0])?.key ?? '')
+    if (!found.length) problem.set('Add a project on your computer first.')
+    else if (!offered.length) problem.set('Set up an agent on your computer first.')
+  }
+  catch (error) { problem.set((error as Error).message) }
+  finally { loading.set(false) }
+}
+
+async function create(): Promise<void> {
+  const chosen = agents().find(item => item.key === agent())
+  const text = message().trim()
+  if (!entry || busy() || !chosen || project() === null) return
+  if (!text) return problem.set('Write a message to start with.')
+  busy.set(true)
+  problem.set('')
+  try {
+    const { threadId } = await command(entry, {
+      type: 'session.create', workspaceId: project()!, driverKind: chosen.driverKind,
+      ...(chosen.providerInstanceId !== undefined && { providerInstanceId: chosen.providerInstanceId }),
+      ...(chosen.model && { model: chosen.model }),
+    })
+    if (!threadId) throw new Error('Your computer did not open the thread.')
+    await host().snapshots.set(lastChoice, { project: project(), agent: chosen.key })
+    // The thread exists now. Its screen shows why, if the message did not go.
+    await command(entry, { type: 'session.turn.start', sessionId: threadId, text }).catch(() => host().snapshots.set(`harness-draft-${threadId}`, text))
+    host().navigation.back()
+    host().navigation.open(`/threads/${threadId}`)
+  }
+  catch (error) { problem.set((error as Error).message) }
+  finally { busy.set(false) }
+}
+
+onMount(() => {
+  host().navigation.setOptions({ title: 'New thread' })
+  void load()
+})
+</script>
+
+<KeyboardAvoidingView class="flex-1 bg-stone-50 dark:bg-[#121316]">
+  <ScrollView class="flex-1" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+    <View class="gap-6 px-5 pb-10 pt-4">
+      <TextInput testID="message" multiline autoFocus class="min-h-32 rounded-2xl bg-white p-4 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" placeholder="What should the agent do?" accessibilityLabel="Message" :value="message()" @input="message.set($event.text)" />
+      <Text :if="problem()" testID="problem" class="text-sm text-red-700 dark:text-red-300" accessibilityRole="alert" :text="problem()"></Text>
+      <Pressable testID="create" class="min-h-12 items-center justify-center rounded-full bg-neutral-900 dark:bg-white" accessibilityRole="button" :disabled="busy() || loading() || !agent() || project() === null" @click="create()">
+        <Text class="text-base font-semibold text-white dark:text-neutral-900" :text="busy() ? 'Starting' : 'Start thread'"></Text>
+      </Pressable>
+      <ActivityIndicator :if="loading()" />
+      <View :if="projects().length">
+        <Text class="pb-2 text-sm font-medium text-neutral-700 dark:text-neutral-200" accessibilityRole="header">Project</Text>
+        <Pressable :for="item in projects()" :key="item.id" class="min-h-12 flex-row items-center justify-between gap-3" accessibilityRole="radio" :accessibilityState="{ checked: project() === item.id, disabled: !item.trusted }" :accessibilityLabel="item.trusted ? item.name : item.name + ', trust it on your computer first'" :disabled="!item.trusted" @click="project.set(item.id)">
+          <View class="flex-1">
+            <Text class="text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="item.name"></Text>
+            <Text :if="!item.trusted" class="text-sm text-neutral-500 dark:text-neutral-400">Trust it on your computer first</Text>
+          </View>
+          <Icon :if="project() === item.id" symbol="checkmark" class="text-neutral-900 dark:text-white" />
+        </Pressable>
+      </View>
+      <View :if="agents().length">
+        <Text class="pb-2 text-sm font-medium text-neutral-700 dark:text-neutral-200" accessibilityRole="header">Agent</Text>
+        <Pressable :for="item in agents()" :key="item.key" class="min-h-12 flex-row items-center justify-between gap-3" accessibilityRole="radio" :accessibilityState="{ checked: agent() === item.key }" :accessibilityLabel="item.label" @click="agent.set(item.key)">
+          <Text class="flex-1 text-base text-neutral-900 dark:text-white" :text="item.label"></Text>
+          <Icon :if="agent() === item.key" symbol="checkmark" class="text-neutral-900 dark:text-white" />
+        </Pressable>
+      </View>
+    </View>
+  </ScrollView>
+</KeyboardAvoidingView>

@@ -1,0 +1,70 @@
+<script client>
+import { host, hostAddress, pairHost, pairingLink } from '../harness-client'
+
+const address = state('')
+const code = state('')
+const problem = state('')
+const busy = state(false)
+
+async function pair(url: string, secret: string, environment?: string): Promise<void> {
+  if (busy()) return
+  busy.set(true)
+  problem.set('')
+  try {
+    await pairHost(url, secret, environment)
+    void host().haptics.notification('success')
+    host().navigation.back()
+  }
+  catch (error) {
+    problem.set((error as Error).message)
+    void host().haptics.notification('error')
+  }
+  finally { busy.set(false) }
+}
+
+async function scan(): Promise<void> {
+  problem.set('')
+  try {
+    const result = await host().qrScanner!.scan()
+    if (result?.cancelled || !result?.value) return
+    const link = pairingLink(result.value)
+    if (!link) return problem.set('This is not a Harness pairing code.')
+    await pair(link.url, link.code, link.environment)
+  }
+  catch { problem.set('The camera could not be opened. Enter the address and code instead.') }
+}
+
+function submit(): void {
+  const link = pairingLink(address())
+  if (link) return void pair(link.url, link.code, link.environment)
+  const url = hostAddress(address())
+  if (!url) return problem.set('Enter the address Harness shows on your computer.')
+  if (!code().trim()) return problem.set('Enter the code shown on your computer.')
+  void pair(url, code())
+}
+
+onMount(() => { host().navigation.setOptions({ title: 'Pair a computer' }) })
+</script>
+
+<KeyboardAvoidingView class="flex-1 bg-stone-50 dark:bg-[#121316]">
+  <ScrollView class="flex-1" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+    <View class="gap-6 px-5 pb-10 pt-5">
+      <Text class="text-base text-neutral-600 dark:text-neutral-300">On your computer, start Harness with remote access on, then open Settings and create a pairing code.</Text>
+      <Pressable :if="host().qrScanner" testID="scan" class="min-h-12 items-center justify-center rounded-full bg-neutral-900 dark:bg-white" accessibilityRole="button" :disabled="busy()" @click="scan()">
+        <Text class="text-base font-semibold text-white dark:text-neutral-900">Scan the QR code</Text>
+      </Pressable>
+      <View class="gap-2">
+        <Text class="text-sm font-medium text-neutral-700 dark:text-neutral-200">Address or pairing link</Text>
+        <TextInput testID="address" class="min-h-12 rounded-xl bg-white px-4 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" placeholder="192.168.1.20:3000" accessibilityLabel="Address or pairing link" keyboardType="url" autoCapitalize="none" :autoCorrect="false" :value="address()" @input="address.set($event.text)" />
+      </View>
+      <View :if="!pairingLink(address())" class="gap-2">
+        <Text class="text-sm font-medium text-neutral-700 dark:text-neutral-200">Code</Text>
+        <TextInput testID="code" class="min-h-12 rounded-xl bg-white px-4 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" placeholder="Code from your computer" accessibilityLabel="Pairing code" autoCapitalize="characters" :autoCorrect="false" :value="code()" @input="code.set($event.text)" />
+      </View>
+      <Text :if="problem()" testID="problem" class="text-sm text-red-700 dark:text-red-300" accessibilityRole="alert" :text="problem()"></Text>
+      <Pressable testID="submit" class="min-h-12 items-center justify-center rounded-full border border-neutral-300 dark:border-neutral-600" accessibilityRole="button" :disabled="busy()" @click="submit()">
+        <Text class="text-base font-semibold text-neutral-900 dark:text-white" :text="busy() ? 'Pairing' : 'Pair'"></Text>
+      </Pressable>
+    </View>
+  </ScrollView>
+</KeyboardAvoidingView>
