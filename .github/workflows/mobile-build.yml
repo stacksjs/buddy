@@ -2,22 +2,16 @@ name: Mobile development builds
 
 on:
   workflow_dispatch:
-    inputs:
-      android_craft_revision:
-        description: Full Craft commit SHA for an Android attachment run from source
-        type: string
-        required: false
-      android_thread_alert:
-        description: Verify a thread notification tap from Android's notification shade
-        type: boolean
-        default: false
   push:
     branches: [main]
     paths:
       - '.github/workflows/mobile-build.yml'
       - 'config/mobile.ts'
-      - 'scripts/drive-android-startup.ts'
-      - 'scripts/drive-ios-offline.ts'
+      - 'resources/native/**'
+      - 'packages/server/src/companion.ts'
+      - 'packages/contract/src/companion.ts'
+      - 'scripts/drive-companion-*.ts'
+      - 'scripts/support/companion-host.ts'
       - 'config/deps.ts'
       - 'package.json'
       - 'bun.lock'
@@ -38,12 +32,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(inputs.android_craft_revision
-          && '[{"platform":"android","runner":"ubuntu-24.04"}]'
-          || '[{"platform":"android","runner":"ubuntu-24.04"},{"platform":"ios","runner":"xcode-27"}]') }}
-    env:
-      HARNESS_MOBILE_URL: http://127.0.0.1:3789
+        include:
+          - { platform: android, runner: ubuntu-24.04 }
+          - { platform: ios, runner: xcode-27 }
     steps:
       - uses: actions/checkout@v4
       - uses: pantry-pm/pantry/packages/action@485c7b102fe14f8af00b57441a13dc3daa1505e7 # v0.10.39
@@ -52,31 +43,6 @@ jobs:
           install: 'false'
       - run: test "$(bun --version)" = 1.3.14
       - run: bun install --frozen-lockfile
-
-      - name: Verify the requested Craft source revision
-        if: matrix.platform == 'android' && inputs.android_craft_revision
-        env:
-          CRAFT_REVISION: ${{ inputs.android_craft_revision }}
-        run: |
-          if [[ ! "$CRAFT_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
-            echo 'Use a full Craft commit SHA.' >&2
-            exit 1
-          fi
-
-      - uses: actions/checkout@v4
-        if: matrix.platform == 'android' && inputs.android_craft_revision
-        with:
-          repository: craft-native/craft
-          ref: ${{ inputs.android_craft_revision }}
-          path: .craft-android-source
-          persist-credentials: false
-
-      - name: Install Craft Android source dependencies
-        if: matrix.platform == 'android' && inputs.android_craft_revision
-        working-directory: .craft-android-source
-        run: |
-          bun install --frozen-lockfile
-          echo "CRAFT_ANDROID_SRC=$PWD/packages/android/src/index.ts" >> "$GITHUB_ENV"
 
       - name: Build and verify Android debug APK
         if: matrix.platform == 'android'
@@ -117,69 +83,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # Use the source driver until the published SDK includes the iOS Photos fix.
-      - uses: actions/checkout@v4
+      - name: Walk through the app on an iPhone
         if: matrix.platform == 'ios'
-        with:
-          repository: craft-native/craft
-          ref: 1aacb8974edb6e7de25eb824b5f3ecd20aea345b
-          path: .craft-ios-driver-source
-          persist-credentials: false
-
-      - name: Verify offline attachments in the installed iOS app
-        if: matrix.platform == 'ios'
-        env:
-          CRAFT_IOS_DRIVER_SRC: ${{ github.workspace }}/.craft-ios-driver-source/packages/ios/src/testing.ts
         run: |
-          set -o pipefail
-          artifacts="$RUNNER_TEMP/harness-ios-offline"
-          mkdir -p "$artifacts"
-          bun --config=/dev/null scripts/drive-ios-offline.ts \
-            "$RUNNER_TEMP/harness-ios-derived/Build/Products/Debug-iphonesimulator/Harness.app" \
-            "$artifacts" 2>&1 | tee "$artifacts/driver.log"
+          bun --config=/dev/null scripts/drive-companion-ios.ts \
+            "$RUNNER_TEMP/harness-ios-derived/Build/Products/Debug-iphonesimulator/Harness.app" "$RUNNER_TEMP/harness-companion"
 
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.platform == 'ios'
-        with:
-          name: harness-ios-offline
-          path: ${{ runner.temp }}/harness-ios-offline/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Launch the installed APK on Android
+      - name: Walk through the app on Android
         if: matrix.platform == 'android'
-        env:
-          VERIFY_THREAD_ALERT: ${{ inputs.android_thread_alert }}
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          fixture_args=()
-          if [[ -n "${CRAFT_ANDROID_SRC:-}" ]]; then
-            fixture_args+=(--offline-file)
-          fi
-          if [[ "$VERIFY_THREAD_ALERT" == 'true' ]]; then
-            fixture_args+=(--thread-alert)
-          fi
-          bun --config=/dev/null scripts/drive-android-startup.ts \
-            "$RUNNER_TEMP/harness-mobile/Harness-debug.apk" "$RUNNER_TEMP/harness-android-startup" "${fixture_args[@]}"
+          bun --config=/dev/null scripts/drive-companion-android.ts \
+            "$RUNNER_TEMP/harness-mobile/Harness-debug.apk" "$RUNNER_TEMP/harness-companion"
 
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.platform == 'android'
+        if: always()
         with:
-          name: harness-android-startup
-          path: |
-            ${{ runner.temp }}/harness-android-startup/android-startup.png
-            ${{ runner.temp }}/harness-android-startup/android-startup.xml
-            ${{ runner.temp }}/harness-android-startup/android-composer-*.png
-            ${{ runner.temp }}/harness-android-startup/android-composer-*.xml
-            ${{ runner.temp }}/harness-android-startup/android-turn-*.png
-            ${{ runner.temp }}/harness-android-startup/android-turn-*.xml
-            ${{ runner.temp }}/harness-android-startup/android-offline-*.png
-            ${{ runner.temp }}/harness-android-startup/android-offline-*.xml
-            ${{ runner.temp }}/harness-android-startup/android-alert-*.png
-            ${{ runner.temp }}/harness-android-startup/android-alert-*.xml
-            ${{ runner.temp }}/harness-android-startup/android-emulator.json
-            ${{ runner.temp }}/harness-android-startup/emulator.log
+          name: harness-companion-${{ matrix.platform }}
+          path: ${{ runner.temp }}/harness-companion/
           if-no-files-found: ignore
           retention-days: 7
