@@ -77,6 +77,8 @@ try {
   }
 
   await ask('List my products')
+  // The reason is too long for a topic, so the heading names who asks.
+  await card.getByRole('heading', { name: 'Question Claude Code needs an answer' }).waitFor()
   const field = card.locator('input[data-question-answer]')
   assert.equal(await field.getAttribute('type'), 'password')
   await card.getByText('The agent\'s reason: "To list your products. Find it under Developers in Stripe."').waitFor()

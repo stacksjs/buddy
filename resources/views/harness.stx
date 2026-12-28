@@ -7594,6 +7594,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const codexUsageAccounts = state([])
   const activeDriverValue = state(sessionProviderInstanceId === null ? sessionDriver : `${sessionDriver}:${sessionProviderInstanceId}`)
   const currentDriver = derived(() => activeDriverValue().split(':')[0])
+  const askingAgent = derived(() => (currentDriver() === 'acp' && activeAgentName) || DRIVER_LABELS[currentDriver()] || 'The agent')
   const appliedModelSelection = state(initialModelSelection)
   const activeModel = state(initialSessionModel)
   const activeModelName = state(initialSessionModelName)

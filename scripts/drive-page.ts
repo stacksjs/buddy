@@ -3452,11 +3452,13 @@ check('reloading retains the settled approval outcomes and reviewed action', awa
 await page.locator('[data-session-state][data-state="idle"]').waitFor({ state: 'attached' })
 await promptBox.fill('exercise structured questions')
 await page.click('[data-send]')
-const question = page.getByRole('form', { name: 'Agent question' })
+const question = page.getByRole('form', { name: /^Question\b/u })
 const firstQuestion = question.getByText('Should this fixture prefer strict schemas or UI flexibility?')
 await firstQuestion.waitFor()
 await page.reload()
 await firstQuestion.waitFor()
+check('the question card is named by the agent’s own topic',
+  await question.locator('[data-question-topic]').textContent() === 'Fixture')
 check('question survives reload and reserves the composer until answered',
   await promptBox.isHidden() && await question.getByRole('button', { name: 'Next' }).isDisabled())
 await capture('question-card-desktop')

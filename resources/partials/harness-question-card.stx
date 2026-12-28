@@ -2,8 +2,11 @@
   @if(!initialInputs.length)hidden@endif :hidden="!inputRequest()"
   class="grid overflow-hidden grid-rows-[auto_minmax(0,1fr)_auto] shrink-0 p-3 max-h-[48dvh] min-w-0 bg-white dark:bg-neutral-900 border border-black/10 rounded-[10px] dark:border-white/15">
   <div class="flex gap-3 items-center justify-between mb-2">
-    <h2 id="agent-question-heading" class="font-semibold text-[12px]">Agent question</h2>
-    <span class="text-[11px] text-neutral-600 dark:text-neutral-400" :hidden="(inputRequest()?.questions.length || 0) < 2"
+    <h2 id="agent-question-heading" class="flex flex-wrap gap-x-2 min-w-0 text-[12px]">
+      <span class="font-semibold">Question</span>
+      <span data-question-topic class="min-w-0 break-words font-normal text-neutral-600 dark:text-neutral-400" :text="questionForm()?.topic() || askingAgent() + ' needs an answer'"></span>
+    </h2>
+    <span class="shrink-0 text-[11px] text-neutral-600 dark:text-neutral-400" :hidden="(inputRequest()?.questions.length || 0) < 2"
       :text="String((questionForm()?.step() || 0) + 1) + ' of ' + inputRequest()?.questions.length"></span>
   </div>
   <div class="overflow-y-auto min-h-0">
@@ -13,7 +16,7 @@
           <span :text="question.question"></span>
           <span :hidden="!question.optional" class="ml-1 font-normal text-[11px] text-neutral-600 dark:text-neutral-400">Optional</span>
         </legend>
-        <div :hidden="!question.header || question.header === question.question" class="mt-1 text-[12px] text-neutral-600 dark:text-neutral-400" :text="question.header"></div>
+        <div :hidden="!questionForm()?.note(question)" class="mt-1 text-[12px] text-neutral-600 dark:text-neutral-400" :text="questionForm()?.note(question)"></div>
         <div class="grid gap-1 mt-2" :hidden="!question.options.length">
           <template :for="(option, optionIndex) in question.options" :key="option.value">
             <label class="flex gap-2 items-start p-2 min-w-0 hover:bg-black/5 dark:hover:bg-white/5 rounded-[6px] cursor-pointer">

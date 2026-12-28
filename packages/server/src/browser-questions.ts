@@ -45,6 +45,26 @@ export function paintQuestionFiles(root: Element | null, sessionId: number, requ
   row.append(list)
 }
 
+/** Longer headers explain the question, so they stay below it. */
+const MAX_TOPIC_LENGTH = 60
+
+/**
+ * The agent's own short topic for a question. Agents without one send
+ * "Question" or "Question 2", or repeat the question itself.
+ *
+ * Adapted from T3 Code pull request #53322 (MIT). See T3CODE-LICENSE.md.
+ */
+export function questionTopic({ header, question }: Pick<InputQuestion, 'header' | 'question'>): string {
+  const topic = header?.trim() ?? ''
+  return topic.length > MAX_TOPIC_LENGTH || topic === question.trim() || /^question(?:\s+\d+)?$/iu.test(topic) ? '' : topic
+}
+
+/** A header too long to be a topic, such as the reason for a secret request. */
+export function questionNote({ header, question }: Pick<InputQuestion, 'header' | 'question'>): string {
+  const note = header?.trim() ?? ''
+  return note.length > MAX_TOPIC_LENGTH && note !== question.trim() ? note : ''
+}
+
 /** State and validation for the stx question card. The template owns the markup. */
 interface DraftAttachment {
   key: string
@@ -260,6 +280,8 @@ export function createQuestionForm({ state, initialRequests, sessionId, focus, h
   if (initial) void restoreFiles(initial)
 
   return {
+    topic: () => current().map(questionTopic)[0] ?? '',
+    note: questionNote,
     request, step, current, hasNext, error, sending, draft, choices, text, isOther, valid, selectOption, shortcut, advance, update,
     attachments, allowsAttachments: questionAllowsAttachments, answerLength: inputAnswerLength,
     pickFiles(question: InputQuestion, event: Event) {
