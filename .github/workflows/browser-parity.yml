@@ -152,6 +152,18 @@ jobs:
         run: bun --config=/dev/null scripts/drive-thread-skills.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/thread-skills
+      # The host renders previews in the runner's own Chrome.
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-browser-profiles.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/browser-profiles
+      - if: ${{ !cancelled() && matrix.browser == 'chromium' && matrix.appearance == 'light' }}
+        working-directory: packages/server
+        run: |
+          bun test --timeout 75000 test/preview-browser.test.ts test/preview-browser-profiles.test.ts
+          bun test --timeout 75000 test/runtime.test.ts -t 'preview'
+        env:
+          HARNESS_TEST_PREVIEW_CHROMIUM: /usr/bin/google-chrome
       - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-mcp-sign-in.ts
         env:
