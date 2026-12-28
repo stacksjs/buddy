@@ -83,4 +83,4 @@ Encrypted ZIP and Office files in previews ([#44008](https://github.com/pingdotg
 
 Voice recordings for models that accept audio ([#55091](https://github.com/pingdotgg/t3code/pull/55091)): no driver sends audio yet.
 
-Installed desktop and phone apps have not been checked against any row above.
+Installed desktop apps have not been checked against any row above. The native phone app covers a small part of T3 Code's mobile app: pairing with a host, the thread list, reading and steering a thread, approvals and questions, and starting a thread. It has no attachments, terminal, files, diffs, or push notifications, and does not open links to threads. News in the background depends on when the phone wakes the app. [Releasing](releasing.md) explains how it reaches TestFlight.
