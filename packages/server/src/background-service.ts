@@ -2,6 +2,7 @@
  * Background host service unit generation for macOS launchd and Linux systemd.
  */
 
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -33,7 +34,10 @@ function escapeXml(value: string): string {
 export function generateBackgroundService(options: ServiceDefinitionOptions): GeneratedServiceUnit {
   const platform = options.platform ?? process.platform
   const home = options.home ?? homedir()
-  const label = options.label ?? 'com.stacksjs.harness'
+  // Buddy was called Harness. A service installed then keeps its name, so the
+  // same one is updated and removed rather than a second host started beside it.
+  const installedBefore = (path: string) => existsSync(join(home, path))
+  const label = options.label ?? (installedBefore('Library/LaunchAgents/com.stacksjs.harness.plist') ? 'com.stacksjs.harness' : 'sh.buddy.host')
   const port = options.port ?? 3948
   const host = options.host ?? '127.0.0.1'
   const logDir = options.logDir ?? join(home, '.harness', 'logs')
@@ -52,7 +56,7 @@ export function generateBackgroundService(options: ServiceDefinitionOptions): Ge
   <array>
     <string>${escapeXml(options.bunPath)}</string>
     <string>./buddy</string>
-    <string>harness:serve</string>
+    <string>host:serve</string>
     <string>--host</string>
     <string>${escapeXml(host)}</string>
     <string>--port</string>
@@ -63,24 +67,25 @@ export function generateBackgroundService(options: ServiceDefinitionOptions): Ge
   <key>KeepAlive</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>${escapeXml(join(logDir, 'harness.out.log'))}</string>
+  <string>${escapeXml(join(logDir, 'buddy.out.log'))}</string>
   <key>StandardErrorPath</key>
-  <string>${escapeXml(join(logDir, 'harness.err.log'))}</string>
+  <string>${escapeXml(join(logDir, 'buddy.err.log'))}</string>
 </dict>
 </plist>
 `
     return { platform: 'darwin', path: plistPath, content }
   }
 
-  const unitPath = join(home, '.config', 'systemd', 'user', 'harness.service')
+  const unitName = installedBefore('.config/systemd/user/harness.service') ? 'harness.service' : 'buddy.service'
+  const unitPath = join(home, '.config', 'systemd', 'user', unitName)
   const content = `[Unit]
-Description=Harness Host Server
+Description=Buddy Host Server
 After=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=${options.workingDirectory}
-ExecStart=${options.bunPath} ./buddy harness:serve --host ${host} --port ${port}
+ExecStart=${options.bunPath} ./buddy host:serve --host ${host} --port ${port}
 Restart=on-failure
 RestartSec=3
 

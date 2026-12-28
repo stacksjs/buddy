@@ -1,10 +1,10 @@
 import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateBackgroundService } from '../src/background-service'
-import { checkFeaturePolicy, checkProviderPolicy, loadEffectivePolicy } from '../src/managed-policy'
+import { checkFeaturePolicy, checkProviderPolicy, defaultManagedPolicyPath, loadEffectivePolicy } from '../src/managed-policy'
 import { inspectStorage, runStorageMaintenance } from '../src/storage-maintenance'
 import { computeQuotaPace, estimateCostMicros } from '../src/usage-pricing'
 
@@ -132,8 +132,8 @@ describe('background service units', () => {
       port: 3948,
       home: '/Users/dev',
     })
-    expect(mac.path).toBe('/Users/dev/Library/LaunchAgents/com.stacksjs.harness.plist')
-    expect(mac.content).toContain('<string>harness:serve</string>')
+    expect(mac.path).toBe('/Users/dev/Library/LaunchAgents/sh.buddy.host.plist')
+    expect(mac.content).toContain('<string>host:serve</string>')
 
     const linux = generateBackgroundService({
       platform: 'linux',
@@ -142,7 +142,31 @@ describe('background service units', () => {
       port: 4000,
       home: '/home/dev',
     })
-    expect(linux.path).toBe('/home/dev/.config/systemd/user/harness.service')
-    expect(linux.content).toContain('ExecStart=/usr/bin/bun ./buddy harness:serve --host 127.0.0.1 --port 4000')
+    expect(linux.path).toBe('/home/dev/.config/systemd/user/buddy.service')
+    expect(linux.content).toContain('ExecStart=/usr/bin/bun ./buddy host:serve --host 127.0.0.1 --port 4000')
+  })
+
+  it('keeps the name of a service installed as Harness', () => {
+    const home = mkdtempSync(join(tmpdir(), 'buddy-service-'))
+    try {
+      const options = { workingDirectory: '/srv/app', bunPath: '/usr/bin/bun', home }
+      for (const [platform, folder, file] of [['darwin', 'Library/LaunchAgents', 'com.stacksjs.harness.plist'], ['linux', '.config/systemd/user', 'harness.service']] as const) {
+        mkdirSync(join(home, folder), { recursive: true })
+        writeFileSync(join(home, folder, file), '')
+        expect(generateBackgroundService({ ...options, platform }).path).toBe(join(home, folder, file))
+      }
+    }
+    finally { rmSync(home, { recursive: true, force: true }) }
+  })
+})
+
+describe('the machine policy', () => {
+  it('still applies from the Harness folder until there is one for Buddy', () => {
+    const earlier = '/Library/Application Support/Harness/policy.json'
+    const current = '/Library/Application Support/Buddy/policy.json'
+    expect(defaultManagedPolicyPath('darwin', () => false)).toBe(current)
+    expect(defaultManagedPolicyPath('darwin', path => path === earlier)).toBe(earlier)
+    expect(defaultManagedPolicyPath('darwin', () => true)).toBe(current)
+    expect(defaultManagedPolicyPath('linux', path => path === '/etc/harness/policy.json')).toBe('/etc/harness/policy.json')
   })
 })

@@ -79,10 +79,14 @@ const DEFAULTS: Omit<EffectiveHarnessPolicy, 'sources' | 'filesLoaded'> = {
   customPricingRates: {},
 }
 
-export function defaultManagedPolicyPath(platform: NodeJS.Platform = process.platform): string {
-  if (platform === 'darwin') return '/Library/Application Support/Harness/policy.json'
-  if (platform === 'win32') return join(process.env.PROGRAMDATA ?? 'C:\\ProgramData', 'Harness', 'policy.json')
-  return '/etc/harness/policy.json'
+export function defaultManagedPolicyPath(platform: NodeJS.Platform = process.platform, exists = existsSync): string {
+  const at = (name: string) => platform === 'darwin'
+    ? `/Library/Application Support/${name}/policy.json`
+    : platform === 'win32'
+      ? join(process.env.PROGRAMDATA ?? 'C:\\ProgramData', name, 'policy.json')
+      : `/etc/${name.toLowerCase()}/policy.json`
+  // Buddy was called Harness. A policy an administrator wrote then still applies.
+  return exists(at('Buddy')) || !exists(at('Harness')) ? at('Buddy') : at('Harness')
 }
 
 export function defaultUserPolicyPath(home = homedir()): string {
@@ -91,7 +95,7 @@ export function defaultUserPolicyPath(home = homedir()): string {
 
 export class PolicyFileError extends Error {
   constructor(readonly path: string, problem: string) {
-    super(`Harness cannot apply the policy in ${path}: ${problem} Correct the file, or remove it to use the defaults.`)
+    super(`Buddy cannot apply the policy in ${path}: ${problem} Correct the file, or remove it to use the defaults.`)
     this.name = 'PolicyFileError'
   }
 }
@@ -247,7 +251,7 @@ export function loadEffectivePolicy(options: {
 }
 
 const refusal = (source: PolicySource, what: string) =>
-  `${source === 'managed' ? 'The policy managed on this machine' : 'Your Harness policy file'} does not allow ${what}.`
+  `${source === 'managed' ? 'The policy managed on this machine' : 'Your Buddy policy file'} does not allow ${what}.`
 
 const featureNames = {
   allowWorkflowWebhooks: 'workflow webhooks',
