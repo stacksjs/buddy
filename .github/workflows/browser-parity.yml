@@ -241,6 +241,14 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-project-tools.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/project-tools
+      - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-inbox.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/inbox
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-licenses.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/licenses
