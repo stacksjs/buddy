@@ -1217,7 +1217,8 @@ defineClientPayload({
       <div id="thread-search-list" data-thread-search-list ref="threadSearchListBox" role="listbox" aria-label="Matching threads" :aria-label="shareSearch() ? 'Matching threads' : 'Recent threads'" :hidden="!threadSearchChoices().length" class="overflow-y-auto mt-2 min-h-0">
         <div :for="group in threadSearchGroups()" :key="group.label" role="group" :aria-label="group.label">
           <p aria-hidden="true" class="px-3 py-1 text-[12px] text-neutral-600 dark:text-neutral-300" :text="group.label"></p>
-          <div :for="result in group.items" :key="result.id" :id="'thread-search-result-' + result.id" data-thread-search-option role="option" :aria-selected="selectedThreadSearchId() === 'thread-search-result-' + result.id ? 'true' : 'false'" @click="chooseThreadSearchResult(result)" class="px-3 py-2 rounded-[6px] cursor-pointer">
+          <div :for="result in group.items" :key="result.id" :id="'thread-search-result-' + result.id" data-thread-search-option role="option" :aria-selected="selectedThreadSearchId() === 'thread-search-result-' + result.id ? 'true' : 'false'" @click="chooseThreadSearchResult(result)" class="relative px-3 py-2 rounded-[6px] cursor-pointer">
+            <a :if="result.href" :href="result.href" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true" class="absolute inset-0"></a>
             <div class="flex gap-2 items-center justify-between">
               <span class="min-w-0 font-medium text-[13px] truncate">
                 <span :if="!result.titleParts" :text="result.title"></span><template :for="(part, partIndex) in result.titleParts || []" :key="partIndex"><mark :if="part.matched" class="font-semibold text-neutral-950 dark:text-neutral-50 bg-transparent" :text="part.text"></mark><span :if="!part.matched" :text="part.text"></span></template>
@@ -2229,6 +2230,7 @@ defineClientPayload({
             </template>
           </ul>
         </div>
+        @include('../partials/harness-host-search')
       </section>
       <section :hidden="settingsSelection() !== 'maintenance'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="maintenance" tabindex="-1">Maintenance</h3>
@@ -5098,6 +5100,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const threadSearchList = useRef('threadSearchListBox')
   const threadSearchResults = state([])
   const threadSearchStatus = state('')
+  const hostSearchGroups = state([])
   const threadSearchIndex = state(0)
   const shareSearch = state('')
   const shareRepository = state('')
@@ -5141,6 +5144,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       { label: 'Actions', items: focusSearchCommands() },
       { label: shareSearch() ? 'Threads' : 'Recent threads', items: results.filter(result => !result.turnId) },
       { label: 'In messages', items: results.filter(result => result.turnId) },
+      ...hostSearchGroups(),
     ].filter(group => group.items.length)
   })
   const threadSearchChoices = derived(() => threadSearchGroups().flatMap(group => group.items))
@@ -8755,6 +8759,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     if (settingsSelection() === 'maintenance' && storageAllowed && !storageBusy()) void readStorage()
     if (settingsSelection() === 'mcp') void refreshMcpServers()
     else closeKiroKeyForm()
+    if (settingsSelection() === 'environments') void changeHostSearch('GET')
+    else clearSearchInvitation()
     if (settingsSelection() === 'trackers') void changeIssueTrackers('GET')
     else trackerToken.set('')
     if (settingsSelection() === 'threads') {
@@ -8981,6 +8987,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     threadSearchTimer?.stop()
     threadSearchRequest?.abort()
     threadSearchResults.set([])
+    hostSearchGroups.set([])
     threadSearchIndex.set(0)
     threadSearchStatus.set('')
     shareSearch.set('')
@@ -9002,6 +9009,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     threadSearchTimer?.stop()
     threadSearchRequest?.abort()
     threadSearchResults.set([])
+    hostSearchGroups.set([])
     threadSearchIndex.set(0)
     threadSearchStatus.set('')
     if (!Number(activeProfile)) return
@@ -9013,6 +9021,10 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const request = new AbortController()
     threadSearchRequest = request
     if (query && !focusSearchCommands().length) threadSearchStatus.set('Searching…')
+    // This host's threads show at once. Other hosts add theirs below.
+    const elsewhere = query
+      ? import(codecUrl).then(tools => tools.searchOtherHosts(Number(activeProfile), query, request.signal)).catch(() => ({ groups: [], problem: 'Could not search other hosts.' }))
+      : null
     try {
       const params = new URLSearchParams({ profile: String(activeProfile), q: query, mode: query ? 'palette' : 'recent' })
       if (!query) {
@@ -9023,7 +9035,12 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       const { results } = await response.json()
       if (request.signal.aborted) return
       threadSearchResults.set(results)
-      threadSearchStatus.set(!query || results.length || focusSearchCommands().length ? '' : 'No matching threads.')
+      if (!query || results.length || focusSearchCommands().length) threadSearchStatus.set('')
+      if (!elsewhere) return
+      const { groups, problem } = await elsewhere
+      if (request.signal.aborted) return
+      hostSearchGroups.set(groups)
+      threadSearchStatus.set(problem || (threadSearchChoices().length ? '' : 'No matching threads.'))
     }
     catch {
       if (!request.signal.aborted && !focusSearchCommands().length) threadSearchStatus.set('Could not search threads. Try again.')
@@ -9032,6 +9049,11 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
 
   async function chooseThreadSearchResult(result) {
     if (!result) return
+    // The link inside opens another host in its own tab, so this one stays put.
+    if (result.href) {
+      closeThreadSearch()
+      return
+    }
     const query = shareSearch()
     closeThreadSearch()
     if (result.focusDirection) { moveWorkspaceFocus(result.focusDirection); return }
@@ -9071,7 +9093,9 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     }
     if (event.key === 'Enter') {
       event.preventDefault()
-      chooseThreadSearchResult(results[threadSearchIndex()])
+      const link = threadSearchList.current?.querySelector('[data-thread-search-option][aria-selected="true"] a')
+      if (link) link.click()
+      else chooseThreadSearchResult(results[threadSearchIndex()])
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
@@ -9361,6 +9385,81 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const teamChoices = () => trackers().accounts.flatMap(account => account.projects.map(team => ({
     value: account.id + ' ' + team.key, label: accountLabel(account) + ' · ' + team.name + ' (' + team.key + ')',
   })))
+
+  const hostSearch = state({ reachable: true, grants: [], hosts: [] })
+  const hostSearchBusy = state(false)
+  const hostSearchError = state('')
+  const hostSearchStatus = state('')
+  const searchHostLink = state('')
+  const searchGrantAddress = state('')
+  const searchInvitation = state('')
+  const searchInvitationInput = useRef('searchInvitationBox')
+  let searchInvitationExpiry = null
+
+  async function changeHostSearch(method, body, removed) {
+    if (!profileSettingsId || !canChangePermissions || hostSearchBusy()) return false
+    hostSearchBusy.set(true)
+    hostSearchError.set('')
+    hostSearchStatus.set('')
+    try {
+      const answer = await (await import(codecUrl)).hostSearchSettings(profileSettingsId, method, body, removed)
+      hostSearch.set(answer)
+      return answer
+    }
+    catch (error) {
+      hostSearchError.set(error.message)
+      return false
+    }
+    finally { hostSearchBusy.set(false) }
+  }
+
+  function clearSearchInvitation() {
+    searchInvitationExpiry?.stop()
+    searchInvitationExpiry = null
+    searchInvitation.set('')
+  }
+
+  async function connectSearchHost() {
+    if (!await changeHostSearch('POST', { link: searchHostLink() })) return
+    searchHostLink.set('')
+    hostSearchStatus.set('Search threads now includes this host.')
+  }
+
+  async function createSearchLink() {
+    clearSearchInvitation()
+    const answer = await changeHostSearch('POST', { address: searchGrantAddress() })
+    if (!answer) return
+    searchInvitation.set(answer.link)
+    searchInvitationExpiry = useTimeout(clearSearchInvitation, Math.max(0, answer.expiresAt - Date.now()))
+  }
+
+  async function copySearchInvitation(event) {
+    try {
+      await composerDraftTools.writeClipboardText(event.currentTarget, searchInvitation(), desktop()?.clipboard)
+      hostSearchStatus.set('Search link copied.')
+    }
+    catch {
+      searchInvitationInput.current?.select()
+      hostSearchStatus.set('Select and copy the search link.')
+    }
+  }
+
+  async function disconnectSearchHost(host) {
+    if (await stxConfirm(`Stop searching ${host.label}? You need a new link from that host to search it again.`, { confirmText: 'Remove host', cancelText: 'Keep host' })
+      && await changeHostSearch('DELETE', undefined, { host: host.id })) hostSearchStatus.set(host.label + ' removed.')
+  }
+
+  async function revokeSearchGrant(grant) {
+    if (!await stxConfirm(`Stop ${grant.label} from searching this host? It takes effect right away, and any unused search link stops working.`, { confirmText: 'Revoke search', cancelText: 'Keep search' })
+      || !await changeHostSearch('DELETE', undefined, { grant: grant.id })) return
+    clearSearchInvitation()
+    hostSearchStatus.set(grant.label + ' can no longer search this host.')
+  }
+
+  function searchGrantUse(grant) {
+    const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    return 'Allowed ' + date.format(grant.createdAt) + (grant.lastUsedAt ? '. Last searched ' + date.format(grant.lastUsedAt) : '. Not used yet')
+  }
 
   async function changeIssueTrackers(method, body, account) {
     if (!profileSettingsId || !canChangePermissions || trackerBusy()) return false

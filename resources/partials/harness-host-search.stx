@@ -1,0 +1,51 @@
+{{-- Which hosts may search each other's threads. Off until someone creates a link on the host being searched. --}}
+@if(canChangePermissions && profileSettingsId)
+  <div data-host-search class="mt-8">
+    <h4 class="font-medium text-[13px]">Search across hosts</h4>
+    <p class="mb-3 mt-1 text-neutral-600 text-xs dark:text-neutral-300">Search threads can include threads from your other hosts. Each host decides who may search it, one profile at a time.</p>
+    <p role="alert" hidden :hidden="!hostSearchError()" :text="hostSearchError()" class="mb-3 text-red-700 text-xs dark:text-red-300"></p>
+    <p role="status" hidden :hidden="!hostSearchStatus()" :text="hostSearchStatus()" class="mb-3 text-xs"></p>
+    <form data-search-host-connect @submit.prevent="connectSearchHost" class="grid gap-2 mb-3">
+      <label for="search-host-link" class="font-medium text-[13px]">Search another host from {{ profileSettingsName }}</label>
+      <input id="search-host-link" type="url" inputmode="url" required maxlength="600" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="search-host-link-help" :value="searchHostLink()" @input="searchHostLink.set($event.currentTarget.value)" class="px-3 min-h-11 min-w-0 text-[13px] bg-transparent border border-black/15 rounded-md dark:border-white/20" />
+      <p id="search-host-link-help" class="text-neutral-600 text-xs dark:text-neutral-300">Paste a search link from the other host. Every device that uses this host then sees its results.</p>
+      <button type="submit" :disabled="hostSearchBusy() || !searchHostLink().trim()" class="justify-self-start px-3 min-h-11 font-medium text-xs hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Search this host</button>
+    </form>
+    <ul data-search-hosts aria-label="Hosts this one searches" hidden :hidden="!hostSearch().hosts.length" class="grid gap-2 mb-6 p-0 list-none">
+      <template :for="host in hostSearch().hosts" :key="host.id">
+        <li class="flex gap-3 items-center p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+          <div class="flex-1 min-w-0">
+            <p class="break-words font-medium text-[13px]" :text="host.label"></p>
+            <p class="break-all text-[12px] text-neutral-600 dark:text-neutral-300" :text="host.origin"></p>
+          </div>
+          <button type="button" class="px-3 min-h-11 text-[12px]" :aria-label="'Stop searching ' + host.label" :disabled="hostSearchBusy()" @click="disconnectSearchHost(host)">Remove</button>
+        </li>
+      </template>
+    </ul>
+    <p hidden :hidden="hostSearch().reachable" class="text-neutral-600 text-xs dark:text-neutral-300">To let another host search this one, start Harness with remote access.</p>
+    <form data-search-grant hidden :hidden="!hostSearch().reachable" @submit.prevent="createSearchLink" class="grid gap-2 mb-3 mt-6">
+      <label for="search-grant-address" class="font-medium text-[13px]">Let another host search {{ profileSettingsName }}</label>
+      <input id="search-grant-address" type="url" inputmode="url" required maxlength="300" placeholder="https://harness.example.net" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="search-grant-help" :value="searchGrantAddress()" @input="searchGrantAddress.set($event.currentTarget.value)" class="px-3 min-h-11 min-w-0 text-[13px] bg-transparent border border-black/15 rounded-md dark:border-white/20" />
+      <p id="search-grant-help" class="text-neutral-600 text-xs dark:text-neutral-300">Enter the address the other host uses to reach this one. It can read thread titles, project names, and matching text from messages in this profile. It cannot open threads, read files, or send messages.</p>
+      <button type="submit" :disabled="hostSearchBusy() || !searchGrantAddress().trim()" class="justify-self-start px-3 min-h-11 font-medium text-xs hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Create search link</button>
+    </form>
+    <div hidden :hidden="!searchInvitation()" class="mb-3">
+      <div class="flex flex-wrap gap-2 items-start">
+        <input aria-label="One-time search link" ref="searchInvitationBox" :value="searchInvitation()" readonly class="flex-1 px-3 min-h-11 min-w-0 text-xs bg-neutral-50 dark:bg-neutral-950 border border-black/15 rounded-md dark:border-white/20">
+        <button type="button" @click="copySearchInvitation" class="px-3 min-h-11 text-[12px] border border-black/15 rounded-lg dark:border-white/20">Copy link</button>
+      </div>
+      <p class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">This link works once and expires after five minutes.</p>
+    </div>
+    <ul data-search-grants aria-label="Hosts that can search this one" hidden :hidden="!hostSearch().grants.length" class="grid gap-2 p-0 list-none">
+      <template :for="grant in hostSearch().grants" :key="grant.id">
+        <li class="flex gap-3 items-center p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+          <div class="flex-1 min-w-0">
+            <p class="break-words font-medium text-[13px]" :text="grant.label"></p>
+            <p class="break-words text-[12px] text-neutral-600 dark:text-neutral-300" :text="searchGrantUse(grant)"></p>
+          </div>
+          <button type="button" class="px-3 min-h-11 text-[12px] text-red-700 dark:text-red-300" :aria-label="'Revoke search for ' + grant.label" :disabled="hostSearchBusy()" @click="revokeSearchGrant(grant)">Revoke</button>
+        </li>
+      </template>
+    </ul>
+  </div>
+@endif

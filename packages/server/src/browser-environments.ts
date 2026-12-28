@@ -101,9 +101,11 @@ export function forgetEnvironmentRoute(view: Window, id: string, origin: string)
   view.localStorage.setItem(directoryKey, JSON.stringify(entries))
 }
 
-export function environmentRouteHref(id: string, origin: string): string {
+export function environmentRouteHref(id: string, origin: string, thread?: { id: number, turnId?: number }): string {
   const address = new URL(environmentOpenPath, origin)
   address.searchParams.set('environment', id)
+  if (thread) address.searchParams.set('thread', String(thread.id))
+  if (thread?.turnId) address.searchParams.set('turn', String(thread.turnId))
   return address.href
 }
 
