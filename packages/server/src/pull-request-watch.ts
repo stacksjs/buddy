@@ -202,7 +202,7 @@ export interface PullRequestWatcherOptions {
   store: PullRequestWatchStore
   /** Where to read from, `null` to wait, or `undefined` when the thread or its link is gone. */
   target: (watch: PullRequestWatch) => { path: string, pull: RepositoryPullRequest } | null | undefined
-  deliver: (sessionId: number, message: string) => Promise<void>
+  deliver: (sessionId: number, message: string, about: { repository: string, number: number, ended: boolean }) => Promise<void>
   read?: typeof readWatchedPullRequest
   interval?: number
 }
@@ -230,7 +230,7 @@ export function watchPullRequests(options: PullRequestWatcherOptions) {
         if (abort.signal.aborted || !store.has(watch.sessionId, watch)) continue
         const { message, ended, next } = evaluatePullRequestWatch(watch, pull)
         // Recorded only once the thread has the message, so a refused one is sent on the next pass.
-        if (message) await deliver(watch.sessionId, message)
+        if (message) await deliver(watch.sessionId, message, { repository: watch.repository, number: watch.number, ended })
         if (ended) store.stop(watch)
         else store.save(watch, next)
       }

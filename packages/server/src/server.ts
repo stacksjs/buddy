@@ -48,6 +48,7 @@ import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
 import { respondMcpSignIn } from './mcp-sign-in-http'
 import { IssueTrackerAccounts } from './issue-tracker-accounts'
+import { MilestoneHub } from './milestones'
 import { connectAgentPath, declineSignIn, isOutsideAgentAccess, outsideAgentsPath, readSignIn, respondAgentSignIn, respondOutsideAgents, signInRequired } from './outside-agents'
 import { HOST_SEARCH_CONNECT_PATH, HOST_SEARCH_PATH, respondSearchSettings, respondToSearchingHost, SearchHosts } from './host-search'
 import { probeJiraAccount } from './jira-issues'
@@ -554,7 +555,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     },
   })
   let workflowTurnChanged: (() => void) | undefined
+  const milestones = new MilestoneHub(threadId => engine.current.workspaces.get(engine.current.sessions.get(threadId)?.workspaceId ?? 0)?.profileId)
   const agentTools = new AgentTools({
+    milestones,
     state: () => engine.current,
     origin: () => 'http://' + (hostname === '0.0.0.0' ? '127.0.0.1' : hostname === '::' ? '[::1]' : hostname.includes(':') ? `[${hostname}]` : hostname) + ':' + server.port,
     ceiling: permissionCeiling,
@@ -2216,6 +2219,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     const changedProfiles = new Set<number>()
     let reschedule = false
     for (const event of events) {
+      milestones.handle(event)
       if (event.payload.type === 'queue.removed' || (event.payload.type === 'turn.steer.resolved' && event.payload.outcome === 'delivered'))
         projectSetup.takeHostMessage(event.payload.id)
       if (event.payload.type === 'profile.deleted') {
@@ -2362,7 +2366,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         || (session.fork && session.fork.state !== 'ready')) return null
       return { path: session.worktreePath || workspace.path, pull }
     },
-    deliver: async (sessionId, text) => {
+    deliver: async (sessionId, text, { repository, number, ended }) => {
       const session = engine.current.sessions.get(sessionId)
       // The queue leaves failed and put-away threads alone, and a watch exists to wake them.
       const wake = session && !isTurnActive(session.state) && !session.followUps.entries.length
@@ -2371,6 +2375,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         command: { type: wake ? 'session.turn.start' : 'session.queue.add', sessionId, text } })
       if (closing) return
       broadcast(result.events)
+      milestones.publish('pr.watch_wake', sessionId, { repository, number, watch_ended: ended })
       if (wake) startAcceptedTurn(result.events)
       else advanceFollowUps(sessionId)
     },
@@ -5117,6 +5122,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       clearTimeout(settlementRetry)
       clearInterval(composerStashTimer)
       pullRequestWatcher.close()
+      milestones.close()
       for (const timer of compactTimers.values()) clearTimeout(timer)
       compactTimers.clear()
       const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll(), operationStores.reviewGuides.close()])

@@ -240,6 +240,69 @@ test('only someone at this computer or with its code can approve', async () => {
   expect((await settings(work, 'POST', { access: 'everything' })).status).toBe(400)
 })
 
+test('an agent hears news about its own profile and nothing else', async () => {
+  const agent = await signIn('Listening', onHost(work, 'read'))
+  const ask = (method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) => fetch(base + '/mcp', {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 7, method, params }),
+    headers: { 'authorization': 'Bearer ' + agent.token, 'content-type': 'application/json', ...(typeof params.name === 'string' ? { 'mcp-name': params.name } : {}), ...headers },
+  })
+  const answer = async (...args: Parameters<typeof ask>) => await (await ask(...args)).json() as any
+  expect((agent.client!.getServerCapabilities() as any).extensions).toEqual({ 'io.modelcontextprotocol/events': {} })
+  const listed = (await answer('events/list')).result.events
+  expect(listed.map((event: { name: string }) => event.name)).toEqual(['thread.run_settled', 'thread.needs_input', 'thread.input_resolved', 'pr.watch_wake'])
+  expect(listed[0].delivery).toEqual(['poll', 'push'])
+
+  const name = 'thread.run_settled'
+  const now = (await answer('events/poll', { name })).result
+  expect(now).toMatchObject({ events: [], truncated: false, hasMore: false })
+  const stream = await ask('events/stream', { name, cursor: now.cursor })
+  expect(stream.headers.get('content-type')).toBe('text/event-stream')
+  const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buffered = ''
+  const frame = async () => {
+    while (!buffered.includes('\n\n')) {
+      const { value, done } = await reader.read()
+      if (done) return null
+      buffered += value
+    }
+    const [first] = buffered.split('\n\n')
+    buffered = buffered.slice(first!.length + 2)
+    return JSON.parse(first!.slice('data: '.length))
+  }
+  expect(await frame()).toMatchObject({ method: 'notifications/events/active', params: { cursor: now.cursor, truncated: false, _meta: { 'io.modelcontextprotocol/subscriptionId': 7 } } })
+
+  // A turn in the other profile is not news here.
+  const messenger = await signIn('Messenger', onHost(personal, 'approval-required'))
+  const diary = threads['diary approval-required']!
+  await messenger.call!('thread_send', { thread_id: diary, message: 'Private' })
+  expect(await messenger.call!('thread_wait', { thread_id: diary })).toMatchObject({ finished: true })
+  const own = await signIn('Own', onHost(work, 'approval-required'))
+  const app = threads['app approval-required']!
+  await own.call!('thread_send', { thread_id: app, message: 'Again' })
+  const news = await frame()
+  expect(news).toMatchObject({ method: 'notifications/events/event', params: { name, data: { thread_id: app, title: 'app approval-required', project: 'app', agent: 'claude', link: `${base}/s/${app}`, outcome: 'completed' } } })
+  const polled = (await answer('events/poll', { name, cursor: now.cursor, arguments: { thread_ids: [app] } })).result
+  expect(polled.events).toHaveLength(1)
+  expect(polled.events[0].eventId).toBe(news.params.eventId)
+  expect(JSON.stringify(polled)).not.toContain('Again')
+  expect((await answer('events/poll', { name, cursor: news.params.cursor })).result.events).toEqual([])
+
+  expect((await answer('events/poll', { name, arguments: { thread_ids: [diary] } })).error.code).toBe(-32024)
+  expect((await answer('events/poll', { name: 'thread.deleted' })).error.code).toBe(-32023)
+  expect((await answer('events/poll', { name, arguments: { everything: true } })).error.code).toBe(-32602)
+  expect((await answer('events/subscribe', { name, delivery: { url: 'https://example.com' } })).error.code).toBe(-32026)
+  const mismatched = await ask('events/poll', { name }, { 'mcp-name': 'pr.watch_wake' })
+  expect([mismatched.status, (await mismatched.json() as any).error.code]).toEqual([400, -32020])
+
+  // Ending access ends the stream before it carries anything else.
+  const row = (await (await settings(work)).json()).agents.find((item: { name: string }) => item.name === 'Listening')
+  await settings(work, 'DELETE', undefined, '&agent=' + row.id)
+  await own.call!('thread_send', { thread_id: app, message: 'Unheard' })
+  expect(await frame()).toMatchObject({ method: 'notifications/events/terminated', params: { error: { code: -32024 } } })
+  expect(await frame()).toMatchObject({ id: 7, result: { resultType: 'complete' } })
+  expect(await frame()).toBeNull()
+})
+
 test('revoking ends access at once, even during a wait', async () => {
   const agent = await signIn('Waiting', onHost(work, 'read'))
   const before = (await (await settings(work)).json()).agents

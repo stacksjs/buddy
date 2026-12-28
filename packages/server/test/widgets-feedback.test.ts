@@ -6,20 +6,9 @@ import { join } from 'node:path'
 import { emptyState } from '@harness/engine'
 import { sanitizeDiagnosticText } from '../src/feedback'
 import { HomeWidgetStore } from '../src/home-widgets'
-import { MilestoneHub } from '../src/milestones'
 import { OperationStores, respondOperations } from '../src/operations-http'
 
-describe('milestones, declarative home widgets, and sanitized feedback reports', () => {
-  test('publishes a milestone once and reads from a cursor', () => {
-    const hub = new MilestoneHub()
-    const milestone = { kind: 'pr.woke_thread' as const, profileId: 1, sessionId: 9, summary: 'CI failed on PR #42', actor: { type: 'system' as const }, dedupeKey: 'pr-42-run-1' }
-    expect(hub.publish(milestone)).not.toBeNull()
-    expect(hub.publish(milestone)).toBeNull()
-    const feed = hub.since(0, { profileId: 1 })
-    expect(feed.events).toHaveLength(1)
-    expect(feed.nextCursor).toBe(1)
-  })
-
+describe('declarative home widgets and sanitized feedback reports', () => {
   test('keeps widgets inside their profile', () => {
     using db = new Database(':memory:')
     const widgets = new HomeWidgetStore(db)
