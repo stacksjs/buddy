@@ -1,5 +1,20 @@
 # Changelog
 
+[Compare changes](https://github.com/stacksjs/buddy/compare/v0.13.0...v0.13.1)
+
+## ⚡ Performance Improvements
+
+- **reports**: load only the pull requests a report counts ([b383ffd](https://github.com/stacksjs/buddy/commit/b383ffd)) _(by Chris)_
+- **cli**: read one pull request after a merge ([ccbc7a8](https://github.com/stacksjs/buddy/commit/ccbc7a8)) _(by Chris)_
+
+## 🔧 Chores
+
+- release v0.13.1 ([d3125ad](https://github.com/stacksjs/buddy/commit/d3125ad)) _(by Chris)_
+
+## Contributors
+
+- _Chris_
+
 [Compare changes](https://github.com/stacksjs/buddy/compare/v0.12.0...v0.13.0)
 
 ## ✨ Features
