@@ -157,7 +157,7 @@ try {
   await page.getByRole('button', { name: 'Clear data', exact: true }).click()
   await page.getByText('Cleared what Admin kept.').waitFor()
   await page.getByRole('button', { name: 'Use Admin for new previews' }).click()
-  await listed.getByText('Used for new previews').waitFor()
+  await listed.getByText('Used for new previews').filter({ visible: true }).waitFor()
   await page.goto(`${base}/s/${sessionId}`)
   await page.locator('[data-composer][data-session-online="true"]').waitFor()
   if (!await pane.isVisible()) await page.getByRole('button', { name: 'Open workspace browser' }).click()
