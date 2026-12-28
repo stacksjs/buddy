@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import handleNativeRequest from '../app/Desktop/Agent'
-import { addCheckout, chooseFolder, createWorkspace, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
+import { chooseFolder } from '../app/Desktop/folder-picker'
 import { parseCodexReview } from '../src/ai/providers/codex-cli'
-import { diffLines, fixPlace, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
-import { applyReviewFix, command, commitAppliedFix, loadSaved, recoverReviewFixes, removeFixWorktree, reviewReport, testAppliedFix, testResultLabel, writeSaved } from '../src/runs'
+import { diffLines, fixPlace, gitHubUrl, visibleItems, workKey, type WorkItem } from '../src/runs/model'
+import { addCheckout, applyReviewFix, command, commitAppliedFix, createWorkspace, loadBuddyProjects, loadSaved, recoverReviewFixes, registerBuddyProject, removeFixWorktree, reviewReport, testAppliedFix, testResultLabel, unregisterBuddyProject, writeSaved } from '../src/runs'
+import { github, githubRepository } from '../src/git/github-work'
 
 const issue: WorkItem = {
   kind: 'issue', repository: 'stacksjs/stacks', number: 42, title: 'Refresh the queue', state: 'open',
@@ -306,7 +307,7 @@ test('finds newly registered projects when syncing', async () => {
   process.env.BUDDY_PROJECTS_FILE = join(dir, 'projects.json')
   process.env.GH_TOKEN = 'test-token'
   try {
-    const workspace = createWorkspace()
+    const workspace = createWorkspace(() => [])
     const before = await workspace.feed('open')
     const repo = join(dir, 'late')
     mkdirSync(repo)
@@ -399,7 +400,7 @@ test('stops a run from the window, and says when the history was damaged', async
   await command(['git', 'init', '-q'], { cwd: checkout })
   await command(['git', 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], { cwd: checkout })
   writeFileSync(join(directory, 'projects.json'), JSON.stringify([{ id: 'app', name: 'app', path: checkout }]))
-  writeFileSync(join(directory, 'buddy-cli'), '#!/bin/sh\necho scanning\nsleep 30\n', { mode: 0o755 })
+  writeFileSync(join(directory, 'buddy-cli'), `#!/bin/sh\necho scanning\ntouch '${join(directory, 'started')}'\nsleep 30\n`, { mode: 0o755 })
   writeFileSync(join(directory, 'runs.json'), '[{')
 
   // The agent keeps its state per process, as it does in the app.
@@ -407,7 +408,7 @@ test('stops a run from the window, and says when the history was damaged', async
     const { default: handle } = await import(${JSON.stringify(join(import.meta.dir, '../app/Desktop/Agent.ts'))})
     const call = async (path, body) => await (await handle(new Request('http://localhost' + path, body ? { method: 'POST', body: JSON.stringify(body) } : {}))).json()
     const run = await call('/api/runs', { action: 'scan', project: 'app' })
-    await Bun.sleep(300)
+    while (!await Bun.file(${JSON.stringify(join(directory, 'started'))}).exists()) await Bun.sleep(20)
     await call('/api/runs/cancel', { runId: run.id })
     let state
     do { await Bun.sleep(50); state = await call('/api/runs') } while (state.runs[0].status === 'running')

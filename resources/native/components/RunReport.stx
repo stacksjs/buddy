@@ -1,6 +1,6 @@
 <script client>
 import { reviewReport } from '../../../src/runs/report'
-import { fileName, statusLabel } from '../model'
+import { fileName, statusLabel } from '../../../src/runs/model'
 
 const output = useReactiveProp('output', '')
 const colors = useReactiveProp('colors', {})

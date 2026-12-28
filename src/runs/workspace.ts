@@ -1,12 +1,14 @@
+import type { Checkout } from './fixes'
+import type { ItemKind, ItemState, WorkItem } from './model'
 import { createHash } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import process from 'node:process'
-import { listProjects } from '@stacksjs/path'
-import { redact } from '../../src/ai/redact'
-import { command, loadSaved, writeSaved, type Checkout } from '../../src/runs'
-import type { ItemKind, ItemState, WorkItem } from '../../resources/native/model'
+import { redact } from '../ai/redact'
+import { github, type GitHubRecord, githubRepository, githubToken, workItem } from '../git/github-work'
+import { command } from './command'
+import { loadSaved, writeSaved } from './storage'
 
 /** Upper bound on paginated GitHub issue fetches per repo so Closed/All never exhaust API rate limits. */
 const MAX_PAGES_PER_REPO = 5
@@ -62,14 +64,6 @@ export function unregisterBuddyProject(id: string): boolean {
   return true
 }
 
-export function githubRepository(remote: string): string | null {
-  const match = remote.trim().match(/^(?:https?:\/\/(?:[^/@]+@)?github\.com\/|ssh:\/\/git@github\.com(?::\d+)?\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)\/?$/i)
-  if (!match) return null
-  const [, owner, name] = match
-  const repo = name.replace(/\.git$/i, '')
-  return [owner, repo].every(part => part && part !== '.' && part !== '..') ? `${owner}/${repo}`.toLowerCase() : null
-}
-
 /** The GitHub repository a folder is a checkout of, if it is one. */
 export async function repositoryOf(directory: string): Promise<string | undefined> {
   const { code, output } = await command(['git', 'remote', '-v'], { cwd: directory, timeout: 3_000 })
@@ -80,23 +74,6 @@ export async function repositoryOf(directory: string): Promise<string | undefine
     if (repository) remotes.set(name, repository)
   }
   return remotes.get('origin') ?? remotes.get('upstream') ?? remotes.values().next().value
-}
-
-/** How long a folder picker stays open for somebody to choose. */
-const PICKER_TIMEOUT_MS = 10 * 60_000
-
-/**
- * Ask for a folder with the picker of macOS.
- *
- * @returns The folder, or nothing when it was closed without choosing
- * @throws {Error} When the picker could not be shown
- */
-export async function chooseFolder(run: typeof command = command): Promise<string | undefined> {
-  const { code, output, error } = await run(['osascript', '-e', 'activate', '-e', 'POSIX path of (choose folder with prompt "Choose the checkout of a GitHub repository")'], { timeout: PICKER_TIMEOUT_MS })
-  if (code === 0) return output.trim() || undefined
-  // -128 is what macOS answers when somebody presses Cancel.
-  if (error.includes('(-128)')) return undefined
-  throw new Error(`Buddy could not open the folder picker. ${error.trim()}`)
 }
 
 /**
@@ -114,13 +91,16 @@ export async function addCheckout(directory: string): Promise<BuddyProjectEntry>
   return registerBuddyProject(root)
 }
 
-export async function discoverCheckouts(): Promise<{ projects: Checkout[], registered: number }> {
-  let stacksProjects: Array<{ id: string, name: string, path: string }> = []
-  try { stacksProjects = listProjects() }
+/** Lists projects another tool keeps, such as the Stacks CLI or an app's own database. */
+export type ProjectSource = () => BuddyProjectEntry[]
+
+export async function discoverCheckouts(others: ProjectSource = () => []): Promise<{ projects: Checkout[], registered: number }> {
+  let known: BuddyProjectEntry[] = []
+  try { known = others() }
   catch {}
 
   const buddyProjects = loadBuddyProjects()
-  const combined = [...stacksProjects, ...buddyProjects]
+  const combined = [...known, ...buddyProjects]
   const seenPaths = new Set<string>()
   const candidates = combined.filter((project) => {
     if (!existsSync(project.path))
@@ -149,67 +129,6 @@ export async function discoverCheckouts(): Promise<{ projects: Checkout[], regis
   return { projects: found, registered: combined.length }
 }
 
-export async function githubToken(): Promise<string | undefined> {
-  const token = process.env.GH_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim() || process.env.BUDDY_TOKEN?.trim()
-  if (token) return token
-  try {
-    const result = await command(['gh', 'auth', 'token', '--hostname', 'github.com'], { timeout: 4_000 })
-    return result.code === 0 ? result.output.trim() || undefined : undefined
-  }
-  catch { return undefined }
-}
-
-export async function github<T>(path: string, token?: string, fetcher: (url: URL, init: RequestInit) => Promise<Response> = fetch): Promise<T> {
-  const origin = 'https://api.github.com'
-  let url = new URL(path, origin)
-  const headers = {
-    accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-    ...(token ? { authorization: `Bearer ${token}` } : {}),
-  }
-  const signal = AbortSignal.timeout(18_000)
-  let response: Response
-  for (let redirects = 0; ; redirects++) {
-    if (url.origin !== origin || !/^\/(?:repos|repositories|user)(?:\/|$)/.test(url.pathname))
-      throw new Error('GitHub redirected the request to an unexpected endpoint.')
-    response = await fetcher(url, { headers, redirect: 'manual', signal })
-    if (![301, 302, 303, 307, 308].includes(response.status)) break
-    const target = response.headers.get('location')
-    await response.body?.cancel()
-    if (!target || redirects >= 3) throw new Error('GitHub could not resolve the repository’s current address.')
-    url = new URL(target, url)
-  }
-  if (response.status === 429 || ((response.status === 403 || !response.ok) && (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after'))))
-    throw new Error('GitHub rate limit reached. Try again after it resets.')
-  if (response.status === 401 || response.status === 403 || response.status === 404)
-    throw new Error('Repository unavailable with the current GitHub credentials.')
-  if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}.`)
-  return await response.json() as T
-}
-
-interface GitHubRecord {
-  number: number
-  title: string
-  body?: string
-  state: 'open' | 'closed'
-  merged_at?: string | null
-  draft?: boolean
-  updated_at: string
-  user: { login: string, type?: string } | null
-  labels?: Array<{ name: string } | string>
-  pull_request?: { merged_at?: string | null }
-}
-
-function record(repository: string, item: GitHubRecord): WorkItem {
-  const kind: ItemKind = item.pull_request ? 'pull' : 'issue'
-  const state = (item.merged_at || item.pull_request?.merged_at) ? 'merged' : item.state
-  return {
-    repository, kind, state, number: item.number, title: item.title, updatedAt: item.updated_at,
-    author: item.user?.login ?? null, bot: item.user?.type === 'Bot',
-    labels: item.labels?.map(label => typeof label === 'string' ? label : label.name) ?? [],
-  }
-}
-
 export interface Feed {
   projects: Checkout[]
   registered: number
@@ -222,7 +141,7 @@ export interface Feed {
   loading: boolean
 }
 
-interface Workspace {
+export interface Workspace {
   feed: (status: ItemState, refresh?: boolean) => Promise<Feed>
   ensureCheckouts: () => Promise<Checkout[]>
   checkout: (id: string) => Checkout | undefined
@@ -231,7 +150,8 @@ interface Workspace {
   invalidate: () => void
 }
 
-export function createWorkspace(): Workspace {
+/** The issues and pull requests of every checkout there is, kept in memory. */
+export function createWorkspace(others?: ProjectSource): Workspace {
   let checkouts: Awaited<ReturnType<typeof discoverCheckouts>> | undefined
   let discovering: Promise<Awaited<ReturnType<typeof discoverCheckouts>>> | undefined
   let token: string | undefined
@@ -243,7 +163,7 @@ export function createWorkspace(): Workspace {
     if (checkouts && gen === generation)
       return checkouts
     if (!discovering) {
-      discovering = discoverCheckouts().finally(() => { discovering = undefined })
+      discovering = discoverCheckouts(others).finally(() => { discovering = undefined })
     }
     const discovered = await discovering
     if (gen === generation)
@@ -285,7 +205,7 @@ export function createWorkspace(): Workspace {
               const key = `${repository}#${item.number}`
               if (!seenItems.has(key)) {
                 seenItems.add(key)
-                feed.items.push(record(repository, item))
+                feed.items.push(workItem(repository, item))
               }
             }
             if (data.length < 100) break
@@ -344,11 +264,11 @@ export function createWorkspace(): Workspace {
           const refKey = `${refRepo}#${item.number}`
           if (!seenRefs.has(refKey)) {
             seenRefs.add(refKey)
-            references.push(record(refRepo, item))
+            references.push(workItem(refRepo, item))
           }
         }
       }
-      return { ...record(repository, kind === 'pull' ? { ...detail, pull_request: {} } : detail), body: detail.body ?? '', related: references }
+      return { ...workItem(repository, kind === 'pull' ? { ...detail, pull_request: {} } : detail), body: detail.body ?? '', related: references }
     },
     token() { return token },
     invalidate() {

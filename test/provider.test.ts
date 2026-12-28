@@ -211,6 +211,7 @@ describe('platform-neutrality', () => {
     // The GitHub provider and its endpoint resolution — the platform edge.
     'src/git/github-provider.ts',
     'src/git/github-fetch.ts',
+    'src/git/github-work.ts',
     'src/git/provider.ts',
     'src/git/gitlab-provider.ts',
     'src/git/bitbucket-provider.ts',
@@ -228,6 +229,7 @@ describe('platform-neutrality', () => {
     // Reporters and helpers that build links into the host repository.
     'src/security/reporters/github.ts',
     'src/utils/helpers.ts',
+    'src/runs/model.ts',
     'src/utils/github-read.ts',
     'src/utils/github-releases.ts',
     'src/types.ts',

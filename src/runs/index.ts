@@ -24,6 +24,10 @@ export { reviewReport, testResultLabel } from './report'
 export type { ReviewReport } from './report'
 export { loadSaved, writeSaved } from './storage'
 export type { SavedList } from './storage'
+export { visibleItems, workKey } from './model'
+export type { ItemKind, ItemState, WorkItem } from './model'
+export { addCheckout, createWorkspace, loadBuddyProjects, registerBuddyProject, repositoryOf, unregisterBuddyProject } from './workspace'
+export type { BuddyProjectEntry, Feed, ProjectSource, Workspace } from './workspace'
 export type { ProposedFix, ReviewFixPreview } from '../review/preview'
 
 /** One action somebody ran, with what came of it. */

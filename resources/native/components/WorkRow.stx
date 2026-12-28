@@ -1,5 +1,5 @@
 <script client>
-import { shortDate, statusLabel, workAppearance } from '../model'
+import { shortDate, statusLabel, workAppearance } from '../../../src/runs/model'
 
 const item = useReactiveProp('item', null)
 const active = useReactiveProp('active', false)

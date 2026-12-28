@@ -1,15 +1,15 @@
-import type { ItemKind, ItemState } from '../../resources/native/model'
-import type { FixAction } from '../../src/runs'
+import type { BuddyProjectEntry, FixAction, ItemKind, ItemState } from '../../src/runs'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { desktopResource } from '@stacksjs/desktop-build'
+import { listProjects } from '@stacksjs/path'
 import { redact } from '../../src/ai/redact'
-import { actions, createRuns, RunError } from '../../src/runs'
-import { addCheckout, chooseFolder, createWorkspace, loadBuddyProjects, unregisterBuddyProject, type BuddyProjectEntry } from './workspace'
+import { actions, addCheckout, createRuns, createWorkspace, loadBuddyProjects, RunError, unregisterBuddyProject } from '../../src/runs'
+import { chooseFolder } from './folder-picker'
 
-const workspace = createWorkspace()
+const workspace = createWorkspace(listProjects)
 const runs = createRuns({
   dataDir: process.env.STACKS_DESKTOP_DATA_DIR || join(homedir(), '.buddy', 'desktop'),
   cli() {
