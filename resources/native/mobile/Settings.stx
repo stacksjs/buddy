@@ -53,41 +53,41 @@ onMount(() => {
 
 <View class="flex-1 bg-stone-50 dark:bg-[#121316]">
   <ScrollView class="flex-1">
-    <View class="gap-7 px-5 pb-10 pt-4">
-      <Text :if="problem()" testID="problem" class="text-sm text-red-700 dark:text-red-300" accessibilityRole="alert" :text="problem()"></Text>
+    <View class="gap-7 pb-10 pt-4 px-5">
+      <Text :if="problem()" testID="problem" class="text-red-700 text-sm dark:text-red-300" accessibilityRole="alert" :text="problem()" />
       <View>
-        <Text class="pb-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400" accessibilityRole="header">Computers</Text>
-        <View :for="item in hosts()" :key="item.id" class="flex-row items-center gap-2">
-          <Pressable class="min-h-14 flex-1 flex-row items-center gap-3" accessibilityRole="radio" :accessibilityState="{ checked: current()?.id === item.id }" :accessibilityLabel="item.name + ', ' + item.url" @click="chooseHost(item.id)">
+        <Text class="pb-1 font-semibold text-neutral-500 text-sm dark:text-neutral-400" accessibilityRole="header">Computers</Text>
+        <View :for="item in hosts()" :key="item.id" class="flex-row gap-2 items-center">
+          <Pressable class="flex-1 flex-row gap-3 items-center min-h-14" accessibilityRole="radio" :accessibilityState="{ checked: current()?.id === item.id }" :accessibilityLabel="item.name + ', ' + item.url" @click="chooseHost(item.id)">
             <View class="flex-1">
-              <Text class="text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="item.name"></Text>
-              <Text class="text-sm text-neutral-500 dark:text-neutral-400" numberOfLines="1" :text="item.url"></Text>
+              <Text class="text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="item.name" />
+              <Text class="text-neutral-500 text-sm dark:text-neutral-400" numberOfLines="1" :text="item.url" />
             </View>
             <Icon :if="current()?.id === item.id" symbol="checkmark" class="text-neutral-900 dark:text-white" />
           </Pressable>
-          <Pressable class="h-11 w-11 items-center justify-center" accessibilityRole="button" :accessibilityLabel="'Remove ' + item.name" @click="forget(item)">
+          <Pressable class="items-center justify-center h-11 w-11" accessibilityRole="button" :accessibilityLabel="'Remove ' + item.name" @click="forget(item)">
             <Icon symbol="trash" class="text-neutral-500 dark:text-neutral-400" />
           </Pressable>
         </View>
-        <Pressable testID="add" class="min-h-12 justify-center" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
-          <Text class="text-base font-medium text-neutral-900 dark:text-white">Pair a computer</Text>
+        <Pressable testID="add" class="justify-center min-h-12" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
+          <Text class="font-medium text-base text-neutral-900 dark:text-white">Pair a computer</Text>
         </Pressable>
       </View>
       <View :if="(details()?.profiles.length ?? 0) > 1">
-        <Text class="pb-1 text-sm font-semibold text-neutral-500 dark:text-neutral-400" accessibilityRole="header">Profile</Text>
-        <Pressable :for="item in (details()?.profiles ?? [])" :key="item.id" class="min-h-12 flex-row items-center justify-between" accessibilityRole="radio" :accessibilityState="{ checked: profile() === item.id }" :accessibilityLabel="item.name" @click="chooseProfile(current().id, item.id)">
-          <Text class="text-base text-neutral-900 dark:text-white" :text="item.name"></Text>
+        <Text class="pb-1 font-semibold text-neutral-500 text-sm dark:text-neutral-400" accessibilityRole="header">Profile</Text>
+        <Pressable :for="item in (details()?.profiles ?? [])" :key="item.id" class="flex-row items-center justify-between min-h-12" accessibilityRole="radio" :accessibilityState="{ checked: profile() === item.id }" :accessibilityLabel="item.name" @click="chooseProfile(current().id, item.id)">
+          <Text class="text-base text-neutral-900 dark:text-white" :text="item.name" />
           <Icon :if="profile() === item.id" symbol="checkmark" class="text-neutral-900 dark:text-white" />
         </Pressable>
       </View>
       <View :if="hosts().length">
-        <View class="min-h-12 flex-row items-center justify-between gap-4">
+        <View class="flex-row gap-4 items-center justify-between min-h-12">
           <Text class="flex-1 text-base text-neutral-900 dark:text-white">Notifications</Text>
           <Switch testID="notices" accessibilityLabel="Notifications" :value="notices()" @change="switchNotices(!notices())" />
         </View>
-        <Text class="text-sm text-neutral-500 dark:text-neutral-400">Your phone checks for news now and then while the app is closed, so these can come late.</Text>
+        <Text class="text-neutral-500 text-sm dark:text-neutral-400">Your phone checks for news now and then while the app is closed, so these can come late.</Text>
       </View>
-      <Text class="text-sm text-neutral-500 dark:text-neutral-400" :text="'Harness ' + ((globalThis.__stxNativeBridge && globalThis.__stxNativeBridge.appVersion) || '')"></Text>
+      <Text class="text-neutral-500 text-sm dark:text-neutral-400" :text="'Harness ' + ((globalThis.__stxNativeBridge && globalThis.__stxNativeBridge.appVersion) || '')" />
     </View>
   </ScrollView>
 </View>

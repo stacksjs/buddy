@@ -95,39 +95,39 @@ onMount(() => {
 
 <View class="flex-1 bg-stone-50 dark:bg-[#121316]">
   <View :if="!current()" class="flex-1 items-center justify-center px-8" testID="welcome">
-    <Text class="text-center text-2xl font-semibold text-neutral-900 dark:text-white" accessibilityRole="header">Your agents, from your phone</Text>
-    <Text class="pt-3 text-center text-base text-neutral-600 dark:text-neutral-300">Pair with Harness on your computer to read threads, answer questions, and approve work.</Text>
-    <Pressable testID="pair" class="mt-7 min-h-12 items-center justify-center rounded-full bg-neutral-900 px-8 dark:bg-white" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
-      <Text class="text-base font-semibold text-white dark:text-neutral-900">Pair a computer</Text>
+    <Text class="font-semibold text-2xl text-center text-neutral-900 dark:text-white" accessibilityRole="header">Your agents, from your phone</Text>
+    <Text class="pt-3 text-base text-center text-neutral-600 dark:text-neutral-300">Pair with Harness on your computer to read threads, answer questions, and approve work.</Text>
+    <Pressable testID="pair" class="items-center justify-center mt-7 px-8 min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
+      <Text class="font-semibold text-base text-white dark:text-neutral-900">Pair a computer</Text>
     </Pressable>
   </View>
   <FlatList :else testID="threads" class="flex-1" :refreshing="refreshing()" @refresh="refresh()" keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
-    <View listRole="header" class="px-4 pb-1 pt-2">
-      <TextInput testID="search" class="min-h-11 rounded-xl bg-neutral-200/60 px-4 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" placeholder="Search threads" accessibilityLabel="Search threads" autoCapitalize="none" :autoCorrect="false" clearButtonMode="while-editing" :value="search()" @input="search.set($event.text)" />
-      <View :if="problem()" class="mt-3 rounded-xl bg-amber-100 px-4 py-3 dark:bg-amber-950" testID="problem">
-        <Text class="text-sm text-amber-950 dark:text-amber-100" :text="problem()"></Text>
-        <Pressable :if="connection() === 'refused'" class="min-h-11 justify-center" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
-          <Text class="text-sm font-semibold text-amber-950 dark:text-amber-100">Pair again</Text>
+    <View listRole="header" class="pb-1 pt-2 px-4">
+      <TextInput testID="search" class="px-4 min-h-11 text-base text-neutral-900 dark:text-white bg-neutral-200/60 dark:bg-neutral-800 rounded-xl" placeholder="Search threads" accessibilityLabel="Search threads" autoCapitalize="none" :autoCorrect="false" clearButtonMode="while-editing" :value="search()" @input="search.set($event.text)" />
+      <View :if="problem()" class="mt-3 px-4 py-3 bg-amber-100 dark:bg-amber-950 rounded-xl" testID="problem">
+        <Text class="text-amber-950 text-sm dark:text-amber-100" :text="problem()" />
+        <Pressable :if="connection() === 'refused'" class="justify-center min-h-11" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
+          <Text class="font-semibold text-amber-950 text-sm dark:text-amber-100">Pair again</Text>
         </Pressable>
       </View>
-      <Text :else-if="loaded() && connection() === 'connecting'" class="pt-3 text-center text-sm text-neutral-500 dark:text-neutral-400">Reconnecting</Text>
+      <Text :else-if="loaded() && connection() === 'connecting'" class="pt-3 text-center text-neutral-500 text-sm dark:text-neutral-400">Reconnecting</Text>
     </View>
     <View listRole="item" :for="row in rows()" :key="row.key">
-      <Pressable :if="row.thread" class="flex-row items-center gap-3 px-4 py-3" accessibilityRole="button" :accessibilityLabel="[row.thread.title, threadStatus(row.thread), summary(row.thread)].filter(Boolean).join(', ')" @click="host().navigation.open('/threads/' + row.thread.id)">
+      <Pressable :if="row.thread" class="flex-row gap-3 items-center px-4 py-3" accessibilityRole="button" :accessibilityLabel="[row.thread.title, threadStatus(row.thread), summary(row.thread)].filter(Boolean).join(', ')" @click="host().navigation.open('/threads/' + row.thread.id)">
         <View class="flex-1">
-          <Text class="text-base font-medium text-neutral-900 dark:text-white" numberOfLines="1" :text="row.thread.title"></Text>
-          <Text class="pt-0.5 text-sm text-neutral-500 dark:text-neutral-400" numberOfLines="1" :text="summary(row.thread)"></Text>
+          <Text class="font-medium text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="row.thread.title" />
+          <Text class="pt-0.5 text-neutral-500 text-sm dark:text-neutral-400" numberOfLines="1" :text="summary(row.thread)" />
         </View>
-        <View :if="threadStatus(row.thread)" class="flex-row items-center gap-1.5">
-          <View class="h-2 w-2 rounded-full" :style="{ backgroundColor: statusColor(row.thread) }"></View>
-          <Text class="text-sm text-neutral-600 dark:text-neutral-300" :text="threadStatus(row.thread)"></Text>
+        <View :if="threadStatus(row.thread)" class="flex-row gap-1.5 items-center">
+          <View class="h-2 w-2 rounded-full" :style="{ backgroundColor: statusColor(row.thread) }" />
+          <Text class="text-neutral-600 text-sm dark:text-neutral-300" :text="threadStatus(row.thread)" />
         </View>
       </Pressable>
-      <Text :else class="px-4 pb-1 pt-5 text-sm font-semibold text-neutral-500 dark:text-neutral-400" accessibilityRole="header" :text="row.title"></Text>
+      <Text :else class="pb-1 pt-5 px-4 font-semibold text-neutral-500 text-sm dark:text-neutral-400" accessibilityRole="header" :text="row.title" />
     </View>
-    <View listRole="empty" class="items-center px-8 pt-16">
+    <View listRole="empty" class="items-center pt-16 px-8">
       <ActivityIndicator :if="!loaded()" />
-      <Text :else-if="!problem()" class="text-center text-base text-neutral-500 dark:text-neutral-400" :text="search() ? 'No threads match.' : 'No threads yet. Start one with the button above.'"></Text>
+      <Text :else-if="!problem()" class="text-base text-center text-neutral-500 dark:text-neutral-400" :text="search() ? 'No threads match.' : 'No threads yet. Start one with the button above.'" />
     </View>
   </FlatList>
 </View>

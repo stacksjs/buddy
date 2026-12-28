@@ -196,99 +196,99 @@ onMount(() => {
 <KeyboardAvoidingView class="flex-1 bg-stone-50 dark:bg-[#121316]">
   <FlatList testID="thread" class="flex-1" keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" :scrollTarget="target()" @scroll="scrolled($event.nativeEvent ?? $event)">
     <View listRole="item" :for="row in rows()" :key="row.key" :testID="row.kind === 'end' ? 'end' : row.key" class="px-4">
-      <View :if="row.kind === 'prompt'" class="mb-2 mt-5 max-w-[85%] self-end rounded-2xl bg-neutral-200 px-4 py-2.5 dark:bg-neutral-800">
-        <Text class="text-base text-neutral-900 dark:text-white" selectable :text="row.text"></Text>
+      <View :if="row.kind === 'prompt'" class="self-end mb-2 mt-5 px-4 py-2.5 max-w-[85%] bg-neutral-200 dark:bg-neutral-800 rounded-2xl">
+        <Text class="text-base text-neutral-900 dark:text-white" selectable :text="row.text" />
       </View>
-      <Text :else-if="row.kind === 'text'" class="py-1.5 text-base leading-6 text-neutral-900 dark:text-neutral-100" selectable :text="row.text" :spans="row.spans"></Text>
-      <Text :else-if="row.kind === 'heading'" class="pb-1 pt-4 text-lg font-semibold text-neutral-900 dark:text-white" accessibilityRole="header" selectable :text="row.text" :spans="row.spans"></Text>
+      <Text :else-if="row.kind === 'text'" class="py-1.5 leading-6 text-base text-neutral-900 dark:text-neutral-100" selectable :text="row.text" :spans="row.spans" />
+      <Text :else-if="row.kind === 'heading'" class="pb-1 pt-4 font-semibold text-lg text-neutral-900 dark:text-white" accessibilityRole="header" selectable :text="row.text" :spans="row.spans" />
       <View :else-if="row.kind === 'item'" class="flex-row gap-2 py-0.5" :style="{ paddingLeft: (row.depth ?? 0) * 18 }">
-        <Text class="min-w-4 text-base leading-6 text-neutral-500 dark:text-neutral-400" :text="row.marker"></Text>
-        <Text class="flex-1 text-base leading-6 text-neutral-900 dark:text-neutral-100" selectable :text="row.text" :spans="row.spans"></Text>
+        <Text class="min-w-4 leading-6 text-base text-neutral-500 dark:text-neutral-400" :text="row.marker" />
+        <Text class="flex-1 leading-6 text-base text-neutral-900 dark:text-neutral-100" selectable :text="row.text" :spans="row.spans" />
       </View>
-      <Text :else-if="row.kind === 'quote'" class="py-1.5 pl-4 text-base italic leading-6 text-neutral-600 dark:text-neutral-300" selectable :text="row.text" :spans="row.spans"></Text>
-      <View :else-if="row.kind === 'code'" class="my-2 rounded-xl bg-neutral-200/70 dark:bg-neutral-800">
-        <View class="min-h-11 flex-row items-center justify-between pl-4 pr-2">
-          <Text class="text-sm text-neutral-500 dark:text-neutral-400" :text="row.language || 'Code'"></Text>
-          <Pressable class="min-h-11 justify-center px-2" accessibilityRole="button" accessibilityLabel="Copy code" @click="host().clipboard.write(row.text).then(() => host().haptics.notification('success'))">
-            <Text class="text-sm font-medium text-neutral-700 dark:text-neutral-200">Copy</Text>
+      <Text :else-if="row.kind === 'quote'" class="pl-4 py-1.5 italic leading-6 text-base text-neutral-600 dark:text-neutral-300" selectable :text="row.text" :spans="row.spans" />
+      <View :else-if="row.kind === 'code'" class="my-2 bg-neutral-200/70 dark:bg-neutral-800 rounded-xl">
+        <View class="flex-row items-center justify-between pl-4 pr-2 min-h-11">
+          <Text class="text-neutral-500 text-sm dark:text-neutral-400" :text="row.language || 'Code'" />
+          <Pressable class="justify-center px-2 min-h-11" accessibilityRole="button" accessibilityLabel="Copy code" @click="host().clipboard.write(row.text).then(() => host().haptics.notification('success'))">
+            <Text class="font-medium text-neutral-700 text-sm dark:text-neutral-200">Copy</Text>
           </Pressable>
         </View>
-        <ScrollView horizontal class="px-4 pb-3">
-          <Text class="font-mono text-sm text-neutral-900 dark:text-neutral-100" selectable :text="row.text"></Text>
+        <ScrollView horizontal class="pb-3 px-4">
+          <Text class="font-mono text-neutral-900 text-sm dark:text-neutral-100" selectable :text="row.text" />
         </ScrollView>
       </View>
-      <View :else-if="row.kind === 'rule'" class="my-4 h-px bg-neutral-300 dark:bg-neutral-700"></View>
+      <View :else-if="row.kind === 'rule'" class="my-4 h-px bg-neutral-300 dark:bg-neutral-700" />
       <View :else-if="row.kind === 'tools'" class="py-1">
-        <Pressable class="min-h-11 justify-center" accessibilityRole="button" :accessibilityLabel="row.text" :accessibilityHint="row.open ? 'Hides the steps' : 'Shows the steps'" @click="toggleTools(row.turnId)">
-          <Text class="text-sm font-medium text-neutral-500 dark:text-neutral-400" numberOfLines="1" :text="row.text + (row.open ? '  Hide' : '  Show')"></Text>
+        <Pressable class="justify-center min-h-11" accessibilityRole="button" :accessibilityLabel="row.text" :accessibilityHint="row.open ? 'Hides the steps' : 'Shows the steps'" @click="toggleTools(row.turnId)">
+          <Text class="font-medium text-neutral-500 text-sm dark:text-neutral-400" numberOfLines="1" :text="row.text + (row.open ? '  Hide' : '  Show')" />
         </Pressable>
         <View :for="tool in row.tools" :key="tool.id" class="pb-2">
-          <Text class="text-sm font-medium text-neutral-700 dark:text-neutral-200" :text="tool.name + (tool.ok === false ? ' (failed)' : tool.ok === null ? ' (running)' : '')"></Text>
-          <Text :if="tool.detail" class="font-mono text-xs text-neutral-500 dark:text-neutral-400" numberOfLines="4" selectable :text="tool.detail"></Text>
+          <Text class="font-medium text-neutral-700 text-sm dark:text-neutral-200" :text="tool.name + (tool.ok === false ? ' (failed)' : tool.ok === null ? ' (running)' : '')" />
+          <Text :if="tool.detail" class="font-mono text-neutral-500 text-xs dark:text-neutral-400" numberOfLines="4" selectable :text="tool.detail" />
         </View>
       </View>
-      <View :else-if="row.kind === 'approval'" class="my-3 gap-3 rounded-2xl bg-amber-100 p-4 dark:bg-amber-950">
-        <Text class="text-base font-semibold text-amber-950 dark:text-amber-50" accessibilityRole="header" :text="row.approval.prompt ?? 'Allow ' + row.approval.tool + '?'"></Text>
-        <Text :if="row.approval.detail" class="font-mono text-sm text-amber-950 dark:text-amber-100" selectable :text="row.approval.detail"></Text>
-        <TextInput :if="row.approval.feedback" multiline class="min-h-11 rounded-xl bg-white px-3 py-2.5 text-base text-neutral-900 dark:bg-neutral-900 dark:text-white" placeholder="Tell the agent what to do instead" accessibilityLabel="Tell the agent what to do instead" :value="feedback()[row.approval.id] ?? ''" @input="feedback.set({ ...feedback(), [row.approval.id]: $event.text })" />
-        <Pressable :for="choice in row.approval.choices" :key="choice.label" class="min-h-12 items-center justify-center rounded-full px-4" :class="choice.decision === 'allowed' ? 'bg-neutral-900 dark:bg-white' : 'border border-amber-900/40 dark:border-amber-100/40'" accessibilityRole="button" :disabled="!!answering()" @click="approve(row, choice)">
-          <Text class="text-center text-base font-semibold" :class="choice.decision === 'allowed' ? 'text-white dark:text-neutral-900' : 'text-amber-950 dark:text-amber-50'" :text="choice.label"></Text>
-          <Text :if="choice.detail" class="pb-1 text-center text-xs" :class="choice.decision === 'allowed' ? 'text-white dark:text-neutral-900' : 'text-amber-950 dark:text-amber-50'" numberOfLines="2" :text="choice.detail"></Text>
+      <View :else-if="row.kind === 'approval'" class="gap-3 my-3 p-4 bg-amber-100 dark:bg-amber-950 rounded-2xl">
+        <Text class="font-semibold text-amber-950 text-base dark:text-amber-50" accessibilityRole="header" :text="row.approval.prompt ?? 'Allow ' + row.approval.tool + '?'" />
+        <Text :if="row.approval.detail" class="font-mono text-amber-950 text-sm dark:text-amber-100" selectable :text="row.approval.detail" />
+        <TextInput :if="row.approval.feedback" multiline class="px-3 py-2.5 min-h-11 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-900 rounded-xl" placeholder="Tell the agent what to do instead" accessibilityLabel="Tell the agent what to do instead" :value="feedback()[row.approval.id] ?? ''" @input="feedback.set({ ...feedback(), [row.approval.id]: $event.text })" />
+        <Pressable :for="choice in row.approval.choices" :key="choice.label" class="items-center justify-center px-4 min-h-12 rounded-full" :class="choice.decision === 'allowed' ? 'bg-neutral-900 dark:bg-white' : 'border border-amber-900/40 dark:border-amber-100/40'" accessibilityRole="button" :disabled="!!answering()" @click="approve(row, choice)">
+          <Text class="font-semibold text-base text-center" :class="choice.decision === 'allowed' ? 'text-white dark:text-neutral-900' : 'text-amber-950 dark:text-amber-50'" :text="choice.label" />
+          <Text :if="choice.detail" class="pb-1 text-center text-xs" :class="choice.decision === 'allowed' ? 'text-white dark:text-neutral-900' : 'text-amber-950 dark:text-amber-50'" numberOfLines="2" :text="choice.detail" />
         </Pressable>
       </View>
-      <View :else-if="row.kind === 'question'" class="my-3 gap-4 rounded-2xl bg-sky-100 p-4 dark:bg-sky-950">
+      <View :else-if="row.kind === 'question'" class="gap-4 my-3 p-4 bg-sky-100 dark:bg-sky-950 rounded-2xl">
         <View :for="question in row.request.questions" :key="question.id" class="gap-2">
-          <Text class="text-base font-semibold text-sky-950 dark:text-sky-50" accessibilityRole="header" :text="question.question"></Text>
-          <Pressable :for="option in question.options" :key="option.value" class="min-h-12 flex-row items-center gap-3 rounded-xl bg-white px-4 py-2 dark:bg-neutral-900" :accessibilityRole="question.kind === 'multiple' ? 'checkbox' : 'radio'" :accessibilityState="{ checked: picked(row.request.requestId, question.id).includes(option.value) }" :accessibilityLabel="[option.label, option.description].filter(Boolean).join(', ')" @click="pick(row.request.requestId, question, option.value)">
+          <Text class="font-semibold text-base text-sky-950 dark:text-sky-50" accessibilityRole="header" :text="question.question" />
+          <Pressable :for="option in question.options" :key="option.value" class="flex-row gap-3 items-center px-4 py-2 min-h-12 bg-white dark:bg-neutral-900 rounded-xl" :accessibilityRole="question.kind === 'multiple' ? 'checkbox' : 'radio'" :accessibilityState="{ checked: picked(row.request.requestId, question.id).includes(option.value) }" :accessibilityLabel="[option.label, option.description].filter(Boolean).join(', ')" @click="pick(row.request.requestId, question, option.value)">
             <View class="flex-1">
-              <Text class="text-base text-neutral-900 dark:text-white" :text="option.label"></Text>
-              <Text :if="option.description" class="text-sm text-neutral-500 dark:text-neutral-400" :text="option.description"></Text>
+              <Text class="text-base text-neutral-900 dark:text-white" :text="option.label" />
+              <Text :if="option.description" class="text-neutral-500 text-sm dark:text-neutral-400" :text="option.description" />
             </View>
             <Icon :if="picked(row.request.requestId, question.id).includes(option.value)" symbol="checkmark" class="text-sky-700 dark:text-sky-300" />
           </Pressable>
-          <TextInput :if="!question.options.length || question.allowOther" class="min-h-12 rounded-xl bg-white px-4 py-2.5 text-base text-neutral-900 dark:bg-neutral-900 dark:text-white" :multiline="!question.sensitive && question.kind !== 'number' && question.kind !== 'integer'" :secureTextEntry="question.sensitive === true" :keyboardType="question.kind === 'number' || question.kind === 'integer' ? 'numbers-and-punctuation' : 'default'" :placeholder="question.textEntry?.placeholder ?? (question.options.length ? 'Something else' : 'Your answer')" :accessibilityLabel="question.question" :value="written(row.request.requestId, question)" @input="write(row.request.requestId, question, $event.text)" />
+          <TextInput :if="!question.options.length || question.allowOther" class="px-4 py-2.5 min-h-12 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-900 rounded-xl" :multiline="!question.sensitive && question.kind !== 'number' && question.kind !== 'integer'" :secureTextEntry="question.sensitive === true" :keyboardType="question.kind === 'number' || question.kind === 'integer' ? 'numbers-and-punctuation' : 'default'" :placeholder="question.textEntry?.placeholder ?? (question.options.length ? 'Something else' : 'Your answer')" :accessibilityLabel="question.question" :value="written(row.request.requestId, question)" @input="write(row.request.requestId, question, $event.text)" />
         </View>
-        <Pressable class="min-h-12 items-center justify-center rounded-full bg-neutral-900 dark:bg-white" accessibilityRole="button" :disabled="!!answering()" @click="reply(row)">
-          <Text class="text-base font-semibold text-white dark:text-neutral-900">Answer</Text>
+        <Pressable class="items-center justify-center min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" :disabled="!!answering()" @click="reply(row)">
+          <Text class="font-semibold text-base text-white dark:text-neutral-900">Answer</Text>
         </Pressable>
-        <Pressable class="min-h-11 items-center justify-center" accessibilityRole="button" :disabled="!!answering()" @click="skip(row)">
+        <Pressable class="items-center justify-center min-h-11" accessibilityRole="button" :disabled="!!answering()" @click="skip(row)">
           <Text class="text-base text-sky-950 dark:text-sky-100">Skip</Text>
         </Pressable>
       </View>
-      <View :else-if="row.kind === 'queued'" class="my-1 max-w-[85%] flex-row items-center gap-2 self-end rounded-2xl border border-neutral-300 pl-4 dark:border-neutral-700">
+      <View :else-if="row.kind === 'queued'" class="flex-row gap-2 items-center self-end my-1 pl-4 max-w-[85%] border border-neutral-300 rounded-2xl dark:border-neutral-700">
         <View class="flex-1 py-2">
-          <Text class="text-xs text-neutral-500 dark:text-neutral-400" :text="thread()?.queueHeld ? 'On hold' : 'Next'"></Text>
-          <Text class="text-base text-neutral-600 dark:text-neutral-300" numberOfLines="3" :text="row.text"></Text>
+          <Text class="text-neutral-500 text-xs dark:text-neutral-400" :text="thread()?.queueHeld ? 'On hold' : 'Next'" />
+          <Text class="text-base text-neutral-600 dark:text-neutral-300" numberOfLines="3" :text="row.text" />
         </View>
-        <Pressable class="h-11 w-11 items-center justify-center" accessibilityRole="button" accessibilityLabel="Remove this message" @click="send({ type: 'session.queue.remove', sessionId: threadId, id: row.id })">
+        <Pressable class="items-center justify-center h-11 w-11" accessibilityRole="button" accessibilityLabel="Remove this message" @click="send({ type: 'session.queue.remove', sessionId: threadId, id: row.id })">
           <Icon symbol="xmark" class="text-neutral-500 dark:text-neutral-400" />
         </Pressable>
       </View>
-      <View :else-if="row.kind === 'working'" class="flex-row items-center gap-2 py-3">
+      <View :else-if="row.kind === 'working'" class="flex-row gap-2 items-center py-3">
         <ActivityIndicator size="small" />
-        <Text class="text-sm text-neutral-500 dark:text-neutral-400">Working</Text>
+        <Text class="text-neutral-500 text-sm dark:text-neutral-400">Working</Text>
       </View>
-      <Pressable :else-if="row.kind === 'earlier'" class="min-h-11 items-center justify-center" accessibilityRole="button" :disabled="loadingEarlier()" @click="showEarlier()">
-        <Text class="text-sm font-medium text-neutral-600 dark:text-neutral-300" :text="loadingEarlier() ? 'Loading' : row.text"></Text>
+      <Pressable :else-if="row.kind === 'earlier'" class="items-center justify-center min-h-11" accessibilityRole="button" :disabled="loadingEarlier()" @click="showEarlier()">
+        <Text class="font-medium text-neutral-600 text-sm dark:text-neutral-300" :text="loadingEarlier() ? 'Loading' : row.text" />
       </Pressable>
-      <Text :else-if="row.kind === 'note'" class="py-2 text-sm text-neutral-500 dark:text-neutral-400" selectable :text="row.text"></Text>
-      <View :else class="h-4"></View>
+      <Text :else-if="row.kind === 'note'" class="py-2 text-neutral-500 text-sm dark:text-neutral-400" selectable :text="row.text" />
+      <View :else class="h-4" />
     </View>
     <View listRole="empty" class="items-center pt-16">
       <ActivityIndicator :if="!problem()" />
     </View>
   </FlatList>
 
-  <View class="border-t border-neutral-200 px-3 pb-2 pt-2 dark:border-neutral-800">
-    <Text :if="problem()" testID="problem" class="px-2 pb-2 text-sm text-red-700 dark:text-red-300" accessibilityRole="alert" :text="problem()"></Text>
-    <Text :else-if="thread() && connection() === 'connecting'" class="px-2 pb-2 text-sm text-neutral-500 dark:text-neutral-400">Reconnecting</Text>
-    <Text :if="thread()?.readOnly" class="px-2 py-3 text-sm text-neutral-600 dark:text-neutral-300" :text="thread()?.readOnly"></Text>
-    <View :else class="flex-row items-end gap-2">
-      <TextInput testID="composer" multiline class="max-h-36 min-h-11 flex-1 rounded-3xl bg-white px-4 py-2.5 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" :placeholder="thread()?.working ? 'Add a message for next' : 'Message'" accessibilityLabel="Message" :value="message()" @input="type($event.text)" />
-      <Pressable :if="thread()?.working && !message().trim()" testID="stop" class="h-11 w-11 items-center justify-center rounded-full bg-neutral-900 dark:bg-white" accessibilityRole="button" accessibilityLabel="Stop the agent" @click="send({ type: 'session.turn.interrupt', sessionId: threadId })">
+  <View class="pb-2 pt-2 px-3 border-neutral-200 border-t dark:border-neutral-800">
+    <Text :if="problem()" testID="problem" class="pb-2 px-2 text-red-700 text-sm dark:text-red-300" accessibilityRole="alert" :text="problem()" />
+    <Text :else-if="thread() && connection() === 'connecting'" class="pb-2 px-2 text-neutral-500 text-sm dark:text-neutral-400">Reconnecting</Text>
+    <Text :if="thread()?.readOnly" class="px-2 py-3 text-neutral-600 text-sm dark:text-neutral-300" :text="thread()?.readOnly" />
+    <View :else class="flex-row gap-2 items-end">
+      <TextInput testID="composer" multiline class="flex-1 px-4 py-2.5 max-h-36 min-h-11 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-800 rounded-3xl" :placeholder="thread()?.working ? 'Add a message for next' : 'Message'" accessibilityLabel="Message" :value="message()" @input="type($event.text)" />
+      <Pressable :if="thread()?.working && !message().trim()" testID="stop" class="items-center justify-center h-11 w-11 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" accessibilityLabel="Stop the agent" @click="send({ type: 'session.turn.interrupt', sessionId: threadId })">
         <Icon symbol="stop.fill" class="text-white dark:text-neutral-900" />
       </Pressable>
-      <Pressable :else testID="send" class="h-11 w-11 items-center justify-center rounded-full bg-neutral-900 dark:bg-white" accessibilityRole="button" accessibilityLabel="Send" :disabled="!message().trim() || sending() || !thread()" @click="submit()">
+      <Pressable :else testID="send" class="items-center justify-center h-11 w-11 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" accessibilityLabel="Send" :disabled="!message().trim() || sending() || !thread()" @click="submit()">
         <Icon symbol="arrow.up" class="text-white dark:text-neutral-900" />
       </Pressable>
     </View>

@@ -48,22 +48,22 @@ onMount(() => { host().navigation.setOptions({ title: 'Pair a computer' }) })
 
 <KeyboardAvoidingView class="flex-1 bg-stone-50 dark:bg-[#121316]">
   <ScrollView class="flex-1" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-    <View class="gap-6 px-5 pb-10 pt-5">
+    <View class="gap-6 pb-10 pt-5 px-5">
       <Text class="text-base text-neutral-600 dark:text-neutral-300">On your computer, start Harness with remote access on, then open Settings and create a pairing code.</Text>
-      <Pressable :if="host().qrScanner" testID="scan" class="min-h-12 items-center justify-center rounded-full bg-neutral-900 dark:bg-white" accessibilityRole="button" :disabled="busy()" @click="scan()">
-        <Text class="text-base font-semibold text-white dark:text-neutral-900">Scan the QR code</Text>
+      <Pressable :if="host().qrScanner" testID="scan" class="items-center justify-center min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" :disabled="busy()" @click="scan()">
+        <Text class="font-semibold text-base text-white dark:text-neutral-900">Scan the QR code</Text>
       </Pressable>
       <View class="gap-2">
-        <Text class="text-sm font-medium text-neutral-700 dark:text-neutral-200">Address or pairing link</Text>
-        <TextInput testID="address" class="min-h-12 rounded-xl bg-white px-4 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" placeholder="192.168.1.20:3000" accessibilityLabel="Address or pairing link" keyboardType="url" autoCapitalize="none" :autoCorrect="false" :value="address()" @input="address.set($event.text)" />
+        <Text class="font-medium text-neutral-700 text-sm dark:text-neutral-200">Address or pairing link</Text>
+        <TextInput testID="address" class="px-4 min-h-12 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-800 rounded-xl" placeholder="192.168.1.20:3000" accessibilityLabel="Address or pairing link" keyboardType="url" autoCapitalize="none" :autoCorrect="false" :value="address()" @input="address.set($event.text)" />
       </View>
       <View :if="!pairingLink(address())" class="gap-2">
-        <Text class="text-sm font-medium text-neutral-700 dark:text-neutral-200">Code</Text>
-        <TextInput testID="code" class="min-h-12 rounded-xl bg-white px-4 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" placeholder="Code from your computer" accessibilityLabel="Pairing code" autoCapitalize="characters" :autoCorrect="false" :value="code()" @input="code.set($event.text)" />
+        <Text class="font-medium text-neutral-700 text-sm dark:text-neutral-200">Code</Text>
+        <TextInput testID="code" class="px-4 min-h-12 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-800 rounded-xl" placeholder="Code from your computer" accessibilityLabel="Pairing code" autoCapitalize="characters" :autoCorrect="false" :value="code()" @input="code.set($event.text)" />
       </View>
-      <Text :if="problem()" testID="problem" class="text-sm text-red-700 dark:text-red-300" accessibilityRole="alert" :text="problem()"></Text>
-      <Pressable testID="submit" class="min-h-12 items-center justify-center rounded-full border border-neutral-300 dark:border-neutral-600" accessibilityRole="button" :disabled="busy()" @click="submit()">
-        <Text class="text-base font-semibold text-neutral-900 dark:text-white" :text="busy() ? 'Pairing' : 'Pair'"></Text>
+      <Text :if="problem()" testID="problem" class="text-red-700 text-sm dark:text-red-300" accessibilityRole="alert" :text="problem()" />
+      <Pressable testID="submit" class="items-center justify-center min-h-12 border border-neutral-300 rounded-full dark:border-neutral-600" accessibilityRole="button" :disabled="busy()" @click="submit()">
+        <Text class="font-semibold text-base text-neutral-900 dark:text-white" :text="busy() ? 'Pairing' : 'Pair'" />
       </Pressable>
     </View>
   </ScrollView>

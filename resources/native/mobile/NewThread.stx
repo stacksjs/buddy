@@ -64,27 +64,27 @@ onMount(() => {
 
 <KeyboardAvoidingView class="flex-1 bg-stone-50 dark:bg-[#121316]">
   <ScrollView class="flex-1" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-    <View class="gap-6 px-5 pb-10 pt-4">
-      <TextInput testID="message" multiline autoFocus class="min-h-32 rounded-2xl bg-white p-4 text-base text-neutral-900 dark:bg-neutral-800 dark:text-white" placeholder="What should the agent do?" accessibilityLabel="Message" :value="message()" @input="message.set($event.text)" />
-      <Text :if="problem()" testID="problem" class="text-sm text-red-700 dark:text-red-300" accessibilityRole="alert" :text="problem()"></Text>
-      <Pressable testID="create" class="min-h-12 items-center justify-center rounded-full bg-neutral-900 dark:bg-white" accessibilityRole="button" :disabled="busy() || loading() || !agent() || project() === null" @click="create()">
-        <Text class="text-base font-semibold text-white dark:text-neutral-900" :text="busy() ? 'Starting' : 'Start thread'"></Text>
+    <View class="gap-6 pb-10 pt-4 px-5">
+      <TextInput testID="message" multiline autoFocus class="p-4 min-h-32 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-800 rounded-2xl" placeholder="What should the agent do?" accessibilityLabel="Message" :value="message()" @input="message.set($event.text)" />
+      <Text :if="problem()" testID="problem" class="text-red-700 text-sm dark:text-red-300" accessibilityRole="alert" :text="problem()" />
+      <Pressable testID="create" class="items-center justify-center min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" :disabled="busy() || loading() || !agent() || project() === null" @click="create()">
+        <Text class="font-semibold text-base text-white dark:text-neutral-900" :text="busy() ? 'Starting' : 'Start thread'" />
       </Pressable>
       <ActivityIndicator :if="loading()" />
       <View :if="projects().length">
-        <Text class="pb-2 text-sm font-medium text-neutral-700 dark:text-neutral-200" accessibilityRole="header">Project</Text>
-        <Pressable :for="item in projects()" :key="item.id" class="min-h-12 flex-row items-center justify-between gap-3" accessibilityRole="radio" :accessibilityState="{ checked: project() === item.id, disabled: !item.trusted }" :accessibilityLabel="item.trusted ? item.name : item.name + ', trust it on your computer first'" :disabled="!item.trusted" @click="project.set(item.id)">
+        <Text class="pb-2 font-medium text-neutral-700 text-sm dark:text-neutral-200" accessibilityRole="header">Project</Text>
+        <Pressable :for="item in projects()" :key="item.id" class="flex-row gap-3 items-center justify-between min-h-12" accessibilityRole="radio" :accessibilityState="{ checked: project() === item.id, disabled: !item.trusted }" :accessibilityLabel="item.trusted ? item.name : item.name + ', trust it on your computer first'" :disabled="!item.trusted" @click="project.set(item.id)">
           <View class="flex-1">
-            <Text class="text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="item.name"></Text>
-            <Text :if="!item.trusted" class="text-sm text-neutral-500 dark:text-neutral-400">Trust it on your computer first</Text>
+            <Text class="text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="item.name" />
+            <Text :if="!item.trusted" class="text-neutral-500 text-sm dark:text-neutral-400">Trust it on your computer first</Text>
           </View>
           <Icon :if="project() === item.id" symbol="checkmark" class="text-neutral-900 dark:text-white" />
         </Pressable>
       </View>
       <View :if="agents().length">
-        <Text class="pb-2 text-sm font-medium text-neutral-700 dark:text-neutral-200" accessibilityRole="header">Agent</Text>
-        <Pressable :for="item in agents()" :key="item.key" class="min-h-12 flex-row items-center justify-between gap-3" accessibilityRole="radio" :accessibilityState="{ checked: agent() === item.key }" :accessibilityLabel="item.label" @click="agent.set(item.key)">
-          <Text class="flex-1 text-base text-neutral-900 dark:text-white" :text="item.label"></Text>
+        <Text class="pb-2 font-medium text-neutral-700 text-sm dark:text-neutral-200" accessibilityRole="header">Agent</Text>
+        <Pressable :for="item in agents()" :key="item.key" class="flex-row gap-3 items-center justify-between min-h-12" accessibilityRole="radio" :accessibilityState="{ checked: agent() === item.key }" :accessibilityLabel="item.label" @click="agent.set(item.key)">
+          <Text class="flex-1 text-base text-neutral-900 dark:text-white" :text="item.label" />
           <Icon :if="agent() === item.key" symbol="checkmark" class="text-neutral-900 dark:text-white" />
         </Pressable>
       </View>
