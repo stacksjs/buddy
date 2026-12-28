@@ -215,7 +215,10 @@ describe('starting and settings', () => {
   test('a new thread starts in a trusted project with the chosen agent', async () => {
     const agents = [{ key: 'claude::', label: 'Claude Code', driverKind: 'claude' }, { key: 'codex:4:big', label: 'Codex · Work · big', driverKind: 'codex', providerInstanceId: 4, model: 'big' }]
     const screen = open('NewThread', { cover: true, api: path => path.startsWith('/agents') ? { agents } : path === '/commands' ? { ok: true, threadId: 31 } : undefined })
+    // Nothing can start until the computer has said what it offers, and the button shows that.
+    expect(screen.byTestID('create')!).toMatchObject({ props: { disabled: true }, style: { opacity: 0.4 } })
     await screen.waitFor(() => has(screen, 'Codex · Work · big'), 'the agents')
+    expect(screen.byTestID('create')!).toMatchObject({ props: { disabled: false }, style: { opacity: 1 } })
     expect(labelled(screen, 'kelp').props.disabled).toBe(true)
     screen.press(labelled(screen, 'Codex'))
     screen.type(screen.byTestID('message')!, 'Count the boats')

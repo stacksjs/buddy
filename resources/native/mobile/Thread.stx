@@ -288,7 +288,7 @@ onMount(() => {
       <Pressable :if="thread()?.working && !message().trim()" testID="stop" class="items-center justify-center h-11 w-11 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" accessibilityLabel="Stop the agent" @click="send({ type: 'session.turn.interrupt', sessionId: threadId })">
         <Icon symbol="stop.fill" class="text-white dark:text-neutral-900" />
       </Pressable>
-      <Pressable :else testID="send" class="items-center justify-center h-11 w-11 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" accessibilityLabel="Send" :disabled="!message().trim() || sending() || !thread()" @click="submit()">
+      <Pressable :else testID="send" class="items-center justify-center h-11 w-11 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" accessibilityLabel="Send" :disabled="!message().trim() || sending() || !thread()" :style="{ opacity: !message().trim() || sending() || !thread() ? 0.4 : 1 }" @click="submit()">
         <Icon symbol="arrow.up" class="text-white dark:text-neutral-900" />
       </Pressable>
     </View>

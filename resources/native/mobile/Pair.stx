@@ -62,7 +62,7 @@ onMount(() => { host().navigation.setOptions({ title: 'Pair a computer' }) })
         <TextInput testID="code" class="px-4 min-h-12 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-800 rounded-xl" placeholder="Code from your computer" accessibilityLabel="Pairing code" autoCapitalize="characters" :autoCorrect="false" :value="code()" @input="code.set($event.text)" />
       </View>
       <Text :if="problem()" testID="problem" class="text-red-700 text-sm dark:text-red-300" accessibilityRole="alert" :text="problem()" />
-      <Pressable testID="submit" class="items-center justify-center min-h-12 border border-neutral-300 rounded-full dark:border-neutral-600" accessibilityRole="button" :disabled="busy()" @click="submit()">
+      <Pressable testID="submit" class="items-center justify-center min-h-12 border border-neutral-300 rounded-full dark:border-neutral-600" accessibilityRole="button" :disabled="busy()" :style="{ opacity: busy() ? 0.4 : 1 }" @click="submit()">
         <Text class="font-semibold text-base text-neutral-900 dark:text-white" :text="busy() ? 'Pairing' : 'Pair'" />
       </Pressable>
     </View>
