@@ -40,6 +40,10 @@ export default {
     orientations: ['portrait', 'landscape-left', 'landscape-right', 'portrait-upside-down'],
     backgroundRefresh: { enabled: true, minimumIntervalMinutes: 15 },
     capabilities,
+    usageDescriptions: {
+      NSCameraUsageDescription: 'Harness uses the camera to scan the QR code that pairs this device with your computer.',
+      NSLocalNetworkUsageDescription: 'Harness connects to your own computers on this network.',
+    },
   },
   android: {
     ...app,
