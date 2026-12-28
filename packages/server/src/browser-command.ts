@@ -10,6 +10,8 @@ class CommandConnectionError extends Error {
 
 interface BrowserCommandReceipt {
   seqs: number[]
+  /** The organized thread's own latest event, when the command changed it. */
+  threadSeq?: number
   threadUndo?: ThreadUndoOffer
   undoResult?: ThreadUndoResult
   registeredProject?: { workspaceId: number, profileId: number }
@@ -55,7 +57,7 @@ export function sendBrowserCommand(url: string, envelope: CommandEnvelope, exist
       }
       if (frame?.id !== envelope.id) return
       if (frame.t === 'dispatched') finish(undefined, {
-        seqs: frame.seqs ?? [], threadUndo: frame.threadUndo, undoResult: frame.undoResult, registeredProject: frame.registeredProject,
+        seqs: frame.seqs ?? [], threadSeq: frame.threadSeq, threadUndo: frame.threadUndo, undoResult: frame.undoResult, registeredProject: frame.registeredProject,
       })
       else if (frame.t === 'rejected') finish(new Error(frame.message ?? 'The server rejected the request.'))
     }

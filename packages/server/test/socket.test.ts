@@ -1,3 +1,4 @@
+import type { Command } from '@harness/contract'
 import type { HarnessServer } from '../src/server'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { Database } from 'bun:sqlite'
@@ -6,6 +7,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encode } from '@harness/contract'
+import { sendBrowserCommand } from '../src/browser-command'
 import { serve } from '../src/server'
 import { prepareDatabase, TestClient } from './fixtures/host'
 
@@ -134,3 +136,37 @@ it('lets only the host manage MCP servers', async () => {
   }
   finally { remote.stop() }
 }, 20_000)
+
+it('names the moved thread\'s own event when pinning renumbers a busier neighbour', async () => {
+  let sent = 0
+  const send = (command: Command) => sendBrowserCommand(url(), { id: `move-${++sent}`, at: Date.now(), command })
+  const newest = (ids: Iterable<number>) => [...ids].at(-1)!
+  await send({ type: 'profile.create', name: 'Fixture' })
+  const profileId = newest(host.engine.current.profiles.keys())
+  await send({ type: 'workspace.add', profileId, path: dir })
+  const workspaceId = newest(host.engine.current.workspaces.keys())
+  await send({ type: 'workspace.trust', workspaceId, trusted: true })
+  const pinned = async () => {
+    await send({ type: 'session.create', workspaceId, driverKind: 'claude' })
+    const sessionId = newest(host.engine.current.sessions.keys())
+    await send({ type: 'session.organize', sessionId, action: 'pin' })
+    return sessionId
+  }
+  const moved = await pinned()
+  const neighbour = await pinned()
+  for (const title of ['One', 'Two', 'Three', 'Four'])
+    await send({ type: 'session.organize', sessionId: neighbour, action: 'rename', title })
+  await send({ type: 'session.organize', sessionId: moved, action: 'drop', destination: 'settled' })
+
+  const receipt = await send({ type: 'session.organize', sessionId: moved, action: 'drop', destination: 'pinned' })
+  const lastSeq = (id: number) => host.engine.current.sessions.get(id)!.lastSeq
+  // Both threads changed, and the neighbour's number is one the moved thread has not reached.
+  expect(receipt.seqs).toEqual([lastSeq(moved), lastSeq(neighbour)])
+  expect(lastSeq(neighbour)).toBeGreaterThan(lastSeq(moved))
+  expect(receipt.threadSeq).toBe(lastSeq(moved))
+
+  // Moving it where it already is changes nothing, so there is nothing to wait for.
+  const still = await send({ type: 'session.organize', sessionId: moved, action: 'drop', destination: 'pinned', anchor: { sessionId: neighbour, placement: 'before' } })
+  expect(still).toMatchObject({ seqs: [] })
+  expect(still.threadSeq).toBeUndefined()
+})

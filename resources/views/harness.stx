@@ -3348,7 +3348,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     arrangementStatus.set('')
     try {
       const receipt = await sendThreadOrganization({ sessionId: id, action: 'drop', ...intent })
-      if (restoreFocus && arrangementOpen()) arrangementFocus = { id, seq: receipt.seqs.at(-1) ?? 0 }
+      if (restoreFocus && arrangementOpen()) arrangementFocus = { id, seq: receipt.threadSeq ?? 0 }
       arrangementChoice.set(null)
       arrangementStatus.set('Thread position saved.')
     }

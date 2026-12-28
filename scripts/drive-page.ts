@@ -4168,6 +4168,17 @@ await beginArrangeDrop()
 await endArrangeDrop(false)
 await arrangementTouch?.detach()
 await arrangementPin.waitFor({ state: 'detached' })
+// Pinning renumbers the other pin too. Give that thread the longer history, so
+// focus cannot come back by comparing against the wrong thread's events.
+const threadSeq = (id: number) => harness.engine.current.sessions.get(id)!.lastSeq
+for (let step = 0; step % 2 || threadSeq(sessionId) <= threadSeq(steerSessionId) + 2; step++) {
+  const before = threadSeq(sessionId)
+  cmd(`arrange_history_${step}`, { type: 'session.organize', sessionId, action: 'auto-settle', mode: step % 2 ? 'follow-settings' : 'never' })
+  for (let tries = 0; threadSeq(sessionId) === before; tries++) {
+    if (tries === 200) throw new Error('The host did not record the neighbouring thread change.')
+    await Bun.sleep(25)
+  }
+}
 const arrangedParked = arrangementSettled.getByRole('button', { name: 'Reorder Parity release review' })
 await arrangementSettled.locator('button[data-arrangement-header]').click()
 await arrangedParked.focus()

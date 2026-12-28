@@ -3175,9 +3175,15 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       && result.events.find(event => event.payload.type === 'workspace.added')?.payload
     const registeredProject = addedProject && addedProject.type === 'workspace.added'
       && engine.current.workspaces.get(addedProject.workspaceId)
+    const threadSeq = command.type === 'session.organize'
+      ? result.events.findLast(event => event.sessionId === command.sessionId)?.seq
+      : undefined
     acknowledge({
       replayed: result.replayed,
       seqs: result.events.map(event => event.seq),
+      // Sequence numbers count per thread, and moving one thread can renumber
+      // its neighbours, so the moved thread's own number is named.
+      ...(threadSeq !== undefined && { threadSeq }),
       ...(offer && { threadUndo: offer }),
       ...(undoResult && { undoResult }),
       ...(registeredProject && { registeredProject: { workspaceId: registeredProject.id, profileId: registeredProject.profileId } }),
