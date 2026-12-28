@@ -62,6 +62,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/environments
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-host-search.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/host-search
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-approval-feedback.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/approval-feedback
