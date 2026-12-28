@@ -94,8 +94,11 @@ try {
   await openSkills()
   const hidden = skills.getByRole('checkbox', { name: 'net-mend' })
   assert.equal(await hidden.isChecked(), false)
-  await hidden.check()
+  // A hidden skill shows at once. The others come when the agent has answered.
+  await skills.getByRole('checkbox', { name: 'tide-check' }).waitFor()
+  await hidden.click()
   await skills.getByText('The agent gets this with your next message.').waitFor()
+  await skills.getByRole('checkbox', { name: 'net-mend', checked: true }).waitFor()
   await page.keyboard.press('Escape')
   await ask('Once more', 'Reply 3.')
   assert.deepEqual(launches, [undefined, ['net-mend'], undefined])
