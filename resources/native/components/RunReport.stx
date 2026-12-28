@@ -1,5 +1,5 @@
 <script client>
-import { reviewReport } from '../report'
+import { reviewReport } from '../../../src/runs/report'
 import { fileName, statusLabel } from '../model'
 
 const output = useReactiveProp('output', '')

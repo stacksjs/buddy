@@ -1,10 +1,20 @@
 import { mkdirSync, mkdtempSync, rmdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { redact } from '../../src/ai/redact'
-import { plainText, replaceLines, type LineEdit } from '../../src/review/apply'
-import { renderProposedFix, type ProposedFix, type ReviewFixPreview } from '../../src/review/preview'
-import { normalizeRepositoryPath } from '../../src/utils/file-changes'
-import { command, desktopEnvironment, type Checkout } from './workspace'
+import { redact } from '../ai/redact'
+import { githubPullRequestSource } from '../git/github-fetch'
+import { plainText, replaceLines, type LineEdit } from '../review/apply'
+import { renderProposedFix, type ProposedFix, type ReviewFixPreview } from '../review/preview'
+import { normalizeRepositoryPath } from '../utils/file-changes'
+import { command, commandEnvironment } from './command'
+
+/** A local checkout of a GitHub repository. */
+export interface Checkout {
+  id: string
+  name: string
+  path: string
+  /** `owner/name`, in lower case */
+  repository: string
+}
 
 const shaPattern = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/
 const repositoryPattern = /^[\w.-]+\/[\w.-]+$/
@@ -54,7 +64,7 @@ export function recoverReviewFixes(output: string, number?: number): ReviewFixPr
 }
 
 const gitEnvironment = {
-  ...Object.fromEntries(Object.entries(desktopEnvironment).filter(([name]) => !name.startsWith('GIT_'))),
+  ...Object.fromEntries(Object.entries(commandEnvironment).filter(([name]) => !name.startsWith('GIT_'))),
   GIT_TERMINAL_PROMPT: '0',
 }
 
@@ -83,15 +93,11 @@ export async function applyReviewFix(checkout: Checkout, number: number, headSha
   const overrides: string[] = []
   const git = (args: string[], cwd = checkout.path, input?: string) => reviewGit(cwd, args, { overrides, input })
   if ((await git(['cat-file', '-t', headSha])).output.trim() !== 'commit') {
-    const repositoryUrl = `https://github.com/${checkout.repository}.git`
-    const credentialOverrides = [
-      '-c', 'credential.https://github.com.helper=',
-      '-c', 'credential.https://github.com.helper=!gh auth git-credential',
-    ]
-    const fetchPr = await git([...credentialOverrides, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', repositoryUrl, `refs/pull/${number}/head`])
+    const source = githubPullRequestSource(checkout.repository, number)
+    const fetchPr = await git([...source.options, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', source.url, source.ref])
     let hasCommit = fetchPr.code === 0 && (await git(['cat-file', '-t', headSha])).output.trim() === 'commit'
     if (!hasCommit) {
-      const fetchSha = await git([...credentialOverrides, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', repositoryUrl, headSha])
+      const fetchSha = await git([...source.options, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', source.url, headSha])
       hasCommit = fetchSha.code === 0 && (await git(['cat-file', '-t', headSha])).output.trim() === 'commit'
     }
     if (!hasCommit)

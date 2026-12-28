@@ -210,6 +210,7 @@ describe('platform-neutrality', () => {
   const ALLOWED = new Set([
     // The GitHub provider and its endpoint resolution — the platform edge.
     'src/git/github-provider.ts',
+    'src/git/github-fetch.ts',
     'src/git/provider.ts',
     'src/git/gitlab-provider.ts',
     'src/git/bitbucket-provider.ts',

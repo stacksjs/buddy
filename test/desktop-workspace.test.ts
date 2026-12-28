@@ -3,13 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import handleNativeRequest from '../app/Desktop/Agent'
-import { commitAppliedFix, removeFixWorktree, testAppliedFix } from '../app/Desktop/fix-verification'
-import { applyReviewFix, recoverReviewFixes } from '../app/Desktop/review-fixes'
-import { loadSaved, writeSaved } from '../app/Desktop/storage'
-import { addCheckout, chooseFolder, command, createWorkspace, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
+import { addCheckout, chooseFolder, createWorkspace, github, githubRepository, loadBuddyProjects, registerBuddyProject, unregisterBuddyProject } from '../app/Desktop/workspace'
 import { parseCodexReview } from '../src/ai/providers/codex-cli'
 import { diffLines, fixPlace, gitHubUrl, visibleItems, workKey, type WorkItem } from '../resources/native/model'
-import { reviewReport, testResultLabel } from '../resources/native/report'
+import { applyReviewFix, command, commitAppliedFix, loadSaved, recoverReviewFixes, removeFixWorktree, reviewReport, testAppliedFix, testResultLabel, writeSaved } from '../src/runs'
 
 const issue: WorkItem = {
   kind: 'issue', repository: 'stacksjs/stacks', number: 42, title: 'Refresh the queue', state: 'open',

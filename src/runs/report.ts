@@ -5,7 +5,7 @@ interface Finding {
   description: string
 }
 
-interface ReviewReport {
+export interface ReviewReport {
   summary: string
   effort: string
   counts: string

@@ -2,11 +2,11 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
-import { redact } from '../../src/ai/redact'
-import { applySuggestion } from '../../src/review/apply'
-import type { ProposedFix } from '../../src/review/preview'
-import { fixEdit, reviewGit } from './review-fixes'
-import { command, desktopEnvironment } from './workspace'
+import { redact } from '../ai/redact'
+import { applySuggestion } from '../review/apply'
+import type { ProposedFix } from '../review/preview'
+import { fixEdit, reviewGit } from './fixes'
+import { command, commandEnvironment } from './command'
 
 export interface FixCheck {
   status: 'running' | 'passed' | 'failed'
@@ -80,7 +80,7 @@ export async function testAppliedFix(worktree: string, root: string, checkout: s
   if (!files.length) throw new Error('Buddy could not find a related Bun test file in this checkout.')
   onTests(files)
 
-  const bun = Bun.which('bun', { PATH: desktopEnvironment.PATH })
+  const bun = Bun.which('bun', { PATH: commandEnvironment.PATH })
   if (!bun) throw new Error('Buddy could not find Bun. Install Bun before running the tests.')
   const configDir = mkdtempSync(join(tmpdir(), 'buddy-fix-tests-'))
   const config = join(configDir, 'bunfig.toml')
@@ -94,7 +94,7 @@ export async function testAppliedFix(worktree: string, root: string, checkout: s
       symlinkSync(realpathSync(installed), modules, 'dir')
       linked = true
     }
-    const env = { PATH: desktopEnvironment.PATH, HOME: configDir, TMPDIR: configDir, APP_ENV: 'test', NODE_ENV: 'test', NO_COLOR: '1' }
+    const env = { PATH: commandEnvironment.PATH, HOME: configDir, TMPDIR: configDir, APP_ENV: 'test', NODE_ENV: 'test', NO_COLOR: '1' }
     const result = await command([bun, '--no-env-file', `--config=${config}`, 'test', ...files.map(file => `./${file}`)], { cwd: path, env, timeout: 5 * 60_000 })
     const output = cleanOutput(`${result.output}\n${result.error}`)
     if (result.code !== 0) return { status: 'failed', files, output: output || `Bun exited with status ${result.code}.` }

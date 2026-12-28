@@ -1,3 +1,8 @@
+/**
+ * What Buddy can do from a window: each action is one command of the CLI. An
+ * action that writes asks first. This file is also bundled for screens, so it
+ * imports nothing.
+ */
 export const actions = {
   'analyze-pr': { title: 'Run static checks', icon: 'checkmark.shield', detail: 'Analyze the checkout’s files touched by this PR.', requires: 'pull', writes: false },
   'review-pr': { title: 'Preview AI review', icon: 'text.magnifyingglass', detail: 'Preview Buddy’s review using your configured AI provider.', requires: 'pull', writes: false },
@@ -27,3 +32,34 @@ export const actions = {
 } as const
 
 export type ActionId = keyof typeof actions
+
+/** The arguments of the `buddy` command that runs an action. */
+export function actionArguments(action: ActionId, number: string): string[] {
+  switch (action) {
+    case 'analyze-pr': return ['review', number, '--light', '--dry-run']
+    case 'review-pr': return ['review', number, '--dry-run']
+    case 'preview-pr-fixes': return ['review', number, '--preview-fixes']
+    case 'post-review': return ['review', number]
+    case 'diagnose-ci': return ['fix-ci', '--pr', number, '--dry-run']
+    case 'repair-ci': return ['fix-ci', '--pr', number]
+    case 'check-gates': return ['gate', number, '--dry-run']
+    case 'publish-gates': return ['gate', number]
+    case 'preview-touch': return ['touch', number, '--dry-run']
+    case 'run-touch': return ['touch', number]
+    case 'rebase-pr': return ['rebase', number]
+    case 'preview-issue': return ['handle-issue', '--issue', number, '--dry-run']
+    case 'triage-issue': return ['handle-issue', '--issue', number]
+    case 'review-local': return ['review']
+    case 'fix-local': return ['review', '--fix', '--yes']
+    case 'scan': return ['scan']
+    case 'preview-update': return ['update', '--dry-run']
+    case 'update': return ['update']
+    case 'dashboard': return ['dashboard']
+    case 'report': return ['report']
+    case 'vuln-audit': return ['audit', '--format', 'pretty', '--fail-on', 'none']
+    case 'audit': return ['security', '--format', 'pretty', '--no-color']
+    case 'branches': return ['list-branches']
+    case 'cleanup': return ['cleanup', '--dry-run']
+    case 'doctor': return ['doctor']
+  }
+}

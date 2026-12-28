@@ -1,8 +1,8 @@
 <script client>
-import { actions } from './actions'
+import { actions } from '../../src/runs/actions'
 import { craft, openGitHub, request, theme, valueOf } from './bridge'
 import { diffLines, fileName, fixPlace, gitHubUrl, labelRows, shortDate, statusAppearance, statusLabel, visibleItems, workAppearance, workKey } from './model'
-import { testResultLabel } from './report'
+import { testResultLabel } from '../../src/runs/report'
 
 const defaults = { tab: 'issues', project: '', status: 'open', search: '', other: true, bots: true, key: '', page: 1, offset: 0, run: '' }
 let saved
