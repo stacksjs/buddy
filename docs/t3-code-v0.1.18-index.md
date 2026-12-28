@@ -73,7 +73,7 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Home widgets | `home-widgets.ts` | v0.1.19 |
 | Milestone feed | `milestones.ts` | [#40774](https://github.com/pingdotgg/t3code/pull/40774), [#41141](https://github.com/pingdotgg/t3code/pull/41141). T3 sends these events to outside agents that sign in over MCP. Harness has no such sign-in yet, so this needs that first. |
 | Hosted relay | `hosted-relay.ts` | v0.1.18 |
-| Cross-environment search | `workspace-parity.ts` | v0.1.18 |
+| Cross-environment search | `workspace-parity.ts` | v0.1.18. The module only merges results that were already fetched. A page may not read another host's threads today, so this needs a way for one host to grant another read access first. |
 
 ## Missing
 
