@@ -235,7 +235,7 @@ export interface CaptureOptions {
  */
 export async function capture(
   workspacePath: string,
-  message = 'harness checkpoint',
+  message = 'Buddy checkpoint',
   excluded: string[] = [],
   { maxFileBytes = MAX_CHECKPOINT_FILE_BYTES, retain = false }: CaptureOptions = {},
 ): Promise<CaptureResult> {

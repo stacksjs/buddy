@@ -2412,7 +2412,7 @@ const menuShape = await page.evaluate(() => {
 })
 check(
   'the page declares the menu bar with an Edit menu of roles',
-  menuShape.labels.join(',') === 'harness,File,Edit,View,Window' && menuShape.editRoles >= 6,
+  menuShape.labels.join(',') === 'Buddy,File,Edit,View,Window' && menuShape.editRoles >= 6,
 )
 await page.evaluate(() => window.dispatchEvent(new CustomEvent('craft:menu:action', { detail: { id: 'settings' } })))
 await settingsDialog.waitFor({ state: 'visible', timeout: 4000 })

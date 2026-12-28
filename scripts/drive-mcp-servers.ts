@@ -81,7 +81,7 @@ try {
   await page.locator('[data-agent-tools]').waitFor({ state: 'hidden' })
   assert.deepEqual(servers().map(server => [server.name, server.url]), [['buddy', 'harness:threads']])
   if (output) await page.screenshot({ path: join(output, 'mcp-thread-tools.png'), animations: 'disabled' })
-  await page.getByRole('button', { name: 'Remove harness' }).click()
+  await page.getByRole('button', { name: 'Remove buddy' }).click()
   await page.getByRole('button', { name: 'Remove server' }).click()
   await page.locator('[data-agent-tools]').waitFor()
   if (output) await page.screenshot({ path: join(output, 'mcp-thread-tools-offer.png'), animations: 'disabled' })

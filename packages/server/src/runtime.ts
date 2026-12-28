@@ -1187,7 +1187,7 @@ export class ProviderRuntime {
     const workspacePath = await sessionWorkspacePath(state, sessionId, this.options.workspacePath)
     if (!workspacePath || !existsSync(workspacePath)) return
 
-    const message = `harness checkpoint: session ${sessionId}, turn ${turnId}`
+    const message = `Buddy checkpoint: session ${sessionId}, turn ${turnId}`
     const children = combined || session.worktreePath ? [] : await scanProjectRepositories(workspacePath)
     if (!combined && children.length === 0) {
       const result = await this.takeCheckpoint(workspacePath, message)
