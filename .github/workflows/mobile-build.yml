@@ -66,9 +66,10 @@ jobs:
           ./buddy build:ios
           project=storage/framework/mobile/ios
           derived="$RUNNER_TEMP/harness-ios-derived"
+          # Signed to run locally: without its entitlements the Keychain refuses the pairing token.
           xcodebuild -project "$project/Harness.xcodeproj" -scheme Harness \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$derived" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$derived" ARCHS=arm64 CODE_SIGN_IDENTITY=- build
           app="$derived/Build/Products/Debug-iphonesimulator/Harness.app"
           test -x "$app/Harness"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.stacksjs.harness

@@ -65,6 +65,19 @@ try {
       tap(await until(step, tree => nodes(tree).find(node => node.includes('android.widget.EditText') && (node.includes(`content-desc="${label}"`) || node.includes(`hint="${label}"`) || node.includes(`text="${label}"`)))))
       adb('shell', 'input', 'text', text.replaceAll(' ', '%s'))
     }
+    // Back closes the keyboard, but the whole screen when there is none yet.
+    const closeKeyboard = async () => {
+      const shown = () => /\bmInputShown=true\b/u.test(adb('shell', 'dumpsys', 'input_method').toString())
+      const settle = async (wanted: boolean) => {
+        for (let tries = 0; shown() !== wanted; tries++) {
+          assert.ok(tries < 40, wanted ? 'The keyboard never opened.' : 'The keyboard never closed.')
+          await Bun.sleep(250)
+        }
+      }
+      await settle(true)
+      adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+      await settle(false)
+    }
 
     adb('reverse', `tcp:${host.port}`, `tcp:${host.port}`)
     adb('install', apk)
@@ -74,7 +87,7 @@ try {
     tap(await until('welcome', tree => named(tree, 'Pair a computer')))
     await type('pair', 'Address or pairing link', `http://127.0.0.1:${host.port}`)
     await type('pair-address', 'Pairing code', host.code())
-    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    await closeKeyboard()
     tap(await until('pair-code', tree => named(tree, 'Pair')))
     tap(await until('threads', tree => containing(tree, companionText.title)))
     await until('thread-opened', tree => containing(tree, companionText.firstReply))
@@ -90,7 +103,7 @@ try {
     await until('restarted', tree => containing(tree, companionText.title))
     tap(await until('new-button', tree => named(tree, 'New thread')))
     await type('new-thread', 'Message', companionText.fresh)
-    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    await closeKeyboard()
     tap(await until('new-ready', tree => named(tree, 'Start thread')))
     await until('new-reply', tree => containing(tree, companionText.freshReply))
     host.check()
