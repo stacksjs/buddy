@@ -68,8 +68,6 @@ export { EventLoopStallMonitor, SOCKET_HEARTBEAT_FRAME, SOCKET_HEARTBEAT_INTERVA
 export type { EventLoopHealthSnapshot, EventLoopStallEntry } from './runtime-resilience'
 export { translateUi, UI_STRING_KEYS, uiCatalogFor } from './i18n-catalog'
 export type { UiStringCatalog, UiStringKey } from './i18n-catalog'
-export { aggregateProjectRepositories } from './subagents-and-multirepo'
-export type { MultiRepoProjectSummary, ProjectRepoStatusInput } from './subagents-and-multirepo'
 export { renderHarnessView, viewProps } from './views'
 export { AccessControl, credentialFrom, localTokenPath, readLocalToken, writeLocalToken, hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode, sessionCookie } from './access'
 export type { AuthOutcome, PairedDevice } from './access'

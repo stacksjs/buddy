@@ -5063,6 +5063,20 @@ describe('harness serve — HTTP', () => {
       scope: 'branch', patch: expect.not.stringContaining('Web change'),
     })
 
+    const statuses = async () => (await (await fetch(route + '/repositories')).json()).repositories
+    expect(await statuses()).toEqual([
+      { key: 'api', label: 'API', status: expect.objectContaining({ branch: 'main', staged: 1, unstaged: 1, untracked: 1 }) },
+      { key: 'deep/tools/composer', label: 'Composer', status: expect.objectContaining({ branch: 'main', staged: 0, unstaged: 1 }) },
+      { key: 'packages/web', label: 'web', status: expect.objectContaining({ branch: 'review/web', ahead: 1, behind: 0, unstaged: 0 }) },
+    ])
+    // Once the project folder is a repository, it is listed with the others.
+    runGit(project, 'init', '-qb', 'main')
+    expect((await statuses())[0]).toMatchObject({ key: '', label: 'Project root', status: { branch: 'main', head: null } })
+    rmSync(join(project, '.git'), { recursive: true })
+    await dispatch('repo-untrust-status', { type: 'workspace.trust', workspaceId, trusted: false })
+    expect((await fetch(route + '/repositories')).status).toBe(404)
+    await dispatch('repo-trust-status', { type: 'workspace.trust', workspaceId, trusted: true })
+
     for (const invalid of ['../outside', outside, 'link', 'checkout', 'vendor/ignored', 'packages/../api', 'api/.git'])
       expect((await review(invalid)).status).toBe(404)
     expect((await review('api', 'turn')).status).toBe(404)

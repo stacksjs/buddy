@@ -17,6 +17,14 @@ export interface RepositoryStatus {
   pendingPullRequest?: string
 }
 
+/** One repository of a project, as the Changes pane lists them. */
+export interface ProjectRepositoryStatus {
+  key: string
+  label: string
+  /** Null when Git could not read the repository. */
+  status: RepositoryStatus | null
+}
+
 /** Porcelain v2 reports branch and index changes without quoting filenames. */
 export function parseRepositoryStatus(output: string): RepositoryStatus {
   const status: RepositoryStatus = {

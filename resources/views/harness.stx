@@ -2703,25 +2703,43 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const diffGitStatus = state(null)
   const diffGitStatusLoader = state(null)
   let diffGitStatusStop
-  const diffStatusBranch = derived(() => {
-    const status = diffGitStatus()
+  const diffRepositoryStatuses = state([])
+  const diffRepositoryStatusLoader = state(null)
+  let diffRepositoryStatusStop
+  const diffRepositorySummary = derived(() => {
+    const repositories = diffRepositoryStatuses()
+    const count = matches => repositories.filter(({ status }) => status && matches(status)).length
+    const conflicted = count(status => status.conflicted)
+    const changed = count(status => status.staged || status.unstaged || status.untracked || status.conflicted)
+    const ahead = count(status => status.ahead)
+    const behind = count(status => status.behind)
+    const unread = repositories.filter(({ status }) => !status).length
+    return [repositories.length + ' repositories', changed ? changed + ' with changes' : !unread && 'all clean',
+      conflicted && conflicted + ' with conflicts', ahead && ahead + ' ahead', behind && behind + ' behind',
+      unread && unread + ' unavailable'].filter(Boolean).join(' · ')
+  })
+  function repositoryBranchText(status) {
     if (!status) return ''
     return status.branch ?? (status.head ? 'Detached at ' + status.head.slice(0, 7) : 'No commits')
-  })
-  const diffStatusTracking = derived(() => {
-    const status = diffGitStatus()
+  }
+  function repositoryTrackingText(status) {
     if (!status) return ''
     if (!status.upstream) return status.branch ? 'No upstream' : ''
     if (status.ahead === null || status.behind === null) return 'Upstream unavailable'
     return [status.ahead && status.ahead + ' ahead', status.behind && status.behind + ' behind'].filter(Boolean).join(' · ') || 'Up to date'
-  })
-  const diffStatusChanges = derived(() => {
-    const status = diffGitStatus()
+  }
+  function repositoryChangesText(status) {
     if (!status) return ''
     return [status.staged && status.staged + ' staged', status.unstaged && status.unstaged + ' unstaged',
       status.untracked && status.untracked + ' untracked', status.conflicted && status.conflicted + ' conflicted']
       .filter(Boolean).join(' · ') || 'Clean working tree'
-  })
+  }
+  function repositoryStatusText(status) {
+    return status ? repositoryChangesText(status) + ' · ' + repositoryTrackingText(status) : 'Status unavailable'
+  }
+  const diffStatusBranch = derived(() => repositoryBranchText(diffGitStatus()))
+  const diffStatusTracking = derived(() => repositoryTrackingText(diffGitStatus()))
+  const diffStatusChanges = derived(() => repositoryChangesText(diffGitStatus()))
   const diffReviewError = state('')
   const diffLineSelection = state(null)
   const diffLineNotice = state('')
@@ -5764,6 +5782,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   function stopWorkspaceStatusRequests() {
     workspaceStatusPaused = true
     diffGitStatusStop?.()
+    diffRepositoryStatusStop?.()
     repositoryCommitRequest?.abort()
     repositorySyncRequest?.abort()
     repositoryPullRequestRequest?.abort()
@@ -10085,6 +10104,10 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     selectDiffRepository(event.currentTarget.value)
   }
 
+  function openDiffRepository(repository) {
+    if (repository !== diffRepository()) selectDiffRepository(repository)
+  }
+
   function changeDiffReviewMode(event) {
     clearDiffComparison()
     diffReviewMode.set(event.currentTarget.value)
@@ -10362,6 +10385,31 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     }
     void update()
     return diffGitStatusStop
+  })
+
+  // Slower than the selected repository's own status: this reads every one.
+  // Each refresh lists the repositories again, which reads these again too.
+  effect(() => {
+    const load = diffRepositoryStatusLoader()
+    if (diffRepositories().length + Number(diffProjectRoot()) < 2) {
+      diffRepositoryStatuses.set([])
+      return
+    }
+    if (!sessionId || !load || !diffOpen() || workspaceStatusPaused || changesVisibility() !== 'visible') return
+    const request = new AbortController()
+    let timer
+    async function update() {
+      const repositories = await load(sessionId, request.signal).catch(() => null)
+      if (request.signal.aborted) return
+      if (repositories) diffRepositoryStatuses.set(repositories)
+      timer = useTimeout(update, 10_000)
+    }
+    diffRepositoryStatusStop = () => {
+      request.abort()
+      timer?.stop()
+    }
+    void update()
+    return diffRepositoryStatusStop
   })
 
   effect(() => {
@@ -13673,7 +13721,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   async function connectLiveSession() {
     const codec = await import(codecUrl)
     settingsTools = codec
-    const { applyFollowUpEvent, approvalOutcomeLabel, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, threadDisplayTitle, createFollowUpActions, createSessionSocket, createThreadSidebar, createTerminalDock, updateTranscriptMarkdown, createQuestionForm, paintQuestionFiles, useTranscriptControl, closeTranscriptMenu, createTranscriptHighlighter, watchWorkspaceChanges, loadWorkspaceReviewOptions, loadRepositoryStatus } = codec
+    const { applyFollowUpEvent, approvalOutcomeLabel, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, threadDisplayTitle, createFollowUpActions, createSessionSocket, createThreadSidebar, createTerminalDock, updateTranscriptMarkdown, createQuestionForm, paintQuestionFiles, useTranscriptControl, closeTranscriptMenu, createTranscriptHighlighter, watchWorkspaceChanges, loadWorkspaceReviewOptions, loadProjectRepositoryStatuses, loadRepositoryStatus } = codec
     const attention = workflowThreadPane || threadWindow ? null : codec.createThreadAttention({
       sessionId,
       mode: threadNotificationMode,
@@ -13820,6 +13868,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     changesWatcher.set(watchWorkspaceChanges)
     reviewOptionsLoader.set(loadWorkspaceReviewOptions)
     diffGitStatusLoader.set(loadRepositoryStatus)
+    diffRepositoryStatusLoader.set(loadProjectRepositoryStatuses)
     openLinkedDiffLine()
     addFinalResponse = codec.addTranscriptFinalResponse
     transcriptControl = useTranscriptControl

@@ -82,6 +82,21 @@
         :title="hideDiffTests() ? 'Show test files' : 'Hide test files'">Tests</button>
     </div>
   </div>
+  <details data-diff-repositories hidden :hidden="diffRepositoryStatuses().length < 2" class="px-3 min-w-0 text-xs">
+    <summary class="py-3 text-neutral-600 dark:text-neutral-300 cursor-pointer select-none"><span :text="diffRepositorySummary()"></span></summary>
+    <ul aria-label="Project repositories" class="overflow-y-auto m-0 pb-1.5 pl-0 max-h-56 list-none">
+      <template :for="repo in diffRepositoryStatuses()" :key="repo.key">
+        <li>
+          <button type="button" :aria-current="repo.key === diffRepository() ? 'true' : null" @click="openDiffRepository(repo.key)"
+            class="flex content-center flex-wrap gap-x-3 items-baseline px-2 py-2 min-h-11 w-full text-left hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md" :class="repo.key === diffRepository() ? 'bg-neutral-100 dark:bg-neutral-800' : ''">
+            <span class="max-w-full font-medium truncate" :text="repo.label" :title="repo.key || repo.label"></span>
+            <span class="max-w-full font-mono truncate" :hidden="!repo.status" :text="repositoryBranchText(repo.status)"></span>
+            <span class="ms-auto text-neutral-600 dark:text-neutral-300" :text="repositoryStatusText(repo.status)"></span>
+          </button>
+        </li>
+      </template>
+    </ul>
+  </details>
   <section data-diff-git-status hidden :hidden="!diffGitStatus()" aria-label="Repository status"
     class="flex flex-wrap gap-x-3 gap-y-1 items-baseline px-3 py-1.5 min-w-0 text-neutral-600 text-xs dark:text-neutral-300">
     <span class="max-w-full font-mono truncate" :text="diffStatusBranch()" :title="diffStatusBranch()"></span>

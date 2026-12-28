@@ -1,6 +1,6 @@
 import type { TurnFileSummary, WorkspaceDiff, WorkspaceReviewMode, WorkspaceReviewOptions } from './diff'
 import type { ProjectRepository } from './project-repositories'
-import type { RepositoryStatus } from './repository-status'
+import type { ProjectRepositoryStatus, RepositoryStatus } from './repository-status'
 
 interface ProjectReviewOptions extends WorkspaceReviewOptions {
   repositories: ProjectRepository[]
@@ -112,6 +112,12 @@ export async function loadRepositoryStatus(sessionId: number, repository: string
   // Repository status also polls while the Changes pane is open.
   const response = await fetch(`/s/${sessionId}/diff/status${query}`, { cache: 'no-store', mode: 'same-origin', keepalive: true, signal })
   return response.ok ? (await response.json()).status ?? null : null
+}
+
+/** Every repository the thread's project covers, or null when the host cannot say. */
+export async function loadProjectRepositoryStatuses(sessionId: number, signal: AbortSignal): Promise<ProjectRepositoryStatus[] | null> {
+  const response = await fetch(`/s/${sessionId}/diff/repositories`, { cache: 'no-store', mode: 'same-origin', keepalive: true, signal })
+  return response.ok ? (await response.json()).repositories ?? null : null
 }
 
 /** Refresh a visible Changes pane without asking Git to rebuild an unchanged patch. */

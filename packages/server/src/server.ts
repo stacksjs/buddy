@@ -73,6 +73,7 @@ import { CommitGenerationError, createRepositoryCommit, generatedCommitMessage, 
 import { planRepositoryBranch, reconcileRepositoryBranch, startRepositoryBranch } from './repository-feature-branch'
 import type { PublicationReceipt } from './repository-publications'
 import { previewCommitPublication, publicationKey, publicationMarker, RepositoryPublications } from './repository-publications'
+import type { ProjectRepositoryStatus } from './repository-status'
 import { readRepositoryStatus } from './repository-status'
 import { generatedPullRequestText, openRepositoryPullRequest, parsePullRequestSubmission, prepareRepositoryPullRequest, readPullRequestPatch, readPullRequestSubmission, readRepositoryPullRequestTitle, RepositoryPullRequestError } from './repository-pull-request'
 import { readRepositoryPullRequestChecks } from './repository-pull-request-checks'
@@ -1620,6 +1621,24 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     }
     if (!root) return Response.json(errorDiff('session has no workspace'), { headers })
     const combined = session?.combinedWorktree
+    const projectRepositories = async () => combined
+      ? combined.checkouts.filter(entry => entry.key).map(({ key, label }) => ({ key, label }))
+      : await scanProjectRepositories(root)
+    if (operation === 'repositories') {
+      const covered = [{ key: '', label: 'Project root' }, ...await projectRepositories()]
+      const repositories: ProjectRepositoryStatus[] = []
+      for (let offset = 0; offset < covered.length; offset += 4) {
+        const batch = await Promise.all(covered.slice(offset, offset + 4).map(async ({ key, label }) => {
+          const path = await reviewRepositoryPath(root, session, key).catch(() => null)
+          const isRepository = path !== null && await isWorkspaceGitRoot(path)
+          // A plain project folder is not one of its own repositories.
+          if (!key && !isRepository) return []
+          return [{ key, label, status: isRepository ? await readRepositoryStatus(path) : null }]
+        }))
+        repositories.push(...batch.flat())
+      }
+      return Response.json({ repositories }, { headers })
+    }
     const path = await reviewRepositoryPath(root, session, repository || '')
     if (!path) return Response.json({ error: 'This project repository is unavailable.' }, { status: 404, headers })
 
@@ -1637,8 +1656,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (operation === 'options') {
         const [options, repositories, rootIsGit] = await Promise.all([
           workspaceReviewOptions(path, turns, target),
-          combined ? combined.checkouts.filter(entry => entry.key).map(({ key, label }) => ({ key, label }))
-            : scanProjectRepositories(root),
+          projectRepositories(),
           repository ? isWorkspaceGitRoot(root) : null,
         ])
         return Response.json({ ...options, repositories, hasProjectRepository: rootIsGit ?? options.isRepository }, { headers })
@@ -3511,7 +3529,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return respondRepositoryAction(request, url, scope, action, seconds => srv.timeout(request, seconds ?? 150))
       }
 
-      const diffRoute = /^\/s\/(\d+)\/diff(?:\/(options|context|turn-files|status))?$/u.exec(url.pathname)
+      const diffRoute = /^\/s\/(\d+)\/diff(?:\/(options|context|turn-files|status|repositories))?$/u.exec(url.pathname)
       if (request.method === 'GET' && diffRoute) {
         if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
         const id = Number(diffRoute[1])
