@@ -33,13 +33,14 @@ function formatBytes(bytes: number): string {
 
 /**
  * Operational Buddy CLI commands for headless and SSH workflows:
- * - `harness:health`: live host CPU, RAM, and disk telemetry + overload warnings
- * - `harness:storage`: SQLite footprint inspection, receipt pruning, and vacuum
- * - `harness:triage`: prioritized queue of threads awaiting approvals, input, or retry
+ * - `host:health`: live host CPU, RAM, and disk telemetry + overload warnings
+ * - `host:storage`: SQLite footprint inspection, receipt pruning, and vacuum
+ * - `host:triage`: prioritized queue of threads awaiting approvals, input, or retry
  */
 export default function (cli: CLI) {
   cli
-    .command('harness:health', 'Inspect host CPU, memory, and disk telemetry plus overload warnings')
+    .command('host:health', 'Inspect host CPU, memory, and disk telemetry plus overload warnings')
+    .alias('harness:health')
     .option('--path [dir]', 'Directory whose filesystem free space to sample', { default: '.' })
     .option('--fail-on-critical', 'Exit with non-zero status if a critical overload warning is active', { default: false })
     .option('--json', 'Output machine-readable JSON', { default: false })
@@ -66,7 +67,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:storage', 'Inspect local Harness SQLite storage and run safe maintenance')
+    .command('host:storage', 'Inspect local Buddy SQLite storage and run safe maintenance')
+    .alias('harness:storage')
     .option('--db [path]', 'Database file path', { default: 'database/stacks.sqlite' })
     .option('--vacuum', 'Checkpoint WAL and reclaim free database space', { default: false })
     .option('--prune-days [days]', 'Prune command receipts older than N days')
@@ -85,7 +87,7 @@ export default function (cli: CLI) {
         console.log(JSON.stringify({ stats, maintenance }, null, 2))
       }
       else {
-        console.log(`Harness storage: ${stats.databasePath}`)
+        console.log(`Buddy storage: ${stats.databasePath}`)
         console.log(`  Total: ${formatBytes(stats.totalBytes)} (DB ${formatBytes(stats.databaseBytes)}, WAL ${formatBytes(stats.walBytes)}, attachments ${formatBytes(stats.attachmentsBytes)})`)
         if (maintenance) {
           console.log(`  Maintenance: reclaimed ${formatBytes(maintenance.reclaimedBytes)}, pruned ${maintenance.prunedReceipts} receipts, vacuumed=${maintenance.vacuumed}`)
@@ -95,7 +97,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:triage', 'List active threads ranked by urgency (approvals, questions, failures)')
+    .command('host:triage', 'List active threads ranked by urgency (approvals, questions, failures)')
+    .alias('harness:triage')
     .option('--profile [id]', 'Profile ID to inspect (defaults to first profile)')
     .option('--include-idle', 'Include idle threads in the queue', { default: false })
     .option('--prompt', 'Print a structured triage briefing prompt', { default: false })
@@ -105,7 +108,7 @@ export default function (cli: CLI) {
       const state = engine.current
       const profileId = options.profile ? Number(options.profile) : state.profiles.keys().next().value
       if (!profileId || !state.profiles.has(profileId)) {
-        console.error('No matching Harness profile found.')
+        console.error('No matching Buddy profile found.')
         process.exit(ExitCode.FatalError)
       }
       const queue = buildTriageQueue(state, profileId, { includeIdle: options.includeIdle })
@@ -128,7 +131,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:ports', 'Discover localhost dev-server ports for quick previewing')
+    .command('host:ports', 'Discover localhost dev-server ports for quick previewing')
+    .alias('harness:ports')
     .option('--all', 'Include non-HTTP services such as Postgres or Redis', { default: false })
     .option('--json', 'Output machine-readable JSON', { default: false })
     .action(async (options: { all: boolean, json: boolean }) => {
@@ -149,7 +153,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:prompts', 'List or render built-in and workspace prompt templates')
+    .command('host:prompts', 'List or render built-in and workspace prompt templates')
+    .alias('harness:prompts')
     .option('--workspace [dir]', 'Workspace directory containing .harness/prompts/*.md', { default: '.' })
     .option('--render [id]', 'Render a template by ID using default values')
     .option('--json', 'Output machine-readable JSON', { default: false })
@@ -179,7 +184,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:diff', 'Inspect workspace Git diff stats, risk flags, and conventional commit scope')
+    .command('host:diff', 'Inspect workspace Git diff stats, risk flags, and conventional commit scope')
+    .alias('harness:diff')
     .option('--workspace [dir]', 'Git workspace directory to inspect', { default: '.' })
     .option('--fail-on-warning', 'Exit non-zero if any warning-severity diff risk is detected', { default: false })
     .option('--json', 'Output machine-readable JSON', { default: false })
@@ -203,7 +209,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:export', 'Export a saved Harness thread as Markdown or JSON')
+    .command('host:export', 'Export a saved Buddy thread as Markdown or JSON')
+    .alias('harness:export')
     .option('--thread [id]', 'Thread/session ID to export')
     .option('--format [fmt]', 'Output format: md or json', { default: 'md' })
     .option('--out [file]', 'Write output to file path instead of stdout')
@@ -213,7 +220,7 @@ export default function (cli: CLI) {
       const sessionId = options.thread ? Number(options.thread) : state.sessions.keys().next().value
       const session = sessionId ? state.sessions.get(sessionId) : undefined
       if (!session) {
-        console.error('No matching Harness thread found.')
+        console.error('No matching Buddy thread found.')
         process.exit(ExitCode.FatalError)
       }
       const workspace = state.workspaces.get(session.workspaceId)
@@ -232,7 +239,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:budget', 'Evaluate model context-window budget for a saved Harness thread')
+    .command('host:budget', 'Evaluate model context-window budget for a saved Buddy thread')
+    .alias('harness:budget')
     .option('--thread [id]', 'Thread/session ID to inspect')
     .option('--model [name]', 'Override model name for window lookup')
     .option('--json', 'Output machine-readable JSON', { default: false })
@@ -242,7 +250,7 @@ export default function (cli: CLI) {
       const sessionId = options.thread ? Number(options.thread) : state.sessions.keys().next().value
       const session = sessionId ? state.sessions.get(sessionId) : undefined
       if (!session) {
-        console.error('No matching Harness thread found.')
+        console.error('No matching Buddy thread found.')
         process.exit(ExitCode.FatalError)
       }
       let conversationTokens = 0

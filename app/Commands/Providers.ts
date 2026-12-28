@@ -32,7 +32,8 @@ function profileAccounts(profileId: number) {
 
 export default function (cli: CLI) {
   cli
-    .command('harness:provider-add <profile> <driver> <name>', 'Add a named provider account on this host')
+    .command('host:provider-add <profile> <driver> <name>', 'Add a named provider account on this host')
+    .alias('harness:provider-add')
     .option('--binary [path]', 'Provider executable or command on this host')
     .option('--home [path]', 'Provider account directory on this host')
     .option('--shared-home <path>', 'Share Codex sessions from this directory while keeping login in --home')
@@ -44,11 +45,12 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:provider-list <profile>', 'List named provider accounts for a profile')
+    .command('host:provider-list <profile>', 'List named provider accounts for a profile')
+    .alias('harness:provider-list')
     .action(async (profile: string) => {
       const id = asId(profile)
       const engine = await boot()
-      if (!engine.current.profiles.has(id)) throw new Error('No Harness profile has that ID.')
+      if (!engine.current.profiles.has(id)) throw new Error('No Buddy profile has that ID.')
       const providers = profileAccounts(id)
       if (providers.length === 0) console.log('No named provider accounts have been added.')
       for (const provider of providers)
@@ -56,7 +58,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:provider-remove <profile> <account>', 'Remove a named provider account from this profile')
+    .command('host:provider-remove <profile> <account>', 'Remove a named provider account from this profile')
+    .alias('harness:provider-remove')
     .action(async (profile: string, account: string) => {
       const profileId = asId(profile)
       const accountId = asId(account)
@@ -75,13 +78,14 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:provider-chatgpt-connect <profile> <name>', 'Connect a ChatGPT plan to Codex on this host')
+    .command('host:provider-chatgpt-connect <profile> <name>', 'Connect a ChatGPT plan to Codex on this host')
+    .alias('harness:provider-chatgpt-connect')
     .action(async (profile: string, requestedName: string) => {
       if (process.platform === 'win32') throw new Error('The managed ChatGPT preview requires a macOS or Linux host.')
       const profileId = asId(profile)
       const name = requestedName.trim()
       if (!name || name.length > 80) throw new Error('Enter an account name from 1 to 80 characters.')
-      if (!(await boot()).current.profiles.has(profileId)) throw new Error('No Harness profile has that ID.')
+      if (!(await boot()).current.profiles.has(profileId)) throw new Error('No Buddy profile has that ID.')
       const matching = profileAccounts(profileId).find(account => account.kind === 'codex' && account.name.toLowerCase() === name.toLowerCase())
       if (matching && !matching.launch.chatGptClientId)
         throw new Error('A Codex CLI account already uses that name. Choose another name.')
@@ -104,7 +108,7 @@ export default function (cli: CLI) {
         await store.saveSession(session, { requireNew: !registration })
         try {
           const id = addSavedProvider(DB_PATH, profileId, { kind: 'codex', name, chatGptClientId: session.clientId })
-          console.log(`Connected ${name} as Harness account ${id}.`)
+          console.log(`Connected ${name} as Buddy account ${id}.`)
         }
         catch (error) {
           if (!registration) await store.signOut(session.clientId, { forget: true })
@@ -118,7 +122,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:provider-chatgpt-disconnect <profile> <account>', 'Disconnect a ChatGPT plan from this host')
+    .command('host:provider-chatgpt-disconnect <profile> <account>', 'Disconnect a ChatGPT plan from this host')
+    .alias('harness:provider-chatgpt-disconnect')
     .action(async (profile: string, account: string) => {
       const accountId = asId(account)
       const clientId = profileAccounts(asId(profile)).find(provider => provider.id === accountId)?.launch.chatGptClientId
@@ -131,21 +136,22 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:provider-auth <workspace> <account>', 'Open a named account’s native login on this host')
+    .command('host:provider-auth <workspace> <account>', 'Open a named account’s native login on this host')
+    .alias('harness:provider-auth')
     .option('--logout', 'Sign out the selected account', { default: false })
     .action(async (workspaceId: string, accountId: string, options: { logout?: boolean }) => {
       const engine = await boot()
       const workspace = engine.current.workspaces.get(asId(workspaceId))
-      if (!workspace?.trusted) throw new Error('Choose a trusted Harness workspace.')
+      if (!workspace?.trusted) throw new Error('Choose a trusted Buddy workspace.')
       const id = asId(accountId)
       const accounts = new SavedProviderInstances(DB_PATH)
       try {
         const account = accounts.list(workspace.profileId, workspace.path).find(account => account.id === id)
         if (!account) throw new Error('The named provider account is unavailable for this workspace.')
         if (account.launch.chatGptClientId)
-          throw new Error('Use harness:provider-chatgpt-connect or harness:provider-chatgpt-disconnect for this account.')
+          throw new Error('Use host:provider-chatgpt-connect or host:provider-chatgpt-disconnect for this account.')
         if (account.launch.kiroCredentialId)
-          throw new Error('Manage this Kiro API key in Harness Settings.')
+          throw new Error('Manage this Kiro API key in Buddy Settings.')
         if (account.kind !== 'claude' && account.kind !== 'codex' && account.kind !== 'kiro' && account.kind !== 'pi')
           throw new Error('Use the provider’s own login command for this account.')
         const config = { ...account.launch, workspacePath: workspace.path, ...(account.kind === 'kiro' ? { kiroApiKey: null } : {}) }

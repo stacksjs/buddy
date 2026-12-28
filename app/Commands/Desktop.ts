@@ -11,7 +11,8 @@ import { runDesktopWindow } from '../Support/desktop-window'
 
 export default function (cli: CLI) {
   cli
-    .command('harness:desktop', 'Open the harness desktop window')
+    .command('host:desktop', 'Open the Buddy desktop window')
+    .alias('harness:desktop')
     .option('-p, --port [port]', 'Port for the embedded server', { default: 3789 })
     .option('--craft [path]', 'Path to the craft binary', { default: '' })
     .option('--width [width]', 'Window width', { default: 1280 })
@@ -19,9 +20,9 @@ export default function (cli: CLI) {
     .option('--tray', 'Show a system tray icon', { default: false })
     .option('--remote', 'Also accept paired devices, so a phone can drive this window', { default: false })
     .option('--connect <origin>', 'Open an existing host in an isolated desktop window')
-    .option('--ssh <host>', 'Connect to a Harness server through an OpenSSH host or alias')
-    .option('--ssh-project <path>', 'Installed Harness project on the SSH host to start if needed')
-    .option('--ssh-harness-port <port>', 'Harness server port on the SSH host', { default: 3789 })
+    .option('--ssh <host>', 'Connect to a Buddy server through an OpenSSH host or alias')
+    .option('--ssh-project <path>', 'Installed Buddy project on the SSH host to start if needed')
+    .option('--ssh-harness-port <port>', 'Buddy server port on the SSH host', { default: 3789 })
     .option('--local', 'Clear the saved remote address and start the local environment', { default: false })
     .action(async (options: { port?: number | string, craft?: string, width?: number, height?: number, tray?: boolean, remote?: boolean, connect?: string, local?: boolean, ssh?: string, sshProject?: string, sshHarnessPort?: string | number }) => {
       const remote = options.remote === true
@@ -34,7 +35,7 @@ export default function (cli: CLI) {
         process.exit(ExitCode.FatalError)
       }
       if (options.ssh !== undefined && (!sshHost || !sshPort || options.connect !== undefined || options.local || remote || options.tray)) {
-        console.error('Enter an OpenSSH host or alias and a valid Harness port. Use --ssh on its own.')
+        console.error('Enter an OpenSSH host or alias and a valid Buddy port. Use --ssh on its own.')
         process.exit(ExitCode.FatalError)
       }
       const preferencePath = desktopStartupPath()

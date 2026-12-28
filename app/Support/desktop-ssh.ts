@@ -45,6 +45,7 @@ function remoteHarnessCommand(path: string, port: number): string {
   const directory = Buffer.from(path).toString('base64')
   // The login shell only parses a fixed POSIX script and plain arguments.
   // Decode the path inside /bin/sh so quotes in it never reach that shell.
+  // Its first name, because the other computer may run an older version. Newer ones answer to it too.
   return `/bin/sh -c 'root=$(printf %s "$1" | base64 -d) && cd "$root" && exec ./buddy harness:ssh:serve --port "$2"' harness ${directory} ${port}`
 }
 
@@ -75,7 +76,7 @@ async function masterIdentity(ssh: string, control: string, host: string, signal
 
 export async function openDesktopSsh(host: string, remotePort: number, signal: AbortSignal, project?: string) {
   const executable = Bun.which('ssh', { PATH: process.env.PATH })
-  if (!executable) throw new Error('Install OpenSSH to connect to a Harness host over SSH.')
+  if (!executable) throw new Error('Install OpenSSH to connect to a Buddy host over SSH.')
   const ssh = executable
   signal.throwIfAborted()
 
@@ -153,7 +154,7 @@ export async function openDesktopSsh(host: string, remotePort: number, signal: A
     // Wait for an acknowledgement even if the caller cancels. When borrowing
     // a shared master the acknowledged listener belongs to this call to close.
     if (await controlCommand(ssh, socket, host, 'forward', requestedForward).exited !== 0)
-      throw new Error('SSH could not open the local Harness forward.')
+      throw new Error('SSH could not open the local Buddy forward.')
     forward = requestedForward
     signal.throwIfAborted()
 
@@ -183,7 +184,7 @@ export async function openDesktopSsh(host: string, remotePort: number, signal: A
       }
     }
     if (!ready || (master?.exitCode ?? null) !== null || (sharedPid && await masterIdentity(ssh, socket, host, signal) !== sharedPid))
-      throw new Error(`Start a Harness server with pairing enabled on the SSH host at port ${remotePort}, or provide an installed Harness project with --ssh-project.`)
+      throw new Error(`Start a Buddy server with pairing enabled on the SSH host at port ${remotePort}, or provide an installed Buddy project with --ssh-project.`)
 
     const exited = master?.exited ?? (async () => {
       while (!watch.signal.aborted) {

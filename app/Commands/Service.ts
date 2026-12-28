@@ -15,7 +15,8 @@ import {
  */
 export default function (cli: CLI) {
   cli
-    .command('harness:policy', 'Show effective managed/user policy and precedence sources')
+    .command('host:policy', 'Show effective managed/user policy and precedence sources')
+    .alias('harness:policy')
     .option('--json', 'Output machine-readable JSON', { default: false })
     .action((options: { json: boolean }) => {
       const policy = loadEffectivePolicy()
@@ -34,7 +35,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:service <action>', 'Manage background service unit (install, uninstall, status)')
+    .command('host:service <action>', 'Manage background service unit (install, uninstall, status)')
+    .alias('harness:service')
     .option('--port [port]', 'Host port', { default: '3948' })
     .option('--host [host]', 'Bind address', { default: '127.0.0.1' })
     .option('--dry-run', 'Print the service unit without writing it', { default: false })

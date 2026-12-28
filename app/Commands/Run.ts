@@ -22,7 +22,8 @@ function commandId(prefix: string): string {
 
 export default function (cli: CLI) {
   cli
-    .command('harness:run <prompt>', 'Run one agent turn against a workspace')
+    .command('host:run <prompt>', 'Run one agent turn against a workspace')
+    .alias('harness:run')
     .option('--url <url>', 'Server websocket URL (default: the running host)')
     .option('--profile [name]', 'Profile to create the workspace under', { default: 'CLI' })
     .option('--path [path]', 'Workspace path', { default: process.cwd() })
@@ -62,8 +63,8 @@ export default function (cli: CLI) {
         client = await connect(url)
       }
       catch {
-        console.error(`Could not reach the harness server at ${url}.`)
-        console.error('Start it with `./buddy harness:serve`.')
+        console.error(`Could not reach the Buddy server at ${url}.`)
+        console.error('Start it with `./buddy host:serve`.')
         process.exit(ExitCode.FatalError)
       }
 

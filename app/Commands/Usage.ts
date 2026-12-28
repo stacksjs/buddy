@@ -14,11 +14,12 @@ import { boot } from '../Support/engine'
  */
 export default function (cli: CLI) {
   cli
-    .command('harness:usage', 'Show token and cost usage across providers and models')
+    .command('host:usage', 'Show token and cost usage across providers and models')
+    .alias('harness:usage')
     .option('--period [days]', 'Window in days: 1, 7, 30, or 90', { default: '30' })
     .option('--provider [kind]', 'Filter to a single provider kind')
     .option('--metric [metric]', 'Sort metric: cost or tokens', { default: 'cost' })
-    .option('--wrapped', 'Show Harness Wrapped activity summary and streaks', { default: false })
+    .option('--wrapped', 'Show Buddy Wrapped activity summary and streaks', { default: false })
     .option('--db [path]', 'Database file path', { default: 'database/stacks.sqlite' })
     .option('--json', 'Output machine-readable JSON', { default: false })
     .action(async (options: {
@@ -61,7 +62,7 @@ export default function (cli: CLI) {
           }, null, 2))
         }
         else {
-          console.log(`Harness usage (last ${summary.period}d)`)
+          console.log(`Buddy usage (last ${summary.period}d)`)
           console.log(`  ${summary.totalLabel}: ${summary.total}${summary.estimatedCost ? ` (API est. ${summary.estimatedCost})` : ''}`)
           console.log(`  Sessions: ${summary.sessions} | Turns: ${summary.turns} | Input: ${summary.input} | Output: ${summary.output}`)
           if (summary.providerRows.length) {

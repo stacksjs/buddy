@@ -25,7 +25,8 @@ async function repositories(): Promise<string[]> {
 
 export default function (cli: CLI) {
   cli
-    .command('harness:worktrees', 'List the worktrees harness has created')
+    .command('host:worktrees', 'List the worktrees Buddy has created')
+    .alias('harness:worktrees')
     .action(async () => {
       let found = 0
       const { current } = await boot()
@@ -47,22 +48,23 @@ export default function (cli: CLI) {
         console.log(repository)
         for (const entry of entries) {
           const state = entry.dirty ? 'uncommitted changes' : 'clean'
-          console.log(`  session ${String(entry.sessionId).padEnd(12)} ${(entry.branch ?? '—').padEnd(26)} ${state}`)
+          console.log(`  session ${String(entry.sessionId).padEnd(12)} ${(entry.branch ?? '-').padEnd(26)} ${state}`)
           found += 1
         }
       }
 
       if (found === 0) {
-        console.log('No harness worktrees. Sessions started with `--isolate` create them.')
+        console.log('No Buddy worktrees. Sessions started with `--isolate` create them.')
         return
       }
       console.log('')
-      console.log('  Release one:  ./buddy harness:worktrees:remove <sessionId>')
-      console.log('  Its branch is kept either way — the branch is the work, the directory is scratch.')
+      console.log('  Release one:  ./buddy host:worktrees:remove <sessionId>')
+      console.log('  Its branch is kept either way. The branch is the work, the directory is scratch.')
     })
 
   cli
-    .command('harness:worktrees:prune', 'Forget worktrees whose directories are already gone')
+    .command('host:worktrees:prune', 'Forget worktrees whose directories are already gone')
+    .alias('harness:worktrees:prune')
     .action(async () => {
       for (const repository of await repositories()) await worktree.prune(repository)
       // Nothing to report: `git worktree prune` is silent about what it cleared,
@@ -72,7 +74,8 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:worktrees:remove <sessionId>', "Release a session's worktree, keeping its branch")
+    .command('host:worktrees:remove <sessionId>', "Release a session's worktree, keeping its branch")
+    .alias('harness:worktrees:remove')
     .action(async (sessionId: string) => {
       const id = Number(sessionId)
       const { current } = await boot()
@@ -109,7 +112,7 @@ export default function (cli: CLI) {
         return
       }
 
-      console.error(`No worktree for session ${id}. Run \`./buddy harness:worktrees\` to list them.`)
+      console.error(`No worktree for session ${id}. Run \`./buddy host:worktrees\` to list them.`)
       process.exit(1)
     })
 }

@@ -29,11 +29,11 @@ async function mintCode(url: string, address?: string, httpsPort?: number): Prom
     const local = URL.parse(url)
     if (!local || local.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(local.hostname)
       || local.username || local.password || local.pathname !== '/' || local.search || local.hash)
-      throw new Error('Use the local HTTP Harness address with --tailscale.')
+      throw new Error('Use the local HTTP Buddy address with --tailscale.')
     const check = await fetch(local.origin + environmentDescriptorPath, {
       headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(4000),
     }).catch(() => null)
-    if (!check?.ok) throw new Error('The local Harness owner could not authenticate.')
+    if (!check?.ok) throw new Error('The local Buddy owner could not authenticate.')
     address = await ensureTailscaleHttps(Number(local.port || 80), httpsPort)
   }
 
@@ -45,14 +45,14 @@ async function mintCode(url: string, address?: string, httpsPort?: number): Prom
   }).catch(() => null)
 
   if (!response) {
-    console.error(`Could not reach the harness server at ${url}.`)
-    console.error('Start it with `./buddy harness:serve --remote`.')
+    console.error(`Could not reach the Buddy server at ${url}.`)
+    console.error('Start it with `./buddy host:serve --remote`.')
     process.exit(1)
   }
 
   const result = await response.json().catch(() => null)
   if (!response.ok || !result) {
-    console.error(result?.error || 'The Harness host could not create a pairing invitation.')
+    console.error(result?.error || 'The Buddy host could not create a pairing invitation.')
     process.exit(1)
   }
 
@@ -73,8 +73,9 @@ async function mintCode(url: string, address?: string, httpsPort?: number): Prom
 
 export default function (cli: CLI) {
   cli
-    .command('harness:pair', 'Create a one-time pairing invitation for another device')
-    .option('--url <url>', 'Local Harness server URL (default: the running host)')
+    .command('host:pair', 'Create a one-time pairing invitation for another device')
+    .alias('harness:pair')
+    .option('--url <url>', 'Local Buddy server URL (default: the running host)')
     .option('--address <address>', 'Reachable address to include in the link and QR code')
     .option('--tailscale', 'Publish a private Tailscale HTTPS route for the running host')
     .option('--tailscale-serve-port <port>', 'Tailscale HTTPS port', { default: 443 })
@@ -91,14 +92,15 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:devices', 'List the devices paired with this harness')
+    .command('host:devices', 'List the devices paired with this host')
+    .alias('harness:devices')
     .action(async () => {
       const engine = await boot()
       const devices = [...engine.current.devices.values()]
 
       if (devices.length === 0) {
         console.log('No devices are paired.')
-        console.log('Run `./buddy harness:serve --remote` and pair one from a phone.')
+        console.log('Run `./buddy host:serve --remote` and pair one from a phone.')
         return
       }
 
@@ -109,13 +111,14 @@ export default function (cli: CLI) {
     })
 
   cli
-    .command('harness:revoke <deviceId>', "Withdraw a device's access")
+    .command('host:revoke <deviceId>', "Withdraw a device's access")
+    .alias('harness:revoke')
     .option('--url <url>', 'Server websocket URL (default: the running host)')
     .action(async (deviceId: string, options: { url?: string }) => {
       const engine = await boot()
       const device = engine.current.devices.get(deviceId)
       if (!device) {
-        console.error(`No device with id ${deviceId}. Run \`./buddy harness:devices\` to list them.`)
+        console.error(`No device with id ${deviceId}. Run \`./buddy host:devices\` to list them.`)
         process.exit(1)
       }
 

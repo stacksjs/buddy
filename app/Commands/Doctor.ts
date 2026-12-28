@@ -14,7 +14,8 @@ import { ExitCode } from '@stacksjs/types'
  */
 export default function (cli: CLI) {
   cli
-    .command('harness:doctor', 'Probe the Home/Pantry toolchain and agent drivers against the conformance spec')
+    .command('host:doctor', 'Probe the Home/Pantry toolchain and agent drivers against the conformance spec')
+    .alias('harness:doctor')
     .option('--conformance', 'Run the full conformance suite (spends tokens on ready drivers)', { default: false })
     .option('--driver [kind]', 'Check a single driver instead of all of them')
     .option('--toolchain', 'Only check the Home runtime, home tsc, and Pantry toolchain', { default: false })
