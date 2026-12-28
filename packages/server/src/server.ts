@@ -3055,117 +3055,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           send(socket, { t: 'protocol-error', message: 'dispatch requires an envelope with id and command' })
           return
         }
-        const useHostClock = received.command.type === 'session.organize'
-          || (received.command.type === 'session.turn.start' && received.command.compactAfterTurnId !== undefined)
-        let envelope = useHostClock ? { ...received, at: Date.now() } : received
         try {
-          if (envelope.command.type === 'session.organize' && envelope.command.undoScope !== undefined) {
-            const tab = envelope.command.undoScope
-            if (typeof tab !== 'string' || !/^[a-z0-9-]{1,80}$/.test(tab)) throw new Error('Choose a valid thread Undo scope.')
-            const undoScope = new Bun.CryptoHasher('sha256').update(JSON.stringify([socket.data.deviceId ?? 'local', tab])).digest('hex')
-            envelope = { ...envelope, command: { ...envelope.command, undoScope } }
-          }
-          const command = envelope.command
-          if (command.type === 'profile.claude-compaction.update' && !socket.data.canUseHostPrivileges)
-            throw new Error('Change Claude account settings on the Harness host.')
-          if (command.type === 'profile.model-favorite.set') {
-            const favorite = command.favorite
-            if (!favorite || !driverKinds().includes(favorite.driverKind)) throw new Error('Choose an available provider.')
-            if (favorite.providerInstanceId !== undefined) {
-              const launch = savedProviders.find(favorite.providerInstanceId, command.profileId, favorite.driverKind, tmpdir())
-              if (!launch)
-                throw new Error(savedProviders.turnedOff(favorite.providerInstanceId, command.profileId, favorite.driverKind)
-                  ? turnedOffAccount
-                  : 'This provider account is unavailable in the selected profile.')
-              if (launch.chatGptClientId && !socket.data.canUseHostPrivileges) throw new Error('This ChatGPT plan is available only on the Harness host.')
-            }
-          }
-          if (command.type === 'device.revoke' && !socket.data.canManageDevices)
-            throw new Error('Manage paired devices on the Harness host.')
-          if (!socket.data.canUseHostPrivileges) {
-            if (isClientCommand(command.type) && needsHostPrivileges(command.type) && command.type !== 'session.permission.set')
-              throw new Error('Make this change on the Harness host.')
-            if (command.type === 'settings.update' && command.changes?.keepAwakeWhileAgentsWork !== undefined)
-              throw new Error('Change the sleep preference on the Harness host.')
-            if (command.type === 'settings.update' && command.changes?.hostName !== undefined)
-              throw new Error('Rename this host on the Harness host.')
-            if (command.type === 'settings.update' && command.changes?.enableProviderUpdateChecks !== undefined)
-              throw new Error('Change provider update checks on the Harness host.')
-            if (command.type === 'settings.update' && (command.changes?.continueThreadsAfterRestart !== undefined
-              || (Array.isArray(command.inherit) && command.inherit.includes('continueThreadsAfterRestart'))))
-              throw new Error('Change restart continuation on the Harness host.')
-            if (command.type === 'session.permission.set'
-              || ((command.type === 'session.create' || command.type === 'session.scratch.create') && command.permissionMode !== undefined)
-              || (command.type === 'settings.update' && (command.changes?.defaultPermissionMode !== undefined
-                || (Array.isArray(command.inherit) && command.inherit.includes('defaultPermissionMode')))))
-              throw new Error('Change provider permissions on the Harness host.')
-            const session = 'sessionId' in command ? engine.current.sessions.get(command.sessionId) : undefined
-            const workspaceId = command.type === 'session.create' ? command.workspaceId : session?.workspaceId
-            const workspace = workspaceId === undefined ? undefined : engine.current.workspaces.get(workspaceId)
-            const profileId = command.type === 'session.scratch.create' ? command.profileId : workspace?.profileId
-            const selections: Array<{ driverKind: DriverKind, providerInstanceId?: number }> = []
-            if (session) selections.push(session)
-            if (command.type === 'session.create' || command.type === 'session.scratch.create' || command.type === 'session.handoff') selections.push(command)
-            if (command.type === 'session.fork') {
-              const target = forkResponsePoint(session, command.turnId)?.nativeFork
-              if (target) selections.push(target)
-            }
-            for (const selection of selections) {
-              if (profileId === undefined || selection.providerInstanceId === undefined) continue
-              const launch = savedProviders.find(selection.providerInstanceId, profileId, selection.driverKind, workspace?.path)
-              if (launch?.chatGptClientId) throw new Error('This ChatGPT plan is available only on the Harness host.')
-            }
-          }
-          attachmentOwners.set(envelope, socket.data.deviceId ?? 'local')
-          if (socket.data.canUseHostPrivileges && command.type === 'session.organize'
-            && (command.action === 'settle' || (command.action === 'drop' && command.destination === 'settled')))
-            hostSettlements.add(envelope)
-          if (socket.data.canUseHostPrivileges
-            && (command.type === 'session.queue.add' || command.type === 'session.turn.steer' || command.type === 'session.turn.start'))
-            hostMessages.add(envelope)
-          const result = command.type === 'session.input.respond' && Number.isSafeInteger(command.sessionId) && typeof command.requestId === 'string'
-            ? await attachments.serialize(command.sessionId, command.requestId, () => engine.dispatch(envelope))
-            : (command.type === 'session.turn.start' || command.type === 'session.queue.add' || command.type === 'session.handoff') && command.uploads !== undefined
-              ? await composerAttachments.serialize(command.uploads, () => engine.dispatch(envelope))
-              : await engine.dispatch(envelope)
-          const last = result.events.at(-1)?.payload
-          const undo = last?.type === 'session.navigation-changed' ? last.undo : undefined
-          const session = command.type === 'session.organize' && engine.current.sessions.get(command.sessionId)
-          const workspace = session && engine.current.workspaces.get(session.workspaceId)
-          const profile = workspace ? engine.current.profiles.get(workspace.profileId) : undefined
-          const now = Date.now()
-          const remainingMs = (undo?.expiresAt ?? 0) - now
-          const offer = command.type === 'session.organize' && command.undoScope
-            ? threadUndoOffer(profile, command.undoScope, now)
-            : undo && remainingMs > 0 && undo.sourceCommandId === profile?.threadUndo?.sourceCommandId
-              ? { sourceCommandId: undo.sourceCommandId, sessionId: undo.sessionId, action: undo.action, remainingMs, count: 1 }
-              : undefined
-          const undoResult = last?.type === 'session.navigation-changed' && command.type === 'session.organize'
-            && last.undoScope?.key === command.undoScope ? last.undoScope?.result : undefined
-          const addedProject = command.type === 'workspace.register'
-            && result.events.find(event => event.payload.type === 'workspace.added')?.payload
-          const registeredProject = addedProject && addedProject.type === 'workspace.added'
-            && engine.current.workspaces.get(addedProject.workspaceId)
-          send(socket, {
-            t: 'dispatched',
-            id: envelope.id,
-            replayed: result.replayed,
-            seqs: result.events.map(event => event.seq),
-            ...(offer && { threadUndo: offer }),
-            ...(undoResult && { undoResult }),
-            ...(registeredProject && { registeredProject: { workspaceId: registeredProject.id, profileId: registeredProject.profileId } }),
-          })
-          // Broadcast after acking, so the dispatcher's own ack cannot arrive
-          // after the events it caused.
-          broadcast(result.events)
-          // Then act on it. A retry (`replayed`) must not start a second agent
-          // run — the receipt already accounted for the first.
-          if (!result.replayed) await react(envelope, result, deletionWorktrees.get(envelope), socket.data.canUseHostPrivileges)
+          await acceptCommand(socket.data, received, ack => send(socket, { t: 'dispatched', id: received.id, ...ack }))
         }
         catch (error) {
           send(socket, {
             t: 'rejected',
-            id: envelope.id,
+            id: received.id,
             message: error instanceof Error ? error.message : String(error),
           })
         }
@@ -3175,6 +3071,121 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       default:
         send(socket, { t: 'protocol-error', message: `unknown frame type: ${String((frame as { t?: unknown })?.t)}` })
     }
+  }
+
+  /**
+   * Run one command from a client, whichever way it arrived. Throws when it is
+   * refused, and acknowledges it before anyone hears about its events.
+   */
+  async function acceptCommand(
+    caller: Pick<SocketData, 'deviceId' | 'canUseHostPrivileges' | 'canManageDevices'>,
+    received: CommandEnvelope,
+    acknowledge: (ack: object) => void,
+  ) {
+    const useHostClock = received.command.type === 'session.organize'
+      || (received.command.type === 'session.turn.start' && received.command.compactAfterTurnId !== undefined)
+    let envelope = useHostClock ? { ...received, at: Date.now() } : received
+    if (envelope.command.type === 'session.organize' && envelope.command.undoScope !== undefined) {
+      const tab = envelope.command.undoScope
+      if (typeof tab !== 'string' || !/^[a-z0-9-]{1,80}$/.test(tab)) throw new Error('Choose a valid thread Undo scope.')
+      const undoScope = new Bun.CryptoHasher('sha256').update(JSON.stringify([caller.deviceId ?? 'local', tab])).digest('hex')
+      envelope = { ...envelope, command: { ...envelope.command, undoScope } }
+    }
+    const command = envelope.command
+    if (command.type === 'profile.claude-compaction.update' && !caller.canUseHostPrivileges)
+      throw new Error('Change Claude account settings on the Harness host.')
+    if (command.type === 'profile.model-favorite.set') {
+      const favorite = command.favorite
+      if (!favorite || !driverKinds().includes(favorite.driverKind)) throw new Error('Choose an available provider.')
+      if (favorite.providerInstanceId !== undefined) {
+        const launch = savedProviders.find(favorite.providerInstanceId, command.profileId, favorite.driverKind, tmpdir())
+        if (!launch)
+          throw new Error(savedProviders.turnedOff(favorite.providerInstanceId, command.profileId, favorite.driverKind)
+            ? turnedOffAccount
+            : 'This provider account is unavailable in the selected profile.')
+        if (launch.chatGptClientId && !caller.canUseHostPrivileges) throw new Error('This ChatGPT plan is available only on the Harness host.')
+      }
+    }
+    if (command.type === 'device.revoke' && !caller.canManageDevices)
+      throw new Error('Manage paired devices on the Harness host.')
+    if (!caller.canUseHostPrivileges) {
+      if (isClientCommand(command.type) && needsHostPrivileges(command.type) && command.type !== 'session.permission.set')
+        throw new Error('Make this change on the Harness host.')
+      if (command.type === 'settings.update' && command.changes?.keepAwakeWhileAgentsWork !== undefined)
+        throw new Error('Change the sleep preference on the Harness host.')
+      if (command.type === 'settings.update' && command.changes?.hostName !== undefined)
+        throw new Error('Rename this host on the Harness host.')
+      if (command.type === 'settings.update' && command.changes?.enableProviderUpdateChecks !== undefined)
+        throw new Error('Change provider update checks on the Harness host.')
+      if (command.type === 'settings.update' && (command.changes?.continueThreadsAfterRestart !== undefined
+        || (Array.isArray(command.inherit) && command.inherit.includes('continueThreadsAfterRestart'))))
+        throw new Error('Change restart continuation on the Harness host.')
+      if (command.type === 'session.permission.set'
+        || ((command.type === 'session.create' || command.type === 'session.scratch.create') && command.permissionMode !== undefined)
+        || (command.type === 'settings.update' && (command.changes?.defaultPermissionMode !== undefined
+          || (Array.isArray(command.inherit) && command.inherit.includes('defaultPermissionMode')))))
+        throw new Error('Change provider permissions on the Harness host.')
+      const session = 'sessionId' in command ? engine.current.sessions.get(command.sessionId) : undefined
+      const workspaceId = command.type === 'session.create' ? command.workspaceId : session?.workspaceId
+      const workspace = workspaceId === undefined ? undefined : engine.current.workspaces.get(workspaceId)
+      const profileId = command.type === 'session.scratch.create' ? command.profileId : workspace?.profileId
+      const selections: Array<{ driverKind: DriverKind, providerInstanceId?: number }> = []
+      if (session) selections.push(session)
+      if (command.type === 'session.create' || command.type === 'session.scratch.create' || command.type === 'session.handoff') selections.push(command)
+      if (command.type === 'session.fork') {
+        const target = forkResponsePoint(session, command.turnId)?.nativeFork
+        if (target) selections.push(target)
+      }
+      for (const selection of selections) {
+        if (profileId === undefined || selection.providerInstanceId === undefined) continue
+        const launch = savedProviders.find(selection.providerInstanceId, profileId, selection.driverKind, workspace?.path)
+        if (launch?.chatGptClientId) throw new Error('This ChatGPT plan is available only on the Harness host.')
+      }
+    }
+    attachmentOwners.set(envelope, caller.deviceId ?? 'local')
+    if (caller.canUseHostPrivileges && command.type === 'session.organize'
+      && (command.action === 'settle' || (command.action === 'drop' && command.destination === 'settled')))
+      hostSettlements.add(envelope)
+    if (caller.canUseHostPrivileges
+      && (command.type === 'session.queue.add' || command.type === 'session.turn.steer' || command.type === 'session.turn.start'))
+      hostMessages.add(envelope)
+    const result = command.type === 'session.input.respond' && Number.isSafeInteger(command.sessionId) && typeof command.requestId === 'string'
+      ? await attachments.serialize(command.sessionId, command.requestId, () => engine.dispatch(envelope))
+      : (command.type === 'session.turn.start' || command.type === 'session.queue.add' || command.type === 'session.handoff') && command.uploads !== undefined
+        ? await composerAttachments.serialize(command.uploads, () => engine.dispatch(envelope))
+        : await engine.dispatch(envelope)
+    const last = result.events.at(-1)?.payload
+    const undo = last?.type === 'session.navigation-changed' ? last.undo : undefined
+    const session = command.type === 'session.organize' && engine.current.sessions.get(command.sessionId)
+    const workspace = session && engine.current.workspaces.get(session.workspaceId)
+    const profile = workspace ? engine.current.profiles.get(workspace.profileId) : undefined
+    const now = Date.now()
+    const remainingMs = (undo?.expiresAt ?? 0) - now
+    const offer = command.type === 'session.organize' && command.undoScope
+      ? threadUndoOffer(profile, command.undoScope, now)
+      : undo && remainingMs > 0 && undo.sourceCommandId === profile?.threadUndo?.sourceCommandId
+        ? { sourceCommandId: undo.sourceCommandId, sessionId: undo.sessionId, action: undo.action, remainingMs, count: 1 }
+        : undefined
+    const undoResult = last?.type === 'session.navigation-changed' && command.type === 'session.organize'
+      && last.undoScope?.key === command.undoScope ? last.undoScope?.result : undefined
+    const addedProject = command.type === 'workspace.register'
+      && result.events.find(event => event.payload.type === 'workspace.added')?.payload
+    const registeredProject = addedProject && addedProject.type === 'workspace.added'
+      && engine.current.workspaces.get(addedProject.workspaceId)
+    acknowledge({
+      replayed: result.replayed,
+      seqs: result.events.map(event => event.seq),
+      ...(offer && { threadUndo: offer }),
+      ...(undoResult && { undoResult }),
+      ...(registeredProject && { registeredProject: { workspaceId: registeredProject.id, profileId: registeredProject.profileId } }),
+    })
+    // Broadcast after acking, so the dispatcher's own ack cannot arrive
+    // after the events it caused.
+    broadcast(result.events)
+    // Then act on it. A retry (`replayed`) must not start a second agent
+    // run — the receipt already accounted for the first.
+    if (!result.replayed) await react(envelope, result, deletionWorktrees.get(envelope), caller.canUseHostPrivileges)
+    return result
   }
 
   const allowWorkflowWebhooks = options.workflowWebhooks !== false && process.env.HARNESS_WORKFLOW_WEBHOOKS !== '0' && startPolicy.allowWorkflowWebhooks
