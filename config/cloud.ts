@@ -874,6 +874,17 @@ const config: CloudConfig = {
     'wildloop',
     'zigutils',
   ],
+
+  // These sit in .env.production for the release workflow. No server signs an
+  // app, so a deploy leaves them out of the environment it writes there.
+  deployOnlyEnv: [
+    'APPLE_IOS_CERTIFICATE_BASE64',
+    'APPLE_IOS_CERTIFICATE_PASSWORD',
+    'APPLE_IOS_PROVISIONING_PROFILE_BASE64',
+    'APP_STORE_CONNECT_API_KEY_ID',
+    'APP_STORE_CONNECT_ISSUER_ID',
+    'APP_STORE_CONNECT_PRIVATE_KEY',
+  ],
 }
 
 export default config

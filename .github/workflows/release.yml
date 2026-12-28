@@ -64,45 +64,42 @@ jobs:
       STACKS_IOS_BUILD_NUMBER: ${{ github.run_number }}
 
     steps:
-      - name: Check the Apple Secrets
-        env:
-          APPLE_IOS_CERTIFICATE_BASE64: ${{ secrets.APPLE_IOS_CERTIFICATE_BASE64 }}
-          APPLE_IOS_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
-          APPLE_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
-          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-        run: |
-          missing=''
-          for name in APPLE_IOS_CERTIFICATE_BASE64 APPLE_IOS_CERTIFICATE_PASSWORD APPLE_IOS_PROVISIONING_PROFILE_BASE64 \
-            APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
-            if [ -z "${!name}" ]; then missing="$missing $name"; fi
-          done
-          if [ -n "$missing" ]; then echo "::error::TestFlight needs these repository secrets:$missing"; exit 1; fi
-
       - name: Checkout Code
         uses: actions/checkout@v6
         with:
           # What to Test is written from the commits since the previous tag.
           fetch-depth: 0
 
-      - name: Setup Pantry and Signing
-        id: pantry
+      - name: Setup Pantry
         uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
           version: '0.11.231'
           install: 'false'
-          apple-signing: 'true'
-          apple-signing-application-certificate: ${{ secrets.APPLE_IOS_CERTIFICATE_BASE64 }}
-          apple-signing-certificate-password: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
-          apple-signing-provisioning-profile: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
-          apple-signing-install-profile: 'true'
 
       - name: Verify Release Version
         run: test "v$(bun -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
+
+      # Names whatever is missing and stops, so nothing is built that cannot be sent.
+      - name: Read the Apple Keys from .env.production
+        id: keys
+        env:
+          DOTENV_PRIVATE_KEY_PRODUCTION: ${{ secrets.DOTENV_PRIVATE_KEY_PRODUCTION }}
+        run: bun scripts/release-keys.ts
+
+      - name: Setup Signing
+        id: pantry
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.231'
+          install: 'false'
+          apple-signing: 'true'
+          apple-signing-application-certificate: ${{ steps.keys.outputs.APPLE_IOS_CERTIFICATE_BASE64 }}
+          apple-signing-certificate-password: ${{ steps.keys.outputs.APPLE_IOS_CERTIFICATE_PASSWORD }}
+          apple-signing-provisioning-profile: ${{ steps.keys.outputs.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          apple-signing-install-profile: 'true'
 
       - name: Install XcodeGen
         run: pantry install --user 'github.com/yonaskolb/XcodeGen@^2.46.0'
@@ -167,9 +164,9 @@ jobs:
           release-app-store-testers: ${{ vars.TESTFLIGHT_INTERNAL_TESTERS }}
           release-app-store-whats-new: auto
           release-app-store-whats-new-scopes: mobile, companion
-          release-app-store-api-key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          release-app-store-issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          release-app-store-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          release-app-store-api-key-id: ${{ steps.keys.outputs.APP_STORE_CONNECT_API_KEY_ID }}
+          release-app-store-issuer-id: ${{ steps.keys.outputs.APP_STORE_CONNECT_ISSUER_ID }}
+          release-app-store-private-key: ${{ steps.keys.outputs.APP_STORE_CONNECT_PRIVATE_KEY }}
 
   publish:
     name: GitHub release
