@@ -66,6 +66,7 @@ export const nativeProbeUrl = $props.nativeProbeUrl || ''
 export const desktopEnvironmentSwitch = Boolean($props.desktopEnvironmentSwitch)
 export const desktopTailnet = $props.desktopTailnet || null
 export const appUpdate = $props.appUpdate || null
+export const buddyCommand = $props.buddyCommand || null
 // The sequence this render already contains. The socket resumes from here so a
 // load replays only what is missing.
 export const sinceSeq = $props.sinceSeq || 0
@@ -233,6 +234,7 @@ defineClientPayload({
   keybindings,
   desktopEnvironmentSwitch,
   appUpdate,
+  buddyCommand,
   hostSettings,
   machineName,
   modelSelectionDrivers,
@@ -2352,6 +2354,16 @@ defineClientPayload({
               </div>
               <button type="button" :hidden="!appUpdateState().action" :disabled="appUpdateState().busy" @click="continueAppUpdate" :text="appUpdateState().label"
                 class="px-3 min-h-11 font-medium text-xs whitespace-nowrap hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">{{ appUpdate.label }}</button>
+            </div>
+          @endif
+          @if(buddyCommand)
+            <div data-buddy-command class="flex flex-wrap gap-3 items-center justify-between mb-4 py-2">
+              <div class="flex-1 min-w-0">
+                <p class="m-0 font-medium text-sm">The buddy command</p>
+                <p role="status" :data-failed="buddyCommandState().failed ? 'true' : null" :text="buddyCommandState().sentence" class="mb-0 mt-1 break-words text-neutral-600 text-xs dark:text-neutral-300">{{ buddyCommand.sentence }}</p>
+              </div>
+              <button type="button" :hidden="!buddyCommandState().action" :disabled="buddyCommandPending()" @click="changeBuddyCommand" :text="buddyCommandState().label"
+                class="px-3 min-h-11 font-medium text-xs whitespace-nowrap hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">{{ buddyCommand.label }}</button>
             </div>
           @endif
           @if(canLaunchWorkspaceEditor)
@@ -9350,6 +9362,22 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       if (action !== 'relaunch') showAppUpdate(next)
     }
     catch (error) { failAppUpdate(error) }
+  }
+
+  const buddyCommandState = state(buddyCommand || { sentence: '', action: null, label: '', failed: false })
+  const buddyCommandPending = state(false)
+  async function changeBuddyCommand() {
+    const { action } = buddyCommandState()
+    if (!action || buddyCommandPending()) return
+    buddyCommandPending.set(true)
+    try {
+      const response = await fetch('/desktop/command', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) })
+      const result = await response.json().catch(() => null)
+      if (!response.ok || !result) throw new Error(result?.error || 'Could not reach Buddy.')
+      buddyCommandState.set(result)
+    }
+    catch (error) { buddyCommandState.set({ ...buddyCommandState(), failed: true, sentence: error.message }) }
+    buddyCommandPending.set(false)
   }
 
   async function changeDesktopTailnet(event) {

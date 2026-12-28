@@ -1,6 +1,7 @@
 import type { DesktopSshConnection } from './desktop-ssh'
 import type { DesktopStartup } from './desktop-startup'
 import type { AppUpdater } from '@harness/server/app-update'
+import type { BuddyCommand } from '@harness/server/buddy-command'
 import type { DesktopTailnetState } from '@harness/server/direct-environment'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -208,6 +209,7 @@ export interface DesktopWindowOptions {
   oneShot?: boolean
   preferencePath: string
   appUpdater?: AppUpdater
+  buddyCommand?: BuddyCommand
 }
 
 /** Open the window, and keep it on the host the person picks, until it closes. */
@@ -277,6 +279,7 @@ export async function runDesktopWindow(options: DesktopWindowOptions): Promise<n
       craftExecutable: craftBin,
       projectTools: { earlier: firstBuddyFolders() },
       appUpdater: options.appUpdater,
+      buddyCommand: options.buddyCommand,
       switchDesktopEnvironment: process.platform === 'darwin' ? async (target) => {
         if (restarting || !window) throw new Error('The desktop window is restarting.')
         restarting = true

@@ -13,6 +13,7 @@ process.execPath = join(import.meta.dir, '../../../bun')
 
 const { desktopStartupPath, readDesktopStartup } = await import('../Support/desktop-startup')
 const { runDesktopWindow } = await import('../Support/desktop-window')
+const { createBuddyCommand } = await import('@harness/server/buddy-command')
 const { createSelfUpdateController } = await import('@stacksjs/desktop')
 const { default: { version } } = await import('../../package.json')
 const appUpdater = createSelfUpdateController({ repository: 'stacksjs/harness', currentVersion: version, appName: 'Buddy' })
@@ -25,4 +26,5 @@ await runDesktopWindow({
   startup: await readDesktopStartup(preferencePath),
   preferencePath,
   appUpdater,
+  buddyCommand: createBuddyCommand({ script: join(import.meta.dir, '../../../buddy') }),
 })

@@ -1,4 +1,5 @@
 import type { AppUpdateView } from './app-update'
+import type { BuddyCommandView } from './buddy-command'
 import { appRoot, dataRoot } from './app-root'
 import type { DesktopTailnetState } from './direct-environment'
 /**
@@ -87,6 +88,8 @@ export interface ViewProps {
   desktopTailnet?: DesktopTailnetState
   /** Set in the installed app, on the computer it runs on. */
   appUpdate?: AppUpdateView
+  /** Set in the installed app, on the computer it runs on. */
+  buddyCommand?: BuddyCommandView
   canLaunchWorkspaceEditor: boolean
   canChangePermissions: boolean
   sleepInhibitorAvailable: boolean
@@ -213,6 +216,8 @@ export function viewProps(state: HarnessState, options: {
   desktopTailnet?: DesktopTailnetState
   /** Set in the installed app, on the computer it runs on. */
   appUpdate?: AppUpdateView
+  /** Set in the installed app, on the computer it runs on. */
+  buddyCommand?: BuddyCommandView
   canLaunchWorkspaceEditor?: boolean
   canChangePermissions?: boolean
   sleepInhibitorAvailable?: boolean
@@ -326,6 +331,7 @@ export function viewProps(state: HarnessState, options: {
     desktopEnvironmentSwitch: options.desktopEnvironmentSwitch === true,
     desktopTailnet: options.desktopTailnet,
     appUpdate: options.appUpdate,
+    buddyCommand: options.buddyCommand,
     canLaunchWorkspaceEditor: options.canLaunchWorkspaceEditor === true,
     canChangePermissions: options.canChangePermissions === true,
     sleepInhibitorAvailable: options.sleepInhibitorAvailable === true,

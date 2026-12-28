@@ -28,6 +28,7 @@ import { appRoot, defaultDatabasePath } from './app-root'
 import { toSvg } from 'ts-qr-codes'
 import type { DesktopTailnetState, EnvironmentRouteFailure } from './direct-environment'
 import { type AppUpdater, appUpdatePath, appUpdateView, startAppUpdate } from './app-update'
+import { type BuddyCommand, buddyCommandPath } from './buddy-command'
 import { desktopEnvironmentSwitchPath, desktopSshSwitchPath, desktopTailnetPath, directOrigin, environmentOpenPath, environmentProbePath, environmentReturnPath, environmentsPath, environmentVerifyPath, isEnvironmentId, tailnetHttpsOrigin } from './direct-environment'
 import { describeEnvironment, environmentLabel } from './environment-identity'
 import { ASSET_PREFIX, AssetCache, respondStxAsset } from './assets'
@@ -151,6 +152,8 @@ export interface ServeOptions {
   previewBrowserExecutable?: string
   /** Lets the installed app replace itself with a newer release. */
   appUpdater?: AppUpdater
+  /** Lets the installed app put its `buddy` command on the PATH. */
+  buddyCommand?: BuddyCommand
   switchDesktopEnvironment?: (origin: string) => Promise<void>
   switchDesktopSsh?: (input: unknown, signal: AbortSignal) => Promise<void>
   desktopTailnet?: {
@@ -3261,6 +3264,19 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return view ? reply(view) : reply({ error: 'Unknown update action.' }, 400)
       }
 
+      if (url.pathname === buddyCommandPath) {
+        const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
+        if (!options.buddyCommand) return reply({ error: 'Only the installed app adds the buddy command.' }, 404)
+        if (!canManageDevices(request, url, srv?.requestIP(request)?.address ?? '')) return reply({ error: 'Change the buddy command on its host.' }, 403)
+        if (request.method !== 'POST') return reply({ error: 'Use POST.' }, 405)
+        if (request.headers.get('origin') !== url.origin) return reply({ error: 'Change the buddy command from the Buddy window.' }, 403)
+        const body = await request.json().catch(() => null) as { action?: unknown } | null
+        // The password dialog waits for the person.
+        srv?.timeout(request, 255)
+        const view = await options.buddyCommand.act(body?.action)
+        return view ? reply(view) : reply({ error: 'Unknown action.' }, 400)
+      }
+
       if (url.pathname === desktopTailnetPath) {
         const reply = (error: string, status: number) => Response.json({ error }, { status, headers: { 'cache-control': 'no-store' } })
         if (!options.desktopTailnet) return reply('Tailscale controls are available on the local desktop.', 404)
@@ -5019,6 +5035,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           desktopEnvironmentSwitch: Boolean(options.switchDesktopEnvironment) && manageDevices,
           desktopTailnet: manageDevices ? options.desktopTailnet?.status() : undefined,
           appUpdate: manageDevices && options.appUpdater ? appUpdateView(await options.appUpdater.getStatus()) : undefined,
+          buddyCommand: manageDevices ? options.buddyCommand?.status() : undefined,
           canLaunchWorkspaceEditor,
           canChangePermissions: canUseHostPrivileges(request, url),
           sleepInhibitorAvailable: Boolean(launchSleepInhibitor),

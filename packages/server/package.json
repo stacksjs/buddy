@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./app-root": "./src/app-root.ts",
     "./app-update": "./src/app-update.ts",
+    "./buddy-command": "./src/buddy-command.ts",
     "./direct-environment": "./src/direct-environment.ts"
   },
   "dependencies": {

@@ -124,5 +124,14 @@ BUN_BE_BUN=1 exec "$(dirname "$0")/../MacOS/Buddy" --config=/dev/null --no-env-f
 `)
 chmodSync(join(output, 'bun'), 0o755)
 
+// Settings links this into the PATH, so $0 may be that link.
+writeFileSync(join(output, 'buddy'), `#!/bin/sh
+# The buddy command, run by the app it came with.
+self=$(/usr/bin/readlink "$0") || self=$0
+resources=$(dirname "$self")
+exec "$resources/bun" "$resources/app/app/Desktop/buddy.ts" "$@"
+`)
+chmodSync(join(output, 'buddy'), 0o755)
+
 const megabytes = Number(Bun.spawnSync(['du', '-sk', output]).stdout.toString().split('\t')[0]) / 1024
 console.log(`Staged ${found.size} packages and ${migrations.length} migrations, ${megabytes.toFixed(0)} MB, in ${relative(process.cwd(), output)}`)

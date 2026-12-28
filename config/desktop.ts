@@ -12,6 +12,7 @@ export default {
     resources: {
       app: 'storage/framework/desktop-app/app',
       bun: 'storage/framework/desktop-app/bun',
+      buddy: 'storage/framework/desktop-app/buddy',
     },
     githubUpdates: 'stacksjs/harness',
   },
