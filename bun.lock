@@ -66,7 +66,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@anthropic-ai/sdk": "^0.122.0",
-        "@buddysh/buddy": "^0.13.0",
+        "@buddysh/buddy": "^0.13.1",
         "@harness/ansi": "workspace:*",
         "@harness/contract": "workspace:*",
         "@harness/engine": "workspace:*",
@@ -124,7 +124,7 @@
 
     "@babel/types": ["@babel/types@8.1.3", "", { "dependencies": { "@babel/helper-string-parser": "^8.1.3", "@babel/helper-validator-identifier": "^8.0.6" } }, "sha512-eBREGwDHRPHtdsg44t071GE2KRDEuJrf0J2uT5/qvJPB2+pfPZOKlx93dMZOFkE7QW5G0JWoczySD7a01Jf0iw=="],
 
-    "@buddysh/buddy": ["@buddysh/buddy@0.13.0", "", { "dependencies": { "@stacksjs/clapp": "^0.2.17", "ts-pantry": "^0.11.64" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.117.1 <0.123.0" }, "optionalPeers": ["@anthropic-ai/sdk"], "bin": { "bud": "./dist/bin/stacks.js", "buddy": "./dist/bin/entry.js", "stacks": "./dist/bin/stacks.js" } }, "sha512-2rD1MAXZVhH5jjnzAQ4th8GCFr8gKz6iIY68mPvBA/vbvfNQtDPToUbCHUnAcQSyWjEkHutn69xaQTTBtyU5tg=="],
+    "@buddysh/buddy": ["@buddysh/buddy@0.13.1", "", { "dependencies": { "@stacksjs/clapp": "^0.2.17", "ts-pantry": "^0.11.64" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.117.1 <0.123.0" }, "optionalPeers": ["@anthropic-ai/sdk"], "bin": { "bud": "./dist/bin/stacks.js", "buddy": "./dist/bin/entry.js", "stacks": "./dist/bin/stacks.js" } }, "sha512-Wz7fnL/C8ZdyFCgLjbvc2N9WhMdMYSg41vS9d3JyJ5jmce6LIXZygenAfQaRMKOuhZkWGgZiE57mgIl8njPLZA=="],
 
     "@bughq/sdk": ["@bughq/sdk@0.3.0", "", {}, "sha512-7hHjXJNUrMK/G5w+arw2b8IM2dlV1pU6i7KOScvO9+K/QbHDUjsz/CousavHEh7CE0Puo1TavbG7hl3Rkt1LOA=="],
 
