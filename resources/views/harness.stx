@@ -131,6 +131,7 @@ export const sessionTitle = activeSession ? (activeSession.title || `Session ${a
 export const sessionState = activeSession ? activeSession.state : 'idle'
 export const initialSessionError = activeSession?.lastError || ''
 export const initialSessionNotices = activeSession?.notices || []
+export const initialHiddenSkills = activeSession?.hiddenSkills || []
 export const initialMcpSignIns = activeSession?.mcpSignIns || []
 export const initialUsageLimit = activeSession?.usageLimit || null
 export const initialWorktreeSetup = activeSession?.worktreeSetup === true
@@ -307,6 +308,7 @@ defineClientPayload({
   initialApprovalActivity,
   initialSubagents,
   initialMcpApps,
+  initialHiddenSkills,
   initialSubagentReplies,
   lastTurnId,
   initialTurnDiffs,
@@ -3454,6 +3456,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     threadActionForm.set(form)
     if (form === 'rename') void nextTick(() => threadTitleEdit.current?.select())
     if (form === 'mcp') void loadThreadMcpServers()
+    if (form === 'skills') void loadThreadSkills()
     if (form === 'share') void requestSharedLinks()
     if (form === 'snooze' || form === 'custom-snooze') void nextTick(positionThreadSnooze)
     if (form === 'snooze' && codecUrl) {
@@ -7921,9 +7924,10 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
 
   // Agents that announce commands do it in the conversation, so the host asks
   // the open one. The others list theirs with their models.
+  const hiddenSkills = state(initialHiddenSkills)
   let composerCommandsRead
   function composerCommands() {
-    const key = draftProvider() + (pendingProviderSwitch() || !(runningTurnId() > 0) ? '' : ':open')
+    const key = draftProvider() + hiddenSkills().map(name => ' ' + name).join('') + (pendingProviderSwitch() || !(runningTurnId() > 0) ? '' : ':open')
     if (composerCommandsRead?.key !== key || Date.now() - composerCommandsRead.at > 30_000)
       composerCommandsRead = { key, at: Date.now(), result: readComposerCommands(key.endsWith(':open')) }
     return composerCommandsRead.result
@@ -7937,7 +7941,9 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const own = open && runningTurnId() > 0 ? composerDraftTools.harnessCommands(currentDriver()) : []
     const secret = { prefix: '/', name: 'secret', description: 'Add a secret without putting it in the chat' }
     const commands = [secret, ...own, ...(announced?.commands || []), ...(selectedDraftAccount()?.commands || [])]
-    return commands.filter((command, index) => commands.findIndex(other => other.prefix === command.prefix && other.name === command.name) === index)
+    // A hidden skill cannot run, so the menu does not offer it.
+    const hidden = pendingProviderSwitch() ? [] : hiddenSkills()
+    return commands.filter((command, index) => !hidden.includes(command.name) && commands.findIndex(other => other.prefix === command.prefix && other.name === command.name) === index)
   }
 
   const composerMenuIcons = { file: 'i-hugeicons-file-02', folder: 'i-hugeicons-folder-01', thread: 'i-hugeicons-message-01', command: 'i-hugeicons-command-line', skill: 'i-hugeicons-magic-wand-01' }
@@ -9699,6 +9705,42 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     catch (error) {
       input.checked = server.enabled
       threadMcpStatus.set(error.message)
+    }
+  }
+
+  // Skills the agent finds for itself. A thread can hide one from its agent.
+  const canHideSkills = derived(() => ['claude', 'codex'].includes(currentDriver()))
+  const foundSkills = state([])
+  const threadSkillStatus = state('')
+  const threadSkills = derived(() => {
+    const found = new Map(foundSkills().map(skill => [skill.name, skill]))
+    return [...new Set([...found.keys(), ...hiddenSkills()])].sort((left, right) => left.localeCompare(right))
+      .map(name => ({ name, description: found.get(name)?.description, enabled: !hiddenSkills().includes(name) }))
+  })
+  async function loadThreadSkills() {
+    threadSkillStatus.set(threadSkills().length ? '' : 'Loading skills.')
+    try {
+      const [response] = await Promise.all([fetch('/threads/commands?session=' + sessionId), loadAgentDetails()])
+      if (!response.ok) throw new Error('Harness could not list the skills. Try again.')
+      const { skills = [] } = await response.json()
+      const commands = composerProviders().find(account => account.value === activeDriverValue())?.commands || []
+      const described = commands.filter(command => command.prefix === '$' || skills.includes(command.name))
+      foundSkills.set([...described, ...skills.filter(name => !described.some(command => command.name === name)).map(name => ({ name }))])
+      threadSkillStatus.set(threadSkills().length ? '' : currentDriver() === 'claude' && !skills.length
+        ? 'Claude Code lists its skills when it starts. Send a message first.' : 'The agent found no skills.')
+    }
+    catch (error) { threadSkillStatus.set(error.message) }
+  }
+
+  async function setThreadSkill(name, input) {
+    const enabled = input.checked
+    try {
+      await sendCommand({ type: 'session.skill.set', sessionId, name, enabled })
+      threadSkillStatus.set('The agent gets this with your next message.')
+    }
+    catch (error) {
+      input.checked = !enabled
+      threadSkillStatus.set(error.message)
     }
   }
 
@@ -14231,6 +14273,9 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       if (payload.type === 'session.fork-failed') {
         forkError.set(payload.message)
         forkStatus.set('failed')
+      }
+      if (payload.type === 'session.skill-changed') {
+        hiddenSkills.update(names => payload.enabled ? names.filter(name => name !== payload.name) : [...names.filter(name => name !== payload.name), payload.name])
       }
       if (payload.type === 'session.permission-changed') {
         savedPermissionMode.set(payload.mode)
