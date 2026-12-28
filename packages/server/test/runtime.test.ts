@@ -495,7 +495,7 @@ describe('MCP servers for a thread', () => {
         launches.push((config.mcpServers ?? []).map(server => server.name))
         hidden.push(config.hiddenSkills)
         return {
-          availableSkills: () => ['net-mend', 'tide-check'],
+          availableSkills: () => ['net-mend', 'tide-check'].filter(name => !config.hiddenSkills?.includes(name)),
           async *startTurn(input) {
             resumes.push(input.providerSessionId)
             texts.push(input.text)
@@ -536,9 +536,9 @@ describe('MCP servers for a thread', () => {
       await turn()
       expect(texts.at(-1)).toBe('Go')
       expect(hidden).toHaveLength(3)
-      expect(runtime.availableSkills(sessionId)).toEqual(['net-mend', 'tide-check'])
+      expect(runtime.availableSkills(sessionId)).toEqual(['tide-check', 'net-mend'])
       await runtime.stopSession(sessionId)
-      expect(await (await fetch(`http://127.0.0.1:${port}/threads/commands?session=${sessionId}`)).json()).toMatchObject({ skills: ['net-mend', 'tide-check'] })
+      expect(await (await fetch(`http://127.0.0.1:${port}/threads/commands?session=${sessionId}`)).json()).toMatchObject({ skills: ['tide-check', 'net-mend'] })
     }
     finally { client.close() }
   }, 20_000)

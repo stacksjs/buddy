@@ -79,6 +79,8 @@ interface Running {
   instance: ProviderInstance
   /** The MCP servers it was started with. */
   toolsVersion: string
+  /** The skills it was started without. */
+  hiddenSkills?: string[]
   signInToMcpServer?: (server: string) => Promise<McpSignIn>
   savedLaunch?: SavedProviderLaunch
   kiroCredentialVersion?: string
@@ -106,6 +108,12 @@ const unavailableImportedCheckout = 'The imported linked checkout is no longer a
 let counter = 0
 function commandId(prefix: string): string {
   return `${prefix}_${++counter}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+/** An agent does not name the skills it was started without, but the thread can still turn them back on. */
+function reportedSkills({ instance, hiddenSkills = [] }: Running): string[] {
+  const skills = instance.availableSkills?.() ?? []
+  return skills.length ? [...new Set([...skills, ...hiddenSkills])] : []
 }
 
 /** An agent keeps the skill list its conversation began with, so a change has to be said. */
@@ -437,6 +445,7 @@ export class ProviderRuntime {
     const running: Running = {
       instance,
       toolsVersion,
+      ...(hiddenSkills ? { hiddenSkills } : {}),
       ...(driver.signInToMcpServer ? { signInToMcpServer: (server: string) => driver.signInToMcpServer!(config, server) } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(savedLaunch ? { savedLaunch } : {}),
@@ -1542,7 +1551,8 @@ export class ProviderRuntime {
 
   /** Skills the thread's agent last said it can load. Empty until an agent that reports them has run. */
   availableSkills(sessionId: number): string[] {
-    const skills = this.sessions.get(sessionId)?.instance.availableSkills?.()
+    const running = this.sessions.get(sessionId)
+    const skills = running && reportedSkills(running)
     return skills?.length ? skills : this.lastSkills.get(sessionId) ?? []
   }
 
@@ -1552,8 +1562,8 @@ export class ProviderRuntime {
     const commands = running.instance.availableCommands?.()
     if (commands?.length) this.lastCommands.set(sessionId, commands)
     else this.lastCommands.delete(sessionId)
-    const skills = running.instance.availableSkills?.()
-    if (skills?.length) this.lastSkills.set(sessionId, skills)
+    const skills = reportedSkills(running)
+    if (skills.length) this.lastSkills.set(sessionId, skills)
     running.abandoned = true
     this.sessions.delete(sessionId)
     this.options.agentTools?.disconnect(sessionId)

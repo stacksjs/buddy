@@ -14342,6 +14342,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         forkStatus.set('failed')
       }
       if (payload.type === 'session.skill-changed') {
+        // A skill the agent was started without is on no other list, so it stays on this one.
+        if (payload.enabled && !foundSkills().some(skill => skill.name === payload.name)) foundSkills.update(skills => [...skills, { name: payload.name }])
         hiddenSkills.update(names => payload.enabled ? names.filter(name => name !== payload.name) : [...names.filter(name => name !== payload.name), payload.name])
       }
       if (payload.type === 'session.permission-changed') {
