@@ -15,7 +15,7 @@ interface ThreadSearchDetail {
   parts: SearchPart[]
 }
 
-interface ThreadSearchMatch {
+export interface ThreadSearchMatch {
   id: number
   title: string
   project: string

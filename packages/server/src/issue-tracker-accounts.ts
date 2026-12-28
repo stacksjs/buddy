@@ -64,7 +64,8 @@ export async function readTrackerKey(path: string): Promise<string> {
   finally { await file.close() }
 }
 
-async function writePrivate(path: string, text: string): Promise<void> {
+/** Write a file only its owner can read, all at once. */
+export async function writePrivate(path: string, text: string): Promise<void> {
   const draft = path + '.' + crypto.randomUUID() + '.tmp'
   const file = await open(draft, 'wx', 0o600)
   try {

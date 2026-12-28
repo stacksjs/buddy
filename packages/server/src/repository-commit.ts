@@ -248,7 +248,7 @@ export async function createRepositoryCommit(path: string, message: string, prep
   })
 }
 
-export async function readRepositoryBody(request: Request, maxBytes: number): Promise<string | null> {
+export async function readRepositoryBody(request: Pick<Request, 'body'>, maxBytes: number): Promise<string | null> {
   if (!request.body) return null
   const reader = request.body.getReader()
   const decoder = new TextDecoder()

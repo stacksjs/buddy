@@ -48,6 +48,7 @@ import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
 import { respondMcpSignIn } from './mcp-sign-in-http'
 import { IssueTrackerAccounts } from './issue-tracker-accounts'
+import { HOST_SEARCH_CONNECT_PATH, HOST_SEARCH_PATH, respondSearchSettings, respondToSearchingHost, SearchHosts } from './host-search'
 import { probeJiraAccount } from './jira-issues'
 import { probeLinearAccount } from './linear-issues'
 import { respondIssueTrackers } from './issue-tracker-accounts-http'
@@ -370,6 +371,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const projectSetup = new ProjectSetup(databasePath)
   const mcpIntegrations = new McpIntegrationStores(databasePath)
   const operationStores = new OperationStores(databasePath)
+  const searchHosts = new SearchHosts(resolve(databasePath + '.harness-secrets', 'search-hosts'))
   const settlementAbort = new AbortController()
   const chatGptCredentials = new ChatGptCredentialStore(options.chatGptCredentialDirectory ?? chatGptCredentialDirectory(), options.chatGptTransport)
   const kiroCredentials = new KiroCredentialStore(options.kiroCredentialDirectory ?? kiroCredentialDirectory())
@@ -889,6 +891,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
 
   const machineName = environmentLabel()
   const hostLabel = () => engine.current.settings.hostName ?? machineName
+
+  const searchIdentity = async () => ({ environmentId: (await getEnvironment()).environmentId, label: hostLabel() })
+  const searchProfile = (profileId: number, query: string) => query.trim() && engine.current.profiles.has(profileId)
+    ? searchThreads(engine.current, profileId, query, threadSearchHistory.read(profileId), Date.now(), true,
+        terms => threadMessageIndex.candidates(engine.current, terms))
+    : []
 
   const nativeUsage = new NativeUsageHistory()
 
@@ -1792,6 +1800,11 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   }
 
   const pairingHeaders = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
+
+  function foundThread(params: URLSearchParams): { thread: string, turn: string | null } | null {
+    const [thread, turn] = [params.get('thread'), params.get('turn')].map(id => id && /^[1-9]\d{0,14}$/u.test(id) ? id : null)
+    return thread ? { thread, turn: turn ?? null } : null
+  }
 
   function environmentEntryPage(destination: string, keepFragment = false): Response {
     return new Response(`<!doctype html><meta charset="utf-8"><title>Open Harness</title><a href="${destination}">Open Harness</a>
@@ -3248,11 +3261,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const expected = url.searchParams.get('environment')
         if (expected !== null && !isEnvironmentId(expected))
           return environmentOpenError('The saved environment identity is invalid.', 400)
+        const found = foundThread(url.searchParams)
         let destination = '/'
         if (returningEnvironment) destination = environmentsPath
         else if (expected) {
           destination = `${environmentVerifyPath}?environment=${expected}`
           if (resumingEnvironment) destination += '&resume=1'
+          if (found) destination += '&thread=' + found.thread + (found.turn ? '&turn=' + found.turn : '')
         }
         return environmentEntryPage(destination, returningEnvironment || Boolean(expected && resumingEnvironment))
       }
@@ -3263,7 +3278,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return environmentOpenError('The saved environment identity is invalid.', 400)
         const allowed = access?.authenticate(request).ok ?? canManageDevices(request, url, srv?.requestIP(request)?.address ?? '')
         if (!allowed)
-          return environmentOpenError('This route no longer accepts your sign-in. Pair this address again to reconnect.', 401,
+          return environmentOpenError(foundThread(url.searchParams) && !resumingEnvironment
+            ? 'This browser is not signed in to this host. Pair it with this address to open the thread.'
+            : 'This route no longer accepts your sign-in. Pair this address again to reconnect.', 401,
             resumingEnvironment ? 'sign-in-refused' : undefined)
         const descriptor = await getEnvironment().catch(() => null)
         if (!descriptor)
@@ -3272,12 +3289,19 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (descriptor.environmentId !== expected)
           return environmentOpenError('This address now points to a different Harness environment.', 409,
             resumingEnvironment ? 'different-environment' : undefined)
-        if (resumingEnvironment) return environmentEntryPage('/')
+        const found = foundThread(url.searchParams)
+        const entry = found ? '/s/' + found.thread + (found.turn ? '#turn-' + found.turn : '') : '/'
+        if (resumingEnvironment) return environmentEntryPage(entry)
         return new Response(null, {
           status: 303,
-          headers: { 'location': '/', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' },
+          headers: { 'location': entry, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' },
         })
       }
+
+      // Another host searching this one. It holds a key of its own, and these
+      // two routes are the only ones that read it.
+      if (access && (url.pathname === HOST_SEARCH_PATH || url.pathname === HOST_SEARCH_CONNECT_PATH))
+        return respondToSearchingHost(operationStores.searchGrants, request, url, searchIdentity, searchProfile)
 
       // Everything below this line assumes the caller is allowed to be here.
       if (access) {
@@ -3774,6 +3798,22 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             canStartWorktree: layout ? canUseHostPrivileges(request, url) : hasProjectRepository || repositories.length > 0,
           }, { headers }))
           .catch(() => Response.json({ error: 'Could not read project repositories.' }, { status: 503, headers }))
+      }
+
+      if (url.pathname === '/search-hosts') {
+        if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
+          return Response.json({ error: 'Open Harness on its own computer to change which hosts search it.' }, { status: 403 })
+        srv.timeout(request, 30)
+        return respondSearchSettings(operationStores.searchGrants, searchHosts, request, url, {
+          reachable: access !== null, profileExists: id => engine.current.profiles.has(id), self: searchIdentity,
+        })
+      }
+
+      if (url.pathname === '/threads/search/hosts' && request.method === 'GET') {
+        if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
+        const query = (url.searchParams.get('q') ?? '').trim().slice(0, 120)
+        const hosts = query ? await searchHosts.search(Number(url.searchParams.get('profile')), query, request.signal) : []
+        return Response.json({ hosts }, { headers: { 'cache-control': 'private, no-store' } })
       }
 
       if (url.pathname === '/issue-trackers') {
