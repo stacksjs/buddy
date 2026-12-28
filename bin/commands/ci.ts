@@ -2,6 +2,7 @@ import type { CLI } from '@stacksjs/clapp'
 import type { CLIOptions } from './shared'
 import process from 'node:process'
 import { emitEvent } from '../../src/events'
+import { findPullRequest } from '../../src/git/lookup'
 import { Logger } from '../../src/utils/logger'
 import { resolveConfig, providerFor } from './shared'
 
@@ -76,8 +77,7 @@ export function registerCiCommands(cli: CLI): void {
         const number = Number(prNumber)
         const provider = await providerFor(config, 'post-merge actions', logger)
 
-        const prs = await provider.getPullRequests('all')
-        const pr = prs.find(candidate => candidate.number === number)
+        const pr = await findPullRequest(provider, number, 'all')
         if (!pr) {
           logger.error(`❌ Pull request #${number} not found`)
           process.exit(1)
