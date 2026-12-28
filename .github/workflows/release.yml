@@ -1,47 +1,24 @@
 name: Release
 
+# A tag ships everything at once: the Mac installer, the phone app to TestFlight,
+# and a GitHub release whose notes are written from the commits. Pantry signs,
+# uploads and publishes. The release appears only once both apps are through.
 on:
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v6
-        with:
-          # The changelog is generated from commits since the previous tag, so
-          # the full history has to be present.
-          fetch-depth: 0
-
-      - name: Setup Pantry
-        uses: pantry-pm/pantry/packages/action@485c7b102fe14f8af00b57441a13dc3daa1505e7 # v0.10.39
-        with:
-          install: 'false'
-
-      - name: Use Cached node_modules
-        uses: actions/cache@v5
-        with:
-          path: node_modules
-          key: node-modules-exact-${{ hashFiles('**/bun.lock') }}
-
-      - name: Install Dependencies
-        run: bun install
-
-      - name: Create GitHub Release
-        uses: stacksjs/action-releaser@v1.2.9
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  macos-dmg:
+  macos:
+    name: Mac installer
     runs-on: macos-15
-    needs: release
     timeout-minutes: 30
 
     steps:
@@ -49,7 +26,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Pantry
-        uses: pantry-pm/pantry/packages/action@485c7b102fe14f8af00b57441a13dc3daa1505e7 # v0.10.39
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
           version: '0.11.231'
           install: 'false'
@@ -60,16 +37,170 @@ jobs:
       - name: Install Dependencies
         run: bun --config=/dev/null install --frozen-lockfile --linker hoisted
 
-      # No Apple secrets exist yet, so this app is signed for no one: a Mac asks
+      # Without a Developer ID certificate this app is signed for no one: a Mac asks
       # the person to allow it on first open. scripts/package-macos.ts names the
       # variables that sign and notarize it.
       - name: Build Mac App
         run: bun --config=/dev/null scripts/package-macos.ts
 
-      - name: Upload Installer
+      - name: Keep the Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            storage/framework/desktop-dmg/Harness-*.dmg
+            storage/framework/desktop-dmg/update.json
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: iPhone and iPad app (TestFlight)
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      BUNDLE_ID: com.stacksjs.harness
+      # Apple refuses a build number it has seen for a version. A rerun keeps its
+      # number, and Pantry then takes the build already uploaded.
+      STACKS_IOS_BUILD_NUMBER: ${{ github.run_number }}
+
+    steps:
+      - name: Check the Apple Secrets
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release upload "$GITHUB_REF_NAME" --clobber
-          "storage/framework/desktop-dmg/Harness-${GITHUB_REF_NAME#v}.dmg"
-          storage/framework/desktop-dmg/update.json
+          APPLE_IOS_CERTIFICATE_BASE64: ${{ secrets.APPLE_IOS_CERTIFICATE_BASE64 }}
+          APPLE_IOS_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
+          APPLE_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          missing=''
+          for name in APPLE_IOS_CERTIFICATE_BASE64 APPLE_IOS_CERTIFICATE_PASSWORD APPLE_IOS_PROVISIONING_PROFILE_BASE64 \
+            APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then echo "::error::TestFlight needs these repository secrets:$missing"; exit 1; fi
+
+      - name: Checkout Code
+        uses: actions/checkout@v6
+        with:
+          # What to Test is written from the commits since the previous tag.
+          fetch-depth: 0
+
+      - name: Setup Pantry and Signing
+        id: pantry
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.231'
+          install: 'false'
+          apple-signing: 'true'
+          apple-signing-application-certificate: ${{ secrets.APPLE_IOS_CERTIFICATE_BASE64 }}
+          apple-signing-certificate-password: ${{ secrets.APPLE_IOS_CERTIFICATE_PASSWORD }}
+          apple-signing-provisioning-profile: ${{ secrets.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          apple-signing-install-profile: 'true'
+
+      - name: Verify Release Version
+        run: test "v$(bun -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install XcodeGen
+        run: pantry install --user 'github.com/yonaskolb/XcodeGen@^2.46.0'
+
+      - name: Generate the Xcode Project
+        run: ./buddy build:ios
+
+      - name: Archive and Sign
+        id: archive
+        env:
+          SIGN_ID: ${{ steps.pantry.outputs.apple-signing-identity }}
+          PROFILE_PATH: ${{ steps.pantry.outputs.apple-signing-provisioning-profile }}
+        run: |
+          set -euo pipefail
+          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/profile.plist"
+          read_profile() { /usr/libexec/PlistBuddy -c "Print :$1" "$RUNNER_TEMP/profile.plist"; }
+          profile_name=$(read_profile Name)
+          profile_uuid=$(read_profile UUID)
+          team=$(read_profile TeamIdentifier:0)
+          test "$(read_profile Entitlements:application-identifier)" = "$team.$BUNDLE_ID"
+          for directory in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$directory"
+            cp "$PROFILE_PATH" "$directory/$profile_uuid.mobileprovision"
+          done
+
+          archive="$RUNNER_TEMP/Harness.xcarchive"
+          xcodebuild archive -project storage/framework/mobile/ios/Harness.xcodeproj -scheme Harness \
+            -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
+            DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$SIGN_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$profile_name"
+
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert teamID -string "$team" "$options"
+          plutil -insert signingStyle -string manual "$options"
+          plutil -insert signingCertificate -string "$SIGN_ID" "$options"
+          /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' \
+            -c "Add :provisioningProfiles:$BUNDLE_ID string $profile_name" "$options"
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export"
+
+          plist="$archive/Products/Applications/Harness.app/Info.plist"
+          test "v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$GITHUB_REF_NAME"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = "$STACKS_IOS_BUILD_NUMBER"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "ipa=$(find "$RUNNER_TEMP/export" -name '*.ipa' | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Deliver to TestFlight
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.231'
+          install: 'false'
+          release-tag: ${{ github.ref_name }}
+          release-app-store: 'true'
+          release-app-store-platform: ios
+          release-app-store-package: ${{ steps.archive.outputs.ipa }}
+          release-app-store-bundle-id: ${{ env.BUNDLE_ID }}
+          release-app-store-version: ${{ steps.archive.outputs.version }}
+          release-app-store-build-number: ${{ env.STACKS_IOS_BUILD_NUMBER }}
+          release-app-store-retry-existing: 'true'
+          release-app-store-testflight-group: Internal Testers
+          release-app-store-testers: ${{ vars.TESTFLIGHT_INTERNAL_TESTERS }}
+          release-app-store-whats-new: auto
+          release-app-store-whats-new-scopes: mobile, companion
+          release-app-store-api-key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          release-app-store-issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          release-app-store-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+
+  publish:
+    name: GitHub release
+    needs: [macos, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+        with:
+          # The notes are written from the commits since the previous tag.
+          fetch-depth: 0
+
+      - name: Get the Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: release
+
+      - name: Publish the Release
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.231'
+          install: 'false'
+          release: 'true'
+          release-tag: ${{ github.ref_name }}
+          release-files: release/*
+          release-checksums: 'true'
+          release-changelog: auto
+          release-attach-changelog: section
+          release-token: ${{ secrets.GITHUB_TOKEN }}
