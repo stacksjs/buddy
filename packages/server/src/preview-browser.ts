@@ -5,12 +5,16 @@ import { normalizePreviewElement } from './browser-preview'
 import type { PreviewBrowserInput, PreviewBrowserNavigation, PreviewBrowserSize } from './preview-browser-input'
 import { previewElementAt } from './preview-browser-element'
 import type { PreviewBrowserElement } from './preview-browser-element'
+import type { PreviewBrowserProfiles, PreviewSiteState } from './preview-browser-profiles'
 import { openPreviewBrowserProxy } from './preview-browser-proxy'
 import { previewTunnelDestination } from './preview-tunnel'
 
 const defaultViewport = { width: 1024, height: 720 }
 const maxSessions = 4
 const idleTimeout = 45_000
+/** A host that dies loses at most this much of what a site saved. */
+const saveInterval = 30_000
+const saveTimeout = 5000
 const minimumFrameInterval = 200
 const maximumResourceBytes = 16 * 1024 * 1024
 
@@ -20,6 +24,9 @@ interface PreviewScope {
   deviceId: string
   tokenHash?: string
 }
+
+/** The browser profile a preview runs in, and the Harness profile it belongs to. */
+export interface PreviewProfileScope { owner: number, id: string }
 
 interface Preview extends PreviewScope {
   abort: AbortController
@@ -34,6 +41,15 @@ interface Preview extends PreviewScope {
   pendingFrame?: Promise<Uint8Array<ArrayBuffer>>
   inputPending?: boolean
   pageChangePending?: Promise<void | PreviewElementCapture>
+  profile?: PreviewProfileScope
+  /** The profile's data is in the page, so what the page holds now can be saved. */
+  restored?: boolean
+  /** What the profile held for this site when it was last read or saved. */
+  saved?: PreviewSiteState
+  savedAt: number
+  saving?: Promise<void>
+  /** The profile was cleared, so this preview must not write to it again. */
+  discard?: boolean
 }
 
 interface PreviewElementCapture {
@@ -114,11 +130,13 @@ async function servePreviewResource(route: Route, origin: string, signal: AbortS
 
 export class PreviewBrowser {
   private readonly previews = new Map<string, Preview>()
+  /** Previews still saving after they closed. A new one waits for them. */
+  private readonly closing = new Set<Promise<void>>()
   private browser?: Promise<Browser>
   private timer?: ReturnType<typeof setInterval>
   private stopped = false
 
-  constructor(private readonly executablePath: string) {}
+  constructor(private readonly executablePath: string, private readonly profiles?: PreviewBrowserProfiles) {}
 
   private browserInstance(): Promise<Browser> {
     return this.browser ??= import('playwright-core').then(({ chromium }) => chromium.launch({
@@ -142,19 +160,25 @@ export class PreviewBrowser {
     })
   }
 
-  async open(scope: PreviewScope, destination: URL, viewport: PreviewBrowserSize = defaultViewport): Promise<string> {
+  async open(scope: PreviewScope, destination: URL, viewport: PreviewBrowserSize = defaultViewport, profile?: PreviewProfileScope): Promise<string> {
     if (this.stopped || this.previews.size >= maxSessions) throw new PreviewBrowserError(409, 'The host preview browser is busy.')
     const id = randomUUID()
-    const preview: Preview = { ...scope, origin: destination.origin, abort: new AbortController(), expiresAt: Date.now() + idleTimeout }
+    const preview: Preview = { ...scope, origin: destination.origin, abort: new AbortController(), expiresAt: Date.now() + idleTimeout, savedAt: Date.now(), profile }
     this.previews.set(id, preview)
-    this.timer ??= setInterval(() => this.endMatching(entry => entry.expiresAt <= Date.now()), 5000)
+    this.timer ??= setInterval(() => {
+      this.endMatching(entry => entry.expiresAt <= Date.now())
+      for (const entry of this.previews.values()) if (Date.now() - entry.savedAt >= saveInterval) void this.save(entry)
+    }, 5000)
     this.timer.unref()
     try {
       const browser = await this.browserInstance()
       if (this.previews.get(id) !== preview) throw new PreviewBrowserError(404, 'The preview session closed.')
       const proxy = await openPreviewBrowserProxy(destination, preview.abort.signal)
+      // Reopening a preview right after closing it must find what it just saved.
+      await Promise.all(this.closing)
+      const storageState = profile && await this.profiles?.read(profile.owner, profile.id, destination)
       const context = await browser.newContext({
-        acceptDownloads: false, serviceWorkers: 'block', viewport,
+        acceptDownloads: false, serviceWorkers: 'block', viewport, ...(storageState ? { storageState } : {}),
         proxy: { server: proxy, bypass: '<-loopback>' },
       })
       preview.context = context
@@ -172,6 +196,9 @@ export class PreviewBrowser {
       preview.page = page
       preview.history = await context.newCDPSession(page)
       page.on('popup', popup => void popup.close().catch(() => {}))
+      // From here the site can change its data, and before here there is nothing to save.
+      preview.saved = storageState
+      preview.restored = true
       await page.goto(destination.href, { waitUntil: 'domcontentloaded', timeout: 10_000 })
       if (this.previews.get(id) !== preview) throw new PreviewBrowserError(404, 'The preview session closed.')
       preview.expiresAt = Date.now() + idleTimeout
@@ -324,7 +351,43 @@ export class PreviewBrowser {
       clearInterval(this.timer)
       this.timer = undefined
     }
-    await preview.context?.close().catch(() => {})
+    const finished = this.save(preview).then(() => preview.context?.close()).catch(() => {})
+    this.closing.add(finished)
+    await finished
+    this.closing.delete(finished)
+  }
+
+  /** Keep what the site saved. A page that no longer answers keeps its last save. */
+  private save(preview: Preview): Promise<void> {
+    const { context, profile } = preview
+    if (!context || !profile || !this.profiles || !preview.restored || preview.discard) return Promise.resolve()
+    const work = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const state = await Promise.race([
+          // Some sites keep values in IndexedDB that cannot be copied. Their cookies still can.
+          context.storageState({ indexedDB: true }).catch(() => context.storageState()),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The page stopped answering.')), saveTimeout) }),
+        ])
+        if (preview.discard) return
+        await this.profiles!.save(profile.owner, profile.id, new URL(preview.origin), preview.saved, state)
+        preview.saved = state
+      }
+      catch { console.warn('Could not save the browser profile of a host preview.') }
+      finally {
+        clearTimeout(timer)
+        preview.savedAt = Date.now()
+      }
+    }
+    return preview.saving = (preview.saving ?? Promise.resolve()).then(work)
+  }
+
+  /** Close every preview of a browser profile without saving it, before its data goes. */
+  async discardProfile(owner: number, id?: string): Promise<void> {
+    const closing = [...this.previews].filter(([, { profile }]) => profile?.owner === owner && (id === undefined || profile.id === id))
+    for (const [, preview] of closing) preview.discard = true
+    await Promise.all(closing.map(([previewId, preview]) => this.close(previewId, preview)))
+    await Promise.all(this.closing)
   }
 
   endMatching(matches: (preview: Preview) => boolean): void {
@@ -332,10 +395,11 @@ export class PreviewBrowser {
       if (matches(preview)) void this.close(id, preview)
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true
     this.endMatching(() => true)
-    void this.browser?.then(browser => browser.close()).catch(() => {})
+    await Promise.all(this.closing)
+    await this.browser?.then(browser => browser.close()).catch(() => {})
   }
 
   private scoped(id: string, scope: PreviewScope): Preview | undefined {

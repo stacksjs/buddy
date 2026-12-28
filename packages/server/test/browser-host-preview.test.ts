@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from 'bun:test'
 import type { SendPreviewInput } from '../src/browser-host-preview'
-import { followHostPreview, hostPreviewAvailable, hostPreviewKeyInput, hostPreviewPoint } from '../src/browser-host-preview'
+import { followHostPreview, hostPreviewProfiles, hostPreviewKeyInput, hostPreviewPoint } from '../src/browser-host-preview'
 import { parsePreviewBrowserInput } from '../src/preview-browser-input'
 
 test('maps contained preview coordinates and ignores the letterbox', () => {
@@ -97,13 +97,14 @@ test('releases the host session when navigation starts with a frame request in f
 })
 
 test('hides the host preview control when the workspace endpoint cannot offer it', async () => {
+  const browserProfiles = { profiles: [{ id: 'default', name: 'Default' }, { id: 'private', name: 'Private' }], selected: 'default' }
   const mocked = spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(new Response(null, { status: 403 }))
-    .mockResolvedValueOnce(Response.json({ status: 'ready' }))
+    .mockResolvedValueOnce(Response.json({ status: 'ready', browserProfiles }))
   try {
     const signal = new AbortController().signal
-    expect(await hostPreviewAvailable(420, signal)).toBe(false)
-    expect(await hostPreviewAvailable(420, signal)).toBe(true)
+    expect(await hostPreviewProfiles(420, signal)).toBeNull()
+    expect(await hostPreviewProfiles(420, signal)).toEqual(browserProfiles)
   }
   finally { mocked.mockRestore() }
 })

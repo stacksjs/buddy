@@ -1,6 +1,7 @@
 import { normalizePreviewElement } from './browser-preview'
 import { isPreviewBrowserKey } from './preview-browser-input'
 import type { PreviewBrowserInput, PreviewBrowserNavigation, PreviewBrowserSize } from './preview-browser-input'
+import type { PreviewBrowserProfileList } from './preview-browser-profiles'
 
 export type HostPreviewStatus = 'live' | 'reconnecting'
 type HostPreviewElement = { element: NonNullable<ReturnType<typeof normalizePreviewElement>>, image: Blob }
@@ -44,12 +45,14 @@ export function hostPreviewKeyInput(event: KeyboardEvent): PreviewBrowserInput |
   if (isPreviewBrowserKey(key)) return { type: 'key', key }
 }
 
-export async function hostPreviewAvailable(thread: number, signal: AbortSignal): Promise<boolean> {
+/** The browser profiles a host preview can open in, or null when the host has no preview browser. */
+export async function hostPreviewProfiles(thread: number, signal: AbortSignal): Promise<PreviewBrowserProfileList | null> {
   try {
     const response = await fetch(hostPreviewPath(thread), { cache: 'no-store', signal })
-    return response.ok && (await response.json()).status === 'ready'
+    const answer = response.ok ? await response.json() : null
+    return answer?.status === 'ready' && Array.isArray(answer.browserProfiles?.profiles) ? answer.browserProfiles : null
   }
-  catch { return false }
+  catch { return null }
 }
 
 async function requireResponse(response: Response, fallback: string): Promise<Response> {
@@ -67,6 +70,7 @@ export async function followHostPreview(
   onInput?: (send: SendPreviewInput) => void,
   viewport?: PreviewBrowserSize,
   onNavigation?: (navigation: PreviewBrowserNavigation) => void,
+  browserProfile?: string,
 ): Promise<void> {
   signal.throwIfAborted()
   const context = canvas.getContext('2d')
@@ -91,7 +95,7 @@ export async function followHostPreview(
     // was dismissed while the host was launching the browser.
     const response = await requireResponse(await fetch(base, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, viewport }), signal: AbortSignal.timeout(50_000),
+      body: JSON.stringify({ url, viewport, browserProfile }), signal: AbortSignal.timeout(50_000),
     }), 'Could not create a host preview.')
     const receipt: unknown = await response.json()
     const id = receipt && typeof receipt === 'object' && 'id' in receipt ? receipt.id : null

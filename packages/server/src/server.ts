@@ -61,6 +61,8 @@ import { splitCommandLine } from './browser-mcp-servers'
 import { buildClientCodec, buildNativeProbe } from './client-bundle'
 import { PreviewBrowser, PreviewBrowserError, previewBrowserDestination } from './preview-browser'
 import { parsePreviewBrowserInput, parsePreviewBrowserSize } from './preview-browser-input'
+import { PreviewBrowserProfiles, PreviewProfileError } from './preview-browser-profiles'
+import { respondBrowserProfiles } from './preview-browser-profiles-http'
 import { readPreviewServers } from './preview-servers'
 import type { PreviewForwardInventory, PreviewTunnelTarget } from './preview-tunnel'
 import { PreviewTunnels, previewTunnelDestination } from './preview-tunnel'
@@ -1741,7 +1743,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const previewScans = new Map<string, ReturnType<typeof readPreviewServers>>()
   const previewTunnels = new PreviewTunnels<HarnessSocket>()
   const previewExecutable = options.previewBrowserExecutable ?? process.env.HARNESS_PREVIEW_CHROMIUM
-  const previewBrowser = previewExecutable && isAbsolute(previewExecutable) ? new PreviewBrowser(previewExecutable) : null
+  const previewProfiles = new PreviewBrowserProfiles(resolve(databasePath + '.harness-secrets', 'browser-profiles'))
+  const previewBrowser = previewExecutable && isAbsolute(previewExecutable) ? new PreviewBrowser(previewExecutable, previewProfiles) : null
 
   function previewScopeAvailable(workspaceId: number, sessionId: number): boolean {
     const session = engine.current.sessions.get(sessionId)
@@ -2236,6 +2239,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         projectSetup.prune(terminalScopeExists)
         try { threadSearchHistory.clearProfile(event.payload.profileId) }
         catch { console.warn('Could not clear thread search history for a deleted profile.') }
+        const owner = event.payload.profileId
+        void (previewBrowser?.discardProfile(owner) ?? Promise.resolve()).then(() => previewProfiles.forget(owner))
+          .catch(() => console.warn('Could not clear the browser profiles of a deleted profile.'))
         changedProfiles.add(event.payload.profileId)
       }
       if (event.payload.type === 'session.permission-changed')
@@ -3715,9 +3721,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return error(404, 'This thread has no trusted preview scope.')
         const scope = { sessionId: session.id, workspaceId: session.workspaceId, deviceId, tokenHash }
         const id = previewBrowserRoute[2]
+        const browserProfileOwner = engine.current.workspaces.get(session.workspaceId)?.profileId
+        if (browserProfileOwner === undefined) return error(404, 'This thread has no trusted preview scope.')
         try {
           if (!id && request.method === 'GET') {
-            if (url.searchParams.get('servers') !== '1') return Response.json({ status: 'ready' }, { headers })
+            if (url.searchParams.get('servers') !== '1')
+              return Response.json({ status: 'ready', browserProfiles: await previewProfiles.list(browserProfileOwner) }, { headers })
             const inventory = await threadPreviewServers(scope.workspaceId, scope.sessionId)
             if (!authorised()) return error(401, 'This device has lost access to the preview.')
             if (!previewScopeAvailable(scope.workspaceId, scope.sessionId)) return error(404, 'The preview scope closed.')
@@ -3737,7 +3746,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const destination = previewBrowserDestination(form?.url, inventory.servers)
             if (!destination || !previewScopeAvailable(scope.workspaceId, scope.sessionId))
               return error(404, 'Choose a running development server for this thread.')
-            const opened = await previewBrowser.open(scope, destination, viewport)
+            const browserProfile = { owner: browserProfileOwner, id: await previewProfiles.resolve(browserProfileOwner, form?.browserProfile) }
+            const opened = await previewBrowser.open(scope, destination, viewport, browserProfile)
             if (!authorised() || !previewScopeAvailable(scope.workspaceId, scope.sessionId) || request.signal.aborted) {
               await previewBrowser.close(opened, scope)
               if (!authorised()) return error(401, 'This device has lost access to the preview.')
@@ -3780,7 +3790,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         }
         catch (cause) {
           if (!authorised()) return error(401, 'This device has lost access to the preview.')
-          if (cause instanceof PreviewBrowserError) return error(cause.status, cause.message)
+          if (cause instanceof PreviewBrowserError || cause instanceof PreviewProfileError) return error(cause.status, cause.message)
           throw cause
         }
       }
@@ -3907,6 +3917,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const query = (url.searchParams.get('q') ?? '').trim().slice(0, 120)
         const hosts = query ? await searchHosts.search(Number(url.searchParams.get('profile')), query, request.signal) : []
         return Response.json({ hosts }, { headers: { 'cache-control': 'private, no-store' } })
+      }
+
+      if (url.pathname === '/browser-profiles') {
+        if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
+          return Response.json({ error: 'Open Harness on its own computer to change browser profiles.' }, { status: 403 })
+        srv.timeout(request, 30)
+        return respondBrowserProfiles(previewProfiles, previewBrowser, request, url, id => engine.current.profiles.has(id))
       }
 
       if (url.pathname === '/issue-trackers') {
@@ -5142,11 +5159,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       webhooks.close()
       for (const timer of compactTimers.values()) clearTimeout(timer)
       compactTimers.clear()
-      const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll(), operationStores.reviewGuides.close()])
+      const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll(), operationStores.reviewGuides.close(), previewBrowser?.stop()])
       settlementAbort.abort()
       terminals.shutdown()
       previewTunnels.endMatching(() => true, 'Host is closing.')
-      previewBrowser?.stop()
       server.stop(true)
       closeStores()
       issueTrackerAccounts.close()
