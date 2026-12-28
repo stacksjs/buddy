@@ -33,6 +33,7 @@ import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/index'
 import { PREVIEW_RECORDING_MIME_TYPES } from '../packages/server/src/browser-preview-recording'
 import { settingsSections } from '../packages/server/src/settings-location'
+import { cutOffByNavigation } from './support/page-errors'
 
 const checks: Array<[string, boolean]> = []
 function check(name: string, ok: boolean | undefined): void {
@@ -9822,9 +9823,7 @@ async function driveWelcomeProjectBatch(): Promise<void> {
 }
 await driveWelcomeProjectBatch()
 
-// WebKit reports a request to the page's own host that a navigation cut off as refused by
-// access control, even when the page handles the failure. Nothing there can refuse one.
-const scriptErrors = pageErrors.filter(error => !/^\/?(?:http:\/)?\/?(?:localhost|127\.0\.0\.1):\d+\/\S* due to access control checks\.$/u.test(error))
+const scriptErrors = pageErrors.filter(error => !cutOffByNavigation(error))
 check('browser reported no script errors', scriptErrors.length === 0)
 for (const error of scriptErrors) console.error('PAGEERROR:', error)
 await browser.close()

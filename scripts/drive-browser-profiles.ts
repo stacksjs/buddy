@@ -9,6 +9,7 @@ import { PREVIEW_THREAD_ENV } from '../packages/drivers/src/preview-owner'
 import { derivedId } from '../packages/engine/src/index'
 import { serve } from '../packages/server/src/server'
 import { launchBrowser } from './support/browser'
+import { cutOffByNavigation } from './support/page-errors'
 
 // Stay signed in to a development site in one browser profile and not another.
 // The host renders the site in an installed Chrome, which has its own sandbox.
@@ -89,7 +90,7 @@ try {
   page.setDefaultTimeout(15_000)
   page.setDefaultNavigationTimeout(60_000)
   const errors: string[] = []
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', (error) => { if (!cutOffByNavigation(error.message)) errors.push(error.message) })
   const shoot = async (name: string) => { if (output) await page.screenshot({ path: join(output, `${name}-${scheme}.png`) }) }
 
   await page.goto(`${base}/settings/browser`)
