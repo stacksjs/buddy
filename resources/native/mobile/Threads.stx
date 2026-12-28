@@ -25,7 +25,7 @@ async function start(): Promise<void> {
   loaded.set(false)
   problem.set('')
   host().navigation.setOptions({
-    title: entry?.name ?? 'Harness',
+    title: entry?.name ?? 'Buddy',
     rightButtons: entry ? [{ id: 'new', symbol: 'square.and.pencil', accessibilityLabel: 'New thread', onPress: () => host().navigation.open('/new', { presentation: 'cover' }) }] : [],
   })
   if (!entry) return
@@ -96,7 +96,7 @@ onMount(() => {
 <View class="flex-1 bg-stone-50 dark:bg-[#121316]">
   <View :if="!current()" class="flex-1 items-center justify-center px-8" testID="welcome">
     <Text class="font-semibold text-2xl text-center text-neutral-900 dark:text-white" accessibilityRole="header">Your agents, from your phone</Text>
-    <Text class="pt-3 text-base text-center text-neutral-600 dark:text-neutral-300">Pair with Harness on your computer to read threads, answer questions, and approve work.</Text>
+    <Text class="pt-3 text-base text-center text-neutral-600 dark:text-neutral-300">Pair with Buddy on your computer to read threads, answer questions, and approve work.</Text>
     <Pressable testID="pair" class="items-center justify-center mt-7 px-8 min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
       <Text class="font-semibold text-base text-white dark:text-neutral-900">Pair a computer</Text>
     </Pressable>

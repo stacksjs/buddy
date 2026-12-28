@@ -36,11 +36,11 @@ async function switchNotices(on: boolean): Promise<void> {
   notices.set(on)
   await setNotices(on)
   if (!on) return
-  try { await host().notifications.schedule({ title: 'Harness', body: 'You will hear when a thread needs you.', delay: 1000 }) }
+  try { await host().notifications.schedule({ title: 'Buddy', body: 'You will hear when a thread needs you.', delay: 1000 }) }
   catch {
     notices.set(false)
     await setNotices(false)
-    problem.set('Allow notifications for Harness in your phone\'s settings.')
+    problem.set('Allow notifications for Buddy in your phone\'s settings.')
   }
 }
 
@@ -87,7 +87,7 @@ onMount(() => {
         </View>
         <Text class="text-neutral-500 text-sm dark:text-neutral-400">Your phone checks for news now and then while the app is closed, so these can come late.</Text>
       </View>
-      <Text class="text-neutral-500 text-sm dark:text-neutral-400" :text="'Harness ' + ((globalThis.__stxNativeBridge && globalThis.__stxNativeBridge.appVersion) || '')" />
+      <Text class="text-neutral-500 text-sm dark:text-neutral-400" :text="'Buddy ' + ((globalThis.__stxNativeBridge && globalThis.__stxNativeBridge.appVersion) || '')" />
     </View>
   </ScrollView>
 </View>

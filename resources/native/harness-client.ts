@@ -113,7 +113,7 @@ async function ask<T>(url: string, path: string, options: { token?: string | nul
   catch { throw new HostError('Your computer could not be reached.', 0) }
   const answer = await response.json().catch(() => null) as (T & { error?: string }) | null
   if (response.ok && answer) return answer
-  throw new HostError(answer?.error ?? (response.status === 404 ? 'This address does not answer as Harness.' : `Your computer answered with an error (${response.status}).`), response.status)
+  throw new HostError(answer?.error ?? (response.status === 404 ? 'This address does not answer as Buddy.' : `Your computer answered with an error (${response.status}).`), response.status)
 }
 
 export async function hostRequest<T>(entry: SavedHost, path: string, body?: object): Promise<T> {

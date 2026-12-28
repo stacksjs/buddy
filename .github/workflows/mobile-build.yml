@@ -51,10 +51,10 @@ jobs:
           project=storage/framework/mobile/android
           apk="$project/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.stacksjs.harness'"
-          mkdir "$RUNNER_TEMP/harness-mobile"
-          cp "$apk" "$RUNNER_TEMP/harness-mobile/Harness-debug.apk"
-          cp "$project/stacks-mobile.json" "$RUNNER_TEMP/harness-mobile/"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='sh.buddy.mobile'"
+          mkdir "$RUNNER_TEMP/buddy-mobile"
+          cp "$apk" "$RUNNER_TEMP/buddy-mobile/Buddy-debug.apk"
+          cp "$project/stacks-mobile.json" "$RUNNER_TEMP/buddy-mobile/"
 
       - name: Install Pantry XcodeGen
         if: matrix.platform == 'ios'
@@ -65,22 +65,22 @@ jobs:
         run: |
           ./buddy build:ios
           project=storage/framework/mobile/ios
-          derived="$RUNNER_TEMP/harness-ios-derived"
+          derived="$RUNNER_TEMP/buddy-ios-derived"
           # Signed to run locally: without its entitlements the Keychain refuses the pairing token.
-          xcodebuild -project "$project/Harness.xcodeproj" -scheme Harness \
+          xcodebuild -project "$project/Buddy.xcodeproj" -scheme Buddy \
             -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$derived" ARCHS=arm64 CODE_SIGN_IDENTITY=- build
-          app="$derived/Build/Products/Debug-iphonesimulator/Harness.app"
-          test -x "$app/Harness"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.stacksjs.harness
-          mkdir "$RUNNER_TEMP/harness-mobile"
-          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/harness-mobile/Harness-simulator.zip"
-          cp "$project/stacks-mobile.json" "$RUNNER_TEMP/harness-mobile/"
+          app="$derived/Build/Products/Debug-iphonesimulator/Buddy.app"
+          test -x "$app/Buddy"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = sh.buddy.mobile
+          mkdir "$RUNNER_TEMP/buddy-mobile"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/buddy-mobile/Buddy-simulator.zip"
+          cp "$project/stacks-mobile.json" "$RUNNER_TEMP/buddy-mobile/"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: harness-${{ matrix.platform }}-development
-          path: ${{ runner.temp }}/harness-mobile/
+          name: buddy-${{ matrix.platform }}-development
+          path: ${{ runner.temp }}/buddy-mobile/
           if-no-files-found: error
           retention-days: 7
 
@@ -88,7 +88,7 @@ jobs:
         if: matrix.platform == 'ios'
         run: |
           bun --config=/dev/null scripts/drive-companion-ios.ts \
-            "$RUNNER_TEMP/harness-ios-derived/Build/Products/Debug-iphonesimulator/Harness.app" "$RUNNER_TEMP/harness-companion"
+            "$RUNNER_TEMP/buddy-ios-derived/Build/Products/Debug-iphonesimulator/Buddy.app" "$RUNNER_TEMP/buddy-companion"
 
       - name: Walk through the app on Android
         if: matrix.platform == 'android'
@@ -97,12 +97,12 @@ jobs:
           sudo chmod g+rw /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           bun --config=/dev/null scripts/drive-companion-android.ts \
-            "$RUNNER_TEMP/harness-mobile/Harness-debug.apk" "$RUNNER_TEMP/harness-companion"
+            "$RUNNER_TEMP/buddy-mobile/Buddy-debug.apk" "$RUNNER_TEMP/buddy-companion"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: harness-companion-${{ matrix.platform }}
-          path: ${{ runner.temp }}/harness-companion/
+          name: buddy-companion-${{ matrix.platform }}
+          path: ${{ runner.temp }}/buddy-companion/
           if-no-files-found: ignore
           retention-days: 7

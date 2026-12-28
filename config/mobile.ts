@@ -6,7 +6,7 @@ import pkg from '../package.json'
  * talks to the computers its owner pairs it with (`/companion` on a host).
  */
 const app = {
-  appName: 'Harness',
+  appName: 'Buddy',
   version: pkg.version,
   renderer: 'native' as const,
   nativeScreensDir: 'resources/native/mobile',
@@ -25,7 +25,7 @@ const app = {
   appearance: 'system' as const,
   backgroundColor: '#fafaf9',
   backgroundColorDark: '#121316',
-  appIcon: 'resources/assets/images/app-icon.png',
+  appIcon: 'resources/assets/images/mobile-icon.png',
 }
 
 const capabilities = { localNetwork: true, secureStorage: true, localNotifications: true, clipboard: true, haptics: true, qrScanner: true }
@@ -33,7 +33,7 @@ const capabilities = { localNetwork: true, secureStorage: true, localNotificatio
 export default {
   ios: {
     ...app,
-    bundleId: 'com.stacksjs.harness',
+    bundleId: 'sh.buddy.mobile',
     deploymentTarget: '16.0',
     deviceFamilies: ['iphone', 'ipad'],
     // The App Store takes an iPad app that shares the screen only if it turns every way.
@@ -41,14 +41,14 @@ export default {
     backgroundRefresh: { enabled: true, minimumIntervalMinutes: 15 },
     capabilities,
     usageDescriptions: {
-      NSCameraUsageDescription: 'Harness uses the camera to scan the QR code that pairs this device with your computer.',
-      NSLocalNetworkUsageDescription: 'Harness connects to your own computers on this network.',
+      NSCameraUsageDescription: 'Buddy uses the camera to scan the QR code that pairs this device with your computer.',
+      NSLocalNetworkUsageDescription: 'Buddy connects to your own computers on this network.',
     },
   },
   android: {
     ...app,
-    packageName: 'com.stacksjs.harness',
-    // iOS has these symbols built in. Android draws the same ones from Hugeicons, as the rest of Harness does.
+    packageName: 'sh.buddy.mobile',
+    // iOS has these symbols built in. Android draws the same ones from Hugeicons, as the rest of Buddy does.
     nativeIcons: {
       collection: 'hugeicons',
       strokeWidth: 1.5,

@@ -98,12 +98,12 @@ const control = Bun.serve({
 try {
   const bundleId = await run(['/usr/libexec/PlistBuddy', '-c', 'Print CFBundleIdentifier', join(app, 'Info.plist')])
   const driver = { output: join(root, 'Driver'), projectName: 'CraftDriver', controlUrl: control.url.origin }
-  prepareIosSimulatorDriver({ appName: 'Harness', bundleId, simulator: driver })
+  prepareIosSimulatorDriver({ appName: 'Buddy', bundleId, simulator: driver })
   generateXcodeProject(await resolveXcodegen(process.cwd()), driver.output)
   const types = JSON.parse(await run(['xcrun', 'simctl', 'list', 'devicetypes', '--json'])).devicetypes as Array<{ identifier: string, productFamily: string }>
   const phone = types.find(device => device.productFamily === 'iPhone')
   assert.ok(phone, 'An iPhone Simulator device type is required.')
-  simulator = await run(['xcrun', 'simctl', 'create', 'Harness companion', phone.identifier])
+  simulator = await run(['xcrun', 'simctl', 'create', 'Buddy companion', phone.identifier])
   await run(['xcrun', 'simctl', 'bootstatus', simulator, '-b'])
   if (process.env.HARNESS_COLOR_SCHEME === 'dark') await run(['xcrun', 'simctl', 'ui', simulator, 'appearance', 'dark'])
   await run(['xcrun', 'simctl', 'install', simulator, app])

@@ -28,7 +28,7 @@ async function scan(): Promise<void> {
     const result = await host().qrScanner!.scan()
     if (result?.cancelled || !result?.value) return
     const link = pairingLink(result.value)
-    if (!link) return problem.set('This is not a Harness pairing code.')
+    if (!link) return problem.set('This is not a Buddy pairing code.')
     await pair(link.url, link.code, link.environment)
   }
   catch { problem.set('The camera could not be opened. Enter the address and code instead.') }
@@ -38,7 +38,7 @@ function submit(): void {
   const link = pairingLink(address())
   if (link) return void pair(link.url, link.code, link.environment)
   const url = hostAddress(address())
-  if (!url) return problem.set('Enter the address Harness shows on your computer.')
+  if (!url) return problem.set('Enter the address Buddy shows on your computer.')
   if (!code().trim()) return problem.set('Enter the code shown on your computer.')
   void pair(url, code())
 }
@@ -49,7 +49,7 @@ onMount(() => { host().navigation.setOptions({ title: 'Pair a computer' }) })
 <KeyboardAvoidingView class="flex-1 bg-stone-50 dark:bg-[#121316]">
   <ScrollView class="flex-1" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
     <View class="gap-6 pb-10 pt-5 px-5">
-      <Text class="text-base text-neutral-600 dark:text-neutral-300">On your computer, start Harness with remote access on, then open Settings and create a pairing code.</Text>
+      <Text class="text-base text-neutral-600 dark:text-neutral-300">On your computer, start Buddy with remote access on, then open Settings and create a pairing code.</Text>
       <Pressable :if="host().qrScanner" testID="scan" class="items-center justify-center min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" :disabled="busy()" @click="scan()">
         <Text class="font-semibold text-base text-white dark:text-neutral-900">Scan the QR code</Text>
       </Pressable>

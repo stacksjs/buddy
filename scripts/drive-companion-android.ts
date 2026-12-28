@@ -22,7 +22,7 @@ const abort = new AbortController()
 const stop = () => abort.abort()
 process.once('SIGTERM', stop)
 process.once('SIGINT', stop)
-const appId = 'com.stacksjs.harness'
+const appId = 'sh.buddy.mobile'
 const host = await startCompanionHost()
 try {
   const device = await createAndroidEmulator({
