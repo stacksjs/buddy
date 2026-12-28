@@ -149,6 +149,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/mcp-apps
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-thread-skills.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/thread-skills
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-mcp-sign-in.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/mcp-sign-in
