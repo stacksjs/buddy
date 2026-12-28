@@ -87,6 +87,8 @@ try {
   await approving.getByRole('heading', { name: 'Connect Terminal agent to Harness?' }).waitFor()
   assert.equal(await approving.evaluate(() => document.documentElement.classList.contains('dark')), colorScheme === 'dark')
   assert.ok(await approving.getByRole('radio', { name: 'Read only' }).isChecked())
+  const sending = approving.getByRole('checkbox', { name: 'Also send news to a web address' })
+  assert.equal(await sending.isChecked(), false)
   for (const width of [390, 1280]) {
     await approving.setViewportSize({ width, height: 860 })
     assert.ok(await approving.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -94,6 +96,7 @@ try {
   }
   await approving.getByLabel('Profile').selectOption({ label: 'Field work' })
   await approving.getByRole('radio', { name: 'up to Supervised' }).check()
+  await sending.check()
   await approving.getByRole('button', { name: 'Approve' }).click()
   await approving.getByText('Return to the agent.').waitFor()
   const messaging = await here.finish()
@@ -105,6 +108,7 @@ try {
   await section.getByText('Terminal agent', { exact: true }).waitFor()
   assert.equal(await section.getByLabel('Add this MCP server to the agent').inputValue(), origin + '/mcp')
   assert.equal(await section.getByLabel('Approve from another computer').inputValue(), 'read')
+  assert.equal(await section.getByRole('checkbox', { name: 'Also let it send news' }).isChecked(), false)
   await section.getByRole('button', { name: 'Create code' }).click()
   const code = section.locator('[data-agent-code]')
   await code.filter({ hasText: /\w{4}/u }).waitFor()
@@ -132,6 +136,8 @@ try {
   await settings.reload()
   await section.getByText('Laptop agent', { exact: true }).waitFor()
   await section.getByText('Last used', { exact: false }).first().waitFor()
+  // Only the agent approved for it may send news away from this computer.
+  assert.equal(await section.getByText('May send news to a web address', { exact: false }).count(), 1)
   assert.equal(await section.getByText('Unwanted agent').count(), 0)
   for (const width of [390, 1280]) {
     await settings.setViewportSize({ width, height: 860 })
