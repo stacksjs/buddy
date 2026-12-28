@@ -14,6 +14,7 @@ import { PullRequestWatchStore } from './pull-request-watch'
 import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
 import { SearchGrants } from './host-search'
+import { McpAppStore } from './mcp-apps'
 import { OutsideAgents } from './outside-agents'
 import { SharedThreadStore } from './shared-threads'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
@@ -39,6 +40,7 @@ export class OperationStores {
   readonly sharedThreads: SharedThreadStore
   readonly searchGrants: SearchGrants
   readonly outsideAgents: OutsideAgents
+  readonly mcpApps: McpAppStore
   readonly consent: NativeHistoryConsentStore
   readonly threadTags: ThreadTagStore
   readonly feedback: FeedbackStore
@@ -51,6 +53,7 @@ export class OperationStores {
     this.sharedThreads = new SharedThreadStore(this.db)
     this.searchGrants = new SearchGrants(this.db)
     this.outsideAgents = new OutsideAgents(this.db)
+    this.mcpApps = new McpAppStore(this.db)
     this.consent = new NativeHistoryConsentStore(this.db)
     this.threadTags = new ThreadTagStore(this.db)
     this.feedback = new FeedbackStore(this.db)

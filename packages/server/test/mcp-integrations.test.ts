@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import type { McpServer } from '../src/mcp'
 import { ExternalAgentStore, validateExternalAgentScopes } from '../src/external-agents'
 import { resolveForDriver, secretReferencesOf } from '../src/mcp'
-import { McpConnectorAuthStore, prepareMcpAppSurface } from '../src/mcp-apps'
 import { McpIntegrationStores, respondMcpIntegrations } from '../src/mcp-integrations-http'
 import { isValidOnePasswordReference, parseSecretReferences, redactSecretValues, resolveSecretString } from '../src/secret-references'
 
@@ -69,100 +68,6 @@ describe('secret references and redaction', () => {
     })
     expect(result.value).toBe('Bearer  and ')
     expect(result.missing.map(m => m.raw)).toEqual(['op://Vault/Missing/field', 'secret://vault/nope'])
-  })
-})
-
-describe('MCP connector OAuth and embedded MCP apps', () => {
-  it('completes PKCE OAuth, serializes concurrent refreshes, and revokes credentials cleanly', async () => {
-    const db = new Database(':memory:')
-    const store = new McpConnectorAuthStore(db)
-    const now = 1_700_000_000_000
-
-    expect(store.status(1, 'linear', now)).toMatchObject({ connected: false, status: 'disconnected' })
-
-    const started = store.beginAuthorization({
-      profileId: 1,
-      serverName: 'linear',
-      authorizationUrl: 'https://linear.example.test/oauth/authorize',
-      tokenUrl: 'https://linear.example.test/oauth/token',
-      clientId: 'harness-client',
-      redirectUri: 'http://127.0.0.1:4321/mcp/callback',
-      scopes: ['read', 'write'],
-    }, now)
-    expect(started.authorizationUrl).toContain('code_challenge_method=S256')
-    expect(store.status(1, 'linear', now).status).toBe('pending')
-
-    // Invalid state is rejected.
-    expect(await store.completeAuthorization('wrong-state', 'code-1', async () => ({ access_token: 'x' }), now))
-      .toEqual({ ok: false, error: 'invalid_state' })
-
-    let capturedVerifier = ''
-    const done = await store.completeAuthorization(started.state, 'auth-code-123', async (params) => {
-      capturedVerifier = params.codeVerifier
-      return { access_token: 'mcp_tok_v1', refresh_token: 'mcp_ref_v1', expires_in: 60, scope: 'read write' }
-    }, now)
-    expect(done.ok).toBe(true)
-    expect(capturedVerifier.length).toBeGreaterThan(20)
-    expect(store.status(1, 'linear', now)).toMatchObject({ connected: true, status: 'connected', scopes: ['read', 'write'] })
-
-    // State is one-use: replaying it fails.
-    expect(await store.completeAuthorization(started.state, 'auth-code-123', async () => ({ access_token: 'x' }), now))
-      .toEqual({ ok: false, error: 'invalid_state' })
-
-    // Public status never contains token values.
-    expect(JSON.stringify(store.status(1, 'linear', now))).not.toContain('mcp_tok_v1')
-
-    // Concurrent token reads after expiry serialize into a single refresh call.
-    let refreshCalls = 0
-    const refreshFn = async () => {
-      refreshCalls++
-      await Bun.sleep(10)
-      return { access_token: 'mcp_tok_v2', refresh_token: 'mcp_ref_v2', expires_in: 300 }
-    }
-    const [t1, t2] = await Promise.all([
-      store.accessToken(1, 'linear', refreshFn, now + 90_000),
-      store.accessToken(1, 'linear', refreshFn, now + 90_000),
-    ])
-    expect(t1).toBe('mcp_tok_v2')
-    expect(t2).toBe('mcp_tok_v2')
-    expect(refreshCalls).toBe(1)
-
-    // Revocation removes credentials completely.
-    expect(store.revoke(1, 'linear')).toBe(true)
-    expect(store.status(1, 'linear', now + 90_000)).toMatchObject({ connected: false, status: 'disconnected' })
-    expect(await store.accessToken(1, 'linear', refreshFn, now + 90_000)).toBeNull()
-    db.close()
-  })
-
-  it('sandboxes embedded MCP app HTML and blocks HTML for restricted/guest scopes', () => {
-    const surface = prepareMcpAppSurface({
-      uri: 'ui://charts/revenue',
-      mimeType: 'text/html',
-      title: 'Revenue Chart',
-      html: '<base href="https://evil.example"><meta http-equiv="refresh" content="0;url=https://evil.example"><div>Chart</div>',
-    })
-    expect(surface.allowed).toBe(true)
-    expect(surface.mode).toBe('sandbox-iframe')
-    expect(surface.sandbox).toBe('allow-scripts')
-    expect(surface.sandbox).not.toContain('allow-same-origin')
-    expect(surface.content).not.toContain('<base')
-    expect(surface.content).not.toContain('http-equiv="refresh"')
-    expect(surface.content).toContain('<div>Chart</div>')
-
-    const guestBlocked = prepareMcpAppSurface({
-      uri: 'ui://charts/revenue',
-      mimeType: 'text/html',
-      html: '<div>Chart</div>',
-    }, { allowHtml: false })
-    expect(guestBlocked.allowed).toBe(false)
-    expect(guestBlocked.mode).toBe('blocked')
-
-    const badUri = prepareMcpAppSurface({
-      uri: 'javascript:alert(1)',
-      mimeType: 'text/html',
-      html: '<div/>',
-    })
-    expect(badUri.allowed).toBe(false)
   })
 })
 

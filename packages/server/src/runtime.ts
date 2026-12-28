@@ -33,6 +33,7 @@ import type { KiroCredentialStore } from './kiro-accounts'
 import type { AgentTools } from './agent-tools'
 import { agentToolsAddress } from './agent-tools-address'
 import { resolveForDriver } from './mcp'
+import type { McpAppConnection, McpAppStore } from './mcp-apps'
 import type { SavedProviderInstances, SavedProviderLaunch } from './provider-instances'
 import { providerLaunchConfig, turnedOffAccount } from './provider-instances'
 import { resolveProjectRepository, scanProjectRepositories } from './project-repositories'
@@ -55,6 +56,7 @@ export interface RuntimeOptions {
   workspacePath?: (state: HarnessState, sessionId: number) => string | null
   previewOwner?: (sessionId: number) => string
   agentTools?: Pick<AgentTools, 'connect' | 'disconnect'>
+  mcpApps?: Pick<McpAppStore, 'save' | 'notes'>
   combinedWorktreesDirectory: string
   reserveWorktreeSetup?: (scope: ProjectSetupScope, reason?: 'restored') => void
   runWorktreeSetup?: (scope: ProjectSetupScope, signal: AbortSignal) => Promise<string | null>
@@ -608,6 +610,8 @@ export class ProviderRuntime {
       const deferInlineHistory = slashCommand && !nativeHistory
       const prompt = nativeHistory || deferInlineHistory ? promptText : history?.inlinePrompt ?? promptText
       const attachmentNote = fileReferences.length ? `Attached files (host paths):\n${fileReferences.map(path => '- ' + path).join('\n')}` : ''
+      // A command has to stay the whole message.
+      const appNotes = slashCommand || compaction || continuation ? null : this.options.mcpApps?.notes(sessionId)
       const { driverKind, providerInstanceId, workspaceId } = session
       const profileId = this.options.engine.current.workspaces.get(workspaceId)?.profileId
       const readHandoffHistory = recoverable && savedHandoff && !deferInlineHistory
@@ -639,7 +643,7 @@ export class ProviderRuntime {
       }
       const events = continuation ? continuation.events : compaction ? running.instance.compact?.(session.providerSessionId, session.driverKind === 'pi'
         ? compactCommand(text, 'pi') : claudeResume) : running.instance.startTurn({
-        text: [prompt, attachmentNote].filter(Boolean).join('\n\n'),
+        text: [prompt, attachmentNote, appNotes?.text].filter(Boolean).join('\n\n'),
         ...(nativeImages.length ? { localImages: nativeImages } : {}),
         ...(acpImages.length ? { acpImages } : {}),
         ...(turn.replacesTurnId === undefined ? {} : { requireInlineImages: true }),
@@ -754,6 +758,12 @@ export class ProviderRuntime {
             await this.recordSubagentActivity(sessionId, turnId, event)
             break
 
+          case 'tool-app': {
+            const app = this.options.mcpApps?.save(sessionId, event.callId, event.app)
+            if (app) await this.emit({ type: 'thread.tool.app', sessionId, turnId, app })
+            break
+          }
+
           case 'approval-request': {
             if (running.interrupted) break
             await this.dispatchApproval(sessionId, turnId, event,
@@ -838,6 +848,7 @@ export class ProviderRuntime {
               ...(contextUsage ? { contextUsage } : {}),
               ...(handoffDeferred ? { handoffDeferredThroughTurnId: returning?.throughTurnId ?? 0 } : {}),
             })
+            appNotes?.sent()
             rootSettled.resolve(true)
             break
 
@@ -1505,6 +1516,11 @@ export class ProviderRuntime {
     const running = this.sessions.get(sessionId)
     if (running) running.mcpVersion = ''
     await this.emit({ type: 'thread.notice', sessionId, message: `Signed in to the MCP server "${server}".`, mcpSignIn: { server, done: true } })
+  }
+
+  /** How an app in this thread reaches its server, while the agent is open. */
+  mcpApps(sessionId: number): McpAppConnection | undefined {
+    return this.sessions.get(sessionId)?.instance.mcpApps
   }
 
   /** Commands the thread's agent announced. The last list outlives an agent that was stopped while idle. */

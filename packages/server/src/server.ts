@@ -46,6 +46,7 @@ import { trustedGitHubRepositories } from './github-workspace-repositories'
 import { trustedIssueRepositories } from './issue-repositories'
 import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
+import { respondMcpApp } from './mcp-apps'
 import { respondMcpSignIn } from './mcp-sign-in-http'
 import { IssueTrackerAccounts } from './issue-tracker-accounts'
 import { EventWebhooks } from './event-webhooks'
@@ -600,6 +601,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   })
   const runtime = new ProviderRuntime({
     agentTools,
+    mcpApps: operationStores.mcpApps,
     engine,
     resolve: options.resolveDriver,
     providerRefusal,
@@ -2688,6 +2690,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (deleted.payload.type === 'profile.deleted') {
         const removedSessions = deleted.payload.sessionIds ?? []
         await Promise.all(removedSessions.map(id => runtime.stopRemovedSession(id)))
+        for (const id of removedSessions) operationStores.mcpApps.forget(id)
         for (const id of removedSessions) pruneQuestionAttachments(id)
         await Promise.allSettled(savedProviders.list(deleted.payload.profileId, process.cwd())
           .flatMap(({ launch }) => launch.kiroCredentialId ? [kiroCredentials.remove(launch.kiroCredentialId)] : []))
@@ -3912,6 +3915,12 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         srv.timeout(request, 30)
         return respondIssueTrackers(issueTrackerAccounts, () => engine.current,
           command => engine.dispatchInternal({ id: crypto.randomUUID(), at: Date.now(), command }), request, url)
+      }
+
+      if (url.pathname.startsWith('/threads/apps/')) {
+        if (!access && !canUseHostPrivileges(request, url)) return new Response(null, { status: 403 })
+        srv.timeout(request, 150)
+        return respondMcpApp(operationStores.mcpApps, id => runtime.mcpApps(id), request, url, id => engine.current.sessions.has(id))
       }
 
       if (url.pathname === '/threads/mcp-sign-in') {
