@@ -1,5 +1,33 @@
 # Changelog
 
+[Compare changes](https://github.com/stacksjs/buddy/compare/v0.12.0...v0.13.0)
+
+## ✨ Features
+
+- **runs**: carry over the runs of an earlier Buddy ([2e7c8de](https://github.com/stacksjs/buddy/commit/2e7c8de)) _(by Chris)_
+- **runs**: export it as @buddysh/buddy/runs ([d08a547](https://github.com/stacksjs/buddy/commit/d08a547)) _(by Chris)_
+- **doctor**: check Stacks background watcher health in doctor ([65b51c8](https://github.com/stacksjs/buddy/commit/65b51c8)) _(by Chris)_
+- **stacks**: improve daemon routing and watcher inspection helpers ([53a4f37](https://github.com/stacksjs/buddy/commit/53a4f37)) _(by Chris)_
+
+## 🐛 Bug Fixes
+
+- **runs**: use the environment as it is when a command starts ([82fbeef](https://github.com/stacksjs/buddy/commit/82fbeef)) _(by Chris)_
+
+## ♻️ Code Refactoring
+
+- **runs**: share the project list and the inbox too ([e9344c2](https://github.com/stacksjs/buddy/commit/e9344c2)) _(by Chris)_
+- **runs**: move the window's run engine into the package ([c6f61ea](https://github.com/stacksjs/buddy/commit/c6f61ea)) _(by Chris)_
+
+## 🔧 Chores
+
+- release v0.13.0 ([0b7ec10](https://github.com/stacksjs/buddy/commit/0b7ec10)) _(by Chris)_
+- **release**: keep email addresses out of the changelog ([0cfd2bc](https://github.com/stacksjs/buddy/commit/0cfd2bc)) _(by Chris)_
+
+## Contributors
+
+- _Chris_
+- _Chris_
+
 [Compare changes](https://github.com/stacksjs/buddy/compare/v0.11.23...v0.12.0)
 
 ## ✨ Features
