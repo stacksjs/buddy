@@ -1094,9 +1094,9 @@ export class GitHubProvider implements GitProvider {
     return pr && this.toPullRequest(pr)
   }
 
-  async getPullRequests(state: 'open' | 'closed' | 'all' = 'open'): Promise<PullRequest[]> {
+  async getPullRequests(state: 'open' | 'closed' | 'all' = 'open', updatedSince?: Date): Promise<PullRequest[]> {
     // Check cache first
-    const cacheKey = `${state}`
+    const cacheKey = `${state}${updatedSince?.toISOString() ?? ''}`
     const cached = this.cache.pullRequests.get(cacheKey)
     if (cached && this.isCacheValid(cached.timestamp)) {
       this.logger.info(`📦 Using cached PRs (state: ${state}, ${cached.data.length} PRs)`)
@@ -1111,14 +1111,17 @@ export class GitHubProvider implements GitProvider {
       const perPage = 100
       const maxPages = 20
       const all: GitHubPullResponse[] = []
+      // Newest change first, so the first older one ends the search.
+      const order = updatedSince ? '&sort=updated&direction=desc' : ''
+      const recent = (pr: GitHubPullResponse): boolean => !updatedSince || new Date(pr.updated_at) >= updatedSince
       for (let page = 1; page <= maxPages; page++) {
         const response = await this.apiRequestWithRetry(
-          `GET /repos/${this.owner}/${this.repo}/pulls?state=${state}&per_page=${perPage}&page=${page}`,
+          `GET /repos/${this.owner}/${this.repo}/pulls?state=${state}${order}&per_page=${perPage}&page=${page}`,
         ) as GitHubPullResponse[]
         if (!Array.isArray(response) || response.length === 0)
           break
-        all.push(...response)
-        if (response.length < perPage)
+        all.push(...response.filter(recent))
+        if (response.length < perPage || !recent(response.at(-1)!))
           break
       }
 

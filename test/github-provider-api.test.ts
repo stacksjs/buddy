@@ -1011,6 +1011,21 @@ describe('gitHubProvider API surface', () => {
     })
   })
 
+  describe('pull requests changed since a time', () => {
+    it('success case - stops at the first page that reaches older ones', async () => {
+      const page = (first: number, last: string) => Array.from({ length: 100 }, (_, index) =>
+        prResponse(first + index, { state: 'closed', updated_at: index < 60 ? '2026-12-20T00:00:00Z' : last }))
+      const calls = stubFetch(call => json(call.url.endsWith('&page=1') ? page(1, '2026-12-19T00:00:00Z') : page(101, '2026-12-01T00:00:00Z')))
+
+      const prs = await github().getPullRequests('closed', new Date('2026-12-10T00:00:00Z'))
+
+      expect(calls).toHaveLength(2)
+      expect(calls[0].url).toContain('sort=updated&direction=desc')
+      expect(prs).toHaveLength(160)
+      expect(prs.at(-1)?.number).toBe(160)
+    })
+  })
+
   describe('issue pinning', () => {
     it('failure case - returns false on GraphQL refusal and never throws', async () => {
       stubFetch(call => call.url.includes('/graphql')

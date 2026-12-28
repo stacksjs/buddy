@@ -13,6 +13,7 @@ export {
   computeMetrics,
   countDependencies,
   PERIOD_DAYS,
+  periodStart,
   REPORT_PERIODS,
 } from './metrics'
 export type {

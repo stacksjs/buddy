@@ -464,10 +464,11 @@ export class GitLabProvider implements GitProvider {
     }
   }
 
-  async getPullRequests(state: 'open' | 'closed' | 'all' = 'open'): Promise<PullRequest[]> {
+  async getPullRequests(state: 'open' | 'closed' | 'all' = 'open', updatedSince?: Date): Promise<PullRequest[]> {
     // GitLab splits closed and merged into distinct states, so "closed" for
     // buddy means both — a merged merge request is not open.
-    const query = state === 'open' ? 'state=opened' : 'state=all'
+    const query = (state === 'open' ? 'state=opened' : 'state=all')
+      + (updatedSince ? `&updated_after=${encodeURIComponent(updatedSince.toISOString())}` : '')
     const all = await this.collect<GitLabMergeRequest>(
       `/projects/${this.projectId}/merge_requests?${query}`,
     )

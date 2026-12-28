@@ -38,6 +38,7 @@ export function registerReportsCommands(cli: CLI): void {
           countDependencies,
           findPrevious,
           loadHistory,
+          periodStart,
           recordHistory,
           REPORT_MARKER,
           renderReport,
@@ -54,9 +55,13 @@ export function registerReportsCommands(cli: CLI): void {
         const { PackageScanner } = await import('../../src/scanner/package-scanner')
         const scanner = new PackageScanner(process.cwd(), logger, config.packages?.ignorePaths)
 
-        const [scan, pullRequests, packageFiles] = await Promise.all([
+        // Everything counted was open now or changed in the period, and a
+        // repository's whole history can be thousands of pull requests.
+        const now = new Date()
+        const [scan, open, closed, packageFiles] = await Promise.all([
           buddy.scanForUpdates(),
-          provider.getPullRequests('all'),
+          provider.getPullRequests('open'),
+          provider.getPullRequests('closed', periodStart(period, now)),
           scanner.scanProject(),
         ])
 
@@ -67,8 +72,9 @@ export function registerReportsCommands(cli: CLI): void {
 
         const metrics = computeMetrics({
           period,
-          now: new Date(),
-          pullRequests,
+          now,
+          // One merged between the two reads is in both.
+          pullRequests: [...new Map([...open, ...closed].map(pr => [pr.number, pr])).values()],
           updates: scan.updates,
           // Every declared dependency, not only the outdated ones — a health
           // percentage against the outdated set alone would always be 100%.

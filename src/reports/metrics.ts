@@ -57,7 +57,7 @@ export interface MetricsInput {
   period: ReportPeriod
   /** Now, injected so a snapshot is reproducible */
   now: Date
-  /** Every pull request the provider reported, any state */
+  /** Open pull requests, and any others changed in the period */
   pullRequests: PullRequest[]
   /** Branch prefix identifying buddy's own pull requests */
   branchPrefix?: string
@@ -95,6 +95,11 @@ function countPackages(updates: readonly ReportedUpdate[]): number {
   return new Set(updates.map(update => `${ecosystemOf(update)}:${update.name}`)).size
 }
 
+/** When a period that ends now began. */
+export function periodStart(period: ReportPeriod, now: Date): Date {
+  return new Date(now.getTime() - PERIOD_DAYS[period] * 24 * 60 * 60 * 1000)
+}
+
 /**
  * Compute a metrics snapshot.
  *
@@ -111,7 +116,7 @@ function countPackages(updates: readonly ReportedUpdate[]): number {
  * ```
  */
 export function computeMetrics(input: MetricsInput): ReportMetrics {
-  const since = new Date(input.now.getTime() - PERIOD_DAYS[input.period] * 24 * 60 * 60 * 1000)
+  const since = periodStart(input.period, input.now)
   const until = input.now
   const normalizedPrefix = input.branchPrefix
     ? (input.branchPrefix.endsWith('/') ? input.branchPrefix : `${input.branchPrefix}/`)

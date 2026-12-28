@@ -288,7 +288,12 @@ export interface GitProvider {
   // -- Pull requests -------------------------------------------------------
 
   createPullRequest: (options: PullRequestOptions) => Promise<PullRequest>
-  getPullRequests: (state?: 'open' | 'closed' | 'all') => Promise<PullRequest[]>
+  /**
+   * Pull requests in a state. With `updatedSince`, a platform that can leaves
+   * out the ones untouched since then, which spares a large repository dozens
+   * of slow pages; others may still be in the answer.
+   */
+  getPullRequests: (state?: 'open' | 'closed' | 'all', updatedSince?: Date) => Promise<PullRequest[]>
   /**
    * One pull request in any state, as it is now, or null when there is none.
    * Optional: without it, callers look for it in the list.
