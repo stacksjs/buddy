@@ -104,6 +104,9 @@
       </div>
     @endforeach
     </div>
+    <template :for="app in mcpApps({{ turn.id }})" :key="app.id">
+      @include('../partials/harness-mcp-app')
+    </template>
     <template :for="agent in subagentCards({{ turn.id }})" :key="subagentKey(agent)">
       @include('../partials/harness-subagent-card')
     </template>
@@ -311,6 +314,9 @@
       </div>
     </template>
     </div>
+    <template :for="app in mcpApps({{ liveTurn.id }})" :key="app.id">
+      @include('../partials/harness-mcp-app')
+    </template>
     <template :for="agent in subagentCards({{ liveTurn.id }})" :key="subagentKey(agent)">
       @include('../partials/harness-subagent-card')
     </template>

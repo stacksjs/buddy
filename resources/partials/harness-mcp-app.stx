@@ -1,0 +1,1 @@
+<section class="mb-3" :data-mcp-app="app.id" :aria-label="app.server + ' app'"></section>

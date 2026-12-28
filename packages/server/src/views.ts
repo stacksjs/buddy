@@ -493,6 +493,7 @@ export function viewProps(state: HarnessState, options: {
                 ? checkpointReviewRepositories(checkpointStarts.get(turn.id), checkpointEnds.get(turn.id)) : [],
               subagents: turn.subagents ?? [],
               subagentReplies: turn.subagentReplies ?? [],
+              apps: turn.apps ?? [],
               toolCalls: turn.toolCalls.map(call => ({
                 callId: call.callId,
                 name: call.name,

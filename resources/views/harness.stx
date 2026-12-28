@@ -206,6 +206,7 @@ export const initialCanReplaceWithImage = liveTurn?.canReplaceWithImage === true
 export const initialInputActivity = liveTurn?.inputRequests || []
 export const initialApprovalActivity = liveTurn?.approvals || []
 export const initialSubagents = Object.fromEntries(turns.filter(turn => turn.subagents?.length).map(turn => [turn.id, turn.subagents]))
+export const initialMcpApps = Object.fromEntries(turns.filter(turn => turn.apps?.length).map(turn => [turn.id, turn.apps]))
 export const initialSubagentReplies = Object.fromEntries(turns.filter(turn => turn.subagentReplies?.length).map(turn => [turn.id, turn.subagentReplies]))
 export const initialRewind = activeSession?.pendingRewind ?? 0
 export const initialRewindNotice = activeSession?.rewindNotice || ''
@@ -305,6 +306,7 @@ defineClientPayload({
   initialInputActivity,
   initialApprovalActivity,
   initialSubagents,
+  initialMcpApps,
   initialSubagentReplies,
   lastTurnId,
   initialTurnDiffs,
@@ -2507,6 +2509,32 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const toolResults = state({})
   const subagentsByTurn = state(initialSubagents)
   const subagentRepliesByTurn = state(initialSubagentReplies)
+  const mcpAppsByTurn = state(initialMcpApps)
+  const mcpAppPage = {
+    scheme: () => colorMode.mode === 'dark' ? 'dark' : 'light',
+    // An app can ask at any moment, so a key meant for the message box must not approve it.
+    confirm: (message, action) => stxConfirm(message, { confirmText: action, cancelText: 'Decline', defaultFocus: 'cancel' }),
+    // The text waits in the message box, so the user decides whether it is sent.
+    compose: (text) => {
+      const box = promptRef.current
+      if (!box || box.disabled) return false
+      box.setRangeText((box.value && !box.value.endsWith('\n') ? '\n' : '') + text, box.value.length, box.value.length, 'end')
+      promptEdited()
+      box.focus()
+      return true
+    },
+  }
+
+  function mcpApps(turnId) { return mcpAppsByTurn()[turnId] || [] }
+
+  effect(() => {
+    const apps = Object.values(mcpAppsByTurn()).flat()
+    if (!apps.length) return
+    void nextTick(async () => {
+      const { openMcpApps } = await import(codecUrl)
+      if (transcriptRef.current) openMcpApps(transcriptRef.current, id => apps.find(app => app.id === id), mcpAppPage)
+    })
+  })
   const subagentStatuses = { pending: 'Pending', running: 'Running', completed: 'Completed', failed: 'Failed', stopped: 'Stopped' }
 
   function subagentStatus(status) {
@@ -5089,7 +5117,11 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   }
   const colorMode = useColorMode()
   const appearancePreference = state(colorMode.preference)
-  const unsubscribeAppearance = colorMode.subscribe((_mode, preference) => appearancePreference.set(preference))
+  const unsubscribeAppearance = colorMode.subscribe((_mode, preference) => {
+    appearancePreference.set(preference)
+    if (Object.keys(mcpAppsByTurn()).length)
+      void import(codecUrl).then(({ refreshMcpApps }) => { if (transcriptRef.current) refreshMcpApps(transcriptRef.current) })
+  })
   onDestroy(unsubscribeAppearance)
   effect(() => {
     const preference = appearancePreference()
@@ -14350,6 +14382,11 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
           ...results,
           [payload.turnId]: { ...results[payload.turnId], [payload.callId]: payload.ok ? 'ok' : 'failed' },
         }))
+      }
+      else if (payload.type === 'tool.app.shown') {
+        const { turnId, app } = payload
+        mcpAppsByTurn.update(previous => previous[turnId]?.some(item => item.id === app.id)
+          ? previous : { ...previous, [turnId]: [...previous[turnId] || [], app] })
       }
       else if (payload.type === 'turn.context-usage') {
         if (runningTurnId() === payload.turnId) contextUsage.set(payload.usage)
