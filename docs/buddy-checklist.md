@@ -79,5 +79,5 @@ The `buddy` command stays its own package, `@buddysh/buddy`, and this app uses t
 - [ ] Works with the app: `review`, `gate`, `touch`, `fix-ci`, `handle-comment`, `handle-issue`, `post-merge`, `run`
 - [ ] Works with the app: `setup`, `scan`, `check`, `update`, `update-check`, `rebase`, `schedule`, `dashboard`, `report`, `audit`, `security`, `doctor`, `list-branches`, `cleanup`, `open-settings`, `generate-workflows`, `discord-alerts`
 - [ ] Works with the app: `info`, `versions`, `latest`, `exists`, `deps`, `compare`, `search`
-- [ ] Works with the app: `stacks`, and Stacks commands typed directly, such as `buddy dev`
+- [ ] Works with the app: `buddy stacks`, which runs the Stacks CLI of the project
 - [ ] The app can put `buddy` on the PATH of a Mac that does not have it
