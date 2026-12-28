@@ -99,6 +99,8 @@ it('reports activity the database refused instead of losing it quietly', async (
       db.exec("CREATE TRIGGER refuse BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
       yield { type: 'assistant-delta', text: 'Lost.' }
       yield { type: 'assistant-delta', text: 'Also lost.' }
+      // Any other event sends waiting text on first, so it meets the refusal too.
+      yield { type: 'context-usage', usage: { usedTokens: 1 } }
       db.exec('DROP TRIGGER refuse')
       yield { type: 'assistant-delta', text: 'Kept.' }
       yield done
