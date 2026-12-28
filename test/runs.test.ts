@@ -45,8 +45,8 @@ if (file) writeFileSync(file, JSON.stringify({ headSha: '${headSha}', fixes: [{ 
 console.log([process.env.GITHUB_REPOSITORY, process.env.BUDDY_DESKTOP_CODEX ?? 'no codex', ...args].join(' '))
 `)
   const checkout: Checkout = { id: 'one', name: 'checkout', path, repository: 'acme/sum' }
-  const start = () => {
-    const runs = createRuns({ dataDir: join(root, 'data'), cli: () => [process.execPath, cli], checkouts: async () => [checkout] })
+  const start = (folder = 'data', earlier: string[] = []) => {
+    const runs = createRuns({ dataDir: join(root, folder), earlier: earlier.map(name => join(root, name)), cli: () => [process.execPath, cli], checkouts: async () => [checkout] })
     open.push(runs)
     return runs
   }
@@ -127,4 +127,30 @@ test('takes a proposed fix from preview to a tested commit', async () => {
   expect(await runs.fix('remove', ask)).toEqual({ removed: true, branch: commit.branch })
   expect(existsSync(applied.path)).toBe(false)
   expect(await git('rev-parse', commit.branch)).toBe(commit.sha)
+}, 60_000)
+
+test('carries over the runs of an earlier Buddy once, with the fixes applied there', async () => {
+  const { root, checkout, start } = await project()
+  const before = start('before')
+  const run = await settled(before, before.start({ action: 'preview-pr-fixes', number: 7, kind: 'pull' }, checkout))
+  const ask = { runId: run.id, fixIndex: 0, confirmed: true, message: 'fix: add instead of subtract' }
+  const applied = await before.fix('apply', ask) as { path: string }
+  const saved = readFileSync(join(root, 'before/runs.json'), 'utf8')
+  mkdirSync(join(root, 'damaged'))
+  writeFileSync(join(root, 'damaged/runs.json'), '[{')
+
+  const now = start('now', ['before', 'damaged', 'missing', 'now'])
+  expect(now.list().runs.map(item => item.id)).toEqual([run.id])
+  expect(now.list().problem).toContain(join(root, 'damaged/runs.json'))
+  expect(readFileSync(join(root, 'before/runs.json'), 'utf8')).toBe(saved)
+  expect(readFileSync(join(root, 'damaged/runs.json'), 'utf8')).toBe('[{')
+
+  const scan = await settled(now, now.start({ action: 'scan' }, checkout))
+  const later = start('now', ['before'])
+  expect(later.list().runs.map(item => item.id)).toEqual([scan.id, run.id])
+  await later.fix('test', ask)
+  expect((await settled(later, run)).fixChecks?.[0].status).toBe('passed')
+  await later.fix('commit', ask)
+  await later.fix('remove', ask)
+  expect(existsSync(applied.path)).toBe(false)
 }, 60_000)

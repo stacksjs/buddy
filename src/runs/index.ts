@@ -4,7 +4,7 @@ import type { FixCheck, FixCommit } from './fix-worktrees'
 import type { Checkout } from './fixes'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { redact } from '../ai/redact'
 import { actionArguments, actions } from './actions'
@@ -15,6 +15,7 @@ import { loadSaved, writeSaved } from './storage'
 
 export { actionArguments, actions } from './actions'
 export type { ActionId } from './actions'
+export { redact } from '../ai/redact'
 export { command, commandEnvironment } from './command'
 export { commitAppliedFix, removeFixWorktree, testAppliedFix } from './fix-worktrees'
 export type { FixCheck, FixCommit } from './fix-worktrees'
@@ -83,6 +84,11 @@ export class RunError extends Error {
 export interface RunsOptions {
   /** Where the history and the fix worktrees are kept */
   dataDir: string
+  /**
+   * Folders where an earlier Buddy kept its history. They are read once, while
+   * `dataDir` has no history, and left as they are. Fixes applied there stay usable.
+   */
+  earlier?: string[]
   /** The command that starts Buddy's CLI, such as `['buddy']` */
   cli: () => string[] | undefined
   /** The checkouts there are now, to find the one a saved run used */
@@ -133,6 +139,12 @@ function restore(run: Run): Run {
   }
 }
 
+function readRuns(file: string): Run[] {
+  const entries: unknown = JSON.parse(readFileSync(file, 'utf8'))
+  if (!Array.isArray(entries)) throw new TypeError('It is not a list.')
+  return entries as Run[]
+}
+
 /**
  * Run Buddy's actions for a window, and keep what came of them.
  *
@@ -141,6 +153,10 @@ function restore(run: Run): Run {
 export function createRuns(options: RunsOptions): Runs {
   const historyFile = join(options.dataDir, 'runs.json')
   const worktreeRoot = join(options.dataDir, 'worktrees')
+  const earlier = (options.earlier ?? []).filter(directory => directory !== options.dataDir)
+  /** The folder a fix worktree is in, which an earlier Buddy may have made. */
+  const rootOf = (worktree: string): string => earlier.map(directory => join(directory, 'worktrees'))
+    .find(root => worktree.startsWith(root + sep)) ?? worktreeRoot
   /** Fixes somebody is applying, testing, committing or removing. */
   const activeFixes = new Set<string>()
   /** How to stop each command that is running, by run. */
@@ -148,15 +164,28 @@ export function createRuns(options: RunsOptions): Runs {
   /** What to say about the history itself, such as that it could not be read or saved. */
   let problem: string | undefined
 
+  const first = !existsSync(historyFile)
   const saved = loadSaved(historyFile)
   if (saved.keptAt)
     problem = `Buddy could not read its earlier runs. The file was kept as ${saved.keptAt}.`
-  const runs = (saved.entries as Run[]).filter(run => run && Object.hasOwn(actions, run.action)).slice(0, HISTORY).map(restore)
+  const entries = saved.entries as Run[]
+  if (first && !saved.keptAt) {
+    for (const directory of earlier) {
+      const file = join(directory, 'runs.json')
+      // Read, not loaded: an earlier history that is damaged is not this one's to move.
+      try { entries.push(...readRuns(file)) }
+      catch (failure) { if (existsSync(file)) problem = `Buddy could not read the runs in ${file}: ${message(failure)}` }
+    }
+    entries.sort((a, b) => String(b?.startedAt ?? '').localeCompare(String(a?.startedAt ?? '')))
+  }
+  const runs = entries.filter(run => run && Object.hasOwn(actions, run.action)).slice(0, HISTORY).map(restore)
 
   function save(): void {
     try { writeSaved(historyFile, runs) }
     catch (failure) { problem = `Buddy could not save its runs: ${message(failure)}` }
   }
+
+  if (first && runs.length) save()
 
   async function checkoutFor(run: Run): Promise<Checkout> {
     const found = (await options.checkouts()).filter(checkout => checkout.repository === run.repository
@@ -170,7 +199,7 @@ export function createRuns(options: RunsOptions): Runs {
     for (const [index, worktree] of Object.entries(run.appliedFixes ?? {})) {
       const fix = run.fixPreview?.fixes[Number(index)]
       if (!run.fixPreview || !fix || !existsSync(worktree)) continue
-      try { await removeFixWorktree(worktree, worktreeRoot, run.fixPreview.headSha, fix, run.fixCommits?.[Number(index)]) }
+      try { await removeFixWorktree(worktree, rootOf(worktree), run.fixPreview.headSha, fix, run.fixCommits?.[Number(index)]) }
       catch (failure) { console.warn(`Kept ${worktree}: ${message(failure)}`) }
     }
   }
@@ -246,7 +275,7 @@ export function createRuns(options: RunsOptions): Runs {
   async function test(run: Run, preview: ReviewFixPreview, fixIndex: number, worktree: string, check: FixCheck): Promise<void> {
     try {
       const checkout = await checkoutFor(run)
-      Object.assign(check, await testAppliedFix(worktree, worktreeRoot, checkout.path, preview.headSha, preview.fixes[fixIndex], (files) => {
+      Object.assign(check, await testAppliedFix(worktree, rootOf(worktree), checkout.path, preview.headSha, preview.fixes[fixIndex], (files) => {
         check.files = files
         save()
       }))
@@ -303,7 +332,7 @@ export function createRuns(options: RunsOptions): Runs {
     }
     try {
       if (action === 'remove' && worktree) {
-        const branch = await removeFixWorktree(worktree, worktreeRoot, preview.headSha, proposed, committed)
+        const branch = await removeFixWorktree(worktree, rootOf(worktree), preview.headSha, proposed, committed)
         if (committed && branch) committed.branch = branch
         delete run.appliedFixes?.[fixIndex]
         delete run.fixChecks?.[fixIndex]
@@ -311,7 +340,7 @@ export function createRuns(options: RunsOptions): Runs {
         return { removed: true, ...(branch ? { branch } : {}) }
       }
       if (action === 'commit' && worktree) {
-        const commit = await commitAppliedFix(worktree, worktreeRoot, preview.headSha, proposed, commitMessage)
+        const commit = await commitAppliedFix(worktree, rootOf(worktree), preview.headSha, proposed, commitMessage)
         run.fixCommits = { ...run.fixCommits, [fixIndex]: commit }
         save()
         return commit
