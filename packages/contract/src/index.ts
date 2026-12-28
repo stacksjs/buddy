@@ -68,6 +68,8 @@ export { handoffDivider, providerNames } from './provider-handoff'
 export type { PermissionFallback, PermissionMode } from './permission-modes'
 export { effectivePermissionMode, isPermissionMode, isPermissionModeAbove, permissionModes, supportsPermissionMode } from './permission-modes'
 
+export { companionCommands } from './companion'
+export type { CompanionAgent, CompanionApproval, CompanionChoice, CompanionEvent, CompanionHost, CompanionNeed, CompanionShelf, CompanionThread, CompanionThreadDetail, CompanionTool, CompanionTurn } from './companion'
 export { usageLimitContinuation, usageLimitReset } from './usage-limit'
 export type { ThreadUsageLimit, UsageLimitStop } from './usage-limit'
 export type { IssueProjectBinding } from './issue-projects'

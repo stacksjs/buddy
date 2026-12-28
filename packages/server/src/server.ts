@@ -50,6 +50,7 @@ import { respondMcpApp } from './mcp-apps'
 import { respondMcpSignIn } from './mcp-sign-in-http'
 import { IssueTrackerAccounts } from './issue-tracker-accounts'
 import { EventWebhooks } from './event-webhooks'
+import { companionAgents, companionPath, CompanionStreams, respondCompanion } from './companion'
 import { MilestoneHub } from './milestones'
 import type { PostPublic } from './public-address'
 import { connectAgentPath, declineSignIn, isOutsideAgentAccess, outsideAgentsPath, readSignIn, respondAgentSignIn, respondOutsideAgents, signInRequired } from './outside-agents'
@@ -563,6 +564,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   })
   let workflowTurnChanged: (() => void) | undefined
   const milestones = new MilestoneHub(threadId => engine.current.workspaces.get(engine.current.sessions.get(threadId)?.workspaceId ?? 0)?.profileId)
+  const companionStreams = new CompanionStreams(() => engine.current)
   const webhooks = new EventWebhooks(milestones, options.postWebhook)
   operationStores.outsideAgents.ended = id => webhooks.endAgent(id)
   const agentTools = new AgentTools({
@@ -2232,6 +2234,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     let reschedule = false
     for (const event of events) {
       milestones.handle(event)
+      companionStreams.handle(event)
       if (event.payload.type === 'queue.removed' || (event.payload.type === 'turn.steer.resolved' && event.payload.outcome === 'delivered'))
         projectSetup.takeHostMessage(event.payload.id)
       if (event.payload.type === 'profile.deleted') {
@@ -3310,6 +3313,34 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return connectAgentPage(request, url, canManageDevices(request, url, srv?.requestIP(request)?.address ?? ''))
       const agentSignIn = await respondAgentSignIn(operationStores.outsideAgents, request, url.pathname, requestOrigin(url))
       if (agentSignIn) return agentSignIn
+
+      // The phone app signs in with its own token, never with a page's cookie.
+      if (url.pathname === companionPath || url.pathname.startsWith(companionPath + '/')) {
+        const signedIn = access && request.headers.has('authorization') ? access.authenticate(request) : null
+        const local = !access && canUseHostPrivileges(request, url)
+        return respondCompanion({
+          state: () => engine.current,
+          streams: companionStreams,
+          describe: () => getEnvironment().then(({ environmentId }) => ({ id: environmentId, name: hostLabel() })),
+          device: () => signedIn?.ok ? signedIn.deviceId ?? 'local' : local ? 'local' : null,
+          ...(access && { pair: (code: string, name: string) => access.redeem(code, name) }),
+          agents: async (profileId) => {
+            const kinds = driverKinds().filter(kind => kind !== 'acp' && !providerRefusal(kind))
+            const probes = await Promise.all(kinds.map(kind => probeDriver(kind, { workspacePath: tmpdir() }, { includeModels: false, includeUsage: false })))
+            return companionAgents(engine.current, profileId, kinds.filter((_, index) => probes[index]!.status === 'ready'),
+              (id, kind) => {
+                const launch = savedProviders.find(id, profileId, kind, tmpdir())
+                return launch && (!launch.chatGptClientId || canUseHostPrivileges(request, url)) ? savedProviders.name(id, profileId, kind) : undefined
+              })
+          },
+          run: (received, envelope) => acceptCommand({
+            deviceId: signedIn?.deviceId ?? null,
+            canUseHostPrivileges: canUseHostPrivileges(received, url),
+            canManageDevices: false,
+          }, envelope, () => {}).then(result => result.events),
+          keepOpen: received => srv?.timeout(received, 0),
+        }, request, url)
+      }
 
       // Delivery carries its own workflow-only credential. Keep its path out of pairing redirects.
       if (url.pathname.startsWith(workflowHookPrefix)) {
@@ -5167,6 +5198,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       clearInterval(composerStashTimer)
       pullRequestWatcher.close()
       milestones.close()
+      companionStreams.close()
       webhooks.close()
       for (const timer of compactTimers.values()) clearTimeout(timer)
       compactTimers.clear()
