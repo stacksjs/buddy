@@ -29,6 +29,8 @@ export type {
 } from './commands'
 export { approvalOutcomeLabel, codexSelectionLabel, compactCommand, isClearCommand, isClientCommand, isCompactCommand, needsHostPrivileges, modelSelectionDrivers, modelSelectionLabel, offeredToolApproval } from './commands'
 export type { CheckoutIntent, CombinedWorktreeIntent, ConversationRewindPoint, EventBase, EventPayload, EventType, ForkSource, GitBranchAttempt, HarnessEvent, ImportedNativeConversation, ImportedThreadHistory, ProviderCompaction, ProviderContextUsage, PullRequestCheckout, RepositoryCheckpoint, RepositoryPullRequest, WorktreeIntent, WorktreeSelection } from './events'
+export { mcpAppExtension, mcpAppMimeType, mcpAppPolicy, mcpAppResultLimit, readMcpAppPage, readMcpAppResult, readMcpAppSites, readMcpAppTool } from './mcp-apps'
+export type { McpAppCapture, McpAppResult, McpAppSites, McpAppTool, ThreadMcpApp } from './mcp-apps'
 export type { Subagent, SubagentReply, SubagentStatus, SubagentUpdate } from './subagents'
 export { GLOBAL_SESSION_ID, isGlobalEvent, normalizePullRequestTitle, rewindGaps, samePullRequestIdentity } from './events'
 export type { InputAnswer, InputOption, InputQuestion, InputResponse } from './input'

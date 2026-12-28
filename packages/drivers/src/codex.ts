@@ -20,6 +20,7 @@ import type { McpSignIn } from './mcp-sign-in'
 import { authorizationPage, loopbackHosts, McpSignInError, oauthCallbackUrl, within } from './mcp-sign-in'
 import type { ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, ProbeResult, ProviderCommand, ProviderEvent, ProviderInstance, ProviderModel, ProviderUsage, StartTurnInput } from './types'
 import type { ApprovalSelection, InputAnswer, PermissionMode, ProviderContextUsage, SteeringOutcome, UsageLimitStop } from '@harness/contract'
+import { mcpAppExtension, mcpAppMimeType, readMcpAppPage, readMcpAppResult, readMcpAppTool } from '@harness/contract'
 import { codexApproval } from './codex-approval'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { spawn } from 'node:child_process'
@@ -307,6 +308,7 @@ class CodexInstance implements ProviderInstance {
   /** Servers that need a sign-in, as Codex last reported them. */
   private readonly mcpSignIns = new Set<string>()
   private mcpLogin?: { server: string, done: PromiseWithResolvers<boolean> }
+  private readonly appReads = new Set<Promise<void>>()
   private readonly mcpConsents = new Map<string, { id: number | string, consent: NonNullable<ReturnType<typeof prepareMcpConsent>> }>()
   private readonly inputs = new Map<string, number | string>()
   private readonly history: HandoffHistoryAccess
@@ -395,7 +397,7 @@ class CodexInstance implements ProviderInstance {
 
     const initialized = await this.request('initialize', {
       clientInfo: { name: 'harness', title: 'Harness', version: '0.1.0' },
-      capabilities: { experimentalApi: true },
+      capabilities: { experimentalApi: true, extensions: { [mcpAppExtension]: { mimeTypes: [mcpAppMimeType] } } },
     })
     if (initialized.error) {
       await this.stop()
@@ -772,6 +774,12 @@ class CodexInstance implements ProviderInstance {
 
       case 'turn/completed': {
         if (this.turnId && frame.params?.turn?.id && this.turnId !== frame.params.turn.id) return
+        // An app page still being read belongs to this turn. The read has a limit of its own.
+        if (this.appReads.size) {
+          const { queue } = this
+          void Promise.all(this.appReads).then(() => { if (queue && this.queue === queue && !queue.closed) this.onNotification(frame) })
+          return
+        }
         this.history.end()
         this.inputs.clear()
         this.approvals.clear()
@@ -827,7 +835,58 @@ class CodexInstance implements ProviderInstance {
             ? { ...event, toolName: handoffHistoryTool.label }
             : event)
         }
+        if (frame.method === 'item/completed') this.captureApp(frame.params?.item)
     }
+  }
+
+  /** Read the page a server supplied for a finished tool call. Without one, the call stays a plain row. */
+  private captureApp(item: any): void {
+    const uri = item?.mcpAppUi?.resourceUri ?? item?.mcpAppResourceUri
+    const { queue, threadId } = this
+    if (item?.type !== 'mcpToolCall' || typeof uri !== 'string' || !uri.startsWith('ui://') || uri.length > 4096
+      || !item.result || item.error || !queue || !threadId) return
+    const read = this.request('mcpServer/resource/read', { threadId, server: item.server, uri }, 5000).then(({ result }) => {
+      const page = readMcpAppPage(result?.contents, uri)
+      if (page && !queue.closed) {
+        const input = typeof item.arguments === 'object' && item.arguments && !Array.isArray(item.arguments) ? item.arguments : {}
+        queue.push({ type: 'tool-app', callId: item.id, app: { ...page, server: item.server, tool: item.tool, input,
+          result: readMcpAppResult(item.status === 'failed' ? { ...item.result, isError: true } : item.result) } })
+      }
+    }).catch(() => {}).finally(() => this.appReads.delete(read))
+    this.appReads.add(read)
+  }
+
+  readonly mcpApps = {
+    tool: async (server: string, name: string) => {
+      const threadId = this.openThread()
+      const cursors = new Set<string>()
+      let cursor: string | undefined
+      do {
+        const { result } = await this.appRequest('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly', ...(cursor ? { cursor } : {}) })
+        const found = Array.isArray(result?.data) ? result.data.find((entry: any) => entry?.name === server) : undefined
+        if (found) return readMcpAppTool(Object.values(found.tools ?? {}).find((tool: any) => tool?.name === name))
+        cursor = typeof result?.nextCursor === 'string' && !cursors.has(result.nextCursor) ? result.nextCursor : undefined
+        if (cursor) cursors.add(cursor)
+      } while (cursor)
+      return null
+    },
+    call: async (server: string, tool: string, args: Record<string, unknown>) =>
+      readMcpAppResult((await this.appRequest('mcpServer/tool/call', { threadId: this.openThread(), server, tool, arguments: args }, 120_000)).result),
+    read: async (server: string, uri: string) => {
+      const { result } = await this.appRequest('mcpServer/resource/read', { threadId: this.openThread(), server, uri })
+      return Array.isArray(result?.contents) ? result.contents as unknown[] : []
+    },
+  }
+
+  private openThread(): string {
+    if (!this.child || !this.threadId) throw new Error('Codex is not running.')
+    return this.threadId
+  }
+
+  private async appRequest(method: string, params: unknown, timeoutMs = 30_000): Promise<Frame> {
+    const frame = await this.request(method, params, timeoutMs)
+    if (frame.error || frame.transportError) throw new Error('The MCP server did not answer.')
+    return frame
   }
 
   private send(frame: Record<string, unknown>): void {

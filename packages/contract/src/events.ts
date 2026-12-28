@@ -9,6 +9,7 @@ import type { ProviderHandoff } from './provider-handoff'
  */
 
 import type { ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ConnectorApproval, DriverKind, ModelFavorite, ToolApprovalChoice } from './commands'
+import type { ThreadMcpApp } from './mcp-apps'
 import type { PermissionFallback, PermissionMode } from './permission-modes'
 import type { ComposerAttachment } from './composer-attachments'
 import type { UsageLimitStop } from './usage-limit'
@@ -189,6 +190,7 @@ export type EventPayload =
   | { type: 'subagent.delta', turnId: number, parentCallId: string, text: string }
   | { type: 'tool.call.began', turnId: number, callId: string, toolName: string, detail?: string, parentCallId?: string }
   | { type: 'tool.call.ended', turnId: number, callId: string, ok: boolean }
+  | { type: 'tool.app.shown', turnId: number, app: ThreadMcpApp }
   | { type: 'approval.requested', approvalId: number, turnId?: number, requestId: string, toolName: string, detail?: string, choices?: ToolApprovalChoice[], connector?: ConnectorApproval, supportsFeedback?: true }
   | ({ type: 'approval.resolved', approvalId: number, feedback?: string } & ApprovalSelection)
   | { type: 'input.requested', requestId: string, turnId: number, questions: InputQuestion[] }

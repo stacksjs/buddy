@@ -1748,6 +1748,9 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
         },
       }]
 
+    case 'thread.tool.app':
+      return [{ sessionId: command.sessionId, commandId, at, payload: { type: 'tool.app.shown', turnId: command.turnId, app: command.app } }]
+
     case 'thread.approval.request': {
       const session = state.sessions.get(command.sessionId)
       if (!session)

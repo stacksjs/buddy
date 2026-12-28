@@ -8,7 +8,7 @@
 
 import type { IssueProjectBinding } from '@harness/contract'
 import { acceptedIssueProjects } from '@harness/contract'
-import type { ApprovalSelection, ClaudeAccountCompaction, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, CombinedWorktreeIntent, ComposerAttachment, ConnectorApproval, ConversationRewindPoint, DriverKind, EventPayload, FollowUpQueue, ForkSource, GitBranchAttempt, ImportedNativeConversation, IssueReference, HarnessEvent, HostSettings, InputQuestion, ModelFavorite, PermissionFallback, PermissionMode, ProfileSettings, ProjectSettings, ProviderCompaction, ProviderContextUsage, ProviderHandoff, PullRequestCheckout, QuestionAttachment, RepositoryCheckpoint, RepositoryPullRequest, Subagent, SubagentReply, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, ThreadUsageLimit, ToolApprovalChoice, WorktreeIntent, WorktreeSelection } from '@harness/contract'
+import type { ThreadMcpApp, ApprovalSelection, ClaudeAccountCompaction, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, CombinedWorktreeIntent, ComposerAttachment, ConnectorApproval, ConversationRewindPoint, DriverKind, EventPayload, FollowUpQueue, ForkSource, GitBranchAttempt, ImportedNativeConversation, IssueReference, HarnessEvent, HostSettings, InputQuestion, ModelFavorite, PermissionFallback, PermissionMode, ProfileSettings, ProjectSettings, ProviderCompaction, ProviderContextUsage, ProviderHandoff, PullRequestCheckout, QuestionAttachment, RepositoryCheckpoint, RepositoryPullRequest, Subagent, SubagentReply, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, ThreadUsageLimit, ToolApprovalChoice, WorktreeIntent, WorktreeSelection } from '@harness/contract'
 
 import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, acceptedProjectSettings, acceptedSettings, applyFollowUpEvent, effectiveSettings, hostSettings, isPermissionMode, pinOrder, rewindGaps, sameIssue, samePullRequestIdentity, threadDisplayTitle } from '@harness/contract'
 import { projectThreadUndo } from './thread-undo'
@@ -234,6 +234,8 @@ export interface TurnState {
   finalResponse?: string
   /** In the order the agent ran them. */
   toolCalls: ToolCallState[]
+  /** Pages that MCP servers supplied for some of those calls. */
+  apps?: ThreadMcpApp[]
   subagents?: SubagentState[]
   subagentReplies?: SubagentReply[]
   approvals?: ApprovalState[]
@@ -1273,6 +1275,13 @@ export function apply(state: HarnessState, event: HarnessEvent): HarnessState {
       // conformance suite refuses that ordering, so its appearance here would
       // mean the log itself is wrong and a fabricated row would hide it.
       if (call) call.ok = p.ok
+      break
+    }
+
+    case 'tool.app.shown': {
+      const session = state.sessions.get(event.sessionId)
+      const t = session && turn(session, p.turnId)
+      if (t && !t.apps?.some(app => app.id === p.app.id)) (t.apps ??= []).push(p.app)
       break
     }
 

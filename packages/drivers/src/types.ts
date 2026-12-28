@@ -11,7 +11,7 @@
  */
 
 import type { McpSignIn } from './mcp-sign-in'
-import type { SubagentUpdate, ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ProviderCompaction, ProviderContextUsage, ConnectorApproval, DriverKind, InputAnswer, InputQuestion, PermissionFallback, PermissionMode, SteeringOutcome, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
+import type { McpAppCapture, McpAppResult, McpAppTool, SubagentUpdate, ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ProviderCompaction, ProviderContextUsage, ConnectorApproval, DriverKind, InputAnswer, InputQuestion, PermissionFallback, PermissionMode, SteeringOutcome, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
 
 /**
  * What a driver emits while a turn runs.
@@ -31,6 +31,8 @@ export type ProviderEvent =
   | { type: 'subagent-delta', parentCallId: string, text: string }
   | { type: 'tool-call-begin', callId: string, toolName: string, args: unknown, parentCallId?: string }
   | { type: 'tool-call-end', callId: string, ok: boolean }
+  /** The server of a finished tool call supplied a page to show for it. */
+  | { type: 'tool-app', callId: string, app: McpAppCapture }
   | { type: 'approval-request', requestId: string, toolName: string, args: unknown, detail?: string, choices?: ToolApprovalChoice[], connector?: ConnectorApproval, supportsFeedback?: true }
   | { type: 'approval-cancelled', requestId: string }
   | { type: 'input-request', requestId: string, questions: InputQuestion[] }
@@ -232,6 +234,12 @@ export interface ProviderInstance {
   respondApproval: (requestId: string, allow: boolean, reason?: string, choice?: ApprovalSelection) => Promise<void>
   /** Deliver an answer or decline to an agent waiting for input. */
   respondInput?: (requestId: string, answers: InputAnswer[] | null) => Promise<void>
+  /** Requests from an app a tool showed. They go to its own server, through the agent's connection. */
+  mcpApps?: {
+    tool: (server: string, name: string) => Promise<McpAppTool | null>
+    call: (server: string, name: string, args: Record<string, unknown>) => Promise<McpAppResult>
+    read: (server: string, uri: string) => Promise<unknown[]>
+  }
   /** Tear down the process and release resources. */
   stop: () => Promise<void>
 }
