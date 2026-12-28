@@ -11,7 +11,7 @@ it('names a question by the agent’s own topic', () => {
 })
 
 it('keeps a long header below the question instead of losing it', () => {
-  const reason = 'The agent\'s reason: "To list your products." Harness keeps the value out of the conversation.'
+  const reason = 'The agent\'s reason: "To list your products." Buddy keeps the value out of the conversation.'
   expect(questionTopic({ question, header: reason })).toBe('')
   expect(questionNote({ question, header: reason })).toBe(reason)
   expect(questionNote({ question, header: 'Schema' })).toBe('')

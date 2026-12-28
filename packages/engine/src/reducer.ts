@@ -1583,7 +1583,7 @@ export function reduce(state: HarnessState, command: Command, envelope: CommandE
         || (!turn.response.trim() && !turn.toolCalls.length && !turn.steerable)
         || !eligibleForRestart(state, session, at)) return [interrupted]
 
-      const prompt = 'The Harness host restarted and interrupted the previous turn. Continue the unfinished work in this conversation. Check the current state and verify which previous actions completed before repeating anything that could change files or external systems. If you cannot determine what is safe to continue, explain what remains uncertain.'
+      const prompt = 'The Buddy host restarted and interrupted the previous turn. Continue the unfinished work in this conversation. Check the current state and verify which previous actions completed before repeating anything that could change files or external systems. If you cannot determine what is safe to continue, explain what remains uncertain.'
       const result: AppendableEvent[] = [interrupted, {
         sessionId: session.id,
         commandId,

@@ -119,7 +119,7 @@ export async function respondWorkspaceEditor(workspace: string, url: URL, method
   const info = target && await stat(target).catch(() => null)
   if (!target || !info || (kind === 'file' ? !info.isFile() : !info.isDirectory())) return failure('The workspace file or folder is unavailable.', 404)
   const launcher = installed.find(item => item.id === url.searchParams.get('editor'))
-  if (!launcher) return failure('This editor is unavailable on the Harness host.', 404)
+  if (!launcher) return failure('This editor is unavailable on the Buddy host.', 404)
   try {
     const child = Bun.spawn([launcher.command, ...launchArgs(launcher, root, target, info.isDirectory(), line, column)], {
       env: process.env,

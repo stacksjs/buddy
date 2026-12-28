@@ -141,7 +141,7 @@ export function prepareChatGptAuthorization(redirectUri: string, hostId: string,
   const authorization = new URL('/api/accounts/authorize', ISSUER)
   authorization.search = new URLSearchParams({
     client_id: registration?.clientId ?? REGISTRATION_CLIENT,
-    ...(registration ? {} : { agent_name_hint: 'Harness' }),
+    ...(registration ? {} : { agent_name_hint: 'Buddy' }),
     ...(registration?.idToken ? { id_token_hint: registration.idToken } : {}),
     ...(registration?.email ? { login_hint: registration.email } : {}),
     ext_agent_host_id: hostId,

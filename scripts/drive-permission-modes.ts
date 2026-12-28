@@ -120,7 +120,7 @@ try {
     await shown().waitFor()
     assert.equal(await page.locator('[data-permission-option="full-access"]').isDisabled(), true)
     assert.equal(await page.locator('[data-permission-option="auto"]').isEnabled(), true)
-    assert.equal(await page.getByText('Restricted by the Harness host', { exact: true }).isVisible(), true)
+    assert.equal(await page.getByText('Restricted by the Buddy host', { exact: true }).isVisible(), true)
     const viewport = await page.evaluate(() => ({ visible: innerWidth, content: document.documentElement.scrollWidth }))
     assert.ok(viewport.content <= viewport.visible)
     const before = await shown().boundingBox()

@@ -53,7 +53,7 @@ function fixture() {
   return { state, log: usageLog(events) }
 }
 
-describe('Harness Wrapped analytics', () => {
+describe('Buddy Wrapped analytics', () => {
   test('dates each turn by when it finished and reads recorded costs as millionths of a dollar', () => {
     expect(normalizeWrappedProviderLabel('grok')).toBe('Grok Build')
     const { state, log } = fixture()
@@ -63,7 +63,7 @@ describe('Harness Wrapped analytics', () => {
       busiestHour: { hour: 15, turns: 3 }, topWorkspaces: [{ workspaceId: 10, name: 'harness', sessions: 2, turns: 4 }],
     })
     expect(report.topProviders.map(entry => entry.label)).toEqual(['Claude Code', 'Grok Build'])
-    expect(formatWrappedText(report)).toContain('Harness Wrapped (30d)')
+    expect(formatWrappedText(report)).toContain('Buddy Wrapped (30d)')
 
     expect(computeHarnessWrapped(log, state, { period: 'all', now, profileId: 1 }).turns).toBe(5)
     expect(computeHarnessWrapped(log, state, { period: '30d', now }).turns).toBe(5)

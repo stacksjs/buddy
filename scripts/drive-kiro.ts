@@ -577,7 +577,7 @@ try {
   await page.goto(keyOrigin + '/s/' + reviewSession)
   await draft.fill('Check that the connection was removed.')
   await send.click()
-  await page.getByText('Update the Kiro API key for this account on the Harness host.', { exact: true }).waitFor()
+  await page.getByText('Update the Kiro API key for this account on the Buddy host.', { exact: true }).waitFor()
   const transcript = await page.locator('body').innerText()
   assert.ok(![alphaKey, betaKey, rotatedKey].some(key => transcript.includes(key)))
   const eventPayloads = (() => {

@@ -1,7 +1,7 @@
 /**
  * Settings that belong to the host, not to the browser looking at it.
  *
- * Harness kept every preference in `localStorage`, which made each of them a
+ * Buddy kept every preference in `localStorage`, which made each of them a
  * property of one browser profile on one origin. That is right for a chord
  * bound to a keyboard and wrong for "which agent new threads start with": the
  * phone and the laptop pointed at the same host disagreed, and the setting was

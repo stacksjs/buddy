@@ -652,7 +652,7 @@ describe('thread permission policy', () => {
       }
       for (const [id, command] of Object.entries(blocked)) {
         send(device, id, command)
-        expect(await device.waitForRejection(id)).toMatchObject({ message: expect.stringContaining('Harness host') })
+        expect(await device.waitForRejection(id)).toMatchObject({ message: expect.stringContaining('Buddy host') })
       }
       send(device, 'paired-normal-thread', { type: 'session.create', workspaceId, driverKind: 'claude' })
       const created = await device.subscribeCreatedSession('paired-normal-thread')
@@ -1350,7 +1350,7 @@ describe('Claude account compaction preferences', () => {
 
     try {
       send('paired-account-compaction', localEdit, device)
-      expect(await device.waitForRejection('paired-account-compaction')).toMatchObject({ message: expect.stringContaining('Harness host') })
+      expect(await device.waitForRejection('paired-account-compaction')).toMatchObject({ message: expect.stringContaining('Buddy host') })
       const fromPaired = await fetch(`http://127.0.0.1:${port}/drivers?workspace=${profileId}`, {
         headers: { authorization: `Bearer ${paired.token}` },
       }).then(response => response.json())
@@ -2136,7 +2136,7 @@ describe('a turn drives the provider', () => {
     expect(byKind.get('codex')?.status).toBe('ready')
     expect(byKind.get('codex')?.compatibility).toEqual<unknown>({
       status: 'broken',
-      message: 'This version of the CLI does not work with Harness. Use 0.172.0.',
+      message: 'This version of the CLI does not work with Buddy. Use 0.172.0.',
       recommendedVersion: '0.172.0',
       recommendedRange: '>=0.171.0',
     })
@@ -2180,7 +2180,7 @@ describe('a turn drives the provider', () => {
       // CLI is never started: letting it run would fail the same prompt from
       // inside the provider, naming a model rather than the version.
       const refused = await client.waitFor('session.failed')
-      expect(refused.message).toBe('Codex 0.141.0 does not work with Harness. Update Codex to 0.172.0, then send again.')
+      expect(refused.message).toBe('Codex 0.141.0 does not work with Buddy. Update Codex to 0.172.0, then send again.')
       expect(created).toBe(0)
       expect(harness.engine.current.sessions.get(sessionId)?.state).toBe('failed')
       expect(harness.engine.current.sessions.get(sessionId)?.turns.at(-1)?.status).not.toBe('complete')
@@ -2353,7 +2353,7 @@ describe('a turn drives the provider', () => {
       expect(addSavedProvider(databasePath, profileId, work)).toBe(1)
       expect(addSavedProvider(databasePath, profileId, work)).toBe(1)
       expect(() => addSavedProvider(databasePath, profileId, { ...work, home: './different' })).toThrow('already has different launch settings')
-      expect(() => addSavedProvider(databasePath, otherProfileId + 1, work)).toThrow('No Harness profile')
+      expect(() => addSavedProvider(databasePath, otherProfileId + 1, work)).toThrow('No Buddy profile')
       expect(addSavedProvider(databasePath, profileId, { kind: 'claude', name: 'Personal', binaryPath: '/fixture/personal/claude', home: '/fixture/personal/account' })).toBe(2)
       expect(addSavedProvider(databasePath, otherProfileId, { kind: 'claude', name: 'Other' })).toBe(3)
       const codex = { kind: 'codex', name: 'Codex', home: './codex-account', codexSharedHome: './shared-codex' } as const
@@ -2613,30 +2613,30 @@ describe('a turn drives the provider', () => {
       expect((await scratchCatalog(paired.token)).accounts).toEqual([])
       const scratch = { type: 'session.scratch.create', profileId: workspaceId, driverKind: 'codex', providerInstanceId: accountId, label: 'Managed account' }
       device.send({ t: 'dispatch', envelope: { id: 'device-scratch', at: 2, command: scratch } })
-      expect(await device.waitForRejection('device-scratch')).toMatchObject({ message: expect.stringContaining('only on the Harness host') })
+      expect(await device.waitForRejection('device-scratch')).toMatchObject({ message: expect.stringContaining('only on the Buddy host') })
       crossSite.send({ t: 'dispatch', envelope: { id: 'cross-site-scratch', at: 2, command: scratch } })
-      expect(await crossSite.waitForRejection('cross-site-scratch')).toMatchObject({ message: expect.stringContaining('only on the Harness host') })
+      expect(await crossSite.waitForRejection('cross-site-scratch')).toMatchObject({ message: expect.stringContaining('only on the Buddy host') })
       const usageUrl = `http://127.0.0.1:${port}/drivers?workspace=${workspaceId}&usage=1`
       expect((await fetch(usageUrl, { headers: { authorization: `Bearer ${paired.token}` } })).status).toBe(403)
       expect((await fetch(usageUrl, { headers: { authorization: `Bearer ${access.localToken}`, origin: 'https://outside.example' } })).status).toBe(403)
       const favorite = { driverKind: 'codex', providerInstanceId: accountId, model: 'fixture-plan-model' }
       const favoriteCommand = { type: 'profile.model-favorite.set', profileId: workspaceId, favorite, selected: true }
       device.send({ t: 'dispatch', envelope: { id: 'device-save-favorite', at: 2, command: favoriteCommand } })
-      expect(await device.waitForRejection('device-save-favorite')).toMatchObject({ message: expect.stringContaining('only on the Harness host') })
+      expect(await device.waitForRejection('device-save-favorite')).toMatchObject({ message: expect.stringContaining('only on the Buddy host') })
       host.send({ t: 'dispatch', envelope: { id: 'host-save-favorite', at: 2, command: favoriteCommand } })
       expect(await host.waitFor('profile.model-favorite.changed')).toMatchObject({ favorite })
       expect((await catalog(access.localToken, true)).favorites).toEqual([favorite])
       expect((await catalog(paired.token, true)).favorites).toEqual([])
 
       device.send({ t: 'dispatch', envelope: { id: 'device-create', at: 2, command: pick } })
-      expect(await device.waitForRejection('device-create')).toMatchObject({ message: expect.stringContaining('only on the Harness host') })
+      expect(await device.waitForRejection('device-create')).toMatchObject({ message: expect.stringContaining('only on the Buddy host') })
       crossSite.send({ t: 'dispatch', envelope: { id: 'cross-site-create', at: 2, command: pick } })
-      expect(await crossSite.waitForRejection('cross-site-create')).toMatchObject({ message: expect.stringContaining('only on the Harness host') })
+      expect(await crossSite.waitForRejection('cross-site-create')).toMatchObject({ message: expect.stringContaining('only on the Buddy host') })
       const creation = await harness.engine.dispatch({ id: 'host-create', at: 3, command: pick })
       const sessionId = derivedId('host-create')
       const command = { type: 'session.turn.start', sessionId, text: 'fixture prompt' }
       device.send({ t: 'dispatch', envelope: { id: 'device-turn', at: 4, command } })
-      expect(await device.waitForRejection('device-turn')).toMatchObject({ message: expect.stringContaining('only on the Harness host') })
+      expect(await device.waitForRejection('device-turn')).toMatchObject({ message: expect.stringContaining('only on the Buddy host') })
       expect(launched).toHaveLength(0)
 
       host.send({ t: 'subscribe', sessionId })
@@ -2661,7 +2661,7 @@ describe('a turn drives the provider', () => {
       } })
       const historicalFork = { type: 'session.fork', sessionId, turnId: 1 }
       device.send({ t: 'dispatch', envelope: { id: 'device-historical-fork', at: 8, command: historicalFork } })
-      expect(await device.waitForRejection('device-historical-fork')).toMatchObject({ message: expect.stringContaining('only on the Harness host') })
+      expect(await device.waitForRejection('device-historical-fork')).toMatchObject({ message: expect.stringContaining('only on the Buddy host') })
       expect(harness.engine.current.sessions.has(derivedId('device-historical-fork'))).toBe(false)
       expect(removeSavedProvider(databasePath, workspaceId, accountId)).toBe(true)
       host.send({ t: 'dispatch', envelope: { id: 'portable-account-fork', at: 9, command: historicalFork } })
@@ -3671,7 +3671,7 @@ describe('a session can have a checkout of its own', () => {
         id, at: 5, command: { type: 'session.turn.start', sessionId, text: 'Fixture turn' },
       } })
       turn(device, 'layout-device')
-      expect(await device.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('trusted Harness host') })
+      expect(await device.waitFor('session.failed')).toMatchObject({ message: expect.stringContaining('trusted Buddy host') })
       expect(existsSync(log)).toBe(false)
       expect(opened).toEqual([])
       turn(host, 'layout-host')

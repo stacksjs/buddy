@@ -292,7 +292,7 @@ export type Command = ClientCommand | InternalCommand
 export type CommandType = Command['type']
 
 /**
- * Who may send each client command. `host` needs the machine Harness runs on;
+ * Who may send each client command. `host` needs the machine Buddy runs on;
  * `paired` also accepts a paired phone or browser.
  *
  * A record rather than a list so that a new command does not compile until
@@ -365,7 +365,7 @@ export function isClientCommand(type: string): type is ClientCommand['type'] {
   return Object.hasOwn(clientCommandAccess, type)
 }
 
-/** Whether a command must come from the Harness host rather than a paired device. */
+/** Whether a command must come from the Buddy host rather than a paired device. */
 export function needsHostPrivileges(type: ClientCommand['type']): boolean {
   return clientCommandAccess[type] === 'host'
 }

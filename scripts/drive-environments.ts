@@ -74,7 +74,7 @@ try {
   const review = page.getByRole('button', { name: 'Review pairing link' })
   await input.fill('https://example.invalid/pair#code=wrong')
   await review.click()
-  await page.getByRole('alert').filter({ hasText: 'complete Harness pairing link' }).waitFor()
+  await page.getByRole('alert').filter({ hasText: 'complete Buddy pairing link' }).waitFor()
   for (const address of [target, alternate]) {
     const invitation = await newLink(address)
     await input.fill(invitation).catch(() => { throw new Error('Could not enter the fixture invitation.') })
@@ -106,7 +106,7 @@ try {
   }
 
   await page.goto(alternate + '/environment/open?environment=' + crypto.randomUUID())
-  await page.getByText('This address now points to a different Harness environment.').waitFor()
+  await page.getByText('This address now points to a different Buddy environment.').waitFor()
   assert.equal(await page.locator('[data-harness-shell]').count(), 0)
   if (output) await page.screenshot({ path: join(output, 'different-environment.png') })
   await page.getByRole('button', { name: 'Go back' }).click()

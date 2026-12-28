@@ -8,7 +8,7 @@
  *
  * The app-server is chosen over `codex exec --json` because it is the only
  * surface that carries approvals: `exec` decides tool permission from its
- * sandbox flags and never asks. Harness's whole approval model depends on the
+ * sandbox flags and never asks. Buddy's whole approval model depends on the
  * agent being able to ask.
  *
  * One process per provider instance, spawned lazily on the first turn. A thread
@@ -398,7 +398,7 @@ class CodexInstance implements ProviderInstance {
     child.stdin.on('error', () => onFailure('Codex app-server closed its input.'))
 
     const initialized = await this.request('initialize', {
-      clientInfo: { name: 'harness', title: 'Harness', version: '0.1.0' },
+      clientInfo: { name: 'harness', title: 'Buddy', version: '0.1.0' },
       capabilities: { experimentalApi: true, extensions: { [mcpAppExtension]: { mimeTypes: [mcpAppMimeType] } } },
     })
     if (initialized.error) {
@@ -544,7 +544,7 @@ class CodexInstance implements ProviderInstance {
       // 902d369808c5c30ae9b178c6c6f86587b8f4f336. See T3CODE-LICENSE.md.
       if (!accountResponse.account && accountResponse.requiresOpenaiAuth) {
         const message = this.config.codexSharedHome
-          ? 'Sign in to the selected Codex home with buddy harness:provider-auth.'
+          ? 'Sign in to the selected Codex home with buddy host:provider-auth.'
           : 'Run `codex login` on this machine.'
         return { status: 'unauthenticated', message }
       }

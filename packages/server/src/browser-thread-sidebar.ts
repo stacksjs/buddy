@@ -296,7 +296,7 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
     row.dataset.threadActiveSection = item.activeSection
     if (link.dataset.label !== item.title) {
       link.dataset.label = item.title
-      // Harness thread rows have no badge after the label.
+      // Buddy thread rows have no badge after the label.
       const label = link.lastElementChild
       if (label) label.textContent = item.title
     }

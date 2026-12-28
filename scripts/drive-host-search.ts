@@ -66,7 +66,7 @@ try {
   if (output) await studioPage.screenshot({ path: join(output, 'allow.png'), mask: [invitation] })
 
   const page = await open(laptop.origin + settings + laptop.profileId)
-  await page.getByText('start Harness with remote access', { exact: false }).waitFor()
+  await page.getByText('start Buddy with remote access', { exact: false }).waitFor()
   await page.getByLabel('Search another host from Field work').fill(link)
   await page.getByRole('button', { name: 'Search this host' }).click()
   await page.locator('[data-search-hosts]').getByText('Studio', { exact: true }).waitFor()

@@ -9,7 +9,7 @@ describe('rating an installed provider CLI', () => {
     // That is a measured failure, so it is broken rather than merely old.
     const old = providerCompatibility('codex', '0.141.0')
     expect(old?.status).toBe('broken')
-    expect(old?.message).toContain('does not work with Harness')
+    expect(old?.message).toContain('does not work with Buddy')
     expect(old?.message).toContain('Use 0.172.0.')
     expect(old?.recommendedVersion).toBe('0.172.0')
 
@@ -29,7 +29,7 @@ describe('rating an installed provider CLI', () => {
   })
 
   it('says nothing about a version it cannot place', () => {
-    // The build Harness drives today is a prerelease of the supported line.
+    // The build Buddy drives today is a prerelease of the supported line.
     // Sorting it below 0.171.0 would condemn the one version known to work.
     expect(providerCompatibility('codex', '0.171.0-alpha.13.2')).toBeUndefined()
     expect(providerCompatibility('codex', '0.141.0-alpha.1')).toBeUndefined()
@@ -82,7 +82,7 @@ describe('rating an installed provider CLI', () => {
   it('carries each rating its own sentence', () => {
     const rate = (status: 'broken' | 'graceful') =>
       providerCompatibility('codex', '0.141.0', [{ ...codex, ranges: [{ range: '<0.171.0', status }] }])
-    expect(rate('broken')?.message).toContain('does not work with Harness')
+    expect(rate('broken')?.message).toContain('does not work with Buddy')
     expect(rate('graceful')?.message).toContain('some features unavailable')
     expect(rate('broken')?.status).toBe('broken')
   })
@@ -94,11 +94,11 @@ describe('refusing to launch a CLI that cannot run a turn', () => {
 
   it('names the installed version and the version to install', () => {
     expect(brokenRuntimeRefusal({ name: 'Codex', version: '0.141.0', advisory: advisory('broken') }))
-      .toBe('Codex 0.141.0 does not work with Harness. Update Codex to 0.172.0, then send again.')
+      .toBe('Codex 0.141.0 does not work with Buddy. Update Codex to 0.172.0, then send again.')
   })
 
   it('refuses only a broken rating', () => {
-    // Being older than Harness supports is a warning. The user may still have
+    // Being older than Buddy supports is a warning. The user may still have
     // reasons to run it, and sends on it have not been observed to fail.
     expect(brokenRuntimeRefusal({ name: 'Codex', version: '0.141.0', advisory: advisory('unsupported') })).toBeUndefined()
     expect(brokenRuntimeRefusal({ name: 'Codex', version: '0.141.0', advisory: advisory('graceful') })).toBeUndefined()
@@ -110,7 +110,7 @@ describe('refusing to launch a CLI that cannot run a turn', () => {
     // number out of whatever the CLI printed, exactly as the rating does.
     for (const printed of ['codex-cli 0.141.0', 'v0.141.0', '  0.141.0  '])
       expect(brokenRuntimeRefusal({ name: 'Codex', version: printed, advisory: advisory('broken') }))
-        .toBe('Codex 0.141.0 does not work with Harness. Update Codex to 0.172.0, then send again.')
+        .toBe('Codex 0.141.0 does not work with Buddy. Update Codex to 0.172.0, then send again.')
   })
 
   it('says nothing when the CLI did not report a version', () => {

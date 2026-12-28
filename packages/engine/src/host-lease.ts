@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { Database } from 'bun:sqlite'
 
 /**
- * One process at a time may own a Harness database.
+ * One process at a time may own a Buddy database.
  *
  * The engine keeps the whole read model in memory and assigns sequence numbers
  * from it. Two hosts on one file would each be right about their own half:
@@ -15,7 +15,7 @@ import { Database } from 'bun:sqlite'
  * is no stale lock to detect and no process id to second-guess.
  */
 export interface HostLease {
-  /** Record where this host can be reached, for other Harness processes. */
+  /** Record where this host can be reached, for other Buddy processes. */
   announce(url: string): void
   release(): void
 }
@@ -23,8 +23,8 @@ export interface HostLease {
 export class DatabaseInUseError extends Error {
   constructor(readonly host?: HostAddress) {
     super(host
-      ? `Harness is already running with this database at ${host.url} (process ${host.pid}). Use that one, or stop it first.`
-      : 'Another Harness process is using this database. Stop it first.')
+      ? `Buddy is already running with this database at ${host.url} (process ${host.pid}). Use that one, or stop it first.`
+      : 'Another Buddy process is using this database. Stop it first.')
     this.name = 'DatabaseInUseError'
   }
 }

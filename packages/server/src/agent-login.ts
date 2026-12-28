@@ -1,7 +1,7 @@
 import type { DriverKind } from '@harness/contract'
 
 /**
- * Each CLI's own sign-in flow. The CLIs hold their credentials; Harness only
+ * Each CLI's own sign-in flow. The CLIs hold their credentials; Buddy only
  * runs the command on the host, in a terminal the person can answer in.
  */
 export const agentLoginCommands: Readonly<Record<Exclude<DriverKind, 'acp'>, string>> = {

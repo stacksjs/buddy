@@ -2,7 +2,7 @@
  * Browser profiles for host previews. Each keeps its own cookies and site data,
  * so a development site can stay signed in as more than one person.
  *
- * Everything is a private file on this host, grouped by Harness profile. The
+ * Everything is a private file on this host, grouped by Buddy profile. The
  * private browser profile is never written.
  *
  * Adapted from T3 Code (MIT, T3 Tools Inc.), packages/contracts/src/browserProfile.ts
@@ -139,7 +139,7 @@ export class PreviewBrowserProfiles {
     return this.change(() => this.readList(owner))
   }
 
-  /** The profile to open: the one asked for, or the one this Harness profile starts with. */
+  /** The profile to open: the one asked for, or the one this Buddy profile starts with. */
   async resolve(owner: number, requested: unknown): Promise<string> {
     const { profiles, selected } = await this.list(owner)
     if (requested === undefined || requested === null || requested === '') return selected
@@ -199,7 +199,7 @@ export class PreviewBrowserProfiles {
     })
   }
 
-  /** Everything one Harness profile kept. */
+  /** Everything one Buddy profile kept. */
   forget(owner: number): Promise<void> {
     return this.change(() => rm(this.folder(owner), { recursive: true, force: true }))
   }

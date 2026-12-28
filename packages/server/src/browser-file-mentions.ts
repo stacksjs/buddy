@@ -70,7 +70,7 @@ export function folderPath(path: string): string {
 
 const compactingAgents: readonly DriverKind[] = ['claude', 'codex', 'kiro', 'muse', 'pi']
 
-/** What Harness itself does with a message in an open thread. */
+/** What Buddy itself does with a message in an open thread. */
 export function harnessCommands(driver: DriverKind): ProviderCommand[] {
   return [
     { prefix: '/', name: 'clear', description: 'Start a fresh session in this thread' },

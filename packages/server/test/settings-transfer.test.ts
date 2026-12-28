@@ -30,6 +30,6 @@ test('keeps what it understands and refuses files that are something else', () =
   })
   expect(read({ format: 'harness-settings', version: 1 })).toEqual({ host: {}, device: { stored: {} } })
   for (const text of ['{', 'null', '[]', '{"theme":"dark"}', ' '.repeat(300_000)])
-    expect(() => readSettingsFile(text, hostSettings())).toThrow('not a Harness settings file')
+    expect(() => readSettingsFile(text, hostSettings())).toThrow('not a Buddy settings file')
   expect(() => read({ format: 'harness-settings', version: 2 })).toThrow('newer version')
 })

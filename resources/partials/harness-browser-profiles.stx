@@ -3,7 +3,7 @@
   <h3 data-workspace-focus-target data-settings-section="browser" tabindex="-1">Browser profiles</h3>
   <p class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">Pages you render on the host open in a browser profile. Each one keeps its own cookies and site data on this computer, so you can stay signed in to a site you are building as different people. Private keeps nothing.</p>
   @if(canChangePermissions)
-    <p hidden :hidden="browserProfileView().available" class="mb-3 p-3 text-xs border border-black/10 rounded-lg dark:border-white/15">This host has no preview browser yet. Start Harness with <code>HARNESS_PREVIEW_CHROMIUM</code> set to the full path of Chromium or Chrome to render pages here.</p>
+    <p hidden :hidden="browserProfileView().available" class="mb-3 p-3 text-xs border border-black/10 rounded-lg dark:border-white/15">This host has no preview browser yet. Start Buddy with <code>HARNESS_PREVIEW_CHROMIUM</code> set to the full path of Chromium or Chrome to render pages here.</p>
     <p role="alert" hidden :hidden="!browserProfileError()" :text="browserProfileError()" class="mb-2 text-red-700 text-xs dark:text-red-300"></p>
     <p role="status" hidden :hidden="!browserProfileStatus()" :text="browserProfileStatus()" class="mb-2 text-xs"></p>
     <ul data-browser-profiles aria-label="Browser profiles in {{ profileSettingsName }}" class="grid gap-2 mb-3 list-none">
@@ -33,6 +33,6 @@
       <button type="submit" :disabled="browserProfileBusy() || !browserProfileName().trim()" class="px-3 min-h-11 font-medium text-[13px] border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Add profile</button>
     </form>
   @else
-    <p class="text-neutral-600 text-xs dark:text-neutral-300">Change browser profiles on the Harness host. You can still choose one in the Browser pane.</p>
+    <p class="text-neutral-600 text-xs dark:text-neutral-300">Change browser profiles on the Buddy host. You can still choose one in the Browser pane.</p>
   @endif
 </section>

@@ -41,7 +41,7 @@ const statusOrder = ['new', 'indeterminate', 'done']
 const accountPattern = /^[\w:-]{1,128}$/u
 const emailPattern = /^[\w.+-]+@[\w.-]+$/u
 const commentsPage = 20
-/** Marks what Harness made, so an answer lost on the way back can be checked. Not shown in Jira. */
+/** Marks what Buddy made, so an answer lost on the way back can be checked. Not shown in Jira. */
 const intentProperty = 'harness.intent'
 
 /** Jira writes `+0000` where the date standard has `+00:00`. */
@@ -544,7 +544,7 @@ export async function readJiraIssue(repository: JiraIssueRepository, number: num
     ...row, assignees: assignee ? [assignee.name] : [], dateLabel: row.created ? dateLabel.format(row.created) : '',
     description: jiraMarkdown(issue.fields?.description).slice(0, 65_536),
     commentScope: allowed('ADD_COMMENTS') ? scopeOf(repository, issue.id, 'comment') : '',
-    commentNote: issue.fields?.project?.projectTypeKey === 'service_desk' ? 'Harness posts this as an internal note. Customers do not see it.' : '',
+    commentNote: issue.fields?.project?.projectTypeKey === 'service_desk' ? 'Buddy posts this as an internal note. Customers do not see it.' : '',
     canEditLabels: allowed('EDIT_ISSUES'), canEditAssignees: allowed('ASSIGN_ISSUES'),
     statusAuthority: status && { status, statusScope: scopeOf(repository, issue.id, 'state') },
     editableText: text && allowed('EDIT_ISSUES') ? { ...text, scope: scopeOf(repository, issue.id, 'text') } : null,

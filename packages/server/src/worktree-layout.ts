@@ -106,7 +106,7 @@ export async function runWorktreeLayout(intent: CombinedWorktreeIntent, phase: P
       throw new Error(`Project worktree ${phase} has an uncertain outcome. Inspect the reserved folder and command before starting another worktree.`)
     if (state === 'failed')
       throw new Error(`Project worktree ${phase} failed previously. Inspect the reserved folder and fix the project command.`)
-    if (!authorize() || signal?.aborted) throw new Error('Run the project worktree command from the trusted Harness host.')
+    if (!authorize() || signal?.aborted) throw new Error('Run the project worktree command from the trusted Buddy host.')
     const layout = await projectWorktreeLayout(intent.repository)
     if (layout?.fingerprint !== intent.layout?.fingerprint)
       throw new Error('The worktree layout in t3.json changed after reservation. Restore it or start a new worktree.')

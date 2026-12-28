@@ -127,10 +127,10 @@ it('lets only the host manage MCP servers', async () => {
     expect(await dispatch(phone, 'profile', { type: 'profile.create', name: 'Fixture' })).toMatchObject({ t: 'dispatched' })
     const profileId = [...remote.engine.current.profiles.keys()][0]!
     const add = { type: 'mcp.add', profileId, name: 'shell', transport: 'stdio', command: 'sh' }
-    expect(await dispatch(phone, 'add', add)).toMatchObject({ t: 'rejected', message: 'Make this change on the Harness host.' })
+    expect(await dispatch(phone, 'add', add)).toMatchObject({ t: 'rejected', message: 'Make this change on the Buddy host.' })
     expect(await dispatch(admin, 'add-host', add)).toMatchObject({ t: 'dispatched' })
     for (const command of [{ type: 'mcp.setEnabled', profileId, name: 'shell', enabled: false }, { type: 'mcp.remove', profileId, name: 'shell' }])
-      expect(await dispatch(phone, command.type, command)).toMatchObject({ t: 'rejected', message: 'Make this change on the Harness host.' })
+      expect(await dispatch(phone, command.type, command)).toMatchObject({ t: 'rejected', message: 'Make this change on the Buddy host.' })
     phone.close()
     admin.close()
   }

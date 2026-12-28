@@ -110,7 +110,7 @@ export async function preparePreviewPictureInPicture(frame: HTMLIFrameElement, s
     }
     track = stream.getVideoTracks()[0] as CaptureTrack | undefined
     if (!track?.restrictTo || track.getCaptureHandle?.()?.handle !== handle)
-      throw new Error('Choose this Harness tab to share the preview.')
+      throw new Error('Choose this Buddy tab to share the preview.')
     track.addEventListener('ended', close, { once: true })
     track.addEventListener('capturehandlechange', verifySource)
     await track.restrictTo(await restriction.fromElement(frame))

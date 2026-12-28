@@ -1,7 +1,7 @@
 /**
  * Disconnecting a managed ChatGPT plan from the host.
  *
- * Connecting one already works from `buddy harness:provider-chatgpt-connect`,
+ * Connecting one already works from `buddy host:provider-chatgpt-connect`,
  * and so does disconnecting, but a host with no terminal in front of it had no
  * way to end a connection it can see in Providers. The reference states the
  * consequence of disconnecting plainly, and it is the part worth getting right:

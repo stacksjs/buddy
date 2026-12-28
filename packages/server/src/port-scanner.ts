@@ -3,7 +3,7 @@
  *
  * Parses listening TCP sockets from macOS `lsof` or Linux `ss`, classifies
  * common web dev servers, and returns one-click preview URLs while excluding
- * Harness's own server port and non-HTTP database/cache ports.
+ * Buddy's own server port and non-HTTP database/cache ports.
  */
 
 import { spawnSync } from 'node:child_process'

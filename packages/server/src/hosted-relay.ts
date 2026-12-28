@@ -96,7 +96,7 @@ export interface HostedRelayHandle {
 }
 
 /**
- * Lightweight WebSocket relay bridging a Harness host and paired remote/mobile
+ * Lightweight WebSocket relay bridging a Buddy host and paired remote/mobile
  * clients across separate networks without exposing direct host ports.
  */
 export function startHostedRelay(options: { port?: number, hostname?: string } = {}): HostedRelayHandle {

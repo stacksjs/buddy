@@ -120,7 +120,7 @@ export async function probePi(config: DriverConfig, options?: DriverProbeOptions
         ...installed,
         ...inventory,
         status: 'unauthenticated',
-        message: 'Run Pi on the Harness host and use /login, or configure a model provider API key in Pi.',
+        message: 'Run Pi on the Buddy host and use /login, or configure a model provider API key in Pi.',
       }
     }
     return { ...installed, ...inventory }

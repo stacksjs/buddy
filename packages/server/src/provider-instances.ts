@@ -112,7 +112,7 @@ function accountName(row: Pick<ListedProviderRow, 'config' | 'id'>): string {
 }
 
 // An account the host turned off keeps its launch settings and its
-// credentials; Harness just stops using it. The reference stores enablement as
+// credentials; Buddy just stops using it. The reference stores enablement as
 // an optional key, so a row written before this setting existed, or by the
 // host CLI, is on.
 function accountEnabled(row: Pick<ProviderRow, 'config'>): boolean {
@@ -239,7 +239,7 @@ export function addSavedProvider(
       WHERE type IN ('profile.created', 'profile.deleted') AND json_extract(payload, '$.profileId') = ?
       ORDER BY id DESC LIMIT 1
     `).get(profileId)
-    if (profile?.type !== 'profile.created') throw new Error('No Harness profile has that ID.')
+    if (profile?.type !== 'profile.created') throw new Error('No Buddy profile has that ID.')
 
     const binaryPath = input.binaryPath?.trim() || null
     const home = input.home?.trim() || null
@@ -256,7 +256,7 @@ export function addSavedProvider(
       throw new Error('That account name already has different launch settings.')
     }
 
-    // Harness profiles come from the event log. Keep a row for the model's
+    // Buddy profiles come from the event log. Keep a row for the model's
     // foreign key when an account is first attached, including older profiles.
     db.query('INSERT INTO profiles (id, name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING').run(profileId, profile.name)
     const result = db.query<{ id: number }, [number, DriverKind, string, string | null, string | null]>(`
@@ -284,7 +284,7 @@ export function setSavedProviderEnabled(databasePath: string, profileId: number,
 
     // Write the whole envelope back rather than patching the stored JSON, and
     // leave the key out when the account is on, so a row keeps the shape the
-    // host CLI and older Harness versions wrote.
+    // host CLI and older Buddy versions wrote.
     const settings = providerSettings(row)
     delete settings.enabled
     const config = JSON.stringify(enabled ? settings : { ...settings, enabled: false })
@@ -319,7 +319,7 @@ export function renameSavedProvider(databasePath: string, profileId: number, acc
     if (taken) throw new Error('Another account of this provider already has that name.')
 
     // Write the whole envelope back, the way the toggle does, so a row keeps
-    // the shape the host CLI and older Harness versions wrote.
+    // the shape the host CLI and older Buddy versions wrote.
     const settings = providerSettings(row)
     return db.query('UPDATE provider_instances SET config = ? WHERE id = ? AND profile_id = ?')
       .run(JSON.stringify({ ...settings, name }), accountId, profileId).changes === 1

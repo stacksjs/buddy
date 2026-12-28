@@ -142,7 +142,7 @@ try {
   assert.equal(host.engine.current.sessions.get(sessionId)?.followUps.held, true)
   const continuation = page.locator('[data-restart-continuation]:visible')
   await continuation.locator('summary').click()
-  const recoveryPrompt = page.locator('[data-turn]').getByText('The Harness host restarted', { exact: false })
+  const recoveryPrompt = page.locator('[data-turn]').getByText('The Buddy host restarted', { exact: false })
   await recoveryPrompt.waitFor()
   assert.equal(await recoveryPrompt.count(), 1)
   await continuation.locator('summary').click()

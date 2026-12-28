@@ -255,9 +255,9 @@ export async function capture(
   const body = [message, ...(leftOut.length ? ['', ...leftOut.map(path => leftOutTrailer + JSON.stringify(path))] : [])].join('\n')
   // Checkpoints are internal Git objects. A user identity or signing key is unnecessary.
   const commit = await git(workspacePath, ['commit-tree', '--no-gpg-sign', tree, '-p', head.out.trim(), '-F', '-'], {
-    GIT_AUTHOR_NAME: 'Harness',
+    GIT_AUTHOR_NAME: 'Buddy',
     GIT_AUTHOR_EMAIL: 'checkpoint@harness.invalid',
-    GIT_COMMITTER_NAME: 'Harness',
+    GIT_COMMITTER_NAME: 'Buddy',
     GIT_COMMITTER_EMAIL: 'checkpoint@harness.invalid',
   }, body)
   if (!commit.ok) return { ref: null, reason: 'git-failed' }
@@ -506,7 +506,7 @@ export async function restoreRepositories(
       })
       if (!after) return failed(`Could not prepare the Git index for ${scope.label}.`)
       // This backup must hold every file the rewind can touch, whatever its size.
-      const backup = await capture(plan.root, 'Harness pre-rewind recovery', plan.excluded, { maxFileBytes: Infinity })
+      const backup = await capture(plan.root, 'Buddy pre-rewind recovery', plan.excluded, { maxFileBytes: Infinity })
       if (!backup.ref || !backup.tree) return failed(`Could not save the current files in ${scope.label}.`)
       const recoveryRef = `${reference}/${position}/files`
       const target: RewindTarget = { plan, label: scope.label, index, head, before, after, backup: backup.ref, backupTree: backup.tree, recoveryRef }

@@ -6,7 +6,7 @@
         <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
       </button>
     </div>
-    <p :hidden="canChangePermissions" class="mb-2 text-neutral-600 text-xs dark:text-neutral-300">Change permissions on the Harness host.</p>
+    <p :hidden="canChangePermissions" class="mb-2 text-neutral-600 text-xs dark:text-neutral-300">Change permissions on the Buddy host.</p>
     <p :hidden="!showPermissionBusyNotice()" class="mb-2 text-neutral-600 text-xs dark:text-neutral-300">Finish the current turn before changing permissions.</p>
     <p :hidden="!permissionCeiling" :text="permissionCeilingLabel()" class="mb-2 text-neutral-600 text-xs dark:text-neutral-300"></p>
     <ul aria-label="Permission modes" class="grid gap-1">

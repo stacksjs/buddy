@@ -7,7 +7,7 @@ const view = $props
     @if(view.thread)
       <header class="pb-4 border-b border-black/10 dark:border-white/15">
         <h1 data-shared-title dir="auto" class="m-0 font-semibold text-xl [overflow-wrap:anywhere]">Shared thread</h1>
-        <p class="mb-0 mt-1 text-neutral-600 text-sm dark:text-neutral-300">{{ view.thread.agent }}. Shared from Harness, for reading only.</p>
+        <p class="mb-0 mt-1 text-neutral-600 text-sm dark:text-neutral-300">{{ view.thread.agent }}. Shared from Buddy, for reading only.</p>
       </header>
       @foreach(view.thread.turns as turn)
         <article class="mt-6">

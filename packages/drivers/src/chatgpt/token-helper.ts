@@ -16,7 +16,7 @@ if (import.meta.main) {
     process.stdout.write(`${token}\n`)
   }
   catch {
-    console.error('Could not obtain a ChatGPT plan token. Reconnect the account in Harness.')
+    console.error('Could not obtain a ChatGPT plan token. Reconnect the account in Buddy.')
     process.exitCode = 1
   }
 }

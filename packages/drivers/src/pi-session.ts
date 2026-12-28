@@ -315,7 +315,7 @@ export class PiSession implements ProviderInstance {
     catch {
       if (turn.interrupted) this.finish(turn)
       else if (providerSessionId) this.finish(turn, { type: 'resume-unavailable' })
-      else this.finish(turn, { type: 'error', message: 'Could not start Pi with the Harness tool policy. Check the Pi installation and workspace trust.' })
+      else this.finish(turn, { type: 'error', message: 'Could not start Pi with the Buddy tool policy. Check the Pi installation and workspace trust.' })
       return
     }
     if (turn.interrupted || this.disposed) return
@@ -423,7 +423,7 @@ export class PiSession implements ProviderInstance {
       const state = piRecord(await connection.request('get_state', {}, 5000))
       const path = sessionFile(state)
       if (!loaded || !path || (requestedId && requestedId !== path) || this.disposed || turn.interrupted)
-        throw new Error('Pi did not reopen the expected session with the Harness tool policy.')
+        throw new Error('Pi did not reopen the expected session with the Buddy tool policy.')
       this.child = {
         connection, policy, sessionFile: path, baselineModel: modelId(state), confirmed: new Set(),
         baselineThinking: typeof state?.thinkingLevel === 'string' ? state.thinkingLevel : undefined,

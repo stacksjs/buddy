@@ -334,7 +334,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   if (options.tunnel && !remote) {
     throw new Error(
       'refusing to open a tunnel on a server without authentication: a public URL in front of '
-      + 'harness is a public shell. Pass remote: true (`--remote`) and pair your devices first.',
+      + 'Buddy is a public shell. Pass remote: true (`--remote`) and pair your devices first.',
     )
   }
 
@@ -425,7 +425,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         : (command.type === 'session.create' || command.type === 'session.scratch.create') ? command.permissionMode
           : command.type === 'settings.update' ? command.changes?.defaultPermissionMode : undefined
       if (isPermissionMode(requestedPermission) && isPermissionModeAbove(requestedPermission, permissionCeiling))
-        throw new Error('This permission mode is restricted by the Harness host.')
+        throw new Error('This permission mode is restricted by the Buddy host.')
 
       if (command.type === 'session.create' || command.type === 'session.scratch.create' || command.type === 'session.handoff') {
         const refusal = providerRefusal(command.driverKind)
@@ -1106,7 +1106,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           invalidateRenders()
           return respond({ created: false })
         }
-        return respond({ error: 'The project already contains Git metadata that Harness cannot use.' }, 409)
+        return respond({ error: 'The project already contains Git metadata that Buddy cannot use.' }, 409)
       }
 
       const state = engine.current
@@ -1881,7 +1881,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   }
 
   function environmentEntryPage(destination: string, keepFragment = false): Response {
-    return new Response(`<!doctype html><meta charset="utf-8"><title>Open Harness</title><a href="${destination}">Open Harness</a>
+    return new Response(`<!doctype html><meta charset="utf-8"><title>Open Buddy</title><a href="${destination}">Open Buddy</a>
 <script>location.replace('${destination}'${keepFragment ? ' + location.hash' : ''})</script>`, { headers: pairingHeaders })
   }
 
@@ -1940,10 +1940,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     const action = renewing ? 'Renew this device' : 'Pair this device'
     const message = error
       ? `<p class="err">${error.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] ?? c))}</p>`
-      : '<p class="hint">Enter the code shown in Harness Settings or in the host terminal.</p>'
+      : '<p class="hint">Enter the code shown in Buddy Settings or in the host terminal.</p>'
     return `<!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pair with Harness</title>
+<title>Pair with Buddy</title>
 <style>
   :root { color-scheme: light dark; font-family: ui-sans-serif, -apple-system, system-ui, sans-serif }
   body { box-sizing: border-box; margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px }
@@ -1964,7 +1964,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
 </style>
 <main>
 <form data-pair-confirm method="post" action="/pair">
-  <h1>Pair with Harness</h1>
+  <h1>Pair with Buddy</h1>
   ${message}
   <p class="hint" hidden data-pair-link-confirmation data-renewal="${renewing}"></p>
   <p class="hint" hidden data-pair-return-confirmation></p>
@@ -2041,7 +2041,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       ? readPairingFields(address.hash)
       : null
     if (!fields || address.origin !== location.origin) {
-      linkError.textContent = fields ? 'This link points to a different host. Open it on that host first.' : 'Enter a complete Harness pairing link.'
+      linkError.textContent = fields ? 'This link points to a different host. Open it on that host first.' : 'Enter a complete Buddy pairing link.'
       linkError.hidden = false
       return
     }
@@ -2098,7 +2098,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return new Response(pairingPage('Environment identity unavailable. Try again from the original link.', destination, renewing), { status: 503, headers: pairingHeaders })
       }
       if (suppliedEnvironment !== descriptor.environmentId) {
-        return new Response(pairingPage('This link was created for a different Harness environment.', destination, renewing), { status: 400, headers: pairingHeaders })
+        return new Response(pairingPage('This link was created for a different Buddy environment.', destination, renewing), { status: 400, headers: pairingHeaders })
       }
       if (returnTo && isEnvironmentId(returnState)) {
         returnTo.hash = new URLSearchParams({
@@ -2878,7 +2878,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         // belong to this machine only — the plain loopback case and the
         // host's own token, never a paired device.
         if (!socket.data.canUseHostPrivileges) {
-          send(socket, { t: 'term-error', message: 'Open Harness on its own computer to use a terminal.' })
+          send(socket, { t: 'term-error', message: 'Open Buddy on its own computer to use a terminal.' })
           return
         }
         const cols = Number.isFinite(frame.cols) ? Math.min(500, Math.max(20, Math.floor(frame.cols!))) : 80
@@ -3098,7 +3098,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     }
     const command = envelope.command
     if (command.type === 'profile.claude-compaction.update' && !caller.canUseHostPrivileges)
-      throw new Error('Change Claude account settings on the Harness host.')
+      throw new Error('Change Claude account settings on the Buddy host.')
     if (command.type === 'profile.model-favorite.set') {
       const favorite = command.favorite
       if (!favorite || !driverKinds().includes(favorite.driverKind)) throw new Error('Choose an available provider.')
@@ -3108,28 +3108,28 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           throw new Error(savedProviders.turnedOff(favorite.providerInstanceId, command.profileId, favorite.driverKind)
             ? turnedOffAccount
             : 'This provider account is unavailable in the selected profile.')
-        if (launch.chatGptClientId && !caller.canUseHostPrivileges) throw new Error('This ChatGPT plan is available only on the Harness host.')
+        if (launch.chatGptClientId && !caller.canUseHostPrivileges) throw new Error('This ChatGPT plan is available only on the Buddy host.')
       }
     }
     if (command.type === 'device.revoke' && !caller.canManageDevices)
-      throw new Error('Manage paired devices on the Harness host.')
+      throw new Error('Manage paired devices on the Buddy host.')
     if (!caller.canUseHostPrivileges) {
       if (isClientCommand(command.type) && needsHostPrivileges(command.type) && command.type !== 'session.permission.set')
-        throw new Error('Make this change on the Harness host.')
+        throw new Error('Make this change on the Buddy host.')
       if (command.type === 'settings.update' && command.changes?.keepAwakeWhileAgentsWork !== undefined)
-        throw new Error('Change the sleep preference on the Harness host.')
+        throw new Error('Change the sleep preference on the Buddy host.')
       if (command.type === 'settings.update' && command.changes?.hostName !== undefined)
-        throw new Error('Rename this host on the Harness host.')
+        throw new Error('Rename this host on the Buddy host.')
       if (command.type === 'settings.update' && command.changes?.enableProviderUpdateChecks !== undefined)
-        throw new Error('Change provider update checks on the Harness host.')
+        throw new Error('Change provider update checks on the Buddy host.')
       if (command.type === 'settings.update' && (command.changes?.continueThreadsAfterRestart !== undefined
         || (Array.isArray(command.inherit) && command.inherit.includes('continueThreadsAfterRestart'))))
-        throw new Error('Change restart continuation on the Harness host.')
+        throw new Error('Change restart continuation on the Buddy host.')
       if (command.type === 'session.permission.set'
         || ((command.type === 'session.create' || command.type === 'session.scratch.create') && command.permissionMode !== undefined)
         || (command.type === 'settings.update' && (command.changes?.defaultPermissionMode !== undefined
           || (Array.isArray(command.inherit) && command.inherit.includes('defaultPermissionMode')))))
-        throw new Error('Change provider permissions on the Harness host.')
+        throw new Error('Change provider permissions on the Buddy host.')
       const session = 'sessionId' in command ? engine.current.sessions.get(command.sessionId) : undefined
       const workspaceId = command.type === 'session.create' ? command.workspaceId : session?.workspaceId
       const workspace = workspaceId === undefined ? undefined : engine.current.workspaces.get(workspaceId)
@@ -3144,7 +3144,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       for (const selection of selections) {
         if (profileId === undefined || selection.providerInstanceId === undefined) continue
         const launch = savedProviders.find(selection.providerInstanceId, profileId, selection.driverKind, workspace?.path)
-        if (launch?.chatGptClientId) throw new Error('This ChatGPT plan is available only on the Harness host.')
+        if (launch?.chatGptClientId) throw new Error('This ChatGPT plan is available only on the Buddy host.')
       }
     }
     attachmentOwners.set(envelope, caller.deviceId ?? 'local')
@@ -3217,7 +3217,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     development: false,
     error(error) {
       console.error('[http] request failed:', error)
-      return new Response('Harness could not handle this request.', { status: 500, headers: { 'cache-control': 'no-store' } })
+      return new Response('Buddy could not handle this request.', { status: 500, headers: { 'cache-control': 'no-store' } })
     },
 
     async fetch(request, srv) {
@@ -3240,15 +3240,15 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       // A page elsewhere can point its own domain at 127.0.0.1 and would then
       // be same-origin with everything here, so the name has to be local too.
       if (!access && !isLoopbackHost(url.hostname))
-        return new Response('Open Harness at http://127.0.0.1 on its host.', { status: 403, headers: { 'cache-control': 'no-store' } })
+        return new Response('Open Buddy at http://127.0.0.1 on its host.', { status: 403, headers: { 'cache-control': 'no-store' } })
 
       if (url.pathname === appUpdatePath) {
         const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
         if (!options.appUpdater) return reply({ error: 'Only the installed app updates itself.' }, 404)
-        if (!canManageDevices(request, url, srv?.requestIP(request)?.address ?? '')) return reply({ error: 'Update Harness on its host.' }, 403)
+        if (!canManageDevices(request, url, srv?.requestIP(request)?.address ?? '')) return reply({ error: 'Update Buddy on its host.' }, 403)
         if (request.method === 'GET') return reply(appUpdateView(await options.appUpdater.getStatus()))
         if (request.method !== 'POST') return reply({ error: 'Use GET or POST.' }, 405)
-        if (request.headers.get('origin') !== url.origin) return reply({ error: 'Update Harness from its own window.' }, 403)
+        if (request.headers.get('origin') !== url.origin) return reply({ error: 'Update Buddy from its own window.' }, 403)
         const body = await request.json().catch(() => null) as { action?: unknown } | null
         srv?.timeout(request, 60)
         const view = await startAppUpdate(options.appUpdater, body?.action)
@@ -3260,7 +3260,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (!options.desktopTailnet) return reply('Tailscale controls are available on the local desktop.', 404)
         if (request.method !== 'POST') return reply('Use POST.', 405)
         if (request.headers.get('origin') !== url.origin || !canManageDevices(request, url, srv?.requestIP(request)?.address ?? ''))
-          return reply('Change Tailscale access on the Harness host.', 403)
+          return reply('Change Tailscale access on the Buddy host.', 403)
         const body = await request.json().catch(() => null)
         const port = body?.port
         if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535))
@@ -3292,7 +3292,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             if (!origin) return reply('Enter an HTTP or HTTPS host address.', 400)
             const target = new URL(origin)
             if (isLoopbackHost(target.hostname) && target.port === url.port)
-              return reply('Enter the address of another Harness host.', 400)
+              return reply('Enter the address of another Buddy host.', 400)
             await options.switchDesktopEnvironment!(origin)
           }
           return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
@@ -3427,7 +3427,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return environmentOpenError('This host could not read its environment identity.', 503,
             resumingEnvironment ? 'identity-unavailable' : undefined)
         if (descriptor.environmentId !== expected)
-          return environmentOpenError('This address now points to a different Harness environment.', 409,
+          return environmentOpenError('This address now points to a different Buddy environment.', 409,
             resumingEnvironment ? 'different-environment' : undefined)
         const found = foundThread(url.searchParams)
         const entry = found ? '/s/' + found.thread + (found.turn ? '#turn-' + found.turn : '') : '/'
@@ -3455,7 +3455,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           if (!access.authenticate(request).ok)
             return Response.json({ error: 'not authorised to open pairing' }, { status: 401, headers })
           if (!canManageDevices(request, url, srv?.requestIP(request)?.address ?? ''))
-            return Response.json({ error: 'open pairing on the Harness host' }, { status: 403, headers })
+            return Response.json({ error: 'open pairing on the Buddy host' }, { status: 403, headers })
           if (!request.body) return Response.json(access.openPairing(), { headers })
           const body = await request.json().catch(() => null)
           const origin = directOrigin(body?.address)
@@ -3500,7 +3500,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           // person holding the phone needs somewhere to type the code.
           if (request.headers.get('accept')?.includes('text/html'))
             return new Response(pairingPage(null, pairingReturn(url.pathname + url.search)), { status: 401, headers: pairingHeaders })
-          return Response.json({ error: 'this harness requires pairing' }, { status: 401 })
+          return Response.json({ error: 'this host requires pairing' }, { status: 401 })
         }
       }
 
@@ -3522,7 +3522,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (url.pathname === '/ws') {
         const hostPrivileges = canUseHostPrivileges(request, url)
         if (!access && !hostPrivileges)
-          return new Response('This Harness host accepts same-origin loopback clients only.', { status: 403 })
+          return new Response('This Buddy host accepts same-origin loopback clients only.', { status: 403 })
         const upgraded = srv.upgrade(request, {
           data: {
             deviceId: access?.authenticate(request).deviceId ?? null,
@@ -3756,16 +3756,16 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const site = request.headers.get('sec-fetch-site')
         const relayed = matchesLoopbackTlsOrigin(request, url, srv.requestIP(request)?.address ?? '')
         if (site === 'cross-site' || site === 'same-site' || (origin !== null && origin !== url.origin && !relayed))
-          return error(403, 'Open this preview from the Harness Browser pane.')
+          return error(403, 'Open this preview from the Buddy Browser pane.')
         const deviceId = access ? access.authenticate(request).deviceId : 'local'
-        if (!deviceId) return error(401, 'Pair with the Harness host to view a preview.')
+        if (!deviceId) return error(401, 'Pair with the Buddy host to view a preview.')
         if (deviceId === 'local' && !canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
-          return error(403, 'Open this preview from the Harness host or a paired device.')
+          return error(403, 'Open this preview from the Buddy host or a paired device.')
         const tokenHash = deviceId === 'local' ? undefined : engine.current.devices.get(deviceId)?.tokenHash
         const authorised = () => deviceId === 'local'
           || Boolean(tokenHash && engine.current.devices.get(deviceId)?.tokenHash === tokenHash)
         if (!authorised()) return error(401, 'This device has lost access to the preview.')
-        if (!previewBrowser) return error(503, 'Configure Chromium on the Harness host to use server previews.')
+        if (!previewBrowser) return error(503, 'Configure Chromium on the Buddy host to use server previews.')
         const session = engine.current.sessions.get(Number(previewBrowserRoute[1]))
         if (!session || !previewScopeAvailable(session.workspaceId, session.id))
           return error(404, 'This thread has no trusted preview scope.')
@@ -3923,7 +3923,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (url.pathname === '/workspace-editor') {
         const headers = { 'cache-control': 'private, no-store' }
         if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv?.requestIP(request)?.address ?? ''))
-          return Response.json({ error: 'Open the workspace on the Harness host to launch an editor.' }, { status: 403, headers })
+          return Response.json({ error: 'Open the workspace on the Buddy host to launch an editor.' }, { status: 403, headers })
         if (request.method !== 'GET' && request.method !== 'POST')
           return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
         const root = await workspaceFileRoot(url.searchParams)
@@ -3946,7 +3946,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
 
       if (url.pathname === '/outside-agents') {
         if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
-          return Response.json({ error: 'Open Harness on its own computer to change which agents use it.' }, { status: 403 })
+          return Response.json({ error: 'Open Buddy on its own computer to change which agents use it.' }, { status: 403 })
         return respondOutsideAgents(operationStores.outsideAgents, request, url, {
           reachable: access !== null, profileExists: id => engine.current.profiles.has(id), sites: id => webhooks.sites(id),
           address: new URL(outsideAgentsPath, tunnel?.url ?? options.desktopTailnet?.status().origin ?? url.origin).href,
@@ -3955,7 +3955,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
 
       if (url.pathname === '/search-hosts') {
         if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
-          return Response.json({ error: 'Open Harness on its own computer to change which hosts search it.' }, { status: 403 })
+          return Response.json({ error: 'Open Buddy on its own computer to change which hosts search it.' }, { status: 403 })
         srv.timeout(request, 30)
         return respondSearchSettings(operationStores.searchGrants, searchHosts, request, url, {
           reachable: access !== null, profileExists: id => engine.current.profiles.has(id), self: searchIdentity,
@@ -3971,14 +3971,14 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
 
       if (url.pathname === '/browser-profiles') {
         if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
-          return Response.json({ error: 'Open Harness on its own computer to change browser profiles.' }, { status: 403 })
+          return Response.json({ error: 'Open Buddy on its own computer to change browser profiles.' }, { status: 403 })
         srv.timeout(request, 30)
         return respondBrowserProfiles(previewProfiles, previewBrowser, request, url, id => engine.current.profiles.has(id))
       }
 
       if (url.pathname === '/issue-trackers') {
         if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
-          return Response.json({ error: 'Open Harness on its own computer to connect issue trackers.' }, { status: 403 })
+          return Response.json({ error: 'Open Buddy on its own computer to connect issue trackers.' }, { status: 403 })
         srv.timeout(request, 30)
         return respondIssueTrackers(issueTrackerAccounts, () => engine.current,
           command => engine.dispatchInternal({ id: crypto.randomUUID(), at: Date.now(), command }), request, url)
@@ -3993,7 +3993,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (url.pathname === '/threads/mcp-sign-in') {
         // It stores a credential for the agent, as an agent's own sign-in does.
         if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
-          return Response.json({ error: 'Open Harness on its own computer to sign in.' }, { status: 403 })
+          return Response.json({ error: 'Open Buddy on its own computer to sign in.' }, { status: 403 })
         return respondMcpSignIn(runtime, request, url)
       }
 
@@ -4119,7 +4119,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return new Response(null, { status: 403, headers: { 'cache-control': 'private, no-store' } })
         const profileId = Number(url.searchParams.get('profile'))
         if (!engine.current.profiles.has(profileId))
-          return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers: { 'cache-control': 'private, no-store' } })
+          return Response.json({ error: 'Choose a Buddy profile.' }, { status: 404, headers: { 'cache-control': 'private, no-store' } })
         return respondKiroAccounts(request, url, profileId, databasePath, savedProviders, kiroCredentials)
       }
 
@@ -4133,7 +4133,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return new Response(null, { status: 403, headers })
         const profileId = Number(url.searchParams.get('profile'))
         if (!engine.current.profiles.has(profileId))
-          return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers })
+          return Response.json({ error: 'Choose a Buddy profile.' }, { status: 404, headers })
         if (request.method === 'DELETE') {
           const accountId = Number(url.searchParams.get('account'))
           if (!savedProviders.has(accountId, profileId, 'acp') || !removeSavedProvider(databasePath, profileId, accountId))
@@ -4164,7 +4164,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (request.method !== 'POST') return new Response(null, { status: 405, headers })
         const profileId = Number(url.searchParams.get('profile'))
         if (!engine.current.profiles.has(profileId))
-          return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers })
+          return Response.json({ error: 'Choose a Buddy profile.' }, { status: 404, headers })
         const body = await readRepositoryInput(request, 1024)
         const accountId = Number(body?.account)
         const enabled = body?.enabled
@@ -4192,7 +4192,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
         const profileId = Number(url.searchParams.get('profile'))
         if (!engine.current.profiles.has(profileId))
-          return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers })
+          return Response.json({ error: 'Choose a Buddy profile.' }, { status: 404, headers })
         const body = await readRepositoryInput(request, 1024)
         const accountId = Number(body?.account)
         const requested = body?.name
@@ -4224,7 +4224,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'POST' } })
         const profileId = Number(url.searchParams.get('profile'))
         if (!engine.current.profiles.has(profileId))
-          return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers })
+          return Response.json({ error: 'Choose a Buddy profile.' }, { status: 404, headers })
         const body = await readRepositoryInput(request, 1024)
         const accountId = Number(body?.account)
         if (!Number.isSafeInteger(accountId) || accountId <= 0 || body?.action !== 'disconnect')
@@ -4840,7 +4840,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const headers = { 'cache-control': 'private, no-store', 'content-type': 'text/html; charset=utf-8',
           'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' }
         if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? ''))
-          return new Response('Usage is available on the Harness host.', { status: 403, headers })
+          return new Response('Usage is available on the Buddy host.', { status: 403, headers })
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
         srv.timeout(request, 65)
         const now = Date.now()
@@ -4857,7 +4857,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       if (url.pathname === '/settings/about/diagnostics') {
         const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }
         if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? ''))
-          return new Response('Diagnostics are available on the Harness host.', { status: 403, headers })
+          return new Response('Diagnostics are available on the Buddy host.', { status: 403, headers })
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
 
         // Assemble the public fields here so new internal state never expands the export.

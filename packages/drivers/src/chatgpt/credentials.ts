@@ -11,7 +11,7 @@ interface StoredChatGptAccount {
   session?: ChatGptSession
 }
 
-/** Host filesystem storage. Raw credentials never enter a Harness model or event. */
+/** Host filesystem storage. Raw credentials never enter a Buddy model or event. */
 export class ChatGptCredentialStore {
   constructor(private readonly directory: string, private readonly transport: ChatGptTransport = {}) {}
 
@@ -31,7 +31,7 @@ export class ChatGptCredentialStore {
     let release
     try {
       // Lease timing follows CodexChatGptSessionLock.ts at the pinned T3 Code
-      // revision. The refresh token rotates across all Harness host processes.
+      // revision. The refresh token rotates across all Buddy host processes.
       release = await lock(path, {
         realpath: false,
         stale: 120_000,
@@ -105,7 +105,7 @@ export class ChatGptCredentialStore {
     await this.withLease(path, async (signal) => {
       const existing = await this.account(path, session.clientId)
       if (existing && options.requireNew)
-        throw new Error('This ChatGPT registration is already linked on this host. Reconnect the existing Harness account.')
+        throw new Error('This ChatGPT registration is already linked on this host. Reconnect the existing Buddy account.')
       if (existing && existing.registration.subject !== session.subject)
         throw new Error('The ChatGPT registration belongs to another account.')
       const { clientId, subject, email } = session

@@ -42,7 +42,7 @@ export class TerminalHistoryStore {
   constructor(databasePath: string) {
     this.db = new Database(databasePath)
     this.db.exec('PRAGMA busy_timeout = 250; PRAGMA secure_delete = ON')
-    // This runtime table is additive, including for databases from older Harness builds.
+    // This runtime table is additive, including for databases from older Buddy builds.
     this.db.exec(`CREATE TABLE IF NOT EXISTS harness_terminal_history (
       workspace_id INTEGER NOT NULL,
       session_id INTEGER NOT NULL,

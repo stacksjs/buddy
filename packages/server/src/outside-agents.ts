@@ -1,5 +1,5 @@
 /**
- * Sign-in for agents Harness did not start, such as Claude Code in a terminal.
+ * Sign-in for agents Buddy did not start, such as Claude Code in a terminal.
  *
  * An agent registers, opens an approval page in a browser, and trades the
  * approval for a key. The key belongs to one profile, only the thread tools
@@ -9,7 +9,7 @@
  * needs a one-time code made here, and the code decides the profile and access.
  *
  * Adapted from T3 Code's apps/server/src/auth/McpOAuth.ts at 54edf6a and pull
- * request #16336 (MIT). Harness limits an agent to one profile, and sends an
+ * request #16336 (MIT). Buddy limits an agent to one profile, and sends an
  * approval only to a program on the computer whose browser gave it.
  */
 
@@ -108,7 +108,7 @@ function sendBack(signIn: Pick<AgentSignIn, 'redirectUri' | 'state'>, origin: st
 export function readSignIn(params: URLSearchParams, origin: string): { signIn: AgentSignIn } | { problem: string } | { redirect: string } {
   const clientId = params.get('client_id')
   const client = decodeClient(clientId)
-  if (!client) return { problem: 'This link names an app Harness does not know. Start the sign-in again from the app.' }
+  if (!client) return { problem: 'This link names an app Buddy does not know. Start the sign-in again from the app.' }
   const presented = loopbackRedirect(params.get('redirect_uri'))
   if (!presented || !client.redirects.some(registered => sameRedirect(registered, presented)))
     return { problem: 'This link leads somewhere the app did not register. Start the sign-in again from the app.' }
@@ -243,7 +243,7 @@ export async function respondAgentSignIn(agents: OutsideAgents, request: Request
   const only = (method: string) => new Response(null, { status: 405, headers: { ...headers, allow: method } })
   if (path === resourceMetadataPath || path === resourceMetadataPath + outsideAgentsPath) {
     return request.method === 'GET' ? Response.json({
-      resource: origin + outsideAgentsPath, authorization_servers: [origin], bearer_methods_supported: ['header'], resource_name: 'Harness',
+      resource: origin + outsideAgentsPath, authorization_servers: [origin], bearer_methods_supported: ['header'], resource_name: 'Buddy',
     }, { headers }) : only('GET')
   }
   if (path === serverMetadataPath) {
@@ -256,7 +256,7 @@ export async function respondAgentSignIn(agents: OutsideAgents, request: Request
   if (path === registerPath) {
     if (request.method !== 'POST') return only('POST')
     const body = await readRepositoryInput(request, 16_384)
-    // An app may also list web addresses. Harness keeps the ones on this computer and says which.
+    // An app may also list web addresses. Buddy keeps the ones on this computer and says which.
     const redirects = (Array.isArray(body?.redirect_uris) ? body.redirect_uris : []).filter(loopbackRedirect).slice(0, MAX_REDIRECTS) as string[]
     const name = clientName(body?.client_name)
     const clientId = encodeClient(name, redirects)
@@ -296,7 +296,7 @@ export async function respondOutsideAgents(agents: OutsideAgents, request: Reque
 }): Promise<Response> {
   const headers = { 'cache-control': 'private, no-store' }
   const profileId = Number(url.searchParams.get('profile'))
-  if (!options.profileExists(profileId)) return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers })
+  if (!options.profileExists(profileId)) return Response.json({ error: 'Choose a Buddy profile.' }, { status: 404, headers })
   const view = (extra: object = {}, status = 200) =>
     Response.json({ agents: agents.list(profileId).map(agent => ({ ...agent, sites: options.sites(agent.id) })), address: options.address, reachable: options.reachable, ...extra }, { status, headers })
   if (request.method === 'GET') return view()
@@ -306,6 +306,6 @@ export async function respondOutsideAgents(agents: OutsideAgents, request: Reque
   const input = await readRepositoryInput(request, 1024)
   const access = input?.access
   if (!isOutsideAgentAccess(access)) return Response.json({ error: 'Choose what the agent may do.' }, { status: 400, headers })
-  if (!options.reachable) return Response.json({ error: 'Start Harness with remote access to approve an agent from another computer.' }, { status: 409, headers })
+  if (!options.reachable) return Response.json({ error: 'Start Buddy with remote access to approve an agent from another computer.' }, { status: 409, headers })
   return view(agents.openApproval({ profileId, access, webhooks: input?.webhooks === true }), 201)
 }

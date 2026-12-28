@@ -3172,7 +3172,7 @@ describe('environment identity and device administration', () => {
       for (let i = 0; i < 6; i++) {
         const wrong = await redeem('00000000-0000-4000-8000-000000000000')
         expect(wrong.status).toBe(400)
-        expect(await wrong.text()).toContain('different Harness environment')
+        expect(await wrong.text()).toContain('different Buddy environment')
       }
       const invalidReturn = await fetch(base + '/pair', {
         method: 'POST', redirect: 'manual', body: new URLSearchParams({
@@ -3326,7 +3326,7 @@ describe('environment identity and device administration', () => {
       expect((await verify(initial.environmentId)).status).toBe(401)
       const replacement = await verify(crypto.randomUUID(), pairedHeaders)
       expect(replacement.status).toBe(409)
-      expect(await replacement.text()).toContain('different Harness environment')
+      expect(await replacement.text()).toContain('different Buddy environment')
       const verified = await verify(initial.environmentId, pairedHeaders)
       expect(verified.status).toBe(303)
       expect(verified.headers.get('location')).toBe('/')
@@ -3346,7 +3346,7 @@ describe('environment identity and device administration', () => {
         t: 'dispatch', envelope: { id, at: Date.now(), command: { type: 'device.revoke', deviceId } },
       })
       revoke(pairedClient, 'paired-revoke')
-      expect(await pairedClient.until('rejected')).toMatchObject({ id: 'paired-revoke', message: 'Manage paired devices on the Harness host.' })
+      expect(await pairedClient.until('rejected')).toMatchObject({ id: 'paired-revoke', message: 'Manage paired devices on the Buddy host.' })
       expect(remote.engine.current.devices.has(deviceId)).toBe(true)
       admin = await TestClient.connect(socket, remote.access!.localToken)
       const closed = pairedClient.whenClosed()
@@ -3483,7 +3483,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('forwar
     expect(await admin.until('dispatched')).toMatchObject({ id: 'forward-revoke' })
     expect(await disconnected).toBeDefined()
     expect((await fetch(endpoint(sessionId, port), { headers })).status).toBe(401)
-    await expect(inventory(sessionId)).rejects.toThrow('Pair with the Harness host')
+    await expect(inventory(sessionId)).rejects.toThrow('Pair with the Buddy host')
     expect((await managed('GET')).status).toBe(401)
     expect(await fetch('http://127.0.0.1:' + new URL(activeDesktop.url).port).then(() => true, () => false)).toBe(false)
     expect(await fetch(localOrigin).then(() => true, () => false)).toBe(false)
@@ -7277,7 +7277,7 @@ describe('terminals over the socket', () => {
   it('uses the host terminal shell executable for new panes and falls back to the system shell', async () => {
     const shell = join(dir, 'interactive shell')
     const broken = join(dir, 'broken interactive shell')
-    writeFileSync(shell, '#!/bin/sh\nprintf "Harness custom shell launched\\n"\nexec /bin/sh\n', { mode: 0o700 })
+    writeFileSync(shell, '#!/bin/sh\nprintf "Buddy custom shell launched\\n"\nexec /bin/sh\n', { mode: 0o700 })
     writeFileSync(broken, '#!' + join(dir, 'missing-interpreter') + '\n', { mode: 0o700 })
     const override = process.env.HARNESS_TERMINAL_SHELL
     const client = await TestClient.connect(url())
@@ -7287,7 +7287,7 @@ describe('terminals over the socket', () => {
       process.env.HARNESS_TERMINAL_SHELL = '  ' + shell + '  '
       client.send({ t: 'term-open', workspaceId })
       const custom = await client.until('term-opened')
-      expect((await client.until('term-data')).data).toContain('Harness custom shell launched')
+      expect((await client.until('term-data')).data).toContain('Buddy custom shell launched')
       client.send({ t: 'term-close', termId: custom.termId })
       await client.until('term-closed')
 
@@ -7305,7 +7305,7 @@ describe('terminals over the socket', () => {
           if (frame?.t === 'term-data' && frame.termId === fallback.termId) output += frame.data
         }
         expect(output).toContain('system-42')
-        expect(output).not.toContain('Harness custom shell launched')
+        expect(output).not.toContain('Buddy custom shell launched')
         client.send({ t: 'term-close', termId: fallback.termId })
         await client.until('term-closed')
       }
@@ -7317,7 +7317,7 @@ describe('terminals over the socket', () => {
     }
   })
 
-  it('advertises the Harness terminal and preserves explicit color preferences in Den panes', async () => {
+  it('advertises the Buddy terminal and preserves explicit color preferences in Den panes', async () => {
     const den = join(dir, 'den')
     writeFileSync(den, [
       '#!/bin/sh',

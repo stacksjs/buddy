@@ -136,7 +136,7 @@ export interface ToolCallState {
   /** The provider's own id, which is what pairs a result with its call. */
   callId: string
   name: string
-  /** Its command, file, search, or address. Absent on calls recorded before Harness kept it. */
+  /** Its command, file, search, or address. Absent on calls recorded before Buddy kept it. */
   detail?: string
   parentCallId?: string
   /** `null` until the call ends — that is what "still running" looks like. */
@@ -216,7 +216,7 @@ export interface TurnState {
   canReplaceWithImage?: true
   replacesTurnId?: number
   restartedFromTurnId?: number
-  /** Harness sent this turn when the usage limit that ended the given one reset. */
+  /** Buddy sent this turn when the usage limit that ended the given one reset. */
   continuesLimitedTurnId?: number
   nativeContinuation?: { sourceTurnId: number, taskId: string }
   restartRequestedAt?: number
@@ -358,7 +358,7 @@ export function emptyState(): HarnessState {
   return { sessions: new Map(), profiles: new Map(), workspaces: new Map(), devices: new Map(), settings: hostSettings() }
 }
 
-/** A native conversation belongs to one selected account within this Harness thread. */
+/** A native conversation belongs to one selected account within this Buddy thread. */
 function providerConversationKey(session: Pick<SessionState, 'driverKind' | 'providerInstanceId'>): string {
   return session.providerInstanceId === undefined ? session.driverKind : `${session.driverKind}:${session.providerInstanceId}`
 }

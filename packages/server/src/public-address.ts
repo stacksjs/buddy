@@ -6,7 +6,7 @@
  * and then lead somewhere else. Redirects and proxy settings are not followed.
  *
  * Adapted from T3 Code pull request #41141 (MIT, T3 Tools Inc.),
- * apps/server/src/mcp/McpWebhookTransport.ts. Harness also refuses the networks
+ * apps/server/src/mcp/McpWebhookTransport.ts. Buddy also refuses the networks
  * this computer is on, which can use public IPv6 addresses.
  */
 

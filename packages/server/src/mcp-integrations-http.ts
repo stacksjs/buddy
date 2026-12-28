@@ -57,7 +57,7 @@ export async function respondMcpIntegrations(
       transport: server.transport,
       enabled: server.enabled,
       ...(server.url === agentToolsAddress ? { builtIn: true } : {}),
-      target: server.url === agentToolsAddress ? 'Built into Harness' : server.transport === 'stdio' ? [server.command ?? '', ...server.args ?? []].map(quoteWord).join(' ') : server.url ?? '',
+      target: server.url === agentToolsAddress ? 'Built into Buddy' : server.transport === 'stdio' ? [server.command ?? '', ...server.args ?? []].map(quoteWord).join(' ') : server.url ?? '',
       keys: Object.keys((server.transport === 'stdio' ? server.env : server.headers) ?? {}),
       references: secretReferencesOf(server).map(ref => ref.raw),
     })) })

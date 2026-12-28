@@ -49,11 +49,11 @@ export function startChatGptAuthorization(
         const session = await exchangeChatGptCode(attempt, callback, controller.signal, options.transport)
         if (controller.signal.aborted) return callbackReply('This ChatGPT sign-in has ended.', 410)
         completion.resolve(session)
-        return callbackReply('ChatGPT sign-in was received. Return to Harness to finish.')
+        return callbackReply('ChatGPT sign-in was received. Return to Buddy to finish.')
       }
       catch (error) {
         completion.reject(error)
-        return callbackReply('ChatGPT sign-in could not finish. Return to Harness for details.', 400)
+        return callbackReply('ChatGPT sign-in could not finish. Return to Buddy for details.', 400)
       }
       finally {
         clearTimeout(timer)

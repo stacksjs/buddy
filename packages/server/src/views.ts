@@ -322,7 +322,7 @@ export function viewProps(state: HarnessState, options: {
     })),
     remoteEnabled: options.remoteEnabled === true,
     canManageDevices: options.canManageDevices === true,
-    environmentLabel: options.environmentLabel ?? 'Harness host',
+    environmentLabel: options.environmentLabel ?? 'Buddy host',
     desktopEnvironmentSwitch: options.desktopEnvironmentSwitch === true,
     desktopTailnet: options.desktopTailnet,
     appUpdate: options.appUpdate,

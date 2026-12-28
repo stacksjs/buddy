@@ -5,7 +5,7 @@ import { agentToolsAddress } from './agent-tools-address'
 export interface McpServerRow {
   name: string
   transport: 'stdio' | 'sse' | 'http'
-  /** Harness hosts this server itself. */
+  /** Buddy hosts this server itself. */
   builtIn?: true
   enabled: boolean
   /** The command line or address. */
@@ -92,14 +92,14 @@ export function mcpAddCommand(form: McpServerForm, profileId: number): McpAdd {
   return { type: 'mcp.add', profileId, name, transport: form.transport, url: target, headers: values }
 }
 
-/** Lets this profile's agents use the thread tools Harness hosts. */
+/** Lets this profile's agents use the thread tools Buddy hosts. */
 export function agentToolsCommand(profileId: number): McpAdd {
-  return { type: 'mcp.add', profileId, name: 'harness', transport: 'http', url: agentToolsAddress }
+  return { type: 'mcp.add', profileId, name: 'buddy', transport: 'http', url: agentToolsAddress }
 }
 
 async function read<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...init, cache: 'no-store', signal: AbortSignal.timeout(20_000) })
-  if (!response.ok) throw new Error(response.status === 403 ? 'Open Settings on the Harness host to manage MCP servers.' : 'Could not read this profile\'s MCP servers.')
+  if (!response.ok) throw new Error(response.status === 403 ? 'Open Settings on the Buddy host to manage MCP servers.' : 'Could not read this profile\'s MCP servers.')
   return await response.json() as T
 }
 

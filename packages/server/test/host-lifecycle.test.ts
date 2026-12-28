@@ -83,7 +83,7 @@ it('starts a turn without an MCP server it cannot configure, and waits for the a
   expect(session.turns[0]!.status).toBe('complete')
   expect(session.lastError).toBeUndefined()
   expect(configs[0]!.mcpServers?.map(server => server.name)).toEqual(['files'])
-  expect(session.notices).toEqual(['Continuing without the MCP server "github". Harness could not read ${HARNESS_FIXTURE_UNSET} on its host.'])
+  expect(session.notices).toEqual(['Continuing without the MCP server "github". Buddy could not read ${HARNESS_FIXTURE_UNSET} on its host.'])
 
   await send('turn-2', { type: 'session.turn.start', sessionId: session.id, text: 'Again' })
   expect(session.notices).toBeUndefined()

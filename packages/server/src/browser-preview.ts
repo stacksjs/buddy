@@ -216,11 +216,11 @@ export function previewAddress(input: string, owner: string): { url: string } | 
       return { error: 'Use an HTTP or HTTPS address without credentials.' }
     if (url.origin === harness.origin || (loopback(harness.hostname) && loopback(url.hostname)
       && (url.port || (url.protocol === 'https:' ? '443' : '80')) === (harness.port || (harness.protocol === 'https:' ? '443' : '80'))))
-      return { error: 'Open Harness in its main window.' }
+      return { error: 'Open Buddy in its main window.' }
     if (loopback(url.hostname) && !loopback(harness.hostname))
       return { error: 'This address points to the current device. Use a server address this device can reach.' }
     if (harness.protocol === 'https:' && url.protocol === 'http:' && !loopback(url.hostname))
-      return { error: 'Use HTTPS to open this site inside Harness.' }
+      return { error: 'Use HTTPS to open this site inside Buddy.' }
     return { url: url.href }
   }
   catch { return { error: 'Enter a valid website address.' } }

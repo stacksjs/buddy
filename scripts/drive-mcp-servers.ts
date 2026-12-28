@@ -75,11 +75,11 @@ try {
   await page.goto(`${base}/settings/mcp?from=${from}`)
   await page.getByText('This profile has no MCP servers yet.').waitFor()
 
-  // Harness hosts the thread tools itself, so adding them needs no address.
+  // Buddy hosts the thread tools itself, so adding them needs no address.
   await page.getByRole('button', { name: 'Add thread tools' }).click()
-  await page.locator('[data-mcp-servers]').getByText('Built into Harness').waitFor()
+  await page.locator('[data-mcp-servers]').getByText('Built into Buddy').waitFor()
   await page.locator('[data-agent-tools]').waitFor({ state: 'hidden' })
-  assert.deepEqual(servers().map(server => [server.name, server.url]), [['harness', 'harness:threads']])
+  assert.deepEqual(servers().map(server => [server.name, server.url]), [['buddy', 'harness:threads']])
   if (output) await page.screenshot({ path: join(output, 'mcp-thread-tools.png'), animations: 'disabled' })
   await page.getByRole('button', { name: 'Remove harness' }).click()
   await page.getByRole('button', { name: 'Remove server' }).click()

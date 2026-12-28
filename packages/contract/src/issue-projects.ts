@@ -1,4 +1,4 @@
-/** A team or project in an issue tracker whose issues a Harness project shows. */
+/** A team or project in an issue tracker whose issues a Buddy project shows. */
 export interface IssueProjectBinding {
   /** The account it is read through. The host keeps that account's key. */
   account: string

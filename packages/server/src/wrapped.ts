@@ -1,5 +1,5 @@
 /**
- * Harness Wrapped analytics (adapted conceptually from T3 Code's wrapped.ts
+ * Buddy Wrapped analytics (adapted conceptually from T3 Code's wrapped.ts
  * and WrappedService.ts).
  *
  * Summarizes coding activity across sessions, turns, providers, models,
@@ -288,7 +288,7 @@ export function computeHarnessWrapped(
 
 export function formatWrappedText(report: HarnessWrappedReport): string {
   const lines = [
-    `Harness Wrapped (${report.period})`,
+    `Buddy Wrapped (${report.period})`,
     `  Sessions: ${report.sessions} | Turns: ${report.turns} | Tokens: ${report.totalTokens.toLocaleString('en-US')}`,
     `  Est. Value: ${report.formattedEstimatedCost} | Active Days: ${report.activeDays} | Best Streak: ${report.longestStreakDays}d`,
   ]

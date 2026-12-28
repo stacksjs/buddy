@@ -25,7 +25,7 @@ interface PreviewScope {
   tokenHash?: string
 }
 
-/** The browser profile a preview runs in, and the Harness profile it belongs to. */
+/** The browser profile a preview runs in, and the Buddy profile it belongs to. */
 export interface PreviewProfileScope { owner: number, id: string }
 
 interface Preview extends PreviewScope {

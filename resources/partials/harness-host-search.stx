@@ -22,7 +22,7 @@
         </li>
       </template>
     </ul>
-    <p hidden :hidden="hostSearch().reachable" class="text-neutral-600 text-xs dark:text-neutral-300">To let another host search this one, start Harness with remote access.</p>
+    <p hidden :hidden="hostSearch().reachable" class="text-neutral-600 text-xs dark:text-neutral-300">To let another host search this one, start Buddy with remote access.</p>
     <form data-search-grant hidden :hidden="!hostSearch().reachable" @submit.prevent="createSearchLink" class="grid gap-2 mb-3 mt-6">
       <label for="search-grant-address" class="font-medium text-[13px]">Let another host search {{ profileSettingsName }}</label>
       <input id="search-grant-address" type="url" inputmode="url" required maxlength="300" placeholder="https://harness.example.net" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="search-grant-help" :value="searchGrantAddress()" @input="searchGrantAddress.set($event.currentTarget.value)" class="px-3 min-h-11 min-w-0 text-[13px] bg-transparent border border-black/15 rounded-md dark:border-white/20" />

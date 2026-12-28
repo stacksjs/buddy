@@ -8,7 +8,7 @@
  *
  * ## A tunnel without authentication is a published shell
  *
- * This is the one rule the module exists to enforce. Harness starts agents, and
+ * This is the one rule the module exists to enforce. Buddy starts agents, and
  * agents run tools; a public URL in front of an unauthenticated server is
  * remote code execution with a link. Worse, the check that would have caught it
  * cannot: a tunnel forwards from localhost, so every request it relays looks
@@ -51,7 +51,7 @@ export async function open(options: TunnelOptions): Promise<TunnelHandle> {
   if (!options.authenticated) {
     throw new Error(
       'refusing to open a tunnel on a server without authentication: a public URL in front of '
-      + 'harness is a public shell. Start with `--remote` and pair your devices first.',
+      + 'Buddy is a public shell. Start with `--remote` and pair your devices first.',
     )
   }
 

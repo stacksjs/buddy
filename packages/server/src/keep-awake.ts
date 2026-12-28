@@ -13,8 +13,8 @@ export type LaunchSleepInhibitor = () => SleepInhibitor
 // The pipe ties the Windows assertion to the host's lifetime, including WSL.
 const windowsInhibitor = `
 $ErrorActionPreference = 'Stop'
-Add-Type -Name Power -Namespace Harness -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
-if ([Harness.Power]::SetThreadExecutionState([uint32]2147483649) -eq 0) { exit 1 }
+Add-Type -Name Power -Namespace Buddy -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);'
+if ([Buddy.Power]::SetThreadExecutionState([uint32]2147483649) -eq 0) { exit 1 }
 [void][Console]::In.ReadToEnd()
 `
 
@@ -35,7 +35,7 @@ export function hostSleepInhibitor(): LaunchSleepInhibitor | undefined {
   else if (platform === 'linux') {
     const holdUntilPipeCloses = '/usr/bin/cat'
     if (!existsSync(holdUntilPipeCloses)) return
-    command = ['/usr/bin/systemd-inhibit', '--what=sleep', '--who=Harness', '--why=Agents are working', '--mode=block', holdUntilPipeCloses]
+    command = ['/usr/bin/systemd-inhibit', '--what=sleep', '--who=Buddy', '--why=Agents are working', '--mode=block', holdUntilPipeCloses]
   }
   else {
     return

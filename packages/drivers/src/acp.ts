@@ -523,7 +523,7 @@ class AcpInstance implements ProviderInstance {
       // unsupported — so anything else is a method this client does not serve.
       // It still has to be answered, or the agent waits forever; a JSON-RPC
       // error says so honestly, where an empty result would claim it worked.
-      this.send({ id: frame.id, error: { code: -32601, message: `harness does not serve ${frame.method}` } })
+      this.send({ id: frame.id, error: { code: -32601, message: `Buddy does not serve ${frame.method}` } })
       return
     }
 

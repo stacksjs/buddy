@@ -79,7 +79,7 @@ function preserveLicenseQuery(event) {
     @else
       <header class="pb-4 pt-4">
         <h1 class="m-0 font-semibold text-xl">Open source licenses</h1>
-        <p class="mb-0 mt-2 text-neutral-600 text-sm dark:text-neutral-300">License and attribution notices for packages installed with Harness.</p>
+        <p class="mb-0 mt-2 text-neutral-600 text-sm dark:text-neutral-300">License and attribution notices for packages installed with Buddy.</p>
       </header>
       <form method="get" class="flex gap-2 items-center">
         <input type="hidden" name="from" value="{{ view.from }}">

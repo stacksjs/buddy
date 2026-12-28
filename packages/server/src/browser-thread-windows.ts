@@ -2,7 +2,7 @@
  * Threads in windows of their own, beside the main window.
  *
  * After T3 Code pull requests #49694 and #51939 (MIT). See T3CODE-LICENSE.md.
- * T3 draws its second window from the first one's page. A Harness page is
+ * T3 draws its second window from the first one's page. A Buddy page is
  * already a client of its own, so here the second window is an ordinary thread
  * page without the sidebar, and it works in a browser as well as in the app.
  *
@@ -215,7 +215,7 @@ export async function openThreadWindow(thread: number, title: string, craft: Cra
   }
   // An empty address finds the open window by name without loading it again.
   const opened = window.open('', `harness-thread-${thread}`, `popup,width=${windowSize.width},height=${windowSize.height}`)
-  if (!opened) throw new Error('The new window was blocked. Allow pop-ups for Harness, then try again.')
+  if (!opened) throw new Error('The new window was blocked. Allow pop-ups for Buddy, then try again.')
   if (opened.location.href === 'about:blank') opened.location.replace(url)
   opened.focus()
 }

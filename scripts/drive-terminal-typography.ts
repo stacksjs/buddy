@@ -122,11 +122,11 @@ try {
   await openAppearance()
   await size.waitFor()
   assert.equal(await size.inputValue(), '12')
-  await family.fill('Missing Harness Fixture Font')
+  await family.fill('Missing Buddy Fixture Font')
   await family.press('Enter')
   assert.equal(await warning.textContent(), 'This font is unavailable on this device.')
   assert.equal(await family.getAttribute('aria-invalid'), 'true')
-  assert.ok(!(await preview.evaluate(element => getComputedStyle(element).fontFamily)).includes('Missing Harness'))
+  assert.ok(!(await preview.evaluate(element => getComputedStyle(element).fontFamily)).includes('Missing Buddy'))
   for (const candidate of ['Arial', 'Liberation Sans', 'DejaVu Sans', 'Times New Roman']) {
     await family.fill(candidate)
     await family.press('Enter')

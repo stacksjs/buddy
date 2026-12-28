@@ -64,7 +64,7 @@ export function mergeCitedPrompts(left: string, right: string): string {
   return composeWithAssistantCitations(text, [...first.citations, ...second.citations])
 }
 
-/** Keep source coordinates in Harness. Give the provider the request and the quoted material. */
+/** Keep source coordinates in Buddy. Give the provider the request and the quoted material. */
 export function expandAssistantCitations(prompt: string): string {
   const { text, citations } = splitAssistantCitations(prompt)
   if (!citations.length) return prompt

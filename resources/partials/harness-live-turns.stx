@@ -23,10 +23,10 @@
     </p>
     <div class="sr-only" :hidden="turn.automaticCompaction || turn.restartedFromTurnId || turn.nativeContinuationHref">You</div>
     <details data-restart-continuation :if="turn.restartedFromTurnId" class="mb-4 max-w-prose rounded-lg border border-black/10 text-xs text-neutral-600 dark:border-white/15 dark:text-neutral-300">
-      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Harness continued after restart</summary>
+      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Buddy continued after restart</summary>
       <p class="whitespace-pre-wrap break-words px-3 pb-3" :text="turn.prompt"></p>
     </details>
-    <p data-automatic-compaction hidden :hidden="!turn.automaticCompaction" class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Harness</p>
+    <p data-automatic-compaction hidden :hidden="!turn.automaticCompaction" class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Buddy</p>
     <div data-user-prompt :if="!turn.restartedFromTurnId && !turn.nativeContinuationHref" :data-original-prompt="turn.originalPrompt || null" class="mb-4 ms-auto px-3 py-2 max-w-[90%] w-fit rounded-xl whitespace-pre-wrap break-words text-sm leading-5" :hidden="!turn.prompt"><div class="transcript-markdown" data-linked-user-prompt hidden :hidden="!turn.promptHtml" :html="turn.promptHtml || ''"></div><span :hidden="Boolean(turn.promptHtml)" :text="turn.prompt"></span></div>
     @include('../partials/harness-live-citations')
     <template :for="excerpt in turn.terminalExcerpts ?? []" :key="excerpt.id">

@@ -242,7 +242,7 @@ export function usageWorkspace(store: UsageLog, state: ProfileOptions, params: U
     providers: [...providers].map(([id, name]) => ({ id, name })),
     refreshHref: href() + '&refresh=1',
     nativeSessions: historySessions.size,
-    // Offered per agent: the files hold every conversation held outside Harness too.
+    // Offered per agent: the files hold every conversation held outside Buddy too.
     historySources: (['claude', 'codex'] as const).map(id => ({ id, name: providers.get(id) ?? id, enabled: readsHistory(id) })),
     historyIncomplete: history.some(feed => feed.incomplete),
     breakdownModes: [{ id: 'model', name: 'Model' }, { id: 'period', name: period === 1 ? 'Hour' : 'Day' }]

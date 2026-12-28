@@ -12,7 +12,7 @@ import { schema } from '@stacksjs/validation'
  * Credentials are **not** here. They live in the OS keychain via
  * `@stacksjs/desktop`; this row only records where to find the binary and which
  * HOME to run it under.
- * Host-side configuration chooses which executable Harness starts, so this
+ * Host-side configuration chooses which executable Buddy starts, so this
  * model is excluded from the app's generated CRUD routes.
  */
 export default defineModel({

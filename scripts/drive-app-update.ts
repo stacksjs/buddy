@@ -48,7 +48,7 @@ try {
   const row = page.locator('[data-app-update]')
   const says = (sentence: string) => row.getByText(sentence, { exact: true }).waitFor()
   const press = (name: string) => row.getByRole('button', { name, exact: true }).click()
-  await row.getByText('Harness 1.0.0', { exact: true }).waitFor()
+  await row.getByText('Buddy 1.0.0', { exact: true }).waitFor()
 
   await press('Check for updates')
   await says('GitHub could not be reached.')
@@ -67,7 +67,7 @@ try {
   status = { currentVersion: '1.0.0', state: 'installed', version: '1.1.0', selfUpdating: true }
   await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('[data-app-update] button')?.disabled === false)
   await row.getByRole('button').click()
-  await says('Restarting Harness…')
+  await says('Restarting Buddy…')
   assert.equal(relaunched, 1)
   assert.deepEqual(errors, [])
   console.log(`APP UPDATE DRIVE: PASS (${engine.name()}, ${colorScheme})`)

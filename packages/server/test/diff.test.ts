@@ -202,7 +202,7 @@ describe('turn attribution', () => {
     return result.stdout.trimEnd()
   }
   const identity = (cwd: string) => {
-    git(cwd, 'config', 'user.name', 'Harness Fixture')
+    git(cwd, 'config', 'user.name', 'Buddy Fixture')
     git(cwd, 'config', 'user.email', 'fixture@example.invalid')
   }
   const changed = async (cwd: string, before: string, after: string) => {

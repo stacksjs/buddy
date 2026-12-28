@@ -1,7 +1,7 @@
 /**
  * A git worktree per session, so two agents cannot overwrite each other.
  *
- * Sessions share a workspace by design — `harness:run` reuses one by path, and
+ * Sessions share a workspace by design — `host:run` reuses one by path, and
  * a profile's project is one directory. That is fine until two sessions run at
  * once: they edit the same files, each sees the other's half-finished work, and
  * a revert in one throws away the other's. The transcript then describes

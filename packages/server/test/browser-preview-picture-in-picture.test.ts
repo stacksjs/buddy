@@ -75,7 +75,7 @@ test('stops another tab before attaching its stream or opening a window', async 
   const { frame, video, calls, select } = fixture()
   const pending = preparePreviewPictureInPicture(frame, new AbortController().signal, () => calls.push('closed'))
   select(false)
-  await expect(pending).rejects.toThrow('Choose this Harness tab')
+  await expect(pending).rejects.toThrow('Choose this Buddy tab')
   expect(calls).toEqual(['choose', 'stop', 'remove', 'closed'])
   expect(video.srcObject).toBeNull()
 })

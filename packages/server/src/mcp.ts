@@ -9,7 +9,7 @@
  * ## Secrets are referenced, not stored
  *
  * An MCP config carries tokens — an `Authorization` header, an API key in
- * `env`. Harness records every command in an append-only log, in plaintext
+ * `env`. Buddy records every command in an append-only log, in plaintext
  * SQLite, that exists precisely so it can be replayed and inspected. Writing a
  * live credential into it would put the secret in the one file designed never
  * to forget.
@@ -75,7 +75,7 @@ export function secretReferencesOf(server: McpServer): SecretReference[] {
   return out
 }
 
-/** An enabled server Harness left out because its configuration refers to something it could not read. */
+/** An enabled server Buddy left out because its configuration refers to something it could not read. */
 export interface UnavailableMcpServer {
   name: string
   missing: SecretReference[]

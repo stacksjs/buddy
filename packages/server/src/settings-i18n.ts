@@ -1,4 +1,4 @@
-/** Which languages Harness knows, and the desktop menu in each. */
+/** Which languages Buddy knows, and the desktop menu in each. */
 
 export const SUPPORTED_LOCALES = ['en', 'de', 'es', 'fr', 'ja', 'ko', 'zh-CN'] as const
 export type HarnessLocale = typeof SUPPORTED_LOCALES[number]
@@ -15,67 +15,67 @@ export interface DesktopMenuCatalog {
 
 const DESKTOP_MENUS: Record<HarnessLocale, DesktopMenuCatalog> = {
   en: {
-    appAbout: 'About Harness',
+    appAbout: 'About Buddy',
     settings: 'Settings',
     newThread: 'New Thread',
     searchThreads: 'Search Threads',
     toggleSidebar: 'Toggle Sidebar',
     openLocalEnvironment: 'Open Local Environment',
-    quit: 'Quit Harness',
+    quit: 'Quit Buddy',
   },
   de: {
-    appAbout: 'Über Harness',
+    appAbout: 'Über Buddy',
     settings: 'Einstellungen',
     newThread: 'Neuer Thread',
     searchThreads: 'Threads suchen',
     toggleSidebar: 'Seitenleiste umschalten',
     openLocalEnvironment: 'Lokale Umgebung öffnen',
-    quit: 'Harness beenden',
+    quit: 'Buddy beenden',
   },
   es: {
-    appAbout: 'Acerca de Harness',
+    appAbout: 'Acerca de Buddy',
     settings: 'Ajustes',
     newThread: 'Nuevo hilo',
     searchThreads: 'Buscar hilos',
     toggleSidebar: 'Alternar barra lateral',
     openLocalEnvironment: 'Abrir entorno local',
-    quit: 'Salir de Harness',
+    quit: 'Salir de Buddy',
   },
   fr: {
-    appAbout: 'À propos de Harness',
+    appAbout: 'À propos de Buddy',
     settings: 'Paramètres',
     newThread: 'Nouveau fil',
     searchThreads: 'Rechercher des fils',
     toggleSidebar: 'Afficher la barre latérale',
     openLocalEnvironment: 'Ouvrir l’environnement local',
-    quit: 'Quitter Harness',
+    quit: 'Quitter Buddy',
   },
   ja: {
-    appAbout: 'Harness について',
+    appAbout: 'Buddy について',
     settings: '設定',
     newThread: '新しいスレッド',
     searchThreads: 'スレッドを検索',
     toggleSidebar: 'サイドバーを切り替え',
     openLocalEnvironment: 'ローカル環境を開く',
-    quit: 'Harness を終了',
+    quit: 'Buddy を終了',
   },
   ko: {
-    appAbout: 'Harness 정보',
+    appAbout: 'Buddy 정보',
     settings: '설정',
     newThread: '새 스레드',
     searchThreads: '스레드 검색',
     toggleSidebar: '사이드바 전환',
     openLocalEnvironment: '로컬 환경 열기',
-    quit: 'Harness 종료',
+    quit: 'Buddy 종료',
   },
   'zh-CN': {
-    appAbout: '关于 Harness',
+    appAbout: '关于 Buddy',
     settings: '设置',
     newThread: '新建对话',
     searchThreads: '搜索对话',
     toggleSidebar: '切换侧边栏',
     openLocalEnvironment: '打开本地环境',
-    quit: '退出 Harness',
+    quit: '退出 Buddy',
   },
 }
 

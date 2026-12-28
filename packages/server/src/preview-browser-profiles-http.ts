@@ -3,7 +3,7 @@ import type { PreviewBrowserProfileList, PreviewBrowserProfiles } from './previe
 import { PreviewProfileError } from './preview-browser-profiles'
 import { readRepositoryBody } from './repository-commit'
 
-/** Add, rename, choose, clear, and remove the browser profiles of one Harness profile. */
+/** Add, rename, choose, clear, and remove the browser profiles of one Buddy profile. */
 export async function respondBrowserProfiles(profiles: PreviewBrowserProfiles, browser: PreviewBrowser | null, request: Request, url: URL,
   ownerExists: (id: number) => boolean,
 ): Promise<Response> {

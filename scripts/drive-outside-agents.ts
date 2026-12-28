@@ -84,7 +84,7 @@ try {
   // On the host, the person chooses the profile and what the agent may do.
   const here = await startSignIn('Terminal agent')
   const approving = await open(here.page, host.access!.localToken)
-  await approving.getByRole('heading', { name: 'Connect Terminal agent to Harness?' }).waitFor()
+  await approving.getByRole('heading', { name: 'Connect Terminal agent to Buddy?' }).waitFor()
   assert.equal(await approving.evaluate(() => document.documentElement.classList.contains('dark')), colorScheme === 'dark')
   assert.ok(await approving.getByRole('radio', { name: 'Read only' }).isChecked())
   const sending = approving.getByRole('checkbox', { name: 'Also send news to a web address' })
@@ -115,7 +115,7 @@ try {
 
   const there = await startSignIn('Laptop agent')
   const remote = await open(there.page)
-  await remote.getByRole('heading', { name: 'Connect Laptop agent to Harness?' }).waitFor()
+  await remote.getByRole('heading', { name: 'Connect Laptop agent to Buddy?' }).waitFor()
   assert.equal(await remote.getByText('Field work').count(), 0)
   await remote.getByLabel('One-time code').fill('1111-1111')
   await remote.getByRole('button', { name: 'Approve' }).click()

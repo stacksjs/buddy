@@ -140,9 +140,9 @@ if (limitUrl) void refreshLimits()
     </header>
 
     <div data-usage-content>
-      <section data-usage-wrapped-panel :if="wrappedOpen()" aria-label="Harness Wrapped summary" class="grid gap-3 mb-6 p-4 border border-black/10 rounded-xl dark:border-white/15">
+      <section data-usage-wrapped-panel :if="wrappedOpen()" aria-label="Buddy Wrapped summary" class="grid gap-3 mb-6 p-4 border border-black/10 rounded-xl dark:border-white/15">
         <div class="flex gap-2 items-center justify-between">
-          <h2 class="font-semibold text-sm">Harness Wrapped</h2>
+          <h2 class="font-semibold text-sm">Buddy Wrapped</h2>
           <span class="text-neutral-600 text-xs dark:text-neutral-300" :if="wrappedReport()" :text="'Period: ' + wrappedReport().period"></span>
         </div>
         <p role="status" :if="wrappedLoading()" class="text-neutral-600 text-xs dark:text-neutral-300">Building activity summary...</p>
@@ -231,7 +231,7 @@ if (limitUrl) void refreshLimits()
           <p role="status" class="mt-3 text-neutral-600 text-xs dark:text-neutral-300">Some provider history couldn’t be read. Totals include the available records.</p>
         @endif
         <fieldset data-usage-history class="mt-3 text-neutral-600 text-xs dark:text-neutral-300">
-          <legend>Also count sessions run outside Harness. This reads each agent’s history files on this computer.</legend>
+          <legend>Also count sessions run outside Buddy. This reads each agent’s history files on this computer.</legend>
           <div class="flex flex-wrap gap-x-5">
             @foreach(view.historySources as source)
               <label class="flex gap-2 items-center min-h-11">

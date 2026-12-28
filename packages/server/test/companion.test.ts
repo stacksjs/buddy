@@ -120,7 +120,7 @@ test('commands outside the app\'s list are refused, and the rest follow a paired
     expect((await command({ type, sessionId: thread })).status, type).toBe(403)
   const elevated = await command({ type: 'session.create', workspaceId: project, driverKind: 'claude', permissionMode: 'full-access' })
   expect(elevated.status).toBe(422)
-  expect((await elevated.json()).error).toBe('Change provider permissions on the Harness host.')
+  expect((await elevated.json()).error).toBe('Change provider permissions on the Buddy host.')
 
   const created = await command({ type: 'session.create', workspaceId: project, driverKind: 'claude' })
   const { threadId } = await created.json()

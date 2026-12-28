@@ -16,7 +16,7 @@ describe('acp initialize', () => {
   })
 
   it('declares no fs or terminal capability', () => {
-    // Harness does not serve fs/* or terminal/* requests. Declaring them would
+    // Buddy does not serve fs/* or terminal/* requests. Declaring them would
     // invite requests nothing answers, and the agent would hang on the reply.
     const caps = initializeParams().clientCapabilities as any
     expect(caps.fs).toEqual({ readTextFile: false, writeTextFile: false })

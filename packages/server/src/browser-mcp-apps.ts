@@ -268,7 +268,7 @@ function openApp(box: HTMLElement, app: ThreadMcpApp, page: McpAppPage): () => v
   const resize = new ResizeObserver(refresh)
 
   frame.title = app.server + ' app'
-  // No allow-same-origin: the page stays apart from Harness and this session.
+  // No allow-same-origin: the page stays apart from Buddy and this session.
   frame.setAttribute('sandbox', 'allow-scripts allow-forms')
   frame.setAttribute('loading', 'lazy')
   frame.referrerPolicy = 'no-referrer'

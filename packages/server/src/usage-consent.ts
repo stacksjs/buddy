@@ -1,5 +1,5 @@
 /**
- * Explicit user consent store before Harness reads an agent CLI's native usage
+ * Explicit user consent store before Buddy reads an agent CLI's native usage
  * history or sign-in files on the host (T3 Code v0.1.18 #43948).
  */
 

@@ -44,14 +44,14 @@ try {
         page.on('pageerror', error => console.error(`page: ${error.message}`))
         await page.goto(`${host.server.url}settings/maintenance`)
         await page.waitForLoadState('load')
-        await page.getByText(/^Harness uses .+ on this host/u).waitFor().catch(async (error) => {
+        await page.getByText(/^Buddy uses .+ on this host/u).waitFor().catch(async (error) => {
           throw new Error(`Storage was not read: ${await page.locator('[data-settings-storage]').innerText()}`, { cause: error })
         })
         return page
       }
       const page = await open(first)
       await page.getByRole('button', { name: 'Free up space' }).click()
-      await page.getByText(/^Freed [23]\.\d MB\. Harness uses/u).waitFor()
+      await page.getByText(/^Freed [23]\.\d MB\. Buddy uses/u).waitFor()
 
       await page.evaluate(() => {
         localStorage.setItem('harness.diffLayout', '"split"')
@@ -75,7 +75,7 @@ try {
       const wrong = join(dir, 'wrong.json')
       writeFileSync(wrong, '{"theme":"dark"}')
       await input.setInputFiles(wrong)
-      await other.getByText('This is not a Harness settings file.').waitFor()
+      await other.getByText('This is not a Buddy settings file.').waitFor()
       assert.equal(second.engine.current.settings.enableProviderUpdateChecks, true)
       await Promise.all([other.waitForEvent('load'), input.setInputFiles(file)])
       assert.equal(second.engine.current.settings.enableProviderUpdateChecks, false)

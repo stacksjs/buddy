@@ -2,7 +2,7 @@
  * Sends an outside agent's news to a web address it names, when the user allowed
  * that for the agent.
  *
- * An address must first answer a challenge, so nobody can point Harness at
+ * An address must first answer a challenge, so nobody can point Buddy at
  * someone else's server. Each message is signed with the agent's secret. A
  * subscription lives in memory for at most an hour unless the agent renews it,
  * and ends when the agent's access does.

@@ -15,7 +15,7 @@ export default {
   author: 'Chris Breuer',
   contributors: ['Chris Breuer <chris@stacksjs.com>'],
   defaultLanguage: 'en',
-  // Harness ships application releases. The scaffold libraries are local workspaces.
+  // Buddy ships application releases. The scaffold libraries are local workspaces.
   releaseable: false,
 
   webComponents: {

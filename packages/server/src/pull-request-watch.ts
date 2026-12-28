@@ -64,10 +64,10 @@ function snippet(body: string): string {
 /** What is new since the last read, and what to remember for the next one. */
 export function evaluatePullRequestWatch(watch: PullRequestWatch, pull: WatchedPullRequest): { message?: string, ended: boolean, next: WatchProgress } {
   const before = watch.progress
-  const intro = `Update on pull request #${watch.number} (${link(watch)}), which Harness is watching for this thread:`
+  const intro = `Update on pull request #${watch.number} (${link(watch)}), which Buddy is watching for this thread:`
   if (pull.state !== 'OPEN') {
     const how = pull.state === 'MERGED' ? `was merged into ${pull.base}` : 'was closed without merging'
-    return { ended: true, next: before, message: `Pull request #${watch.number} (${link(watch)}) ${how}, so Harness stopped watching it.` }
+    return { ended: true, next: before, message: `Pull request #${watch.number} (${link(watch)}) ${how}, so Buddy stopped watching it.` }
   }
   const baseline = before.head === undefined
   const moved = !baseline && before.head !== pull.head
@@ -105,8 +105,8 @@ export function evaluatePullRequestWatch(watch: PullRequestWatch, pull: WatchedP
   const wakes = onlyRemarks ? before.wakes + 1 : news.length || moved ? 0 : before.wakes
   const ended = onlyRemarks && wakes >= WATCH_WAKE_LIMIT
   const closing = ended
-    ? `Harness stopped watching after ${WATCH_WAKE_LIMIT} comment-only updates in a row.`
-    : 'Look into each item and act on it as your task requires. Harness keeps watching and messages this thread on the next change.'
+    ? `Buddy stopped watching after ${WATCH_WAKE_LIMIT} comment-only updates in a row.`
+    : 'Look into each item and act on it as your task requires. Buddy keeps watching and messages this thread on the next change.'
   return {
     ...(news.length && { message: [intro, ...news, '', closing].join('\n') }), ended,
     next: { head: pull.head, failed: failed.map(check => check.name), passed, conflicting, through: newest, seen, wakes },

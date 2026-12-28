@@ -178,7 +178,7 @@ describe('prompt templates and slash macros', () => {
 })
 
 describe('localhost dev-server port discovery', () => {
-  it('parses macOS lsof output, excludes Harness own port, and ranks HTTP dev servers first', () => {
+  it('parses macOS lsof output, excludes Buddy own port, and ranks HTTP dev servers first', () => {
     const sample = [
       'COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME',
       'postgres  420 chris   7u  IPv4 0x1234      0t0  TCP 127.0.0.1:5432 (LISTEN)',

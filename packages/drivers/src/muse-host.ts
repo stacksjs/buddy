@@ -89,13 +89,13 @@ export class MuseHost {
     child.stdin.on('error', () => this.lose(child, 'Lost the connection to Muse Code.'))
 
     const reply = await this.request('initialize', {
-      clientInfo: { name: 'harness', title: 'Harness', version: '1' },
+      clientInfo: { name: 'harness', title: 'Buddy', version: '1' },
       capabilities: { requestedCapabilities: capabilities },
     }, STARTUP_TIMEOUT)
     if (reply.error || reply.lost)
       throw new Error(reply.error ? museErrorMessage(reply.error) : 'Muse Code did not start.')
     if (reply.result?.schema?.version !== PROTOCOL_VERSION)
-      throw new Error('This version of Muse Code uses a session protocol Harness does not support.')
+      throw new Error('This version of Muse Code uses a session protocol Buddy does not support.')
     this.acceptsMcpServers = Array.isArray(reply.result.grantedCapabilities) && reply.result.grantedCapabilities.includes('sessionMcp')
     this.send({ method: 'initialized', params: {} })
   }
@@ -138,7 +138,7 @@ export class MuseHost {
     // The reply only confirms that the request arrived. The same request also
     // comes as a notification, and its answer is a separate command.
     if (frame.method === 'approval/request' || frame.method === 'userInput/request') this.send({ id: frame.id, result: {} })
-    else this.send({ id: frame.id, error: { code: -32601, message: `harness does not serve ${frame.method}` } })
+    else this.send({ id: frame.id, error: { code: -32601, message: `Buddy does not serve ${frame.method}` } })
   }
 
   private send(frame: Record<string, unknown>): void {

@@ -2,7 +2,7 @@
 
 This index maps files at [T3 Code `431da7f`](https://github.com/pingdotgg/t3code/tree/431da7f4e55b82b386e68a9f32c543fac2efedf5) to the GitHub tickets responsible for reproducing and verifying their workflows. The first ticket in a row owns its evidence. The released behavior reference is [v0.1.11](https://github.com/pingdotgg/t3code/releases/tag/v0.1.11).
 
-The four tables cover 222 pinned files. File coverage records ownership, while the [Harness evidence matrix](harness-parity.md) records execution and results. A contribution listed in several tables shares its workflow under the same ticket. Mobile rows also require the relevant installed-client evidence through P28.
+The four tables cover 222 pinned files. File coverage records ownership, while the [Buddy evidence matrix](harness-parity.md) records execution and results. A contribution listed in several tables shares its workflow under the same ticket. Mobile rows also require the relevant installed-client evidence through P28.
 
 The web root and chat routes share the workspace shell. The Settings parent owns the modal and scope chooser, while its child rows own the exposed controls. The thread and project link routes share their destination workflows. The mobile source-control file bundles several screen implementations. The FAQ and the contract barrel point to coverage without introducing a separate user workflow.
 

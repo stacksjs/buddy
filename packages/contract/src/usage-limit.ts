@@ -16,7 +16,7 @@ export interface ThreadUsageLimit extends UsageLimitStop {
   resume: boolean
 }
 
-/** What Harness sends to pick a limited turn up again. */
+/** What Buddy sends to pick a limited turn up again. */
 export const usageLimitContinuation = 'Continue where you left off.'
 
 /** A reset time already behind the failure would only start the same failure again. */

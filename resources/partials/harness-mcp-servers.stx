@@ -55,5 +55,5 @@
     <p role="alert" hidden :hidden="!mcpFormError()" :text="mcpFormError()" class="text-red-700 text-xs dark:text-red-300"></p>
     <button type="submit" :disabled="mcpBusy()" class="justify-self-start px-3 min-h-11 text-[13px] font-medium border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Add server</button>
   </form>
-  <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Add or change MCP servers on the Harness host.</p>
+  <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Add or change MCP servers on the Buddy host.</p>
 </section>

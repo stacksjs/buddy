@@ -101,7 +101,7 @@ async function orchestrate(): Promise<void> {
   const locked = lock.packages?.['@stacksjs/stx']?.[0]
   const runtime = `@stacksjs/stx@${manifest.version}`
   if (runtime !== locked)
-    throw new Error(`Harness SSR resolves ${runtime} at ${manifestPath}, but bun.lock records ${locked}. Check for a stale workspace install and rerun buddy upgrade or use a clean frozen install.`)
+    throw new Error(`Buddy SSR resolves ${runtime} at ${manifestPath}, but bun.lock records ${locked}. Check for a stale workspace install and rerun buddy upgrade or use a clean frozen install.`)
   console.log(`SSR runtime: ${runtime} (${relative(root, manifestPath)})`)
 
   const slack = Number(process.env.HARNESS_BUDGET_SLACK ?? '1')

@@ -244,7 +244,7 @@ const documentHeaders = {
   'referrer-policy': 'no-referrer',
 }
 
-/** A page Harness wrote. Its copy buttons need the app around them, and its links have nowhere to open. */
+/** A page Buddy wrote. Its copy buttons need the app around them, and its links have nowhere to open. */
 function documentResponse(html: string): Response {
   return new HTMLRewriter()
     .on('.transcript-code-bar, .transcript-table-actions', { element: (element) => { element.remove() } })

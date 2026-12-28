@@ -61,11 +61,11 @@ export default {
   app: {
     colorMode: { initialMode: 'system' },
     head: {
-      title: 'harness',
+      title: 'Buddy',
       meta: [
         { charset: 'utf-8' },
         { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-        { name: 'description', content: 'An agent harness control surface — drive Claude Code, Codex, Cursor and friends.' },
+        { name: 'description', content: 'Run your coding agents, review their work, and keep your dependencies current.' },
       ],
     },
   },

@@ -3,7 +3,7 @@
  * showed them.
  *
  * A page is saved when its tool finishes and served from the host with a policy
- * that gives it no access to Harness. What it asks for goes to its own server,
+ * that gives it no access to Buddy. What it asks for goes to its own server,
  * through the agent that is still connected to it.
  *
  * Adapted from T3 Code (MIT, T3 Tools Inc.), apps/server/src/mcpApps and
@@ -115,7 +115,7 @@ host.postMessage({harnessApp:${JSON.stringify(proof)}},"*",[channel.port2]);
 })();</script>`
 }
 
-/** Harness's script goes first, after the doctype that keeps the page out of quirks mode. */
+/** Buddy's script goes first, after the doctype that keeps the page out of quirks mode. */
 function withScript(html: string, script: string): string {
   const doctype = /^\uFEFF?\s*<!doctype[^>]*>/iu.exec(html)?.[0]
   return doctype ? doctype + script + html.slice(doctype.length) : '<!doctype html>' + script + html

@@ -84,7 +84,7 @@ export default function harnessPolicy(pi) {
       summarize(event.input),
       { signal: ctx.signal },
     )
-    if (!approved) return { block: true, reason: 'Tool call declined in Harness.' }
+    if (!approved) return { block: true, reason: 'Tool call declined in Buddy.' }
   })
 }
 `

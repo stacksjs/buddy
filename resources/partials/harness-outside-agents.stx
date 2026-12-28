@@ -2,7 +2,7 @@
 @if(canChangePermissions && profileSettingsId)
   <div data-outside-agents class="mt-8">
     <h4 class="font-medium text-[13px]">Agents from other apps</h4>
-    <p class="mb-3 mt-1 text-neutral-600 text-xs dark:text-neutral-300">An agent you run outside Harness can read the threads in one profile, and message them if you allow it. You approve each one in your browser. Reading includes everything written in that profile's threads.</p>
+    <p class="mb-3 mt-1 text-neutral-600 text-xs dark:text-neutral-300">An agent you run outside Buddy can read the threads in one profile, and message them if you allow it. You approve each one in your browser. Reading includes everything written in that profile's threads.</p>
     <p role="alert" hidden :hidden="!outsideAgentsError()" :text="outsideAgentsError()" class="mb-3 text-red-700 text-xs dark:text-red-300"></p>
     <p role="status" hidden :hidden="!outsideAgentsStatus()" :text="outsideAgentsStatus()" class="mb-3 text-xs"></p>
     <label for="outside-agent-address" class="font-medium text-[13px]">Add this MCP server to the agent</label>
@@ -10,7 +10,7 @@
       <input id="outside-agent-address" ref="outsideAgentAddressBox" :value="outsideAgents().address" readonly aria-describedby="outside-agent-address-help" class="flex-1 px-3 min-h-11 min-w-0 text-xs bg-neutral-50 dark:bg-neutral-950 border border-black/15 rounded-md dark:border-white/20">
       <button type="button" @click="copyOutsideAgentAddress" class="px-3 min-h-11 text-[12px] border border-black/15 rounded-lg dark:border-white/20">Copy address</button>
     </div>
-    <p id="outside-agent-address-help" class="mb-4 mt-2 text-neutral-600 text-xs dark:text-neutral-300">Its sign-in opens a Harness page where you choose a profile and what it may do.</p>
+    <p id="outside-agent-address-help" class="mb-4 mt-2 text-neutral-600 text-xs dark:text-neutral-300">Its sign-in opens a Buddy page where you choose a profile and what it may do.</p>
     <ul data-outside-agent-list aria-label="Agents that can use this profile" hidden :hidden="!outsideAgents().agents.length" class="grid gap-2 mb-4 p-0 list-none">
       <template :for="agent in outsideAgents().agents" :key="agent.id">
         <li class="flex gap-3 items-center p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">

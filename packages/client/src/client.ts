@@ -145,7 +145,7 @@ export class HarnessClient {
     await this.openOnce()
     // `state` is built by applying events, and events only arrive for sessions
     // this client subscribed to — so a fresh client's projection was empty and
-    // stayed that way. Anything that read it to decide (`harness:run` looking
+    // stayed that way. Anything that read it to decide (`host:run` looking
     // for an existing workspace by path) always concluded "not there" and made
     // a second one, which is where the duplicate profiles came from.
     await this.hydrate()

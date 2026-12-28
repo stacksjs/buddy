@@ -36,7 +36,7 @@ function tokenEndpoint(body: Record<string, unknown>): typeof globalThis.fetch {
 }
 
 describe('ChatGPT plan authorization', () => {
-  it('registers a new account with Harness and a fresh OIDC and PKCE challenge', () => {
+  it('registers a new account with Buddy and a fresh OIDC and PKCE challenge', () => {
     const first = prepareChatGptAuthorization(redirectUri, hostId)
     const other = prepareChatGptAuthorization(redirectUri, hostId)
     const authorization = new URL(first.url)
@@ -44,7 +44,7 @@ describe('ChatGPT plan authorization', () => {
     expect(first.nonce).not.toBe(other.nonce)
     expect(first.verifier).not.toBe(other.verifier)
     expect(authorization.searchParams.get('client_id')).toBe('dynamic_agent_client')
-    expect(authorization.searchParams.get('agent_name_hint')).toBe('Harness')
+    expect(authorization.searchParams.get('agent_name_hint')).toBe('Buddy')
     expect(authorization.searchParams.get('ext_agent_host_id')).toBe(hostId)
     expect(authorization.searchParams.get('nonce')).toBe(first.nonce)
     expect(authorization.searchParams.get('code_challenge')).toBe(createHash('sha256').update(first.verifier).digest('base64url'))

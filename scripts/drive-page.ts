@@ -92,7 +92,7 @@ async function editorReceived(expected: string): Promise<boolean> {
 }
 writeFileSync(join(fixtureBin, 'codex'), '#!/bin/sh\nprintf "Codex test sign-in\\n"\n', { mode: 0o755 })
 writeFileSync(join(fixtureBin, 'code'), '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > "${0%/*}/editor-args"\n', { mode: 0o755 })
-writeFileSync(fixtureShell, '#!/bin/sh\nif [ "$#" -gt 0 ]; then exec /bin/sh "$@"; fi\nprintf "Harness test terminal\\n"\nexec /bin/sh -i\n', { mode: 0o755 })
+writeFileSync(fixtureShell, '#!/bin/sh\nif [ "$#" -gt 0 ]; then exec /bin/sh "$@"; fi\nprintf "Buddy test terminal\\n"\nexec /bin/sh -i\n', { mode: 0o755 })
 process.env.SHELL = fixtureShell
 process.env.ENV = ''
 process.env.PATH = `${fixtureBin}:${process.env.PATH ?? ''}`
@@ -525,7 +525,7 @@ const codexDriver: Driver = {
   kind: 'codex',
   async probe(config, { includeModels }: DriverProbeOptions = {}) {
     // Installed, signed in, advertising a model, and unable to run a turn:
-    // the version Harness refuses rather than letting it fail at send time.
+    // the version Buddy refuses rather than letting it fail at send time.
     if (config.home?.endsWith('/old-cli-home')) {
       return {
         status: 'ready',
@@ -1189,7 +1189,7 @@ check('closing Changes restores the phone composer and returns focus to the phon
 await headerTerminal.click()
 const phoneTerminal = page.locator('[data-terminal]')
 await phoneTerminal.waitFor()
-await page.waitForFunction(() => document.querySelector('[data-terminal-screen]')?.textContent?.includes('Harness test terminal'))
+await page.waitForFunction(() => document.querySelector('[data-terminal-screen]')?.textContent?.includes('Buddy test terminal'))
 await page.keyboard.type('echo "phone-$(stty size | tr \' \' x)"')
 await page.keyboard.press('Enter')
 await page.waitForFunction(() => /phone-\d+x\d+/.test(document.querySelector('[data-terminal-screen]')?.textContent ?? ''))
@@ -1303,7 +1303,7 @@ try {
   await touchPrompt.fill('')
   await touch.locator('[data-header-terminal]').tap()
   const screen = touch.locator('#harness-terminal-output [data-terminal-screen]')
-  await screen.filter({ hasText: 'Harness test terminal' }).waitFor()
+  await screen.filter({ hasText: 'Buddy test terminal' }).waitFor()
   const keyboard = touch.getByRole('button', { name: 'Terminal keyboard', exact: true })
   await capture('terminal-touch-keyboard-closed', touch)
   await keyboard.tap()
@@ -1440,7 +1440,7 @@ try {
   ])
   await touchPrompt.fill('Draft during terminal restart')
   releaseTerminalClose()
-  await screen.filter({ hasText: 'Harness test terminal' }).waitFor()
+  await screen.filter({ hasText: 'Buddy test terminal' }).waitFor()
   check('the phone can restart an exited terminal with one tap', !await restartWithKeyboard.isVisible())
   await touch.keyboard.insertText(' stays in chat')
   check('a late terminal restart leaves focus and input in the composer',
@@ -1453,7 +1453,7 @@ await page.setViewportSize({ width: 1280, height: 800 })
 // 4. Terminal.
 await page.click('[data-terminal-toggle]')
 await page.waitForFunction(() => document.activeElement?.matches('[data-terminal-host]')
-  && document.querySelector('[data-terminal-screen]')?.textContent?.includes('Harness test terminal'), undefined, { timeout: 8000 })
+  && document.querySelector('[data-terminal-screen]')?.textContent?.includes('Buddy test terminal'), undefined, { timeout: 8000 })
 await page.keyboard.type('echo "d-$((40+4))"')
 await page.keyboard.press('Enter')
 const termOk = await page.waitForFunction(() => (document.querySelector('[data-terminal]')?.textContent ?? '').includes('d-44'), undefined, { timeout: 10000 }).then(() => true).catch(() => false)
@@ -1634,7 +1634,7 @@ await terminalHost.focus()
 await page.keyboard.type('sleep 1; echo "away-$n"')
 await page.keyboard.press('Enter')
 await terminalHost.press(await terminalShortcut('New terminal'))
-await waitForTerminalLine('Harness test terminal')
+await waitForTerminalLine('Buddy test terminal')
 await page.keyboard.type('n=73; echo "second-$n"')
 await page.keyboard.press('Enter')
 await waitForTerminalLine('second-73')
@@ -1712,7 +1712,7 @@ const columnsKey = await terminalShortcut('Split terminal side by side')
 await headerTerminal.press(columnsKey)
 check('the split shortcut is scoped to terminal input', await paneHost(2).count() === 0)
 await paneHost(1).press(columnsKey)
-await waitForPaneLine(2, 'Harness test terminal')
+await waitForPaneLine(2, 'Buddy test terminal')
 await typeInPane(2, 'n=73; echo "split-$n"')
 await waitForPaneLine(2, 'split-73')
 await typeInPane(1, 'echo "left-$n"')
@@ -1746,7 +1746,7 @@ await capture('terminal-split-phone-360')
 
 await page.setViewportSize({ width: 1280, height: 800 })
 await paneHost(2).press(await terminalShortcut('Split terminal top and bottom'))
-await waitForPaneLine(3, 'Harness test terminal')
+await waitForPaneLine(3, 'Buddy test terminal')
 const topPane = await paneHost(1).boundingBox()
 const bottomPane = await paneHost(3).boundingBox()
 check('top-and-bottom split keeps the existing panes and changes the group direction', await splitOutput.getAttribute('data-direction') === 'rows'
@@ -1780,7 +1780,7 @@ check('resized dock height and stacked orientation survive reload', await termin
   && await splitOutput.getAttribute('data-direction') === 'rows')
 await capture('terminal-split-stacked-1280')
 await splitRows.click()
-await waitForPaneLine(4, 'Harness test terminal')
+await waitForPaneLine(4, 'Buddy test terminal')
 check('the fifth pane is refused without disabling standalone tabs', await splitRows.isDisabled() && await splitColumns.isDisabled()
   && await page.getByRole('button', { name: 'New terminal', exact: true }).isEnabled())
 
@@ -1819,7 +1819,7 @@ await page.keyboard.type('echo "restarted-$((45+1))"')
 await page.keyboard.press('Enter')
 await waitForPaneLine(1, 'restarted-46')
 await page.waitForFunction(() => document.activeElement?.matches('[data-terminal-host]')
-  && document.querySelector('[data-terminal-screen]')?.textContent?.includes('Harness test terminal')
+  && document.querySelector('[data-terminal-screen]')?.textContent?.includes('Buddy test terminal')
   && !document.querySelector('[data-terminal-screen]')?.textContent?.includes('[exited'))
 check('an exited terminal can be restarted from its pane', !await restartTerminal.isVisible())
 await endTerminal.click()
@@ -1827,7 +1827,7 @@ await terminalCloseDialog.getByRole('button', { name: 'End terminal', exact: tru
 await phoneTerminal.waitFor({ state: 'hidden' })
 await page.waitForFunction(() => document.activeElement?.matches('[data-header-terminal]'))
 await page.click('[data-terminal-toggle]')
-await waitForTerminalLine('Harness test terminal')
+await waitForTerminalLine('Buddy test terminal')
 check('ending a terminal clears its scrollback before the next launch', !(await terminalScreen.textContent())?.includes('still-44'))
 
 // 9. Settings: the Cmd+, chord opens the modal, the driver choice persists,
@@ -2041,12 +2041,12 @@ await page.waitForFunction(() => localStorage.getItem('harness.keybindings.v1') 
 await settingsDialog.getByRole('button', { name: 'Close settings' }).click()
 await page.waitForURL(settingsReturn)
 await page.reload()
-await waitForTerminalLine('Harness test terminal')
+await waitForTerminalLine('Buddy test terminal')
 await terminalHost.press(columnsKey)
 check('rebinding a split replaces its default and updates the toolbar announcement',
   await paneHost(2).count() === 0 && await terminalShortcut('Split terminal side by side') === 'Alt+Shift+H')
 await terminalHost.press('Alt+Shift+H')
-await waitForPaneLine(2, 'Harness test terminal')
+await waitForPaneLine(2, 'Buddy test terminal')
 check('the rebound split works from terminal input after reload', await paneHost(1).isVisible())
 await paneHost(2).press(await terminalShortcut('End terminal session'))
 await terminalCloseDialog.getByRole('button', { name: 'End terminal', exact: true }).click()
@@ -2065,7 +2065,7 @@ await page.waitForFunction(() => localStorage.getItem('harness.keybindings.v1') 
 await settingsDialog.getByRole('button', { name: 'Close settings' }).click()
 await page.waitForURL(settingsReturn)
 await page.reload()
-await waitForTerminalLine('Harness test terminal')
+await waitForTerminalLine('Buddy test terminal')
 await paneHost(1).focus()
 await page.keyboard.type('mode=$(stty -g); stty -icanon -echo; printf "key-%s\\n" ready; key=$(dd bs=1 count=1 2>/dev/null | od -An -t u1 | tr -d " "); stty "$mode"; printf "key-code-%s\\n" "$key"')
 await page.keyboard.press('Enter')
@@ -2234,7 +2234,7 @@ check('a driver that is not ready says why under its state',
 const codexCompatibility = page.locator('[data-agent-row="codex"] [data-agent-compatibility]')
 await codexCompatibility.waitFor()
 check('a CLI version that cannot run a turn is named beside the sign-in hint',
-  ((await codexCompatibility.textContent()) ?? '').includes('does not work with Harness')
+  ((await codexCompatibility.textContent()) ?? '').includes('does not work with Buddy')
   && ((await codexCompatibility.textContent()) ?? '').includes('Use 0.172.0.')
   && await codexCompatibility.getAttribute('data-compatibility') === 'broken'
   && await codexReason.isVisible()
@@ -2247,7 +2247,7 @@ const oldCliRating = page.locator('[data-account-compatibility][data-provider-in
 await oldCliRating.waitFor()
 check('the account on that version carries the rating, and an unrated account does not',
   await oldCliRating.getAttribute('data-compatibility') === 'broken'
-  && ((await oldCliRating.textContent()) ?? '').includes('does not work with Harness')
+  && ((await oldCliRating.textContent()) ?? '').includes('does not work with Buddy')
   && ((await oldCliRating.textContent()) ?? '').includes('Use 0.172.0.')
   && await page.locator('[data-account-compatibility][data-provider-instance="1"]').count() === 0)
 await capture('settings-provider-accounts')
@@ -2391,7 +2391,7 @@ await page.locator('[data-send]').click()
 const versionRefusal = page.locator('[data-session-error]')
 await versionRefusal.waitFor()
 check('a CLI that cannot run a turn is refused before it starts',
-  (await versionRefusal.textContent()) === 'Codex 0.141.0 does not work with Harness. Update Codex to 0.172.0, then send again.'
+  (await versionRefusal.textContent()) === 'Codex 0.141.0 does not work with Buddy. Update Codex to 0.172.0, then send again.'
   && fixtureCodexTurns.length === codexTurnsBeforeRefusal
   && harness.engine.current.sessions.get(oldCliThread)?.state === 'failed')
 await capture('thread-provider-version-refused')
@@ -2804,7 +2804,7 @@ check('retry uses the same id and clears the draft after receipt', attemptedIds.
 
 const attachmentPicker = page.locator('[data-composer-file-input]')
 const draftFiles = page.locator('[data-composer-file]')
-const fileFixture = { name: 'notes <draft>.txt', mimeType: 'text/plain', buffer: Buffer.from('Harness attachment fixture') }
+const fileFixture = { name: 'notes <draft>.txt', mimeType: 'text/plain', buffer: Buffer.from('Buddy attachment fixture') }
 const imageFixture = {
   name: 'reference-pattern.png',
   mimeType: 'image/png',
@@ -2864,7 +2864,7 @@ const sentFile = page.locator('[data-sent-attachment]').filter({ hasText: 'notes
 await sentFile.waitFor()
 const sentFileUrl = new URL((await sentFile.getAttribute('href'))!, baseUrl).href
 const sentFileResponse = await page.request.get(sentFileUrl)
-check('sent file links return the exact committed bytes', sentFileResponse.ok() && await sentFileResponse.text() === 'Harness attachment fixture')
+check('sent file links return the exact committed bytes', sentFileResponse.ok() && await sentFileResponse.text() === 'Buddy attachment fixture')
 const sentImage = page.getByRole('button', { name: 'Preview reference-pattern.png' })
 const attachmentDialog = page.getByRole('dialog', { name: 'reference-pattern.png' })
 await sentImage.click()
@@ -3049,7 +3049,7 @@ await projectAttachmentDraft.waitForURL('**/s/*')
 const stashedLink = projectAttachmentDraft.locator('[data-sent-attachment]').filter({ hasText: 'notes _draft_.txt' })
 await stashedLink.waitFor()
 const movedFile = await projectAttachmentDraft.request.get(new URL((await stashedLink.getAttribute('href'))!, baseUrl).href)
-check('the restored cross-thread attachment delivers the original bytes', movedFile.ok() && await movedFile.text() === 'Harness attachment fixture')
+check('the restored cross-thread attachment delivers the original bytes', movedFile.ok() && await movedFile.text() === 'Buddy attachment fixture')
 
 await projectAttachmentDraft.waitForFunction(() => !document.querySelector<HTMLButtonElement>('[data-open-stash]')?.disabled)
 await recallEditor.fill('Restore an expired file')
@@ -5269,7 +5269,7 @@ try {
   await previewTrigger.click()
   await previewAddress.waitFor()
   await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Preview address')
-  check('the preview address uses the active Harness appearance',
+  check('the preview address uses the active Buddy appearance',
     await previewAddress.evaluate(input => getComputedStyle(input).backgroundColor === 'rgba(0, 0, 0, 0)'))
   await capture('workspace-browser-empty')
   await visitPreview(loopback)
@@ -5366,8 +5366,8 @@ try {
   check('browser back and forward restore entered addresses with an isolated pop-out link',
     await openExternally.getAttribute('href') === `http://${loopback}/second` && await openExternally.getAttribute('rel') === 'noopener noreferrer')
   await visitPreview(new URL(ledgerPath, baseUrl).href)
-  await browserPane.getByRole('alert').getByText('Open Harness in its main window.').waitFor()
-  check('the browser pane rejects Harness itself and leaves the current preview in place',
+  await browserPane.getByRole('alert').getByText('Open Buddy in its main window.').waitFor()
+  check('the browser pane rejects Buddy itself and leaves the current preview in place',
     await activeFrame.getByRole('heading', { name: 'Second preview page' }).isVisible())
   await capture('workspace-browser-address-error')
   await browserPane.getByRole('button', { name: 'Reload preview' }).click()
@@ -5405,7 +5405,7 @@ try {
   const ownedPreviewPort = join(driveRoot, 'terminal-preview-port')
   writePreviewFixture(ownedPreviewScript, ownedPreviewPort, 'Terminal development server')
   await headerTerminal.click()
-  await waitForTerminalLine('Harness test terminal')
+  await waitForTerminalLine('Buddy test terminal')
   await terminalHost.focus()
   const localTerminalUrl = `http://${loopback}/`
   const linkedTerminalUrl = `http://${loopback}/second`
@@ -5757,7 +5757,7 @@ check('uncommitted review excludes the branch commit',
 await ledgerComparison.selectOption('session')
 await ledgerChanges.getByText('1 changed file in the working tree · +1 −0', { exact: true }).waitFor()
 await headerTerminal.click()
-await waitForTerminalLine('Harness test terminal')
+await waitForTerminalLine('Buddy test terminal')
 if (screenshotDir) {
   for (const [width, height] of workspaceViewports) {
     await page.setViewportSize({ width, height })
@@ -6426,7 +6426,7 @@ await confirmRewind(confirmEdit)
 await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[data-prompt]')?.value === 'Claude rewind fixture: Keep this response.')
 await page.locator('[data-send]').click()
 await rewindMessage(5).locator('[data-edit-earlier-prompt]').waitFor()
-check('rewinding the first Claude prompt starts fresh within the same Harness thread', claudeRewinds.length === 2
+check('rewinding the first Claude prompt starts fresh within the same Buddy thread', claudeRewinds.length === 2
   && claudeRewindTurns.at(-1)?.providerSessionId === undefined
   && harness.engine.current.sessions.get(claudeRewindSession)?.providerSessionId === 'fixture-claude-rewind-5')
 

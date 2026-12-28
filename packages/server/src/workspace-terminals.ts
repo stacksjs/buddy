@@ -289,7 +289,7 @@ export class WorkspaceTerminals<Peer> {
   }
 
   private warnHistory(): void {
-    console.warn('Harness could not update saved terminal history.')
+    console.warn('Buddy could not update saved terminal history.')
   }
 
   private remove(terminal: WorkspaceTerminal<Peer>, notify = true): void {

@@ -71,7 +71,7 @@ function byRecency(left: SortablePullRequest, right: SortablePullRequest) {
 /**
  * How close a request is to being merged. Conflicts come last because nobody
  * can merge them, and a closed or merged request after the open work because
- * the question no longer applies to it. Harness reads mergeability only for
+ * the question no longer applies to it. Buddy reads mergeability only for
  * open requests, so a conflicting draft ranks with the drafts.
  */
 function readinessTier(row: SortablePullRequest) {

@@ -1,7 +1,7 @@
 /**
  * Local SQLite storage inspection and maintenance operations.
  *
- * Used by settings diagnostics and `buddy harness:storage` to report database
+ * Used by settings diagnostics and `buddy host:storage` to report database
  * footprint and safely checkpoint/vacuum SQLite state without touching
  * conversation history unless retention pruning is explicitly requested.
  */

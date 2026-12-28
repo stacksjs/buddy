@@ -39,7 +39,7 @@ export function startEnvironmentPairing(view: Window, input: string): void {
   if ('craft' in view) throw new Error('Open Settings in a browser to add an environment.')
   const url = URL.parse(input.trim())
   if (!url || !directOrigin(url.origin) || url.username || url.password || url.pathname !== '/pair' || url.search)
-    throw new Error('Enter a complete Harness pairing link.')
+    throw new Error('Enter a complete Buddy pairing link.')
   if (url.origin === view.location.origin)
     throw new Error('This link is for the environment already open.')
 
@@ -47,7 +47,7 @@ export function startEnvironmentPairing(view: Window, input: string): void {
   const id = fields.get('environment')
   const code = fields.get('code')
   if (!isEnvironmentId(id) || !code || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/u.test(code))
-    throw new Error('Enter a complete Harness pairing link.')
+    throw new Error('Enter a complete Buddy pairing link.')
   if (savedEnvironments(view).some(entry => entry.id !== id && entry.routes.includes(url.origin)))
     throw new Error('This address is already saved for a different environment. Remove that route before adding it here.')
 
@@ -209,9 +209,9 @@ export function resumeEnvironmentRoute(view: Window): RejectedEnvironmentRoute |
 export async function switchDesktopEnvironment(view: Window, value: string): Promise<void> {
   const origin = directOrigin(value)
   if (!origin) throw new Error('Enter an HTTP or HTTPS host address.')
-  if (origin === view.location.origin) throw new Error('Enter the address of another Harness host.')
+  if (origin === view.location.origin) throw new Error('Enter the address of another Buddy host.')
   const available = await firstAvailableEnvironmentRoute(view, [origin], new AbortController().signal, () => {})
-  if (!available) throw new Error('Could not reach a Harness host accepting paired devices at this address.')
+  if (!available) throw new Error('Could not reach a Buddy host accepting paired devices at this address.')
   await requestDesktopSwitch(view, desktopEnvironmentSwitchPath, { origin })
 }
 

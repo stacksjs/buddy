@@ -1,7 +1,7 @@
 /**
  * Active JS/TS runtime, typechecker, and Pantry package manager health probe.
  *
- * Surfaces whether Harness is running under the Home runtime (`home`), whether
+ * Surfaces whether Buddy is running under the Home runtime (`home`), whether
  * `home tsc` is available, and whether Pantry + lockfiles are healthy.
  */
 

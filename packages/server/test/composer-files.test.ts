@@ -15,7 +15,7 @@ import { composerFileStatus, createComposerFileActions, uploadComposerFile } fro
 
 const realFetch = globalThis.fetch
 
-interface Harness {
+interface Buddy {
   actions: ReturnType<typeof createComposerFileActions>
   files: () => ComposerDraftFile[]
   sources: Map<string, File>
@@ -23,7 +23,7 @@ interface Harness {
 }
 
 /** The island's state, as plain values. */
-function harness(overrides: { inputBlocked?: () => boolean, cache?: ComposerFileCache, initial?: ComposerDraftFile[], online?: () => boolean, queued?: (key: string) => boolean, drafting?: () => boolean } = {}): Harness {
+function harness(overrides: { inputBlocked?: () => boolean, cache?: ComposerFileCache, initial?: ComposerDraftFile[], online?: () => boolean, queued?: (key: string) => boolean, drafting?: () => boolean } = {}): Buddy {
   let held: ComposerDraftFile[] = overrides.initial ?? []
   const sources = new Map<string, File>()
   const errors: string[] = []

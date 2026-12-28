@@ -15,7 +15,7 @@
       </p>
     @endif
     @if(turn.restartedFromTurnId)<details data-restart-continuation class="mb-4 max-w-prose rounded-lg border border-black/10 text-xs text-neutral-600 dark:border-white/15 dark:text-neutral-300">
-      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Harness continued after restart</summary>
+      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Buddy continued after restart</summary>
       <p class="whitespace-pre-wrap break-words px-3 pb-3">{{ turn.prompt }}</p>
     </details>@endif
     @if(turn.modelChangeHtml)<p data-model-change class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Switched to {!! turn.modelChangeHtml !!}</p>@endif
@@ -27,7 +27,7 @@
       </p>
     @endif
     @if(!turn.automaticCompaction && !turn.restartedFromTurnId && !turn.nativeContinuationHref)<div class="sr-only">You</div>@endif
-    @if(turn.automaticCompaction)<p data-automatic-compaction class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Harness</p>@endif
+    @if(turn.automaticCompaction)<p data-automatic-compaction class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Buddy</p>@endif
     @if(!turn.restartedFromTurnId && !turn.nativeContinuationHref)
       <div data-user-prompt @if(!turn.prompt)hidden@endif @if(turn.originalPrompt)data-original-prompt="{{ turn.originalPrompt }}"@endif class="mb-4 ms-auto px-3 py-2 max-w-[90%] w-fit rounded-xl whitespace-pre-wrap break-words text-sm leading-5">@if(turn.promptHtml)<div class="transcript-markdown" data-linked-user-prompt>{!! turn.promptHtml !!}</div>@else{{ turn.prompt }}@endif</div>
     @endif
@@ -214,7 +214,7 @@
       </p>
     @endif
     @if(liveTurn.restartedFromTurnId)<details data-restart-continuation class="mb-4 max-w-prose rounded-lg border border-black/10 text-xs text-neutral-600 dark:border-white/15 dark:text-neutral-300">
-      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Harness continued after restart</summary>
+      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Buddy continued after restart</summary>
       <p class="whitespace-pre-wrap break-words px-3 pb-3">{{ liveTurn.prompt }}</p>
     </details>@endif
     @if(liveTurn.modelChangeHtml)<p data-model-change class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Switched to {!! liveTurn.modelChangeHtml !!}</p>@endif
@@ -226,7 +226,7 @@
       </p>
     @endif
     @if(!liveTurn.automaticCompaction && !liveTurn.restartedFromTurnId && !liveTurn.nativeContinuationHref)<div class="sr-only">You</div>@endif
-    @if(liveTurn.automaticCompaction)<p data-automatic-compaction class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Harness</p>@endif
+    @if(liveTurn.automaticCompaction)<p data-automatic-compaction class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Buddy</p>@endif
     @if(!liveTurn.restartedFromTurnId && !liveTurn.nativeContinuationHref)
       <div data-user-prompt @if(!liveTurn.prompt)hidden@endif @if(liveTurn.originalPrompt)data-original-prompt="{{ liveTurn.originalPrompt }}"@endif class="mb-4 ms-auto px-3 py-2 max-w-[90%] w-fit rounded-xl whitespace-pre-wrap break-words text-sm leading-5">@if(liveTurn.promptHtml)<div class="transcript-markdown" data-linked-user-prompt>{!! liveTurn.promptHtml !!}</div>@else{{ liveTurn.prompt }}@endif</div>
     @endif

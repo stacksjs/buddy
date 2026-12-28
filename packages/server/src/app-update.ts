@@ -1,4 +1,4 @@
-/** Where an installed Harness.app stands with its own updates. */
+/** Where an installed Buddy.app stands with its own updates. */
 export interface AppUpdateStatus {
   currentVersion: string
   state: 'unavailable' | 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'installing' | 'installed' | 'error'
@@ -43,13 +43,13 @@ export function appUpdateView(status: AppUpdateStatus): AppUpdateView {
     case 'unavailable': return view(status.reason || 'This copy cannot update itself.', null)
     case 'idle': return view('Look for a newer version.', 'check')
     case 'checking': return view('Checking for updates…', 'check', { busy: true })
-    case 'current': return view('Harness is up to date.', 'check')
+    case 'current': return view('Buddy is up to date.', 'check')
     case 'available': return status.selfUpdating
       ? view(`${next} is available.`, 'install')
       : view(`${next} is available. ${status.reason || 'This copy cannot update itself.'}`, 'check')
     case 'downloading': return view(`Downloading ${status.progress ? `${Math.round(Math.min(1, status.progress) * 100)}%` : 'the update'}…`, 'install', { busy: true })
     case 'installing': return view('Installing the update…', 'install', { busy: true })
-    case 'installed': return view(`${next} is installed. Agents that are working stop when Harness restarts.`, 'relaunch')
+    case 'installed': return view(`${next} is installed. Agents that are working stop when Buddy restarts.`, 'relaunch')
     case 'error': return view(status.error || 'The update could not be completed.', 'check', { failed: true })
   }
 }
@@ -59,7 +59,7 @@ export async function startAppUpdate(updater: AppUpdater, action: unknown): Prom
   const run = action === 'check' ? updater.check : action === 'install' ? updater.downloadAndInstall : action === 'relaunch' ? updater.relaunch : null
   if (!run) return null
   // The controller keeps a failure in its status, which the page reads next.
-  const running = run().catch((error: unknown) => { console.error('Harness could not update itself:', error) })
+  const running = run().catch((error: unknown) => { console.error('Buddy could not update itself:', error) })
   if (action === 'check') await running
   else await Bun.sleep(50)
   return appUpdateView(await updater.getStatus())

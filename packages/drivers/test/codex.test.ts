@@ -1024,7 +1024,7 @@ describe('codex thread parameters', () => {
 
   it('does not delegate the ask-or-not decision to the model', () => {
     // `on-request` would let Codex run whatever it considers safe without
-    // asking. Harness's contract is that the user owns that call, so an
+    // asking. Buddy's contract is that the user owns that call, so an
     // unattended session must never silently land on it.
     expect(threadStartParams({ workspacePath: WORKSPACE }).approvalPolicy).not.toBe('on-request')
   })

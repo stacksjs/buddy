@@ -1,5 +1,5 @@
 /**
- * Search threads on another Harness host.
+ * Search threads on another Buddy host.
  *
  * It is off until someone on the computer being searched creates a link for one
  * profile. The other host trades that link for a key of its own. The key only
@@ -216,7 +216,7 @@ export async function respondSearchSettings(grants: SearchGrants, hosts: SearchH
   const headers = { 'cache-control': 'private, no-store' }
   const fail = (error: string, status: number) => Response.json({ error }, { status, headers })
   const profileId = Number(url.searchParams.get('profile'))
-  if (!options.profileExists(profileId)) return fail('Choose a Harness profile.', 404)
+  if (!options.profileExists(profileId)) return fail('Choose a Buddy profile.', 404)
   const view = (extra: object = {}, status = 200) =>
     Response.json({ reachable: options.reachable, grants: grants.list(profileId), hosts: hosts.list(profileId), ...extra }, { status, headers })
   if (request.method === 'GET') return view()
@@ -240,7 +240,7 @@ export async function respondSearchSettings(grants: SearchGrants, hosts: SearchH
     catch (cause) { return cause instanceof HostSearchError ? fail(cause.message, 422) : fail('Could not save this host. Try again.', 500) }
     return view({}, 201)
   }
-  if (!options.reachable) return fail('Start Harness with remote access before letting another host search it.', 409)
+  if (!options.reachable) return fail('Start Buddy with remote access before letting another host search it.', 409)
   const origin = directOrigin(body?.address)
   if (!origin) return fail('Enter the HTTP or HTTPS address the other host uses to reach this one, without a path.', 400)
   const { code, expiresAt } = grants.invite(profileId)
@@ -277,7 +277,7 @@ export class SearchHosts {
     const { origin, environmentId, code } = parseInvitation(link)
     if (environmentId === self.environmentId) throw new HostSearchError('That link is for this host. Create it on the other one.')
     const existing = [...this.hosts.values()].find(host => host.environmentId === environmentId && host.profileId === profileId)
-    if (!existing && this.hosts.size >= MAX_HOSTS) throw new HostSearchError(`Harness can search up to ${MAX_HOSTS} other hosts.`)
+    if (!existing && this.hosts.size >= MAX_HOSTS) throw new HostSearchError(`Buddy can search up to ${MAX_HOSTS} other hosts.`)
     let response: Response
     try {
       response = await fetchWithCredential('The other host', fetch, origin + HOST_SEARCH_CONNECT_PATH, {

@@ -1,7 +1,7 @@
 {{-- Issue tracker accounts, and what each project shows. More than one account per tracker is adapted from T3 Code pull request #39179 (MIT). --}}
 <section :hidden="settingsSelection() !== 'trackers'" data-settings-pane>
   <h3 data-workspace-focus-target data-settings-section="trackers" tabindex="-1">Issue trackers</h3>
-  <p class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">Connect Linear or Jira to see and edit its issues in Harness. Issues from GitHub, GitLab, Azure DevOps, and Forgejo come from a project's own Git remotes.</p>
+  <p class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">Connect Linear or Jira to see and edit its issues in Buddy. Issues from GitHub, GitLab, Azure DevOps, and Forgejo come from a project's own Git remotes.</p>
   <p role="alert" hidden :hidden="!trackerError()" :text="trackerError()" class="mb-2 text-red-700 text-xs dark:text-red-300"></p>
   <p role="status" hidden :hidden="!trackerStatus()" :text="trackerStatus()" class="mb-2 text-xs"></p>
   <ul data-tracker-accounts aria-label="Connected accounts" class="grid gap-2 mb-3 list-none">
@@ -34,7 +34,7 @@
     <label class="grid gap-1 text-[13px]" for="tracker-token"><span :text="trackerKind() === 'jira' ? 'Jira API token' : 'Linear API key'">Linear API key</span>
       <input id="tracker-token" type="password" required maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="tracker-token-help" :value="trackerToken()" @input="trackerToken.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
     </label>
-    <p id="tracker-token-help" class="text-xs text-neutral-600 dark:text-neutral-300"><span :text="trackerKind() === 'jira' ? 'Create one without scopes at id.atlassian.com under Security, API tokens.' : 'Create one in Linear under Settings, Security and access.'">Create one in Linear under Settings, Security and access.</span> Harness keeps it in a private file on this computer. Connect the same account again to replace its key or refresh its list.</p>
+    <p id="tracker-token-help" class="text-xs text-neutral-600 dark:text-neutral-300"><span :text="trackerKind() === 'jira' ? 'Create one without scopes at id.atlassian.com under Security, API tokens.' : 'Create one in Linear under Settings, Security and access.'">Create one in Linear under Settings, Security and access.</span> Buddy keeps it in a private file on this computer. Connect the same account again to replace its key or refresh its list.</p>
     <button type="submit" :disabled="trackerBusy() || !trackerToken().trim()" class="justify-self-start px-3 min-h-11 text-[13px] font-medium border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Connect</button>
   </form>
   <div hidden :hidden="!trackers().accounts.length && !shownTeams().length">
@@ -69,5 +69,5 @@
       <button type="submit" :disabled="trackerBusy() || !trackerProject() || !trackerTeam()" class="justify-self-start px-3 min-h-11 text-[13px] font-medium border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Show issues</button>
     </form>
   </div>
-  <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Connect issue trackers on the Harness host.</p>
+  <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Connect issue trackers on the Buddy host.</p>
 </section>

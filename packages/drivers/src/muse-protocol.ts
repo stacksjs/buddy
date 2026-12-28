@@ -1,5 +1,5 @@
 /**
- * How Muse Code's models, approvals, and questions map to Harness.
+ * How Muse Code's models, approvals, and questions map to Buddy.
  *
  * Ported from packages/provider-muse/src/server/{modelCatalog,protocol,adapter}.ts
  * in T3 Code at 54edf6af83e72fefa86c2977afdd762b9075101c. See T3CODE-LICENSE.md.
@@ -55,7 +55,7 @@ const scopes: Record<string, ApprovalScope> = { once: 'once', session: 'session'
 const CHOICE_ID = 'muse:'
 
 /**
- * The choices Muse offered, in Harness's terms.
+ * The choices Muse offered, in Buddy's terms.
  *
  * A choice with an unknown effect is left out rather than shown under a wrong
  * label. Shell approvals offer `abort` instead of `denied`, so it stands in for

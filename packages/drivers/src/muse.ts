@@ -3,7 +3,7 @@
  *
  * Muse has no ACP mode, so this maps its own session protocol to provider
  * events. Three rules shape the code:
- * - Only the turn Harness started ends the Harness turn. Muse can start turns
+ * - Only the turn Buddy started ends the Buddy turn. Muse can start turns
  *   of its own, for example when a sub-agent finishes, and those are followed
  *   but never treated as ours.
  * - Reported cost is a running total for the session, so a turn is charged the
@@ -604,7 +604,7 @@ export class MuseInstance implements ProviderInstance {
   }
 
   private showApproval(approval: MuseApprovalRequest): void {
-    if (!approval.choices.length) return this.fail('Muse Code asked for an approval Harness cannot show.')
+    if (!approval.choices.length) return this.fail('Muse Code asked for an approval Buddy cannot show.')
     approval.shown = true
     this.queue!.push({
       type: 'approval-request', requestId: approval.requestId, toolName: approval.toolName, args: approval.args, choices: approval.choices,

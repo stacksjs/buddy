@@ -22,7 +22,7 @@ const state = (cookies: ReturnType<typeof cookie>[], stored: Record<string, stri
   ({ cookies, origins: [{ origin, localStorage: Object.entries(stored).map(([name, value]) => ({ name, value })) }] })
 const names = async (owner: number) => (await profiles.list(owner)).profiles.map(({ name }) => name)
 
-test('each profile and each Harness profile keeps its own data, and Private keeps none', async () => {
+test('each profile and each Buddy profile keeps its own data, and Private keeps none', async () => {
   const admin = await profiles.add(1, '  Admin   user ')
   expect(await names(1)).toEqual(['Default', 'Admin user', 'Private'])
   expect(await names(2)).toEqual(['Default', 'Private'])
@@ -177,7 +177,7 @@ test.skipIf(!executable)('a preview stays signed in after it closes, and only in
     await profiles.clear(1, admin.id)
     await browser.discardProfile(1, admin.id)
     expect(await visit(admin.id, 'ada', false)).toEqual(nothing)
-    // Closing Harness keeps what is open.
+    // Closing Buddy keeps what is open.
     await browser.stop()
     expect((await profiles.read(1, admin.id, server.url))?.cookies).toMatchObject([{ name: 'user', value: 'ada' }])
   }

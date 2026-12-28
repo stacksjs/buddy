@@ -7,7 +7,7 @@ import { isEnvironmentId } from './direct-environment'
 
 /** The machine's own name, for a host that was not given one. */
 export function environmentLabel(): string {
-  return hostname().trim() || 'Harness host'
+  return hostname().trim() || 'Buddy host'
 }
 
 async function loadId(path: string): Promise<string> {

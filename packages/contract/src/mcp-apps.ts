@@ -64,7 +64,7 @@ export function readMcpAppSites(value: unknown): McpAppSites {
   return sites
 }
 
-/** The policy the page is served with. Anything the server did not name is refused, Harness included. */
+/** The policy the page is served with. Anything the server did not name is refused, Buddy included. */
 export function mcpAppPolicy({ connect = [], resource = [], frame = [], base = [] }: McpAppSites): string {
   const list = (sites: string[]) => sites.length ? ' ' + sites.join(' ') : ''
   return [

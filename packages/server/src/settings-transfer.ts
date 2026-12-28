@@ -43,8 +43,8 @@ export function readSettingsFile(text: string, current: HostSettings): { host: P
     try { file = JSON.parse(text) }
     catch { /* Reported below with every other unusable file. */ }
   }
-  if (!file || typeof file !== 'object' || file.format !== FORMAT) throw new Error('This is not a Harness settings file.')
-  if (file.version !== 1) throw new Error('This settings file is from a newer version of Harness. Update Harness, then try again.')
+  if (!file || typeof file !== 'object' || file.format !== FORMAT) throw new Error('This is not a Buddy settings file.')
+  if (file.version !== 1) throw new Error('This settings file is from a newer version of Buddy. Update Buddy, then try again.')
   const { appearance, diffColors: colors, stored } = file.device ?? {}
   // A name belongs to one machine, so a file never carries it to another.
   const { hostName: _, ...host } = acceptedSettings(file.host)

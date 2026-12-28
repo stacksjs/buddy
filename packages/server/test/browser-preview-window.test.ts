@@ -105,7 +105,7 @@ test('destroys a child that opens after the owning pane closes', async () => {
   expect(calls).toEqual(['closed', 'destroy ' + name])
 })
 
-test('rejects a Harness address and cleans up listeners on native rejection', async () => {
+test('rejects a Buddy address and cleans up listeners on native rejection', async () => {
   const { bridge, calls, listeners, launch, options } = fixture()
   const signal = new AbortController().signal
   await expect(openPreviewWindow(bridge, owner, owner, async () => image, signal, () => calls.push('closed'))).rejects.toThrow()

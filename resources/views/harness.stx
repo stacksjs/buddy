@@ -127,7 +127,7 @@ export const archivedThreads = (profiles.find(profile => String(profile.id) === 
 
 export const hasProfiles = profiles.length > 0
 export const turns = activeSession ? activeSession.turns : []
-export const sessionTitle = activeSession ? (activeSession.title || `Session ${activeSession.id}`) : (draftProject || draftWithoutProject ? 'New thread' : 'Harness')
+export const sessionTitle = activeSession ? (activeSession.title || `Session ${activeSession.id}`) : (draftProject || draftWithoutProject ? 'New thread' : 'Buddy')
 export const sessionState = activeSession ? activeSession.state : 'idle'
 export const initialSessionError = activeSession?.lastError || ''
 export const initialSessionNotices = activeSession?.notices || []
@@ -350,7 +350,7 @@ defineClientPayload({
       <div data-brand-bar class="flex gap-2 items-center h-11 px-3">
         <a href="/" class="flex gap-2 items-center min-w-0 font-semibold text-sm">
           <span class="inline-block size-4 i-hugeicons-command-line" aria-hidden="true"></span>
-          Harness
+          Buddy
         </a>
         <button type="button" data-sidebar-close ref="sidebarCloseBox" @click="toggleSidebar" aria-label="Close navigation" aria-controls="harness-sidebar" :aria-keyshortcuts="shortcutKeys('sidebar.toggle') || null" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-sidebar-left" aria-hidden="true"></span>
@@ -588,7 +588,7 @@ defineClientPayload({
             <span data-workspace-menu-icon :hidden="wideWorkspace()" class="size-4 i-hugeicons-more-horizontal" aria-hidden="true"></span>
           </button>
         @endif
-        <button type="button" data-feedback-trigger @click="toggleFeedbackPanel" :aria-expanded="feedbackOpen() ? 'true' : 'false'" aria-label="Send feedback about Harness" title="Send feedback about Harness" class="harness-icon-button">
+        <button type="button" data-feedback-trigger @click="toggleFeedbackPanel" :aria-expanded="feedbackOpen() ? 'true' : 'false'" aria-label="Send feedback about Buddy" title="Send feedback about Buddy" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-message-question" aria-hidden="true"></span>
         </button>
         <button type="button" data-account-button data-header-settings :title="settingsShortcutTitle()" aria-label="Settings" @click="openSettings" class="harness-icon-button">
@@ -1273,7 +1273,7 @@ defineClientPayload({
     <form class="flex flex-col gap-4 p-5" @submit.prevent="registerProject">
       <div class="flex flex-col gap-1">
         <h2 id="project-dialog-heading" class="text-[17px] font-semibold">Add project</h2>
-        <p class="text-[13px] text-neutral-600 dark:text-neutral-300">Enter the absolute path of a folder on the computer running Harness.</p>
+        <p class="text-[13px] text-neutral-600 dark:text-neutral-300">Enter the absolute path of a folder on the computer running Buddy.</p>
       </div>
       <div class="flex flex-col gap-2">
         <label for="project-folder" class="text-[13px] font-medium">Folder path</label>
@@ -1718,7 +1718,7 @@ defineClientPayload({
         </li>
       </ul>
       <p data-repository-status role="status" :hidden="!projectRepositoryStatus()" :text="projectRepositoryStatus()" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-300"></p>
-      <p data-repository-layout :hidden="!projectRepositoryLayout()" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-300">This project lays its own worktrees out with the command in its t3.json, so a thread here starts from the Harness host.</p>
+      <p data-repository-layout :hidden="!projectRepositoryLayout()" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-300">This project lays its own worktrees out with the command in its t3.json, so a thread here starts from the Buddy host.</p>
       <div data-profile-settings @if(!profileSettingsId)hidden@endif class="mt-6">
         <h4 class="mb-2 font-medium text-[13px]">Profile</h4>
         <form @submit.prevent="renameProfile" class="flex flex-wrap gap-2 items-end mb-3">
@@ -1729,7 +1729,7 @@ defineClientPayload({
           <button type="submit" :disabled="profileBusy() || !profileNameDraft().trim() || profileNameDraft().trim() === profileName()" class="px-3 min-h-11 text-[12px] border border-black/10 rounded-md dark:border-white/15">Rename</button>
         </form>
         <button type="button" data-delete-profile @click="deleteProfile" :disabled="profileBusy()" class="px-3 min-h-11 text-[12px] text-red-700 dark:text-red-300 border border-red-500/40 rounded-md">Delete profile</button>
-        <p class="mt-2 text-[12px] text-neutral-600 dark:text-neutral-300">Deleting removes its threads and accounts from Harness. Project folders stay on disk.</p>
+        <p class="mt-2 text-[12px] text-neutral-600 dark:text-neutral-300">Deleting removes its threads and accounts from Buddy. Project folders stay on disk.</p>
         <p data-profile-error role="alert" hidden :hidden="!profileError()" :text="profileError()" class="mt-2 text-[12px] text-red-700 dark:text-red-300"></p>
       </div>
       </section>
@@ -1748,7 +1748,7 @@ defineClientPayload({
           </div>
         </div>
         <p :hidden="!permissionCeiling" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300" :text="permissionCeilingLabel()"></p>
-        <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Change default permissions on the Harness host.</p>
+        <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Change default permissions on the Buddy host.</p>
         <h4 class="mb-2 mt-4 font-medium text-[13px]">Inactive threads</h4>
         <div data-settings-fields>
           <label data-settings-field for="settings-auto-settle" class="min-h-11 cursor-pointer">
@@ -1876,7 +1876,7 @@ defineClientPayload({
                 <span class="shrink-0 text-neutral-600 text-xs dark:text-neutral-300" :text="account.stateText"></span>
               </span>
             </summary>
-            <p :if="!canEditProviderAccounts()" class="mt-1 text-neutral-600 text-xs dark:text-neutral-300">Change these settings on the Harness host.</p>
+            <p :if="!canEditProviderAccounts()" class="mt-1 text-neutral-600 text-xs dark:text-neutral-300">Change these settings on the Buddy host.</p>
             <fieldset :disabled="!canEditProviderAccounts()" class="pb-3 min-w-0 border-0">
               <label class="grid gap-1 mt-2">
                 <span class="font-medium">Compact idle threads</span>
@@ -2153,7 +2153,7 @@ defineClientPayload({
             <p class="mb-3 text-[12px] opacity-60">Pairing needs the server started with <code>--remote</code>.</p>
           @endif
         @else
-          <p class="mb-3 text-[12px] opacity-60">Manage paired devices on the Harness host.</p>
+          <p class="mb-3 text-[12px] opacity-60">Manage paired devices on the Buddy host.</p>
         @endif
         @include('../partials/harness-outside-agents')
       </section>
@@ -2191,10 +2191,10 @@ defineClientPayload({
             <div hidden :hidden="desktopEnvironmentKind() !== 'ssh'" class="grid gap-2">
               <label for="desktop-ssh-host" class="font-medium text-[13px]">SSH host or alias</label>
               <input id="desktop-ssh-host" name="host" type="text" placeholder="user@research-box" autocomplete="off" autocapitalize="none" spellcheck="false" :required="desktopEnvironmentKind() === 'ssh'" :disabled="desktopEnvironmentKind() !== 'ssh' || desktopEnvironmentPending()" class="px-3 py-2 min-w-0 text-[13px] bg-neutral-50 dark:bg-neutral-950 border border-black/15 rounded-md dark:border-white/20">
-              <label for="desktop-ssh-project" class="font-medium text-[13px]">Remote Harness project (optional)</label>
+              <label for="desktop-ssh-project" class="font-medium text-[13px]">Remote Buddy project (optional)</label>
               <input id="desktop-ssh-project" name="project" type="text" placeholder="/srv/harness" aria-describedby="desktop-ssh-project-help" autocomplete="off" autocapitalize="none" spellcheck="false" :disabled="desktopEnvironmentKind() !== 'ssh' || desktopEnvironmentPending()" class="px-3 py-2 min-w-0 text-[13px] bg-neutral-50 dark:bg-neutral-950 border border-black/15 rounded-md dark:border-white/20">
-              <p id="desktop-ssh-project-help" class="text-neutral-600 text-xs dark:text-neutral-300">Provide an initialized project to start Harness if the remote host is stopped. Its pairing code appears in the launcher terminal.</p>
-              <label for="desktop-ssh-port" class="font-medium text-[13px]">Remote Harness port</label>
+              <p id="desktop-ssh-project-help" class="text-neutral-600 text-xs dark:text-neutral-300">Provide an initialized project to start Buddy if the remote host is stopped. Its pairing code appears in the launcher terminal.</p>
+              <label for="desktop-ssh-port" class="font-medium text-[13px]">Remote Buddy port</label>
               <input id="desktop-ssh-port" name="port" type="number" inputmode="numeric" value="3789" min="1" max="65535" :required="desktopEnvironmentKind() === 'ssh'" :disabled="desktopEnvironmentKind() !== 'ssh' || desktopEnvironmentPending()" class="px-3 py-2 w-28 text-[13px] bg-neutral-50 dark:bg-neutral-950 border border-black/15 rounded-md dark:border-white/20">
             </div>
             <button type="submit" :disabled="desktopEnvironmentPending()" class="justify-self-start px-3 min-h-11 text-[12px] border border-black/15 rounded-md dark:border-white/20">Restart with remote host</button>
@@ -2202,7 +2202,7 @@ defineClientPayload({
             <p role="alert" hidden :hidden="!desktopEnvironmentError()" :text="desktopEnvironmentError()" class="text-red-700 text-xs dark:text-red-300"></p>
           </form>
         @endif
-        <p :hidden="environmentBrowserReady() || desktopEnvironmentReady()" class="text-sm">Open Harness in a browser to manage saved environments.</p>
+        <p :hidden="environmentBrowserReady() || desktopEnvironmentReady()" class="text-sm">Open Buddy in a browser to manage saved environments.</p>
         <div hidden :hidden="!environmentBrowserReady()">
           <form @submit="addSavedEnvironment" class="grid gap-2 mb-4">
             <label for="environment-pairing-link" class="font-medium text-[13px]">Pairing link</label>
@@ -2259,7 +2259,7 @@ defineClientPayload({
             <label for="host-usage-limit-resume" class="flex flex-col gap-3 items-start sm:flex-row sm:items-center sm:justify-between p-3 text-sm">
               <span>
                 <span class="block font-medium">Continue threads when a usage limit resets</span>
-                <span id="host-usage-limit-resume-help" class="block mt-1 text-neutral-600 text-xs dark:text-neutral-300">When an agent says when its limit resets, Harness asks it to carry on at that time. You can still choose for each thread.</span>
+                <span id="host-usage-limit-resume-help" class="block mt-1 text-neutral-600 text-xs dark:text-neutral-300">When an agent says when its limit resets, Buddy asks it to carry on at that time. You can still choose for each thread.</span>
               </span>
               <input id="host-usage-limit-resume" type="checkbox" class="shrink-0 size-5 accent-neutral-900 dark:accent-neutral-100"
                 aria-label="Continue threads when a usage limit resets" aria-describedby="host-usage-limit-resume-help" :checked="settings().resumeAfterUsageLimit"
@@ -2292,7 +2292,7 @@ defineClientPayload({
             <label class="flex flex-col gap-3 items-start p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
               <span>
                 <span class="block font-medium">Keep awake while agents work</span>
-                <span id="host-keep-awake-help" class="block mt-1 text-neutral-600 text-xs dark:text-neutral-300">Prevent idle sleep on the Harness host while a turn runs. Normal sleep resumes shortly after the last turn finishes.</span>
+                <span id="host-keep-awake-help" class="block mt-1 text-neutral-600 text-xs dark:text-neutral-300">Prevent idle sleep on the Buddy host while a turn runs. Normal sleep resumes shortly after the last turn finishes.</span>
               </span>
               <input type="checkbox" class="size-5 shrink-0 accent-neutral-900 dark:accent-neutral-100" ref="keepAwakeInputBox"
                 aria-label="Keep awake while agents work" aria-describedby="host-keep-awake-help"
@@ -2304,7 +2304,7 @@ defineClientPayload({
               class="mx-3 mb-3 px-3 min-h-11 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Reset keep-awake preference</button>
           </div>
           <p :hidden="sleepInhibitorAvailable" class="text-neutral-600 text-xs dark:text-neutral-300">This host has no supported sleep inhibitor.</p>
-          <p :hidden="canChangePermissions || !sleepInhibitorAvailable" class="text-neutral-600 text-xs dark:text-neutral-300">Change this preference on the Harness host.</p>
+          <p :hidden="canChangePermissions || !sleepInhibitorAvailable" class="text-neutral-600 text-xs dark:text-neutral-300">Change this preference on the Buddy host.</p>
         </fieldset>
         @if(canLaunchWorkspaceEditor)
           <fieldset data-settings-storage class="mt-5 p-0 border-0">
@@ -2341,7 +2341,7 @@ defineClientPayload({
           @if(appUpdate)
             <div data-app-update class="flex flex-wrap gap-3 items-center justify-between mb-4 py-2">
               <div class="flex-1 min-w-0">
-                <p class="m-0 font-medium text-sm">Harness {{ appUpdate.version }}</p>
+                <p class="m-0 font-medium text-sm">Buddy {{ appUpdate.version }}</p>
                 <p role="status" :data-failed="appUpdateState().failed ? 'true' : null" :text="appUpdateState().sentence" class="mb-0 mt-1 text-neutral-600 text-xs dark:text-neutral-300">{{ appUpdate.sentence }}</p>
               </div>
               <button type="button" :hidden="!appUpdateState().action" :disabled="appUpdateState().busy" @click="continueAppUpdate" :text="appUpdateState().label"
@@ -3440,7 +3440,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     if (!result) return
     const { hostname } = new URL(result.address)
     const local = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
-    shareStatus.set(local ? 'Link created. It only opens on this computer until Harness has an address others can reach. See Access in Settings.' : 'Link created. Anyone with it can read this thread.')
+    shareStatus.set(local ? 'Link created. It only opens on this computer until Buddy has an address others can reach. See Access in Settings.' : 'Link created. Anyone with it can read this thread.')
     void shareLink(target, result.address, 'Shared link copied.')
   }
 
@@ -4218,7 +4218,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     return permission === 'granted' ? 'Notifications are allowed.'
       : permission === 'denied' ? 'Enable notifications in your browser or system settings.'
       : permission === 'unavailable' ? 'Notifications are unavailable on this client.'
-      : 'Allow notifications to receive alerts when Harness is in the background.'
+      : 'Allow notifications to receive alerts when Buddy is in the background.'
   })
   effect(() => {
     const inApp = inAppThreadNotices()
@@ -7775,7 +7775,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       return {
         ...option,
         disabled: Boolean(locked || !available || option.restricted),
-        note: option.restricted ? 'Restricted by the Harness host' : !available ? 'Unavailable for this provider' : '',
+        note: option.restricted ? 'Restricted by the Buddy host' : !available ? 'Unavailable for this provider' : '',
       }
     })
   })
@@ -7793,7 +7793,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   }
 
   function permissionCeilingLabel() {
-    return permissionCeiling ? 'The Harness host limits permissions to ' + permissionLabel(permissionCeiling) + '.' : ''
+    return permissionCeiling ? 'The Buddy host limits permissions to ' + permissionLabel(permissionCeiling) + '.' : ''
   }
 
   function draftPermissionInput(driver) {
@@ -8632,7 +8632,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const agentLoginStatus = derived(() => {
     if (agentLoginPhase() === 'failed') return agentLoginMessage()
     if (agentLoginPhase() === 'finished') return 'The sign-in command finished.'
-    return agentLoginPhase() === 'running' ? 'Follow the steps above. This runs on the Harness host.' : 'Starting...'
+    return agentLoginPhase() === 'running' ? 'Follow the steps above. This runs on the Buddy host.' : 'Starting...'
   })
   let agentLogin
 
@@ -8719,7 +8719,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     link.href = '/usage?' + query
   }
 
-  const storageStatus = state('Checking how much space Harness uses…')
+  const storageStatus = state('Checking how much space Buddy uses…')
   const storageBusy = state(false)
   const settingsFileInput = useRef('settingsFileInputBox')
   const settingsFileError = state('')
@@ -8742,7 +8742,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   async function readStorage(before = '') {
     try {
       const { storage } = await requestStorage()
-      storageStatus.set(before + 'Harness uses ' + byteSize(storage.totalBytes) + ' on this host, '
+      storageStatus.set(before + 'Buddy uses ' + byteSize(storage.totalBytes) + ' on this host, '
         + byteSize(storage.attachmentsBytes) + ' of it attachments. Threads and attachments are kept.')
     }
     catch (error) { storageStatus.set(before + error.message) }
@@ -8789,7 +8789,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       if (device.diffColors) writeDiffColorScheme(input.ownerDocument, device.diffColors)
       if (device.appearance) appearancePreference.set(device.appearance)
       if (changesHost && !canChangePermissions) {
-        settingsFileStatus.set('Imported this device\'s preferences. Import the file on the Harness host to change its settings too.')
+        settingsFileStatus.set('Imported this device\'s preferences. Import the file on the Buddy host to change its settings too.')
         return
       }
       // The page read these preferences when it opened, so it opens again with the new ones.
@@ -9202,7 +9202,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       enabled,
     })
     desktop()?.menu?.set({ menus: [
-      { label: 'harness', items: [
+      { label: 'Buddy', items: [
         { id: 'about', label: 'About harness', role: 'about' },
         { separator: true },
         { id: 'settings', label: 'Settings…', shortcut: bindings ? keyboard?.craftShortcut(bindings['settings.open']) : 'cmd+,' },
@@ -9322,11 +9322,11 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   async function readAppUpdate(init) {
     const response = await fetch('/desktop/update', init)
     const result = await response.json().catch(() => null)
-    if (!response.ok || !result) throw new Error(result?.error || 'Could not reach Harness.')
+    if (!response.ok || !result) throw new Error(result?.error || 'Could not reach Buddy.')
     return result
   }
   function failAppUpdate(error) {
-    appUpdateState.set({ ...appUpdateState(), action: 'check', label: 'Check for updates', busy: false, failed: true, sentence: error.message || 'Could not update Harness.' })
+    appUpdateState.set({ ...appUpdateState(), action: 'check', label: 'Check for updates', busy: false, failed: true, sentence: error.message || 'Could not update Buddy.' })
   }
   let appUpdatePoll
   function showAppUpdate(next) {
@@ -9337,7 +9337,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   async function continueAppUpdate() {
     const { action, sentence, busy } = appUpdateState()
     if (!action || busy) return
-    appUpdateState.set({ ...appUpdateState(), busy: true, failed: false, sentence: action === 'relaunch' ? 'Restarting Harness…' : sentence })
+    appUpdateState.set({ ...appUpdateState(), busy: true, failed: false, sentence: action === 'relaunch' ? 'Restarting Buddy…' : sentence })
     try {
       const next = await readAppUpdate({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) })
       // A restart ends this page, so there is nothing further to ask.
@@ -9661,7 +9661,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   }
 
   async function disconnectTracker(account) {
-    if (await stxConfirm(`Remove ${accountLabel(account)}? Its issues leave every project, and Harness deletes the saved key.`, { confirmText: 'Remove account', cancelText: 'Keep account' })
+    if (await stxConfirm(`Remove ${accountLabel(account)}? Its issues leave every project, and Buddy deletes the saved key.`, { confirmText: 'Remove account', cancelText: 'Keep account' })
       && await changeIssueTrackers('DELETE', undefined, account.id)) trackerStatus.set('Account removed.')
   }
 
@@ -9688,7 +9688,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const mcpSecretStatus = state('')
   const emptyMcpForm = { name: '', transport: 'stdio', target: '', values: '' }
   const mcpForm = state(emptyMcpForm)
-  const mcpValuesHelp = 'Write ${NAME} for a value set on the host, or op:// for one in 1Password. Harness then keeps the reference, not the secret.'
+  const mcpValuesHelp = 'Write ${NAME} for a value set on the host, or op:// for one in 1Password. Buddy then keeps the reference, not the secret.'
   const mcpValuesExample = () => mcpForm().transport === 'stdio' ? 'GITHUB_TOKEN=${GITHUB_TOKEN}' : 'Authorization: Bearer ${API_TOKEN}'
   const patchMcpForm = (field, value) => mcpForm.set({ ...mcpForm(), [field]: value })
 
@@ -9788,7 +9788,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     threadSkillStatus.set(threadSkills().length ? '' : 'Loading skills.')
     try {
       const [response] = await Promise.all([fetch('/threads/commands?session=' + sessionId), loadAgentDetails()])
-      if (!response.ok) throw new Error('Harness could not list the skills. Try again.')
+      if (!response.ok) throw new Error('Buddy could not list the skills. Try again.')
       const { skills = [] } = await response.json()
       const commands = composerProviders().find(account => account.value === activeDriverValue())?.commands || []
       const described = commands.filter(command => command.prefix === '$' || skills.includes(command.name))
@@ -9839,7 +9839,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     // part people forget a profile is holding.
     const threads = profileThreadCount === 1 ? '1 thread' : profileThreadCount + ' threads'
     const projects = profileProjectCount === 1 ? '1 project' : profileProjectCount + ' projects'
-    const confirmed = await stxConfirm(`Delete ${profileName()}? This removes ${threads} and ${projects} from Harness and cannot be undone. Your project folders stay on disk.`,
+    const confirmed = await stxConfirm(`Delete ${profileName()}? This removes ${threads} and ${projects} from Buddy and cannot be undone. Your project folders stay on disk.`,
       { confirmText: 'Delete profile', cancelText: 'Keep profile' })
     if (!confirmed || !await changeProfile({ type: 'profile.delete' }, 'Could not delete this profile.')) return
     navigate('/')
@@ -10796,7 +10796,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const response = await fetch('/workspace-editor?' + new URLSearchParams({ ...scope, ...params }), { method, signal })
     if (response.status === 204) return null
     const result = await response.json()
-    if (!response.ok) throw new Error(result.error || 'Could not reach the editor on the Harness host.')
+    if (!response.ok) throw new Error(result.error || 'Could not reach the editor on the Buddy host.')
     return result
   }
 
@@ -10837,7 +10837,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       editorChoices.set(choices)
     }
     catch (error) {
-      if (editorTarget() === target) editorError.set(error.message || 'Could not find editors on the Harness host.')
+      if (editorTarget() === target) editorError.set(error.message || 'Could not find editors on the Buddy host.')
     }
     finally { editorBusy.set(false) }
     await nextTick()
@@ -12121,7 +12121,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const label = prompt.pullRequest ? prompt.repository + '#' + prompt.pullRequest.split('/').at(-1) : ''
     const title = canCheckOut ? 'Check out ' + label + '?' : prompt.pullRequest ? 'Open pull request' : 'Open linked prompt'
     const detail = canCheckOut ? 'This creates an isolated worktree in ' + project.name + ' and runs any configured setup.'
-      : prompt.pullRequest && project ? 'Check out this pull request from the Harness host.'
+      : prompt.pullRequest && project ? 'Check out this pull request from the Buddy host.'
         : project ? 'Open a draft in ' + project.name + '.' : prompt.repository + ' is unavailable on this host.'
     showLinkedPrompt({ title, detail, prompt, newThread, project, canCheckOut, rawText, canClone: projectCloneAllowed && !project && prompt.issue?.tracker !== 'gitlab' })
   }
@@ -12420,7 +12420,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         draftRepositoryKeys.set(Array.isArray(saved?.repositories) ? keys.filter(key => saved.repositories.includes(key)) : keys.length <= 8 ? keys : [])
         draftBaseBranch.set(typeof saved?.baseBranch === 'string' ? saved.baseBranch : '')
         draftWorktreeLoad.set(options.canStartWorktree ? '' : options.requiresProjectCommand
-          ? 'Start this project’s worktree from the Harness host.'
+          ? 'Start this project’s worktree from the Buddy host.'
           : 'No Git repositories were found in this project.')
       })
     }
@@ -13995,7 +13995,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       let editorErrorMessage = ''
       if (edit) {
         try { if (await launchTerminalEditor(target, request.signal, terminalHost)) return }
-        catch (error) { editorErrorMessage = error.message || 'Could not open the editor on the Harness host.' }
+        catch (error) { editorErrorMessage = error.message || 'Could not open the editor on the Buddy host.' }
         if (request.signal.aborted || !termOpen() || !terminalHost.isConnected) return
       }
       if (terminalKeyboardOpen()) toggleTerminalKeyboard()

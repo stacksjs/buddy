@@ -2,7 +2,7 @@ import type { PreviewBrowserProfileList } from './preview-browser-profiles'
 
 export interface BrowserProfileView extends PreviewBrowserProfileList { available: boolean }
 
-/** Read a Harness profile's browser profiles, or make one change and read them after it. */
+/** Read a Buddy profile's browser profiles, or make one change and read them after it. */
 export async function browserProfiles(profile: number, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET',
   body?: { name?: string, selected?: boolean }, id?: string, keep = false): Promise<BrowserProfileView> {
   const query = new URLSearchParams({ profile: String(profile), ...(id ? { id } : {}), ...(keep ? { keep: '1' } : {}) })

@@ -20,7 +20,7 @@ describe('app updates', () => {
     expect(step({ state: 'available', version: '1.1.0' })).toEqual(['install', false, 'Version 1.1.0 is available.'])
     expect(step({ state: 'downloading', progress: 0.424 })).toEqual(['install', true, 'Downloading 42%…'])
     expect(step({ state: 'installed', version: '1.1.0' })[0]).toBe('relaunch')
-    expect(step({ state: 'unavailable', reason: 'Move Harness to Applications.' })).toEqual([null, false, 'Move Harness to Applications.'])
+    expect(step({ state: 'unavailable', reason: 'Move Buddy to Applications.' })).toEqual([null, false, 'Move Buddy to Applications.'])
   })
 
   it('never offers to install where the app cannot replace itself', () => {

@@ -1,5 +1,5 @@
 /**
- * Drive Harness with an installed Pi CLI and a loopback-only fixture model.
+ * Drive Buddy with an installed Pi CLI and a loopback-only fixture model.
  *
  * HARNESS_PI_BINARY=/absolute/path/to/pi HARNESS_SCREENSHOT_DIR=/tmp/harness-pi \
  *   bun --config=/dev/null scripts/drive-pi.ts
@@ -64,7 +64,7 @@ const server = Bun.serve({
     const recall = prompt.includes('Recall the compacted marker.')
     const streamingUsage = prompt.includes('Stream a context sample.')
     const restarting = prompt.includes(restartPrompt)
-    const recovered = prompt.includes('The Harness host restarted and interrupted')
+    const recovered = prompt.includes('The Buddy host restarted and interrupted')
     if (restarting || recovered) restartRequests.push(JSON.stringify(body.messages))
     const autoCompactionTrigger = prompt.includes('Trigger automatic context compaction.')
     if (autoCompactionTrigger && !compacting) autoCompactionPending = true
@@ -383,7 +383,7 @@ async function verifyPi(): Promise<void> {
   await card.getByRole('button', { name: 'Decline', exact: true }).click()
   assert.deepEqual(await completeExtension('harness-timeout'), {})
   assert.equal(endpointCalls, 6, 'Extension commands should settle without sending a model request')
-  assert.ok(!JSON.stringify(host.engine.current.sessions.get(sessionId)).includes('Review item 2'), 'A private answer must stay out of the Harness transcript')
+  assert.ok(!JSON.stringify(host.engine.current.sessions.get(sessionId)).includes('Review item 2'), 'A private answer must stay out of the Buddy transcript')
   await page.reload()
   await page.locator('[data-question-activity]').filter({ hasText: 'Edit handoff notes' }).getByText('Edit handoff notes', { exact: true }).waitFor()
 

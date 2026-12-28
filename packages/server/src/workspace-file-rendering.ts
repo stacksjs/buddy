@@ -51,7 +51,7 @@ export function rendersAsDocument(path: string): boolean {
 /** The largest notebook or book opened as a document. A chart alone can pass the source limit. */
 export const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024
 
-/** The body Harness writes for a Markdown, notebook, or EPUB file, in a page of its own. */
+/** The body Buddy writes for a Markdown, notebook, or EPUB file, in a page of its own. */
 export function renderWorkspaceDocument(path: string, bytes: Uint8Array, source: string | null): string {
   const body = isEpubFilePath(path) ? epub(bytes)
     : source === null ? '<p>This file is not readable text.</p>'

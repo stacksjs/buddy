@@ -1,7 +1,7 @@
 /**
  * Portable thread export (Markdown + versioned JSON) and validated import.
  *
- * Allows archiving, sharing, or migrating Harness conversations across
+ * Allows archiving, sharing, or migrating Buddy conversations across
  * workspaces without losing turn structure, tool summaries, or cost totals.
  */
 
@@ -145,7 +145,7 @@ export function buildThreadExportBundle(input: ThreadExportInput, now = new Date
   }
 }
 
-/** A thread as Harness holds it, ready to save or share. */
+/** A thread as Buddy holds it, ready to save or share. */
 export function exportThread(session: SessionState, workspacePath?: string, now?: Date): ExportedThreadBundle {
   return buildThreadExportBundle({
     id: session.id,

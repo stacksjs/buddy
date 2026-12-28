@@ -271,7 +271,7 @@ export async function respondEvents(hub: MilestoneHub, reader: MilestoneReader, 
   const { name, cursor = null, maxAgeMs, maxEvents = 100, heartbeatMs, ttlMs } = params
   if (request.headers.get('mcp-name') !== name)
     return reply({ error: { code: -32020, message: 'The Mcp-Name header must match the event name.' } }, 400)
-  if (typeof name !== 'string' || !Object.hasOwn(milestoneTypes, name)) return refuse(-32023, 'Harness has no such event.', { kind: 'event' })
+  if (typeof name !== 'string' || !Object.hasOwn(milestoneTypes, name)) return refuse(-32023, 'Buddy has no such event.', { kind: 'event' })
   const args = params.arguments ?? {}
   const ids = args?.thread_ids
   const whole = (value: unknown, least: number) => value === undefined || (Number.isSafeInteger(value) && Number(value) >= least)

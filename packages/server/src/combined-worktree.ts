@@ -135,7 +135,7 @@ export async function openCombinedWorktree(intent: CombinedWorktreeIntent, mode:
   const create = mode === true
   const recover = typeof mode === 'string'
   if (create && intent.layout && !authorize())
-    throw new Error('This project uses a worktree layout command. Start its first turn from the trusted Harness host.')
+    throw new Error('This project uses a worktree layout command. Start its first turn from the trusted Buddy host.')
   try {
     const restorePaths = recover && authorize() && !intent.layout
     const root = await ownedRoot(intent, create || restorePaths)

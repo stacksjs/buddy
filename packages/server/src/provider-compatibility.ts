@@ -1,5 +1,5 @@
 /**
- * Whether the installed provider CLI is a version Harness can actually drive.
+ * Whether the installed provider CLI is a version Buddy can actually drive.
  *
  * This is the other half of the provider release check. That one answers "is
  * there something newer"; this one answers "is what you have usable", which is
@@ -13,7 +13,7 @@
  * rather than the version.
  *
  * Ported from the pinned reference's providerCompatibility.ts, minus the parts
- * Harness has no use for yet: policies are a table here rather than server
+ * Buddy has no use for yet: policies are a table here rather than server
  * configuration with a fallback.
  *
  * A `broken` rating refuses the launch, which the reference does through its
@@ -42,7 +42,7 @@ export interface CompatibilityAdvisory {
 }
 
 /**
- * What Harness knows about each CLI, and nothing it does not.
+ * What Buddy knows about each CLI, and nothing it does not.
  *
  * A range belongs here only when a version in it has been observed to fail,
  * or when the reference pins one. Rating a version nobody has run would make
@@ -52,12 +52,12 @@ export const providerCompatibilityPolicies: CompatibilityPolicy[] = [
   {
     driver: 'codex',
     // 0.141.0 advertised a catalog it then refused. 0.171.0 is the first
-    // stable release of the line whose prerelease completed Harness turns.
+    // stable release of the line whose prerelease completed Buddy turns.
     //
     // The first match decides, so the one version observed to refuse every
     // send is rated broken and the rest of the old line stays unsupported.
     // Both are true at once and they are not the same claim: 0.141.0 was
-    // measured failing, while 0.170.0 is only outside the range Harness
+    // measured failing, while 0.170.0 is only outside the range Buddy
     // drives, and condemning it on a neighbour's evidence would be a guess.
     ranges: [
       { range: '=0.141.0', status: 'broken' },
@@ -98,9 +98,9 @@ function reportedVersion(raw: string | undefined): string | undefined {
 }
 
 const explanation: Record<Exclude<CompatibilityStatus, 'supported' | 'unknown'>, string> = {
-  broken: 'This version of the CLI does not work with Harness.',
-  unsupported: 'This version of the CLI is older than Harness supports, and sends may fail on models it advertises.',
-  graceful: 'This version of the CLI works with Harness, with some features unavailable.',
+  broken: 'This version of the CLI does not work with Buddy.',
+  unsupported: 'This version of the CLI is older than Buddy supports, and sends may fail on models it advertises.',
+  graceful: 'This version of the CLI works with Buddy, with some features unavailable.',
 }
 
 /**
@@ -108,7 +108,7 @@ const explanation: Record<Exclude<CompatibilityStatus, 'supported' | 'unknown'>,
  *
  * A version that is not a plain `X.Y.Z` stays unrated. Prereleases and build
  * hashes are where a CLI's own line gets ahead of its published releases, and
- * the Codex build Harness drives today is one of them: calling it unsupported
+ * the Codex build Buddy drives today is one of them: calling it unsupported
  * because its number sorts below a stable release would be wrong, and saying
  * nothing is the honest answer for a version nobody has placed.
  */
@@ -149,7 +149,7 @@ export function providerCompatibility(
  * thread rather than in Providers: the user is looking at a prompt that is not
  * going to run, not at a list of CLIs.
  *
- * Harness rates the probe it just ran, so there is nothing to refresh. The
+ * Buddy rates the probe it just ran, so there is nothing to refresh. The
  * reference refuses off a stored snapshot and therefore probes a second time
  * before refusing, in case the last one predates an update.
  */
@@ -161,5 +161,5 @@ export function brokenRuntimeRefusal(input: {
   const version = reportedVersion(input.version)
   if (!version || input.advisory?.status !== 'broken') return
   const target = input.advisory.recommendedVersion ?? input.advisory.recommendedRange ?? 'a newer version'
-  return `${input.name} ${version} does not work with Harness. Update ${input.name} to ${target}, then send again.`
+  return `${input.name} ${version} does not work with Buddy. Update ${input.name} to ${target}, then send again.`
 }

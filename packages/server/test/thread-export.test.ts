@@ -22,7 +22,7 @@ it('exports what the thread holds, with its replies, tools, and totals', () => {
     response: 'The token is never closed.',
     toolCalls: [{ name: 'Bash', status: 'failed', summary: 'bun test' }, { name: 'Read', status: 'running' }],
   })
-  // Harness does not keep the time of a turn with the thread, and says so by omission.
+  // Buddy does not keep the time of a turn with the thread, and says so by omission.
   expect(bundle.turns[0]).not.toHaveProperty('createdAt')
 
   const markdown = renderThreadMarkdown(bundle)

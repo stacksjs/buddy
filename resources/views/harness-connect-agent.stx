@@ -9,7 +9,7 @@ const view = $props
       <h1 class="m-0 font-semibold text-xl">This sign-in cannot continue</h1>
       <p role="alert" class="mb-0 mt-2 text-neutral-600 text-sm dark:text-neutral-300">{{ view.problem }}</p>
     @else
-      <h1 class="m-0 font-semibold text-xl">Connect <span data-agent-name dir="auto" class="[overflow-wrap:anywhere]">an agent</span> to Harness?</h1>
+      <h1 class="m-0 font-semibold text-xl">Connect <span data-agent-name dir="auto" class="[overflow-wrap:anywhere]">an agent</span> to Buddy?</h1>
       <p class="mb-0 mt-2 text-neutral-600 text-sm dark:text-neutral-300">Continue only if you just started this sign-in from an app on this computer. The app chose this name itself.</p>
       @if(view.error)
         <p role="alert" id="connect-agent-error" class="mb-0 mt-4 text-red-700 text-sm dark:text-red-300">{{ view.error }}</p>
@@ -42,7 +42,7 @@ const view = $props
           <label class="grid gap-1 font-medium text-sm" for="connect-agent-code">One-time code
             <input id="connect-agent-code" name="code" type="text" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="connect-agent-code-help" class="px-3 min-h-11 w-full font-normal text-base tracking-widest bg-transparent border border-black/15 rounded-lg dark:border-white/20">
           </label>
-          <p id="connect-agent-code-help" class="m-0 text-neutral-600 text-xs dark:text-neutral-300">On the Harness host, open Settings, Access, and create a code for an agent. The code decides which profile the agent uses and what it may do.</p>
+          <p id="connect-agent-code-help" class="m-0 text-neutral-600 text-xs dark:text-neutral-300">On the Buddy host, open Settings, Access, and create a code for an agent. The code decides which profile the agent uses and what it may do.</p>
         @endif
         <p class="m-0 text-neutral-600 text-xs dark:text-neutral-300">It gets the thread tools of one profile and nothing else. Access ends after 30 days, or when you revoke it in Settings.</p>
         <div class="flex flex-wrap gap-3">

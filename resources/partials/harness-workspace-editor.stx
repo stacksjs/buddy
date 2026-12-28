@@ -11,7 +11,7 @@
     </header>
     <p role="status" class="px-1 py-2 text-xs" hidden :hidden="!editorBusy()" :text="editorChoices().length ? 'Opening editor…' : 'Finding editors…'"></p>
     <p role="status" class="px-1 py-2 text-xs" hidden :hidden="!editorError()" :text="editorError()"></p>
-    <p class="px-1 py-2 text-xs" hidden :hidden="editorBusy() || editorChoices().length || editorError()">No editors found on the Harness host.</p>
+    <p class="px-1 py-2 text-xs" hidden :hidden="editorBusy() || editorChoices().length || editorError()">No editors found on the Buddy host.</p>
     <ul class="mt-2 list-none" aria-label="Available editors">
       <template :for="choice in editorChoices()" :key="choice.id">
         <li>

@@ -1,7 +1,7 @@
 import { expect, it } from 'bun:test'
 import { craftThreadNotifications } from '../src/browser-thread-attention'
 
-it('delivers Craft mobile thread alerts and accepts taps scoped to this Harness host', async () => {
+it('delivers Craft mobile thread alerts and accepts taps scoped to this Buddy host', async () => {
   const origin = 'https://harness.example.test'
   const sessionNotice = { id: 'harness-thread-42', title: 'Approval needed', body: 'Review changes', silent: true }
   let scheduled: unknown

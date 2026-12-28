@@ -83,7 +83,7 @@ it('carries the history into a new conversation when the agent lost the saved on
   expect(inputs[2]!.text).toContain('The answer is teal.')
   expect(inputs[2]!.text).toContain('Which color was it?')
   expect(session()).toMatchObject({ state: 'idle', providerSessionId: 'second', handoff: { pending: false } })
-  expect(session().notices).toEqual(['Cursor could not reopen its saved conversation. Harness started a new one and gave it this thread\'s history.'])
+  expect(session().notices).toEqual(['Cursor could not reopen its saved conversation. Buddy started a new one and gave it this thread\'s history.'])
 
   await say('three', 'Thanks.')
   expect(inputs[3]).toMatchObject({ providerSessionId: 'second', text: 'Thanks.' })

@@ -58,7 +58,7 @@ int harness_open_pty_slave(int master) {
   char *path = ptsname(master);
   if (!path) return -1;
   // The parent keeps this fd for resize. Only the forked shell should
-  // acquire the terminal, or closing it can send SIGHUP to Harness.
+  // acquire the terminal, or closing it can send SIGHUP to Buddy.
   return open(path, O_RDWR_L | O_NOCTTY_L);
 }
 
@@ -116,7 +116,7 @@ int harness_spawn_on_pty(int master, const char *shell, const char *cwd, char *c
     close(report[0]);
     if (login_tty(slave) != 0) {
       // A host can deny a controlling terminal. Keep the shell's standard
-      // streams on the PTY even there, never on Harness's own descriptors.
+      // streams on the PTY even there, never on Buddy's own descriptors.
       if (dup2(slave, 0) < 0 || dup2(slave, 1) < 0 || dup2(slave, 2) < 0)
         failed_launch(report[1], 126);
       if (slave > 2) close(slave);

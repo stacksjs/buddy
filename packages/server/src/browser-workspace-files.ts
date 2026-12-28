@@ -242,7 +242,7 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
       return true
     }
     catch {
-      if (here()) set({ saving: false, saveError: 'Could not reach Harness to save this file. Your text is kept here.' })
+      if (here()) set({ saving: false, saveError: 'Could not reach Buddy to save this file. Your text is kept here.' })
       return false
     }
   }

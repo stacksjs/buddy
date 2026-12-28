@@ -226,7 +226,7 @@ export class ProviderRuntime {
       return
     }
     if (this.unsaved.delete(sessionId))
-      await this.emit({ type: 'thread.notice', sessionId, message: 'Harness could not save some of this thread. Parts of the agent\'s activity may be missing here. The host log has the cause.' })
+      await this.emit({ type: 'thread.notice', sessionId, message: 'Buddy could not save some of this thread. Parts of the agent\'s activity may be missing here. The host log has the cause.' })
   }
 
   private async instanceFor(sessionId: number, driverKind: DriverKind, allowProjectCommands: boolean, restoreMissing = true): Promise<Running | null> {
@@ -288,7 +288,7 @@ export class ProviderRuntime {
       await this.emit({
         type: 'thread.error',
         sessionId,
-        message: 'Update the Kiro API key for this account on the Harness host.',
+        message: 'Update the Kiro API key for this account on the Buddy host.',
       })
       return null
     }
@@ -409,7 +409,7 @@ export class ProviderRuntime {
     // P11, issue #23). Refusing here, before the process is spawned, is what
     // makes the version the thing the user reads about: let it launch and the
     // same prompt fails from inside the provider naming a model that is not
-    // the problem. Only a `broken` rating refuses; an older version Harness
+    // the problem. Only a `broken` rating refuses; an older version Buddy
     // merely does not support is reported in Providers and left to the user.
     const refusal = brokenRuntimeRefusal({
       name: providerNames[driverKind] ?? driverKind,
@@ -428,12 +428,12 @@ export class ProviderRuntime {
       await this.emit({
         type: 'thread.notice',
         sessionId,
-        message: `Continuing without the MCP server "${server.name}". Harness could not read ${server.missing.map(ref => ref.raw).join(', ')} on its host.`,
+        message: `Continuing without the MCP server "${server.name}". Buddy could not read ${server.missing.map(ref => ref.raw).join(', ')} on its host.`,
       })
     }
 
     if (!this.options.engine.current.sessions.has(sessionId)) return null
-    // Harness hosts this one, and gives each agent an address and token of its own.
+    // Buddy hosts this one, and gives each agent an address and token of its own.
     const mcpServers = servers.flatMap(server => server.type === 'stdio' || server.url !== agentToolsAddress ? [server]
       : this.options.agentTools ? [this.options.agentTools.connect(sessionId, server.name)] : [])
     const config = { ...launch, mcpServers, ...(hiddenSkills ? { hiddenSkills } : {}), previewOwner: this.options.previewOwner?.(sessionId) }
@@ -709,7 +709,7 @@ export class ProviderRuntime {
         ...(providerSessionId && driverKind !== 'claude' && driverKind !== 'codex' ? { reportResumedSession: true } : {}),
         ...claudeResume,
       })
-      if (!events) throw new Error('This provider does not support manual compaction in Harness.')
+      if (!events) throw new Error('This provider does not support manual compaction in Buddy.')
       for await (const event of batchText(events)) {
         // A stopped session's remaining events are dropped rather than logged:
         // appending to a session the user has torn down writes history nobody
@@ -728,7 +728,7 @@ export class ProviderRuntime {
               await this.emit({
                 type: 'thread.notice',
                 sessionId,
-                message: `${providerNames[driverKind] ?? driverKind} could not reopen its saved conversation. Harness started a new one and gave it this thread's history.`,
+                message: `${providerNames[driverKind] ?? driverKind} could not reopen its saved conversation. Buddy started a new one and gave it this thread's history.`,
               })
             }
             else throw new Error('The provider could not reopen the conversation.')
@@ -1220,7 +1220,7 @@ export class ProviderRuntime {
     await this.emit({
       type: 'thread.notice',
       sessionId,
-      message: `Git could not save an undo point${repositories ? ` in ${repositories.join(', ')}` : ''}, so changes this turn makes there cannot be undone from Harness.`,
+      message: `Git could not save an undo point${repositories ? ` in ${repositories.join(', ')}` : ''}, so changes this turn makes there cannot be undone from Buddy.`,
     })
   }
 

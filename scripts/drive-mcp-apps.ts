@@ -53,7 +53,7 @@ for (const button of document.querySelectorAll('[data-tool]')) button.onclick = 
 document.querySelector('#ask').onclick = () => ask('ui/message', { role: 'user', content: [{ type: 'text', text: 'Which slot is best?' }] }).then(() => out('Asked'), error => out(error.message))
 document.querySelector('#note').onclick = () => ask('ui/update-model-context', { content: [{ type: 'text', text: 'Chose the 9:00 slot' }] }).then(() => out('Noted'), error => out(error.message))
 document.querySelector('#leave').onclick = () => { location.href = 'about:blank' }
-// Nothing here may reach Harness, whatever the page tries.
+// Nothing here may reach Buddy, whatever the page tries.
 const reached = []
 try { reached.push('cookie ' + JSON.stringify(document.cookie)) } catch (error) { reached.push('cookie refused') }
 try { reached.push('parent ' + parent.document.title) } catch { reached.push('parent refused') }
@@ -178,7 +178,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])
-  console.log('An MCP app shows its result, asks before it acts, and cannot reach Harness')
+  console.log('An MCP app shows its result, asks before it acts, and cannot reach Buddy')
 }
 finally {
   await browser.close()

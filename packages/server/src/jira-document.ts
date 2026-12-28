@@ -1,6 +1,6 @@
 /**
  * Jira Cloud's rich text (Atlassian Document Format) to and from the Markdown
- * people edit in Harness. Reading keeps what Markdown can say and names the
+ * people edit in Buddy. Reading keeps what Markdown can say and names the
  * rest. Writing makes only nodes Jira's schema accepts where Markdown put them,
  * because Jira refuses a whole document over one bad node.
  *
