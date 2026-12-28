@@ -116,7 +116,7 @@ try {
   const visits = async (): Promise<string[]> => await (await fetch(new URL('/visits', site!.url))).json()
   let seen = 0
   const nextVisit = async () => {
-    const deadline = Date.now() + 15_000
+    const deadline = Date.now() + 45_000
     while ((await visits()).length <= seen && Date.now() < deadline) await Bun.sleep(100)
     return (await visits())[seen++]
   }
@@ -126,7 +126,13 @@ try {
   await pane.locator('[data-preview-server]').click()
   // The page beside the thread belongs to this browser, not to the host's, so who it sees does not matter.
   assert.ok(await nextVisit())
-  const live = () => pane.getByRole('status').filter({ hasText: 'Host preview · read-only' }).waitFor()
+  // The host gives Chrome 25 seconds to start, the page 10 to load, and its first picture 8.
+  const live = async () => {
+    const shown = pane.getByRole('status').filter({ hasText: 'Host preview · read-only' })
+    const failed = pane.getByRole('button', { name: 'Retry host preview' })
+    await shown.or(failed).first().waitFor({ timeout: 45_000 })
+    if (!await shown.isVisible()) throw new Error(`The host preview did not open: ${await pane.innerText()}`)
+  }
   await pane.getByRole('button', { name: 'Render on host' }).click()
   await live()
   assert.equal(await nextVisit(), 'nobody')
