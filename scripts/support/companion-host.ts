@@ -74,6 +74,8 @@ export async function startCompanionHost(port = 0) {
     port: host.server.port!,
     /** A fresh code, since each works once and only for a short time. */
     code: () => host.access!.openPairing().code,
+    /** What the host holds now, for the log of a run that failed. */
+    describe: () => JSON.stringify([...host.engine.current.sessions.values()].map(session => ({ id: session.id, turns: session.turns.map(turn => [turn.status, turn.prompt, turn.response]) }))),
     /** What the host must hold once the walk-through is done. */
     check() {
       const { sessions, devices } = host.engine.current

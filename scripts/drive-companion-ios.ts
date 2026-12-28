@@ -115,6 +115,10 @@ try {
     assert.ok((await Bun.file(join(artifacts, name + '.png')).stat()).size > 1024, 'Missing capture: ' + name)
   console.log('The iPhone app paired, approved work, came back after a restart, and started a thread')
 }
+catch (error) {
+  console.log('Host:', host.describe())
+  throw error
+}
 finally {
   control.stop(true)
   if (simulator) {
