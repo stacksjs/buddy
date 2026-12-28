@@ -25,6 +25,7 @@ export const datePurpose = $props.datePurpose
 export const previousHref = $props.previousHref
 export const nextHref = $props.nextHref
 export const draftHref = $props.draftHref
+export const toolsHref = $props.toolsHref || ''
 export const linkedThreads = $props.linkedThreads
 export const threadChoices = $props.threadChoices
 export const pullRequests = $props.pullRequests
@@ -492,6 +493,9 @@ function closeIssueFilters(event) {
           </div>
           <div data-issue-actions>
             <a data-issue-button data-issue-primary href="{{ draftHref }}">Open as draft</a>
+            @if(toolsHref)
+              <a data-issue-button data-issue-tools href="{{ toolsHref }}">Buddy triage</a>
+            @endif
             <a data-issue-button href="{{ selected.url }}" rel="noreferrer" target="_blank">View on {{ textForge }}</a>
           </div>
           <section id="issue-metadata" aria-label="Issue labels and assignees">

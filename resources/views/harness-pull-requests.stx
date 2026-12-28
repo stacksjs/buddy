@@ -6,6 +6,7 @@ export const repositories = $props.repositories || []
 export const selected = $props.selected || null
 export const failures = $props.failures || []
 export const forge = selected?.forge || 'GitHub'
+export const toolsHref = $props.toolsHref || ''
 export const tab = $props.tab || 'summary'
 export const selectionError = $props.selectionError || ''
 export const hasDetail = Boolean(selected || selectionError)
@@ -1206,6 +1207,9 @@ function prFiltersKeydown(event) {
                 <a href="{{ selected.thread.href }}" data-pr-button>Open linked thread</a>
               @else
                 <a href="{{ selected.startHref }}" data-pr-button>Open as thread</a>
+              @endif
+              @if(toolsHref)
+                <a href="{{ toolsHref }}" data-pr-button data-pr-tools>Buddy tools</a>
               @endif
               <a href="{{ selected.url }}" target="_blank" rel="noopener noreferrer">Open on {{ forge }}</a>
               @include('../partials/harness-pr-lifecycle')

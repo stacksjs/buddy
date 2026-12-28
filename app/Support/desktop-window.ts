@@ -238,7 +238,7 @@ export async function runDesktopWindow(options: DesktopWindowOptions): Promise<n
       try { tailnet.port = await readDesktopTailnetPort(tailnetPath) }
       catch { tailnet.error = 'The saved Tailscale port is invalid. Choose a port to save it again.' }
     }
-    const { readLocalToken, serve } = await import('@harness/server')
+    const { firstBuddyFolders, readLocalToken, serve } = await import('@harness/server')
     // A background service may already own this database. The window is a
     // client like any other, so show that host rather than fail to start a
     // second one.
@@ -275,6 +275,7 @@ export async function runDesktopWindow(options: DesktopWindowOptions): Promise<n
         },
       } : undefined,
       craftExecutable: craftBin,
+      projectTools: { earlier: firstBuddyFolders() },
       appUpdater: options.appUpdater,
       switchDesktopEnvironment: process.platform === 'darwin' ? async (target) => {
         if (restarting || !window) throw new Error('The desktop window is restarting.')

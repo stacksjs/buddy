@@ -1,5 +1,6 @@
 export { serve } from './server'
 export type { HarnessServer, ServeOptions } from './server'
+export { firstBuddyFolders } from './project-tools'
 export { resolveForDriver, secretReferencesOf } from './mcp'
 export type { McpServer, ResolvedMcpServer } from './mcp'
 export { isValidOnePasswordReference, parseSecretReferences, redactSecretValues, resolveSecretString } from './secret-references'

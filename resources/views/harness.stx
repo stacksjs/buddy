@@ -379,6 +379,12 @@ defineClientPayload({
           <a data-navigation-issues href="/issues?profile={{ activeProfile }}" :href="'/issues?profile=' + visibleProfile()" class="harness-nav-search">
             <span class="inline-block size-4 i-hugeicons-task-01" aria-hidden="true"></span>Issues
           </a>
+          <a data-navigation-inbox href="/inbox" class="harness-nav-search">
+            <span class="inline-block size-4 i-hugeicons-inbox" aria-hidden="true"></span>Inbox
+          </a>
+          <a data-navigation-tools href="/tools" class="harness-nav-search">
+            <span class="inline-block size-4 i-hugeicons-wrench-01" aria-hidden="true"></span>Project tools
+          </a>
           @if(workflowManagementAllowed)
             <a data-navigation-workflows href="/workflows?view=workspace&amp;profile={{ activeProfile }}" :href="'/workflows?view=workspace&profile=' + visibleProfile()" class="harness-nav-search">
               <span class="inline-block size-4 i-hugeicons-workflow-square-01" aria-hidden="true"></span>Workflows
@@ -9203,15 +9209,15 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     })
     desktop()?.menu?.set({ menus: [
       { label: 'Buddy', items: [
-        { id: 'about', label: 'About harness', role: 'about' },
+        { id: 'about', label: 'About Buddy', role: 'about' },
         { separator: true },
         { id: 'settings', label: 'Settings…', shortcut: bindings ? keyboard?.craftShortcut(bindings['settings.open']) : 'cmd+,' },
         { separator: true },
-        { id: 'hide', label: 'Hide harness', role: 'hide', shortcut: 'cmd+h' },
+        { id: 'hide', label: 'Hide Buddy', role: 'hide', shortcut: 'cmd+h' },
         { id: 'hide-others', label: 'Hide Others', role: 'hideOthers', shortcut: 'cmd+alt+h' },
         { id: 'show-all', label: 'Show All', role: 'showAll' },
         { separator: true },
-        { id: 'quit', label: 'Quit harness', role: 'quit', shortcut: 'cmd+q' },
+        { id: 'quit', label: 'Quit Buddy', role: 'quit', shortcut: 'cmd+q' },
       ] },
       { label: 'File', items: [
         { id: 'new-session', label: 'New Session', shortcut: focused ? undefined : 'cmd+n' },

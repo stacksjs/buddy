@@ -133,6 +133,9 @@ import { WorkspaceTerminals } from './workspace-terminals'
 import { checkFeaturePolicy, checkProviderPolicy, loadEffectivePolicy } from './managed-policy'
 import { mcpIntegrationRoutes, McpIntegrationStores, respondMcpIntegrations } from './mcp-integrations-http'
 import { operationRoutes, OperationStores, respondOperations } from './operations-http'
+import { projectInboxRoutes, respondProjectInbox } from './project-inbox'
+import { ProjectTools, projectToolRoutes, projectToolsHref, projectToolsView, respondProjectTools } from './project-tools'
+import type { ProjectToolsOptions } from './project-tools'
 import { requestedDefinitionSource, workflowForm, workflowThreadId, workflowWorkspace } from './workflows/workspace'
 import { respondWorkflows, workflowRoutes } from './workflows/http'
 import { workflowRunId } from './workflows/signals'
@@ -157,6 +160,8 @@ export interface ServeOptions {
   databasePath?: string
   /** Host-owned storage for projectless sessions. */
   scratchDirectory?: string
+  /** Buddy's project tools: what a host carries over, and what stands in for the CLI in tests. */
+  projectTools?: Pick<ProjectToolsOptions, 'earlier' | 'registered' | 'cli' | 'token'>
   /** Reads a 1Password reference added to a message. Defaults to the `op` command. */
   readOnePassword?: (reference: string) => Promise<string | null>
   chatGptCredentialDirectory?: string
@@ -383,6 +388,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const projectSetup = new ProjectSetup(databasePath)
   const mcpIntegrations = new McpIntegrationStores(databasePath)
   const operationStores = new OperationStores(databasePath)
+  const projectTools = new ProjectTools({ directory: resolve(databasePath + '.harness-runs'), state: () => engine.current, ...options.projectTools })
   const searchHosts = new SearchHosts(resolve(databasePath + '.harness-secrets', 'search-hosts'))
   const settlementAbort = new AbortController()
   const chatGptCredentials = new ChatGptCredentialStore(options.chatGptCredentialDirectory ?? chatGptCredentialDirectory(), options.chatGptTransport)
@@ -4407,6 +4413,24 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return respondOperations(operationStores, engine.current, databasePath, request, url, store)
       }
 
+      if (projectToolRoutes.has(url.pathname) || projectInboxRoutes.has(url.pathname) || url.pathname === '/tools' || url.pathname === '/inbox') {
+        const site = request.headers.get('sec-fetch-site')
+        const page = url.pathname === '/tools' || url.pathname === '/inbox'
+        if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')
+          || site === 'cross-site' || site === 'same-site')
+          return new Response(page ? 'This page is available on the Buddy host.' : null, { status: 403 })
+        srv.timeout(request, 125)
+        if (projectInboxRoutes.has(url.pathname)) return respondProjectInbox(projectTools, request, url)
+        if (!page) return respondProjectTools(projectTools, request, url)
+        const headers = { 'cache-control': 'private, no-store', 'content-type': 'text/html; charset=utf-8',
+          'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' }
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+        const view = url.pathname === '/inbox' ? { from: workspaceReturn(url.searchParams.get('from')) } : projectToolsView(url.searchParams)
+        if (!view) return new Response('Choose a pull request or an issue first.', { status: 400, headers })
+        return renderHarnessTemplate(join(appRoot, `resources/views/harness-${url.pathname.slice(1)}.stx`), view)
+          .then(html => new Response(html, { headers }))
+      }
+
       if (workflowRoutes.has(url.pathname)) {
         const site = request.headers.get('sec-fetch-site')
         if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')
@@ -4614,7 +4638,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])
         const render = async (writes: Parameters<typeof issueWorkspace>[3] = {}, result?: string) => {
           const view = await issueWorkspace(engine.current, url.searchParams, signal, writes)
-          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-issues.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-issues.stx'), { ...view, toolsHref: projectToolsHref(view.selected?.url, '/issues?' + url.searchParams), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
           const status = !result || ['search', 'preview', 'write'].includes(result) ? 200 : result === 'pending' ? 202
             : result === 'denied' ? 403 : result === 'invalid' ? 422 : 409
           return new Response(renderIssueMarkdown(html, view), { status, headers })
@@ -4733,6 +4757,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               ...operationStores.reviewGuides.read(reviewGuideKey(view.profile, view.selected.url)), agents: reviewGuideAgents(view.profile).map(({ value, label }) => ({ value, label })),
             } : null
             const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-pull-requests.stx'), { ...view, ...formState, guide,
+              toolsHref: projectToolsHref(view.selected && 'url' in view.selected ? view.selected.url : undefined, '/pull-requests?' + query),
               diffColorScheme: diffColorSchemeFromCookie(request.headers.get('cookie')), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
             return new Response(renderPullRequestMarkdown(html, view, guide?.guide), { status, headers })
           }
@@ -5140,6 +5165,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     projectSetup.close()
     mcpIntegrations.close()
     operationStores.close()
+    projectTools.close()
     projectClones.close()
     workflows?.stop()
     threadSearchHistory.close()

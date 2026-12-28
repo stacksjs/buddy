@@ -1,6 +1,6 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
-import { localTokenPath, serve } from '@harness/server'
+import { firstBuddyFolders, localTokenPath, serve } from '@harness/server'
 import { lanAddress } from '../Support/network'
 import { stopOnSignal } from '../Support/shutdown'
 import { ensureTailscaleHttps, tailscalePort } from '../Support/tailscale'
@@ -32,7 +32,7 @@ export default function (cli: CLI) {
       const stop = stopOnSignal(() => host)
       process.stdin.once('end', stop)
       process.stdin.resume()
-      host = await serve({ port, hostname: '127.0.0.1', remote: true })
+      host = await serve({ port, hostname: '127.0.0.1', remote: true, projectTools: { earlier: firstBuddyFolders() } })
       console.log(`Buddy is ready on the SSH host. Pairing code: ${host.access!.openPairing().code}`)
     })
 
@@ -56,6 +56,7 @@ export default function (cli: CLI) {
         port,
         hostname,
         remote,
+        projectTools: { earlier: firstBuddyFolders() },
         ...(options.tunnel ? { tunnel: options.relay ? { server: options.relay } : true } : {}),
       }).catch((error: unknown) => {
         console.error(error instanceof Error ? error.message : String(error))
