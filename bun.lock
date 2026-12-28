@@ -14,7 +14,7 @@
       },
       "devDependencies": {
         "better-dx": "^0.2.17",
-        "craft-native": "0.0.615",
+        "craft-native": "0.0.616",
         "pickier": "^0.4.6",
         "playwright-core": "^1.62.1",
       },
@@ -531,7 +531,7 @@
 
     "cors": ["cors@2.8.6", "", { "dependencies": { "object-assign": "^4", "vary": "^1" } }, "sha512-tJtZBBHA6vjIAaF6EnIaq6laBBP9aq/Y3ouVJjEfoHbRBcHBAHYcMh/w8LDrk2PvIMMq8gmopa5D4V8RmbrxGw=="],
 
-    "craft-native": ["craft-native@0.0.615", "", { "bin": { "craft-sdk": "dist/cli.js" } }, "sha512-LmSQHv/RiifUWh3IK9P/gBuw5nJL60DpZaHmSySdL9FZqnsqXbAxQSMOu2l43ON4JrG40TH5xNAaHnjj7pXWdg=="],
+    "craft-native": ["craft-native@0.0.616", "", { "bin": { "craft-sdk": "dist/cli.js" } }, "sha512-8raRKoBc4GQOTfr3Cp3HKxuKpicSQblFEx0kkNMJZowo/PotaSFGZoNZRAHKK8hZW1H7WbfGgK4MoIkxCMBJPg=="],
 
     "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
 
