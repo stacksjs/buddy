@@ -63,13 +63,15 @@ export function recoverReviewFixes(output: string, number?: number): ReviewFixPr
   return availableFixes({ headSha, fixes })
 }
 
-const gitEnvironment = {
-  ...Object.fromEntries(Object.entries(commandEnvironment).filter(([name]) => !name.startsWith('GIT_'))),
-  GIT_TERMINAL_PROMPT: '0',
+function gitEnvironment(): Record<string, string | undefined> {
+  return {
+    ...Object.fromEntries(Object.entries(commandEnvironment()).filter(([name]) => !name.startsWith('GIT_'))),
+    GIT_TERMINAL_PROMPT: '0',
+  }
 }
 
 export function reviewGit(cwd: string, args: string[], options: { overrides?: string[], input?: string } = {}): ReturnType<typeof command> {
-  return command(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.autocrlf=false', ...(options.overrides ?? []), ...args], { cwd, env: gitEnvironment, timeout: 120_000, input: options.input })
+  return command(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', '-c', 'core.autocrlf=false', ...(options.overrides ?? []), ...args], { cwd, env: gitEnvironment(), timeout: 120_000, input: options.input })
 }
 
 /** What a fix does to the reviewed file, or null when the file does not have the code it replaces. */

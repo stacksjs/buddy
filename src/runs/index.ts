@@ -141,7 +141,6 @@ function restore(run: Run): Run {
 export function createRuns(options: RunsOptions): Runs {
   const historyFile = join(options.dataDir, 'runs.json')
   const worktreeRoot = join(options.dataDir, 'worktrees')
-  const environment = options.env ?? commandEnvironment
   /** Fixes somebody is applying, testing, committing or removing. */
   const activeFixes = new Set<string>()
   /** How to stop each command that is running, by run. */
@@ -182,6 +181,7 @@ export function createRuns(options: RunsOptions): Runs {
       if (run.action === 'preview-pr-fixes') previewDir = mkdtempSync(join(tmpdir(), 'buddy-review-'))
       const previewFile = previewDir ? join(previewDir, 'preview.json') : undefined
       const token = options.token?.()
+      const environment = options.env ?? commandEnvironment()
       const result = await command([...cli, ...actionArguments(run.action, String(run.number ?? ''))], {
         cwd: checkout.path,
         timeout: RUN_TIMEOUT_MS,

@@ -80,7 +80,7 @@ export async function testAppliedFix(worktree: string, root: string, checkout: s
   if (!files.length) throw new Error('Buddy could not find a related Bun test file in this checkout.')
   onTests(files)
 
-  const bun = Bun.which('bun', { PATH: commandEnvironment.PATH })
+  const bun = Bun.which('bun', { PATH: commandEnvironment().PATH })
   if (!bun) throw new Error('Buddy could not find Bun. Install Bun before running the tests.')
   const configDir = mkdtempSync(join(tmpdir(), 'buddy-fix-tests-'))
   const config = join(configDir, 'bunfig.toml')
@@ -94,7 +94,7 @@ export async function testAppliedFix(worktree: string, root: string, checkout: s
       symlinkSync(realpathSync(installed), modules, 'dir')
       linked = true
     }
-    const env = { PATH: commandEnvironment.PATH, HOME: configDir, TMPDIR: configDir, APP_ENV: 'test', NODE_ENV: 'test', NO_COLOR: '1' }
+    const env = { PATH: commandEnvironment().PATH, HOME: configDir, TMPDIR: configDir, APP_ENV: 'test', NODE_ENV: 'test', NO_COLOR: '1' }
     const result = await command([bun, '--no-env-file', `--config=${config}`, 'test', ...files.map(file => `./${file}`)], { cwd: path, env, timeout: 5 * 60_000 })
     const output = cleanOutput(`${result.output}\n${result.error}`)
     if (result.code !== 0) return { status: 'failed', files, output: output || `Bun exited with status ${result.code}.` }

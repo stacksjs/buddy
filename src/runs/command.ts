@@ -27,21 +27,24 @@ function trackChild(child: ReturnType<typeof Bun.spawn>): void {
   }
 }
 
-export const commandEnvironment: Record<string, string | undefined> = {
-  ...process.env,
-  PATH: [
-    process.env.PATH,
-    join(homedir(), '.bun', 'bin'),
-    join(homedir(), '.local', 'bin'),
-    join(homedir(), '.local/share/pantry/global/bin'),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-    '/usr/bin',
-    '/bin',
-  ].filter(Boolean).join(delimiter),
-  GH_PROMPT_DISABLED: '1',
-  GIT_TERMINAL_PROMPT: '0',
-  NO_COLOR: '1',
+/** This process's environment as it is now, with the places tools are installed on its PATH. */
+export function commandEnvironment(): Record<string, string | undefined> {
+  return {
+    ...process.env,
+    PATH: [
+      process.env.PATH,
+      join(homedir(), '.bun', 'bin'),
+      join(homedir(), '.local', 'bin'),
+      join(homedir(), '.local/share/pantry/global/bin'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+    ].filter(Boolean).join(delimiter),
+    GH_PROMPT_DISABLED: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    NO_COLOR: '1',
+  }
 }
 
 /**
@@ -55,7 +58,7 @@ export async function command(args: string[], options: { cwd?: string, env?: Rec
   const timeout = options.timeout ?? 20_000
   const child = Bun.spawn(args, {
     cwd: options.cwd,
-    env: options.env ?? commandEnvironment,
+    env: options.env ?? commandEnvironment(),
     stdin: options.input === undefined ? 'ignore' : Buffer.from(options.input),
     stdout: 'pipe',
     stderr: 'pipe',
