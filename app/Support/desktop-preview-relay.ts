@@ -19,7 +19,7 @@ export async function openDesktopPreviewRelay(origin: string) {
       const envelope = JSON.parse(line)
       const token = envelope?.cookie
       const { method, sessionId, port } = envelope?.request ?? {}
-      if (typeof token !== 'string' || !/^[a-z0-9_-]{43}$/iu.test(token)) return fail(401, 'Pair with the Harness host first.')
+      if (typeof token !== 'string' || !/^[a-z0-9_-]{43}$/iu.test(token)) return fail(401, 'Pair with the Buddy host first.')
       if (!['GET', 'POST', 'DELETE'].includes(method) || !Number.isSafeInteger(sessionId) || sessionId < 1
         || (method !== 'GET' && (!Number.isInteger(port) || port < 1 || port > 65535)))
         return fail(400, 'Choose a valid preview thread and port.')

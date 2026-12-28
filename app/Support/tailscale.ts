@@ -44,14 +44,14 @@ async function tailscaleTarget(localPort: number, port: number) {
   const target = `http://127.0.0.1:${localPort}`
   const ready = await fetch(target + environmentProbePath, { redirect: 'error', signal: AbortSignal.timeout(4000) }).catch(() => null)
   if (ready?.status !== 204 || ready.headers.get('x-harness-route-ready') !== '1')
-    throw new Error('Start a pairing-enabled Harness host on the local port first.')
+    throw new Error('Start a pairing-enabled Buddy host on the local port first.')
   const executable = Bun.which(process.platform === 'win32' ? 'tailscale.exe' : 'tailscale')
-  if (!executable) throw new Error('Install Tailscale and sign in on the Harness host.')
+  if (!executable) throw new Error('Install Tailscale and sign in on the Buddy host.')
   const status = JSON.parse(await run(executable, ['status', '--json'])) as {
     BackendState?: string
     Self?: { DNSName?: string, CapMap?: Record<string, unknown> }
   } | null
-  if (status?.BackendState !== 'Running') throw new Error('Connect Tailscale on the Harness host.')
+  if (status?.BackendState !== 'Running') throw new Error('Connect Tailscale on the Buddy host.')
   const dns = status.Self?.DNSName?.replace(/\.$/u, '')
   const origin = dns && tailnetHttpsOrigin(`${dns}:${port}`)
   if (!origin) throw new Error('Enable MagicDNS and HTTPS certificates on your tailnet.')
@@ -74,7 +74,7 @@ export async function ensureTailscaleHttps(localPort: number, port: number): Pro
 export async function openDesktopTailnet(localPort: number, port: number, signal: AbortSignal) {
   const { executable, origin, authority, target, inspect } = await tailscaleTarget(localPort, port)
   if (route(await inspect(), authority, port, target))
-    throw new Error(`Tailscale port ${port} already has a persistent Harness route. Choose another HTTPS port.`)
+    throw new Error(`Tailscale port ${port} already has a persistent Buddy route. Choose another HTTPS port.`)
   signal.throwIfAborted()
 
   // A foreground Serve session is owned by this command's connection to

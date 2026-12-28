@@ -16,6 +16,7 @@ import { openDesktopSshRoute } from './desktop-ssh-route'
 import { openDesktopPreviewRelay } from './desktop-preview-relay'
 import { saveDesktopStartup } from './desktop-startup'
 import { readDesktopTailnetPort, saveDesktopTailnetPort } from './desktop-tailnet'
+import { carryWindowStorage } from './desktop-storage'
 import { DB_PATH } from './engine'
 import { lanAddress } from './network'
 import { openDesktopTailnet } from './tailscale'
@@ -34,13 +35,14 @@ import { openDesktopTailnet } from './tailscale'
  */
 /** The app's own window, on a host running on this machine. */
 function openLocalWindow(craftBin: string, url: string, dimensions: string[], tray: boolean) {
+  carryWindowStorage('harness', 'Buddy')
   return openWindow(craftBin, [
     '--url', url,
-    '--title', 'harness',
+    '--title', 'Buddy',
     // The menu bar's name (craft v0.0.77+). Before this flag existed the
-    // same effect took a symlink named `harness` in a temp dir, so that
+    // same effect took a symlink with that name in a temp dir, so that
     // NSProcessInfo.processName read right.
-    '--app-name', 'harness',
+    '--app-name', 'Buddy',
     // Keep composer drafts and appearance preferences across app restarts.
     '--persistent-storage',
     // AppKit remembers the frame under this key; width/height below are
@@ -87,12 +89,13 @@ function openWindow(craftBin: string, args: string[]) {
 const returnFromRemote = 42
 
 function openRemoteWindow(craftBin: string, origin: string, dimensions: string[], canReturn: boolean, environment?: { key: string, label: string }, relayPath?: string) {
+  carryWindowStorage('Harness Remote', 'Buddy Remote')
   const storeKey = createHash('sha256').update(environment?.key ?? origin).digest('hex').slice(0, 32)
   return openWindow(craftBin, [
     '--external-webview', `harness-remote-${storeKey}`,
     '--url', origin,
-    '--title', `Harness • ${environment?.label ?? new URL(origin).host}`,
-    '--app-name', 'Harness Remote',
+    '--title', `Buddy • ${environment?.label ?? new URL(origin).host}`,
+    '--app-name', 'Buddy Remote',
     '--frame-autosave', 'harness-remote',
     ...(canReturn ? ['--external-return-label', 'Open Local Environment'] : []),
     ...(relayPath ? ['--external-cookie-relay', relayPath, 'harness_token'] : []),
@@ -146,7 +149,7 @@ async function runSshWindow(
     route = await openDesktopSshRoute()
     signal.throwIfAborted()
     route.setTunnel(tunnel.origin)
-    console.log(`SSH connected to ${host}. Enter a pairing code from that Harness host if prompted.`)
+    console.log(`SSH connected to ${host}. Enter a pairing code from that Buddy host if prompted.`)
     const window = openRemoteWindow(craftBin, route.origin, dimensions, canReturn, { key: `ssh:${host}:${port}`, label: host })
     windowOpened = true
     const exited = window.exited.finally(interrupt)
@@ -241,7 +244,7 @@ export async function runDesktopWindow(options: DesktopWindowOptions): Promise<n
     // second one.
     const { host: running } = runningHost(DB_PATH)
     if (running) {
-      console.log(`Harness is already running at ${running.url}. Opening a window on it.`)
+      console.log(`Buddy is already running at ${running.url}. Opening a window on it.`)
       const token = await readLocalToken()
       process.exit(await openLocalWindow(craftBin, `${running.url}/${token ? `?token=${token}` : ''}`, dimensions, options.tray === true).exited)
     }
@@ -342,14 +345,14 @@ export async function runDesktopWindow(options: DesktopWindowOptions): Promise<n
         process.exit(0)
       }
     }
-    console.log(`harness server on http://127.0.0.1:${localPort} — ${engine.current.profiles.size} profile(s)`)
+    console.log(`Buddy is running on http://127.0.0.1:${localPort} — ${engine.current.profiles.size} profile(s)`)
 
     if (access && (remote || tailnet.origin)) {
       const { code } = access.openPairing()
       console.log('')
       const address = tailnet.origin ?? `http://${lanAddress() ?? '127.0.0.1'}:${localPort}`
       console.log(`  Pair a phone: open ${address}/ and enter  ${code}`)
-      console.log(`  Five minutes, once. Another: ./buddy harness:pair`)
+      console.log(`  Five minutes, once. Another: ./buddy host:pair`)
     }
 
     // Marked immediately before the spawn, so the reported cold start covers

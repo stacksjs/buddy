@@ -26,7 +26,7 @@ export async function readDesktopStartup(path: string): Promise<DesktopStartup |
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
     if (!(error instanceof SyntaxError)) throw error
   }
-  throw new Error('The saved desktop environment is invalid. Run harness:desktop --local to reset it.')
+  throw new Error('The saved desktop environment is invalid. Run host:desktop --local to reset it.')
 }
 
 export async function saveDesktopStartup(path: string, startup: DesktopStartup): Promise<void> {

@@ -3,7 +3,7 @@
  *
  *   bun --config=/dev/null scripts/package-macos.ts
  *
- * `storage/framework/desktop-dmg` receives `Harness-<version>.dmg` and the
+ * `storage/framework/desktop-dmg` receives `Buddy-<version>.dmg` and the
  * `update.json` an installed copy reads to find the next version. Without a
  * Developer ID the app is signed for this Mac only, and Gatekeeper stops it on
  * others. `DESKTOP_SIGNING_IDENTITY` signs it, and `DESKTOP_NOTARIZE=1` with an
@@ -27,7 +27,7 @@ const { version, devDependencies } = JSON.parse(readFileSync(join(root, 'package
   devDependencies: Record<string, string>
 }
 const craftVersion = devDependencies['craft-native']!
-const dmg = join(output, `Harness-${version}.dmg`)
+const dmg = join(output, `Buddy-${version}.dmg`)
 
 // CRAFT_BIN packages a Craft build of your own.
 const craft = process.env.CRAFT_BIN
@@ -49,7 +49,7 @@ for (const file of [dmg, join(output, 'update.json')]) rmSync(file, { force: tru
 run('./buddy', 'build:dmg')
 
 if (!existsSync(dmg) || !existsSync(join(output, 'update.json'))) throw new Error(`buddy build:dmg left no installer at ${dmg}.`)
-const app = join(root, 'storage/framework/desktop-dist/Harness.app')
+const app = join(root, 'storage/framework/desktop-dist/Buddy.app')
 run('codesign', '--verify', '--deep', '--strict', app)
 const packaged = Bun.spawnSync([join(app, 'Contents/MacOS/craft-runtime'), '--version']).stdout.toString()
 if (!process.env.CRAFT_BIN && !packaged.includes(`craft version ${craftVersion}\n`))

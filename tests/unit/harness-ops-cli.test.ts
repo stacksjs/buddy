@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import commands from '../../app/Commands'
 
-describe('Harness operational Buddy CLI commands', () => {
+describe('Buddy operational Buddy CLI commands', () => {
   test('registers forward, usage, service, and ops in app/Commands.ts', () => {
     expect(commands.forward).toBe('Forward')
     expect(commands.usage).toBe('Usage')
@@ -24,7 +24,7 @@ describe('Harness operational Buddy CLI commands', () => {
       const register = (await import(`../../app/Commands/${file}`)).default as (cli: unknown) => void
       register(cli)
     }
-    expect(names).toContain('harness:storage')
+    expect(names).toContain('host:storage')
     expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([])
   })
 })

@@ -28,8 +28,8 @@ export function createDesktopPreviewForwards() {
 
     let token: string | null
     try { token = credentialFrom(request) }
-    catch { return error(401, 'Pair with the Harness host first.') }
-    if (!token) return error(401, 'Pair with the Harness host first.')
+    catch { return error(401, 'Pair with the Buddy host first.') }
+    if (!token) return error(401, 'Pair with the Buddy host first.')
     const owner = hashToken(token)
     const sessionId = Number(url.searchParams.get('session'))
     const port = Number(url.searchParams.get('port'))

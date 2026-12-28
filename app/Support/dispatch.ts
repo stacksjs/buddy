@@ -45,7 +45,7 @@ export async function dispatch(
   url?: string,
 ): Promise<DispatchResult> {
   const { running, host } = runningHost(DB_PATH)
-  if (url === undefined && running && !host) throw new Error('Harness is still starting. Try again in a moment.')
+  if (url === undefined && running && !host) throw new Error('Buddy is still starting. Try again in a moment.')
   if (url !== undefined || running) {
     const client = await connect(url ?? hostSocket())
     try {

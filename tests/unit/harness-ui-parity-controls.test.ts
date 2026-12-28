@@ -2,10 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-describe('Harness STX workspace and usage parity controls', () => {
+describe('Buddy STX workspace and usage parity controls', () => {
   const root = join(import.meta.dir, '../..')
 
-  test('harness-usage.stx wires API cost estimate and Harness Wrapped summary using native STX', () => {
+  test('harness-usage.stx wires API cost estimate and Buddy Wrapped summary using native STX', () => {
     const source = readFileSync(join(root, 'resources/views/harness-usage.stx'), 'utf8')
     expect(source).toContain('data-usage-wrapped-toggle')
     expect(source).toContain('data-usage-wrapped-panel')

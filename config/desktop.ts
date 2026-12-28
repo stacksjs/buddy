@@ -7,8 +7,8 @@ import type { DesktopConfig } from '@stacksjs/types'
  */
 export default {
   launcher: {
-    appName: 'Harness',
-    bundleId: 'com.stacksjs.harness',
+    appName: 'Buddy',
+    bundleId: 'sh.buddy.desktop',
     resources: {
       app: 'storage/framework/desktop-app/app',
       bun: 'storage/framework/desktop-app/bun',

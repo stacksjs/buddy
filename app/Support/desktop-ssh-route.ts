@@ -10,7 +10,7 @@ const offline = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="refresh" content="3">
-  <title>Reconnecting to Harness</title>
+  <title>Reconnecting to Buddy</title>
   <style>
     :root { color-scheme: light dark; background: Canvas; color: CanvasText; font: 1rem system-ui, sans-serif; }
     body { display: grid; place-items: center; min-height: 100vh; margin: 0; }
@@ -21,7 +21,7 @@ const offline = `<!doctype html>
 </head>
 <body>
   <main>
-    <h1>Reconnecting to Harness</h1>
+    <h1>Reconnecting to Buddy</h1>
     <p>Waiting for the SSH host. This window will reload when the connection returns.</p>
   </main>
 </body>

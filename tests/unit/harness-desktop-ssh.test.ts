@@ -54,7 +54,7 @@ test('the SSH window keeps its origin and drops old sockets while the forward is
     const offline = await fetch(route.origin)
     expect(offline.status).toBe(503)
     expect(offline.headers.get('cache-control')).toBe('no-store')
-    expect(await offline.text()).toContain('Reconnecting to Harness')
+    expect(await offline.text()).toContain('Reconnecting to Buddy')
     route.setTunnel(second.url.origin)
     expect(await (await fetch(route.origin)).text()).toBe('second')
   }

@@ -1,5 +1,5 @@
 /**
- * Collect what an installed Harness needs in `storage/framework/desktop-app`:
+ * Collect what an installed Buddy needs in `storage/framework/desktop-app`:
  * the packages, templates, config, migrations, and the npm packages those use.
  * `config/desktop.ts` puts the result in the app's Resources folder.
  *
@@ -74,7 +74,7 @@ const migrated = Bun.spawnSync(['./buddy', 'migrate', '--no-generate'], {
 })
 if (migrated.exitCode !== 0) throw new Error(`buddy migrate failed:\n${migrated.stderr.toString().slice(-2000)}${migrated.stdout.toString().slice(-2000)}`)
 const template = new Database(scratch)
-// The framework adds an OAuth client with its own secret. Harness has no use
+// The framework adds an OAuth client with its own secret. Buddy has no use
 // for it, and no two installs may share one.
 template.exec('DELETE FROM oauth_clients')
 const migrations = template.query<{ migration: string }, []>('SELECT migration FROM migrations ORDER BY id').all().map(row => row.migration)
@@ -120,7 +120,7 @@ for (const directory of found) {
 
 writeFileSync(join(output, 'bun'), `#!/bin/sh
 # Run the app's own executable as Bun.
-BUN_BE_BUN=1 exec "$(dirname "$0")/../MacOS/Harness" --config=/dev/null --no-env-file "$@"
+BUN_BE_BUN=1 exec "$(dirname "$0")/../MacOS/Buddy" --config=/dev/null --no-env-file "$@"
 `)
 chmodSync(join(output, 'bun'), 0o755)
 

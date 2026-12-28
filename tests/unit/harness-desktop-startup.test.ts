@@ -24,9 +24,9 @@ test('the desktop startup preference stores only a normalized host address', asy
     await saveDesktopStartup(path, ssh)
     expect(await readDesktopStartup(path)).toEqual(ssh)
     await writeFile(path, JSON.stringify({ ...ssh, host: '-invalid' }))
-    await expect(readDesktopStartup(path)).rejects.toThrow('harness:desktop --local')
+    await expect(readDesktopStartup(path)).rejects.toThrow('host:desktop --local')
     await writeFile(path, 'corrupt')
-    await expect(readDesktopStartup(path)).rejects.toThrow('harness:desktop --local')
+    await expect(readDesktopStartup(path)).rejects.toThrow('host:desktop --local')
   }
   finally { await rm(root, { recursive: true, force: true }) }
 })

@@ -49,8 +49,8 @@ const output = process.env.HARNESS_SCREENSHOT_DIR ?? mkdtempSync(join(tmpdir(), 
 const databasePath = join(dir, 'fixture.sqlite')
 const projectDir = join(dir, 'fixture-project')
 const helper = join(dir, 'desktop-drive')
-const app = join(dir, 'Harness Desktop Drive.app')
-const title = 'Harness Desktop Drive'
+const app = join(dir, 'Buddy Desktop Drive.app')
+const title = 'Buddy Desktop Drive'
 const executable = join(app, 'Contents/MacOS/craft')
 const marker = join(projectDir, 'desktop-terminal-proof.txt')
 const retainedDirectory = join(projectDir, 'retained')
@@ -152,7 +152,7 @@ try {
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>craft</string>
   <key>CFBundleIdentifier</key><string>com.stacksjs.harness.desktop-drive</string>
-  <key>CFBundleName</key><string>Harness Desktop Drive</string>
+  <key>CFBundleName</key><string>Buddy Desktop Drive</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>`)
@@ -237,7 +237,7 @@ try {
   await typeCommand(owner, 'echo "$TERM_PROGRAM" "$TERM_PROGRAM_VERSION" "$COLORTERM" > terminal-environment.txt')
   const environmentFile = join(projectDir, 'terminal-environment.txt')
   await waitFor(() => existsSync(environmentFile) && readFileSync(environmentFile, 'utf8').trim() === `harness ${version} truecolor`,
-    'the terminal to report the Harness identity and truecolor')
+    'the terminal to report the Buddy identity and truecolor')
   await typeCommand(owner, "printf '\\033[38;2;118;184;255mCOLOR_%s\\033[0m\\n' CHECK")
   await waitForWindowText(owner, 'COLOR_CHECK')
   capture(windowId, 'craft-terminal-truecolor.png')

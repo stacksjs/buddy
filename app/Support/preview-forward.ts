@@ -6,7 +6,7 @@ import { directOrigin } from '@harness/server/direct-environment'
 
 export function previewHost(value: string): string {
   const origin = directOrigin(value)
-  if (!origin) throw new Error('Enter a Harness host origin without a path.')
+  if (!origin) throw new Error('Enter a Buddy host origin without a path.')
   const url = new URL(origin)
   if (url.protocol !== 'https:' && !isLoopbackHost(url.hostname))
     throw new Error('Use HTTPS or a loopback SSH connection to forward a preview.')
@@ -16,12 +16,12 @@ export function previewHost(value: string): string {
 export async function pairPreviewForward(origin: string, code: string): Promise<string> {
   const response = await fetch(previewHost(origin) + '/pair', {
     method: 'POST',
-    body: new URLSearchParams({ code, name: 'Harness port forward' }),
+    body: new URLSearchParams({ code, name: 'Buddy port forward' }),
     redirect: 'manual',
     signal: AbortSignal.timeout(5000),
   })
   const token = /^harness_token=([^;]+)/u.exec(response.headers.get('set-cookie') ?? '')?.[1]
-  if (response.status !== 303 || !token) throw new Error('Pairing failed. Create a fresh code on the Harness host.')
+  if (response.status !== 303 || !token) throw new Error('Pairing failed. Create a fresh code on the Buddy host.')
   return decodeURIComponent(token)
 }
 
@@ -43,10 +43,10 @@ export async function listPreviewForwards(options: { origin: string, sessionId: 
     signal: AbortSignal.timeout(5000),
   })
   if (response.status === 401 || response.status === 403)
-    throw new PreviewForwardInventoryError(response.status, 'Pair with the Harness host to list preview ports.')
+    throw new PreviewForwardInventoryError(response.status, 'Pair with the Buddy host to list preview ports.')
   if (response.status === 404)
     throw new PreviewForwardInventoryError(404, 'The thread is unavailable for forwarding. Check the thread ID and project trust.')
-  if (!response.ok) throw new Error('The Harness host could not list preview ports.')
+  if (!response.ok) throw new Error('The Buddy host could not list preview ports.')
   return await response.json() as PreviewForwardInventory
 }
 
@@ -60,7 +60,7 @@ export async function openPreviewForward(options: { origin: string, sessionId: n
   const probe = await fetch(url, { redirect: 'error', headers, signal: AbortSignal.timeout(5000) })
   if (probe.status !== 204) {
     const error = await probe.json().catch(() => null) as { error?: string } | null
-    throw new Error(error?.error || 'The Harness host refused the preview forward. Check the pairing and project trust.')
+    throw new Error(error?.error || 'The Buddy host refused the preview forward. Check the pairing and project trust.')
   }
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 
@@ -152,7 +152,7 @@ export async function openPreviewForward(options: { origin: string, sessionId: n
   let closing: Promise<void> | undefined
   return {
     port: boundPort,
-    // A separate hostname keeps the forwarded page outside Harness's cookie host.
+    // A separate hostname keeps the forwarded page outside Buddy's cookie host.
     url: `http://harness-preview-${boundPort}.localhost:${boundPort}`,
     close: () => closing ??= new Promise<void>((resolve, reject) => {
       for (const client of clients) client.destroy()

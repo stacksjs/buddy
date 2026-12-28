@@ -7,7 +7,7 @@ import { applyWidenedPath, desktopAppPaths, pickAgentPort } from '@stacksjs/desk
 import { joinPaths, loginShellPath } from './shell-path'
 
 /**
- * The executable inside Harness.app.
+ * The executable inside Buddy.app.
  *
  * It prepares what a checkout already has: a data folder, a migrated
  * database, and the PATH a terminal would have, so agent CLIs are found. Then
@@ -16,7 +16,12 @@ import { joinPaths, loginShellPath } from './shell-path'
  */
 const resources = join(dirname(process.execPath), '../Resources')
 const app = join(resources, 'app')
-const paths = desktopAppPaths('Harness')
+// Buddy was called Harness. Data kept under that name is used where it is,
+// because saved worktrees and their Git records hold its full path.
+const earlier = desktopAppPaths('Harness')
+const current = desktopAppPaths('Buddy')
+const holdsDatabase = (folder: string) => existsSync(join(folder, 'database/stacks.sqlite'))
+const paths = !holdsDatabase(current.dataDir) && holdsDatabase(earlier.dataDir) ? earlier : current
 logToFileWhenDetached(paths.logFile)
 
 async function start(): Promise<number> {
@@ -80,13 +85,13 @@ async function forward(stream: ReadableStream<Uint8Array>, write: (line: string)
 function explain(reason: string): void {
   console.error(reason)
   if (process.env.HARNESS_DESKTOP_QUIET) return
-  Bun.spawnSync(['osascript', '-e', 'on run argv', '-e', 'display alert "Harness could not start" message (item 1 of argv) as critical', '-e', 'end run', `${reason}\n\nLog: ${paths.logFile}`])
+  Bun.spawnSync(['osascript', '-e', 'on run argv', '-e', 'display alert "Buddy could not start" message (item 1 of argv) as critical', '-e', 'end run', `${reason}\n\nLog: ${paths.logFile}`])
 }
 
 try {
-  if (!existsSync(join(app, 'app/Desktop/main.ts'))) throw new Error('Part of the app is missing. Install Harness again.')
+  if (!existsSync(join(app, 'app/Desktop/main.ts'))) throw new Error('Part of the app is missing. Install Buddy again.')
   const code = await start()
-  if (code !== 0) explain(`Harness stopped unexpectedly (code ${code}).`)
+  if (code !== 0) explain(`Buddy stopped unexpectedly (code ${code}).`)
   process.exit(code)
 }
 catch (error) {
