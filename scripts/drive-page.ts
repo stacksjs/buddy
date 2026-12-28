@@ -8851,6 +8851,8 @@ try {
         await reviewList.getByRole('searchbox', { name: 'Search pull requests' }).fill('')
         await reviewList.getByRole('combobox', { name: 'Sort' }).selectOption(option)
         await reviewList.getByRole('button', { name: 'Search', exact: true }).click()
+        // A new sort opens a new page, and the old one shows the same rows until then.
+        await clonePage.waitForURL(url => url.searchParams.get('sort') === option)
         await reviewList.locator('[data-pr-row]').getByText('Sorted large change', { exact: false }).waitFor()
         return await reviewList.locator('[data-pr-row]').evaluateAll(rows => rows.map(row => ({
           title: row.querySelector('[data-pr-row-title]')?.textContent?.replace(/^#\d+\s*/u, '').trim() ?? '',
@@ -8880,6 +8882,7 @@ try {
       await reviewList.getByRole('searchbox', { name: 'Search pull requests' }).fill(searchBefore)
       await reviewList.getByRole('combobox', { name: 'Sort' }).selectOption(sortBefore)
       await reviewList.getByRole('button', { name: 'Search', exact: true }).click()
+      await clonePage.waitForURL(url => url.searchParams.get('sort') === sortBefore)
       await reviewList.locator('[data-pr-row]').getByText(/Verify the draft pull request/).waitFor()
     }
 
