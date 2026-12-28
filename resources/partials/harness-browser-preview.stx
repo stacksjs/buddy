@@ -115,11 +115,17 @@
     <button type="button" ref="previewPictureInPictureButtonBox" class="px-2 min-h-8 rounded-md border border-current" :disabled="previewWindowPending()" @click="togglePreviewWindow">Open picture-in-picture</button>
     <button type="button" class="px-2 min-h-8" @click="previewWindow?.abort()" :text="hostPreviewSelected() ? 'Cancel' : 'Stop sharing'">Stop sharing</button>
   </div>
-  <div data-host-preview-controls class="gap-2 items-center px-3 py-1 text-xs" hidden :hidden="!hostPreviewSelected() && (!hostPreviewOffered() || browserPreviewFloating())">
-    <button type="button" ref="hostPreviewStartBox" class="px-2 min-h-9 rounded-md border border-current" hidden :hidden="hostPreviewSelected()" @click="startHostPreview()">Render on host</button>
+  <div data-host-preview-controls class="gap-2 items-center px-3 py-1 text-xs" hidden :hidden="!hostPreviewSelected() && (browserPreviewFloating() || !hostPreviewEnabled() || (previewDiscoveryAllowed && !hostPreviewOffered()))">
+    <button type="button" ref="hostPreviewStartBox" class="px-2 min-h-9 rounded-md border border-current" hidden :hidden="hostPreviewSelected() || !hostPreviewOffered()" @click="startHostPreview()">Render on host</button>
     <span role="status" class="flex-1 leading-tight" hidden :hidden="!hostPreviewSelected() || hostPreviewPhase() === 'failed'" :text="hostPreviewPhase() === 'starting' ? 'Starting host preview…' : hostPreviewPhase() === 'reconnecting' ? 'Reconnecting to host preview…' : hostPreviewResizing() ? 'Resizing host preview…' : hostPreviewInteractive() ? 'Host preview · interactive' : 'Host preview · read-only'"></span>
     <button type="button" ref="hostPreviewInteractBox" class="shrink-0 px-2 min-h-9 border border-current rounded-md" hidden :hidden="hostPreviewPhase() !== 'live'" :disabled="hostPreviewResizing() || hostPreviewNavigating()" :aria-pressed="hostPreviewInteractive()" @click="toggleHostPreviewControl" :text="hostPreviewInteractive() ? 'Stop input' : 'Interact'">Interact</button>
     <button type="button" ref="hostPreviewDirectBox" class="px-2 min-h-9 shrink-0" hidden :hidden="!hostPreviewSelected()" @click="stopHostPreview(true)" :text="hostPreviewReturnLabel()">Direct preview</button>
+    <label data-preview-profile class="flex gap-2 items-center min-w-0" hidden :hidden="previewProfiles().length < 2">
+      <span>Profile</span>
+      <select aria-label="Browser profile" :title="previewProfileNote()" :value="previewProfile()" :disabled="hostPreviewPhase() === 'starting'" @change="choosePreviewProfile($event.currentTarget.value)" class="px-2 min-h-9 min-w-0 max-w-40 bg-transparent border border-current rounded-md">
+        <template :for="profile in previewProfiles()" :key="profile.id"><option :value="profile.id" :selected="profile.id === previewProfile()" :text="profile.name"></option></template>
+      </select>
+    </label>
   </div>
   <form data-host-preview-input class="gap-2 items-center px-3 py-1 text-xs" hidden :hidden="!hostPreviewInteractive()" @submit.prevent="submitHostPreviewText">
     <p id="host-preview-input-help" class="sr-only">Use the pointer and keyboard in the preview. Escape stops input.</p>

@@ -2158,6 +2158,7 @@ defineClientPayload({
         @include('../partials/harness-outside-agents')
       </section>
       @include('../partials/harness-mcp-servers')
+      @include('../partials/harness-browser-profiles')
       @include('../partials/harness-issue-trackers')
       <section :hidden="settingsSelection() !== 'environments'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="environments" tabindex="-1">Environments</h3>
@@ -4304,6 +4305,9 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   })
   const browserPreviewTools = state(null)
   const hostPreviewEnabled = state(false)
+  const previewProfiles = state([])
+  const previewProfile = state('')
+  const previewProfileNote = derived(() => previewProfile() === 'private' ? 'Nothing is kept when this preview closes.' : '')
   const hostPreviewPhase = state('idle')
   const hostPreviewAddress = state('')
   const hostPreviewDraft = state('')
@@ -4451,8 +4455,11 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const tools = browserPreviewTools()
     if (!sessionId || !browserPreviewOpen() || !tools) return
     const check = new AbortController()
-    void tools.hostPreviewAvailable(sessionId, check.signal).then(available => {
-      if (!check.signal.aborted) hostPreviewEnabled.set(available)
+    void tools.hostPreviewProfiles(sessionId, check.signal).then(offered => {
+      if (check.signal.aborted) return
+      previewProfiles.set(offered?.profiles || [])
+      if (offered && !offered.profiles.some(profile => profile.id === previewProfile())) previewProfile.set(offered.selected)
+      hostPreviewEnabled.set(Boolean(offered))
     })
     return () => { check.abort(); hostPreviewEnabled.set(false) }
   })
@@ -5622,7 +5629,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         const last = hostPreviewNavigation()
         if (last?.back !== navigation.back || last?.forward !== navigation.forward)
           hostPreviewNavigation.set({ back: navigation.back, forward: navigation.forward })
-      })
+      }, previewProfile() || undefined)
     }
     catch (error) {
       if (hostPreviewRequest === request) {
@@ -5639,6 +5646,15 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     finally {
       if (hostPreviewRequest === request) hostPreviewRequest = null
     }
+  }
+
+  // A preview keeps its profile while it is open, so another one opens the page again.
+  function choosePreviewProfile(id) {
+    if (id === previewProfile()) return
+    const url = hostPreviewSelected() ? hostPreviewAddress() : ''
+    if (url) stopHostPreview()
+    previewProfile.set(id)
+    if (url) void startHostPreview(url)
   }
 
   async function togglePreviewWindow() {
@@ -8804,6 +8820,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     else clearAgentCode()
     if (settingsSelection() === 'environments') void changeHostSearch('GET')
     else clearSearchInvitation()
+    if (settingsSelection() === 'browser') void changeBrowserProfiles('GET')
     if (settingsSelection() === 'trackers') void changeIssueTrackers('GET')
     else trackerToken.set('')
     if (settingsSelection() === 'threads') {
@@ -9408,6 +9425,14 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   }
 
   // Issue tracker accounts. A key goes to the host once and is never read back.
+  const browserProfileView = state({ profiles: [], selected: '', available: true })
+  const keptBrowserProfiles = derived(() => browserProfileView().profiles.filter(profile => profile.id !== 'private'))
+  const browserProfileBusy = state(false)
+  const browserProfileError = state('')
+  const browserProfileStatus = state('')
+  const browserProfileName = state('')
+  const browserProfileEditing = state('')
+  const browserProfileDraft = state('')
   const trackers = state({ accounts: [], projects: [] })
   const trackerBusy = state(false)
   const trackerError = state('')
@@ -9569,6 +9594,48 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   function searchGrantUse(grant) {
     const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
     return 'Allowed ' + date.format(grant.createdAt) + (grant.lastUsedAt ? '. Last searched ' + date.format(grant.lastUsedAt) : '. Not used yet')
+  }
+
+  async function changeBrowserProfiles(method, body, id, keep) {
+    if (!profileSettingsId || !canChangePermissions || browserProfileBusy()) return false
+    browserProfileBusy.set(true)
+    browserProfileError.set('')
+    browserProfileStatus.set('')
+    try {
+      browserProfileView.set(await (await import(codecUrl)).browserProfiles(profileSettingsId, method, body, id, keep))
+      return true
+    }
+    catch (error) {
+      browserProfileError.set(error.message)
+      return false
+    }
+    finally { browserProfileBusy.set(false) }
+  }
+
+  async function addBrowserProfile() {
+    const name = browserProfileName().trim()
+    if (!name || !await changeBrowserProfiles('POST', { name })) return
+    browserProfileName.set('')
+    browserProfileStatus.set(name + ' added. Choose it in the Browser pane when you render a page on the host.')
+  }
+
+  function editBrowserProfile(profile) {
+    browserProfileDraft.set(profile.name)
+    browserProfileEditing.set(profile.id)
+  }
+
+  async function renameBrowserProfile(profile) {
+    if (await changeBrowserProfiles('PUT', { name: browserProfileDraft() }, profile.id)) browserProfileEditing.set('')
+  }
+
+  async function clearBrowserProfile(profile) {
+    if (await stxConfirm(`Clear what ${profile.name} keeps? Sites sign you out, and any open preview in it closes.`, { confirmText: 'Clear data', cancelText: 'Keep data', defaultFocus: 'cancel' })
+      && await changeBrowserProfiles('DELETE', undefined, profile.id, true)) browserProfileStatus.set('Cleared what ' + profile.name + ' kept.')
+  }
+
+  async function removeBrowserProfile(profile) {
+    if (await stxConfirm(`Remove ${profile.name}? Its cookies and site data are deleted, and any open preview in it closes.`, { confirmText: 'Remove profile', cancelText: 'Keep profile', defaultFocus: 'cancel' })
+      && await changeBrowserProfiles('DELETE', undefined, profile.id)) browserProfileStatus.set(profile.name + ' removed.')
   }
 
   async function changeIssueTrackers(method, body, account) {

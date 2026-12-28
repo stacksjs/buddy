@@ -9,6 +9,7 @@ export const settingsSections = [
   { id: 'keybindings', label: 'Keyboard', icon: 'i-hugeicons-keyboard', keywords: 'keyboard shortcuts keybindings hotkeys' },
   { id: 'providers', label: 'Providers', icon: 'i-hugeicons-ai-chip', keywords: 'agents accounts log in login sign in api key usage limits resume continue compact claude codex' },
   { id: 'mcp', label: 'MCP servers', icon: 'i-hugeicons-plug-socket', keywords: 'tools connectors integrations model context protocol secrets tokens' },
+  { id: 'browser', label: 'Browser profiles', icon: 'i-hugeicons-globe-02', keywords: 'preview cookies sign in private incognito clear site data development server' },
   { id: 'trackers', label: 'Issue trackers', icon: 'i-hugeicons-task-01', keywords: 'issues linear jira atlassian teams accounts api key tickets' },
   { id: 'access', label: 'Access', icon: 'i-hugeicons-shield-01', keywords: 'devices pairing phone remote https security outside agents mcp sign in claude code' },
   { id: 'environments', label: 'Environments', icon: 'i-hugeicons-computer', keywords: 'ssh remote host server rename name search threads across hosts' },
