@@ -48,7 +48,9 @@ import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
 import { respondMcpSignIn } from './mcp-sign-in-http'
 import { IssueTrackerAccounts } from './issue-tracker-accounts'
+import { EventWebhooks } from './event-webhooks'
 import { MilestoneHub } from './milestones'
+import type { PostPublic } from './public-address'
 import { connectAgentPath, declineSignIn, isOutsideAgentAccess, outsideAgentsPath, readSignIn, respondAgentSignIn, respondOutsideAgents, signInRequired } from './outside-agents'
 import { HOST_SEARCH_CONNECT_PATH, HOST_SEARCH_PATH, respondSearchSettings, respondToSearchingHost, SearchHosts } from './host-search'
 import { probeJiraAccount } from './jira-issues'
@@ -166,6 +168,8 @@ export interface ServeOptions {
   workflowWebhooks?: boolean
   /** Injectable so tests bind a fake driver instead of spawning a real agent. */
   resolveDriver?: (kind: DriverKind) => Driver | null
+  /** Stands in for sending an agent's news to a public address, in tests. */
+  postWebhook?: PostPublic
   /** Supplies release metadata for an isolated provider fixture. */
   fetchProviderRelease?: ProviderReleaseFetch
   /**
@@ -556,8 +560,11 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   })
   let workflowTurnChanged: (() => void) | undefined
   const milestones = new MilestoneHub(threadId => engine.current.workspaces.get(engine.current.sessions.get(threadId)?.workspaceId ?? 0)?.profileId)
+  const webhooks = new EventWebhooks(milestones, options.postWebhook)
+  operationStores.outsideAgents.ended = id => webhooks.endAgent(id)
   const agentTools = new AgentTools({
     milestones,
+    webhooks,
     state: () => engine.current,
     origin: () => 'http://' + (hostname === '0.0.0.0' ? '127.0.0.1' : hostname === '::' ? '[::1]' : hostname.includes(':') ? `[${hostname}]` : hostname) + ':' + server.port,
     ceiling: permissionCeiling,
@@ -1856,7 +1863,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     const [profileId, access] = [Number(form.get('profile')), form.get('access')]
     if (!engine.current.profiles.has(profileId)) return page(400, { error: 'Choose a profile.' })
     if (!isOutsideAgentAccess(access) || !levels.some(level => level.value === access)) return page(400, { error: 'Choose what the agent may do.' })
-    return leave(agents.approve(read.signIn, { profileId, access }, origin))
+    return leave(agents.approve(read.signIn, { profileId, access, webhooks: form.get('webhooks') === 'on' }, origin))
   }
 
   function foundThread(params: URLSearchParams): { thread: string, turn: string | null } | null {
@@ -3878,7 +3885,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
           return Response.json({ error: 'Open Harness on its own computer to change which agents use it.' }, { status: 403 })
         return respondOutsideAgents(operationStores.outsideAgents, request, url, {
-          reachable: access !== null, profileExists: id => engine.current.profiles.has(id),
+          reachable: access !== null, profileExists: id => engine.current.profiles.has(id), sites: id => webhooks.sites(id),
           address: new URL(outsideAgentsPath, tunnel?.url ?? options.desktopTailnet?.status().origin ?? url.origin).href,
         })
       }
@@ -5123,6 +5130,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       clearInterval(composerStashTimer)
       pullRequestWatcher.close()
       milestones.close()
+      webhooks.close()
       for (const timer of compactTimers.values()) clearTimeout(timer)
       compactTimers.clear()
       const ending = Promise.allSettled([tunnel?.close(), runtime.stopAll(), operationStores.reviewGuides.close()])

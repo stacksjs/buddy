@@ -30,6 +30,10 @@
         @endforeach
       </select>
       <p id="outside-agent-access-help" class="text-neutral-600 text-xs dark:text-neutral-300">The code lets one agent use {{ profileSettingsName }}. Read only cannot change anything. The other choices let it message, rename, and start threads, up to that permission mode.</p>
+      <label class="flex gap-2 items-start text-xs">
+        <input type="checkbox" :checked="outsideAgentWebhooks()" @change="outsideAgentWebhooks.set($event.currentTarget.checked)" class="shrink-0 mt-0.5 size-4">
+        <span>Also let it send news to a web address it chooses. Thread titles, project names, links, and what happened leave this computer. Messages in the threads do not.</span>
+      </label>
       <div class="flex flex-wrap gap-3 items-center">
         <button type="submit" :disabled="outsideAgentsBusy()" class="px-3 min-h-11 font-medium text-xs hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Create code</button>
         <code data-agent-code :text="outsideAgentCode()" class="text-[13px] tracking-widest"></code>

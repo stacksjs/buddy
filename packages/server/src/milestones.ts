@@ -2,7 +2,8 @@
  * News about threads for agents in other apps: a turn ended, an agent needs an
  * answer, a watched pull request woke its thread.
  *
- * Served as MCP events (SEP-3415) by polling or an open stream. It is kept in
+ * Served as MCP events (SEP-3415) by polling, an open stream, or, where the user
+ * allowed it, a message to a web address. It is kept in
  * memory only, so a reader that needs the full state uses the thread tools.
  * Each profile has its own feed, so one profile's cursors and gaps say nothing
  * about how busy another is.
@@ -12,6 +13,7 @@
  */
 
 import type { HarnessEvent } from '@harness/contract'
+import type { EventWebhooks } from './event-webhooks'
 
 /** Enough for a reader that was away for a while to catch up. */
 const keptPerProfile = 1000
@@ -50,7 +52,7 @@ export interface Milestone {
   data: Record<string, string | number | boolean>
 }
 interface Feed { seq: number, kept: { seq: number, milestone: Milestone }[], wake: Set<() => void> }
-type Wanted = (milestone: Milestone) => boolean
+export type Wanted = (milestone: Milestone) => boolean
 
 export class MilestoneHub {
   private readonly feeds = new Map<number, Feed>()
@@ -137,7 +139,7 @@ export class MilestoneHub {
   }
 
   /** Resolves on the next news in a profile, after a time, or when the reader leaves. */
-  private next(profileId: number, ms: number, signal: AbortSignal): Promise<void> {
+  next(profileId: number, ms: number, signal: AbortSignal): Promise<void> {
     const { wake } = this.feed(profileId)
     return new Promise((resolve) => {
       const done = () => {
@@ -243,28 +245,30 @@ export interface MilestoneReader {
   agentId: number
   profileId: number
   active: () => boolean
+  /** Set when the user let this agent have its news sent to a web address. */
+  webhooks?: EventWebhooks
   /** A thread this agent can read, or nothing. */
   thread: (id: number) => { thread_id: number, title: string, project: string, agent: string, link: string } | undefined
 }
 
 /** Answers the `events/` requests of an outside agent. */
-export function respondEvents(hub: MilestoneHub, reader: MilestoneReader, request: Request, message: { id: unknown, method: string, params: Record<string, any> }): Response {
+export async function respondEvents(hub: MilestoneHub, reader: MilestoneReader, request: Request, message: { id: unknown, method: string, params: Record<string, any> }): Promise<Response> {
   const headers = { 'cache-control': 'no-store' }
   const reply = (body: object, status = 200) => Response.json({ jsonrpc: '2.0', id: message.id, ...body }, { status, headers })
   const refuse = (code: number, text: string, data?: object) => reply({ error: { code, message: text, ...(data ? { data } : {}) } })
   const { method, params } = message
   if (method === 'events/list') {
     return reply({ result: { resultType: 'complete', events: Object.entries(milestoneTypes).map(([name, { description, fields }]) => ({
-      name, description, delivery: ['poll', 'push'], inputSchema,
+      name, description, delivery: ['poll', 'push', ...(reader.webhooks ? ['webhook'] : [])], inputSchema,
       payloadSchema: { type: 'object', properties: { ...threadFields, ...fields }, required: [...Object.keys(threadFields), ...Object.keys(fields)] },
     })) } })
   }
-  // Harness does not send news to an address an agent names.
-  if (method === 'events/subscribe' || method === 'events/unsubscribe')
-    return refuse(-32026, 'Harness does not deliver events by webhook. Poll for them, or open a stream.', { feature: 'deliveryMode', value: 'webhook' })
-  if (method !== 'events/poll' && method !== 'events/stream') return refuse(-32601, 'Unknown method.')
+  const hooked = method === 'events/subscribe' || method === 'events/unsubscribe'
+  if (hooked && !reader.webhooks)
+    return refuse(-32026, 'The user did not allow this agent to have events sent to a web address. Poll for them, or open a stream.', { feature: 'deliveryMode', value: 'webhook' })
+  if (!hooked && method !== 'events/poll' && method !== 'events/stream') return refuse(-32601, 'Unknown method.')
 
-  const { name, cursor = null, maxAgeMs, maxEvents = 100, heartbeatMs } = params
+  const { name, cursor = null, maxAgeMs, maxEvents = 100, heartbeatMs, ttlMs } = params
   if (request.headers.get('mcp-name') !== name)
     return reply({ error: { code: -32020, message: 'The Mcp-Name header must match the event name.' } }, 400)
   if (typeof name !== 'string' || !Object.hasOwn(milestoneTypes, name)) return refuse(-32023, 'Harness has no such event.', { kind: 'event' })
@@ -273,8 +277,12 @@ export function respondEvents(hub: MilestoneHub, reader: MilestoneReader, reques
   const whole = (value: unknown, least: number) => value === undefined || (Number.isSafeInteger(value) && Number(value) >= least)
   if (typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => key !== 'thread_ids')
     || (ids !== undefined && !(Array.isArray(ids) && ids.length <= 100 && ids.every(Number.isSafeInteger)))
-    || (cursor !== null && typeof cursor !== 'string') || !whole(maxAgeMs, 0) || !whole(maxEvents, 1) || !whole(heartbeatMs, 1))
+    || (cursor !== null && typeof cursor !== 'string') || !whole(maxAgeMs, 0) || !whole(maxEvents, 1) || !whole(heartbeatMs, 1) || (ttlMs !== null && !whole(ttlMs, 1)))
     return refuse(-32602, 'Check the arguments against this event\'s inputSchema.')
+  if (method === 'events/unsubscribe') {
+    return reader.webhooks!.unsubscribe(reader.agentId, name, ids, params.delivery?.url)
+      ? reply({ result: { resultType: 'complete' } }) : refuse(-32023, 'There is no such subscription.', { kind: 'subscription' })
+  }
   const unknown = ids?.find((id: number) => !reader.thread(id))
   if (unknown !== undefined) return refuse(-32024, `This profile has no thread #${unknown}.`)
 
@@ -283,6 +291,13 @@ export function respondEvents(hub: MilestoneHub, reader: MilestoneReader, reques
   const occurrence = (milestone: Milestone) => ({
     eventId: milestone.id, name: milestone.type, timestamp: new Date(milestone.at).toISOString(), data: { ...reader.thread(milestone.threadId), ...milestone.data },
   })
+  if (method === 'events/subscribe') {
+    const { agentId, profileId, active } = reader
+    const answer = await reader.webhooks!.subscribe({
+      agentId, profileId, active, name, threadIds: ids, url: params.delivery?.url, secret: params.delivery?.secret, cursor, maxAgeMs, ttlMs, wanted, occurrence,
+    })
+    return 'result' in answer ? reply({ result: answer.result }) : reply({ error: answer.refusal })
+  }
   if (method === 'events/poll') {
     const from = hub.start(reader.profileId, cursor, maxAgeMs)
     const page = hub.read(reader.profileId, from.position, wanted, Math.min(maxEvents, 200))

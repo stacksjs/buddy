@@ -34,6 +34,10 @@ const view = $props
               @endforeach
             </div>
           </fieldset>
+          <label class="flex gap-3 items-start text-sm">
+            <input type="checkbox" name="webhooks" class="shrink-0 mt-0.5 size-4 accent-neutral-900 dark:accent-neutral-100">
+            <span><span class="block font-medium">Also send news to a web address the agent chooses</span><span class="block text-neutral-600 text-xs dark:text-neutral-300">Thread titles, project names, links, and what happened leave this computer. Messages in the threads do not.</span></span>
+          </label>
         @else
           <label class="grid gap-1 font-medium text-sm" for="connect-agent-code">One-time code
             <input id="connect-agent-code" name="code" type="text" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="connect-agent-code-help" class="px-3 min-h-11 w-full font-normal text-base tracking-widest bg-transparent border border-black/15 rounded-lg dark:border-white/20">

@@ -9396,6 +9396,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const outsideAgentsError = state('')
   const outsideAgentsStatus = state('')
   const outsideAgentAccess = state('read')
+  const outsideAgentWebhooks = state(false)
   const outsideAgentCode = state('')
   const outsideAgentAddress = useRef('outsideAgentAddressBox')
   const outsideAgentLabels = Object.fromEntries(outsideAgentLevels.map(level => [level.value, level.label]))
@@ -9426,7 +9427,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
 
   async function createAgentCode() {
     clearAgentCode()
-    const answer = await changeOutsideAgents('POST', { access: outsideAgentAccess() })
+    const answer = await changeOutsideAgents('POST', { access: outsideAgentAccess(), webhooks: outsideAgentWebhooks() })
     if (!answer) return
     outsideAgentCode.set(answer.code)
     agentCodeExpiry = useTimeout(clearAgentCode, Math.max(0, answer.expiresAt - Date.now()))
@@ -9454,6 +9455,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
     return (outsideAgentLabels[agent.access] || 'Read only') + '. ' + (agent.lastUsedAt ? 'Last used ' + date.format(agent.lastUsedAt) : 'Not used yet')
       + '. Ends ' + date.format(agent.expiresAt)
+      + (agent.sites.length ? '. Sending news to ' + agent.sites.join(', ') : agent.webhooks ? '. May send news to a web address' : '')
   }
 
   const hostSearch = state({ reachable: true, grants: [], hosts: [] })

@@ -45,12 +45,14 @@ export interface OutsideAgent {
   profileId: number
   name: string
   access: OutsideAgentAccess
+  /** Whether its news may go to a web address it names. */
+  webhooks: boolean
   createdAt: number
   expiresAt: number
   lastUsedAt: number | null
 }
 
-export interface AgentApproval { profileId: number, access: OutsideAgentAccess }
+export interface AgentApproval { profileId: number, access: OutsideAgentAccess, webhooks: boolean }
 
 /** A sign-in someone is looking at. Every step reads it again from the address, so nothing is kept for a stranger. */
 export interface AgentSignIn {
@@ -126,6 +128,8 @@ function sameResource(value: string | null, origin: string): boolean {
 
 export class OutsideAgents {
   private readonly authorizations = new Map<string, AgentApproval & { signIn: AgentSignIn, origin: string, expiresAt: number }>()
+  /** Hears when an agent's access ends, to stop what was still being sent to it. */
+  ended?: (id: number) => void
   /** Only one code works at a time, and it is never written down. */
   private approvalCode: AgentApproval & { hash: string, expiresAt: number, attempts: number } | null = null
 
@@ -133,6 +137,9 @@ export class OutsideAgents {
     db.exec(`CREATE TABLE IF NOT EXISTS harness_outside_agents (
       id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, name TEXT NOT NULL, access TEXT NOT NULL,
       token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_at INTEGER)`)
+    // An agent approved before this choice existed was not asked, so the answer is no.
+    if (!db.query<{ name: string }, []>('PRAGMA table_info(harness_outside_agents)').all().some(({ name }) => name === 'webhooks'))
+      db.exec('ALTER TABLE harness_outside_agents ADD COLUMN webhooks INTEGER NOT NULL DEFAULT 0')
   }
 
   /** A code for approving from a browser on another computer. */
@@ -155,7 +162,7 @@ export class OutsideAgents {
       return null
     }
     this.approvalCode = null
-    return { profileId: offer.profileId, access: offer.access }
+    return { profileId: offer.profileId, access: offer.access, webhooks: offer.webhooks }
   }
 
   /** The address that takes an approval back to the app. */
@@ -177,8 +184,8 @@ export class OutsideAgents {
       || !sameResource(params.get('resource'), origin) || !verifierPattern.test(verifier)
       || createHash('sha256').update(verifier).digest('base64url') !== approval.signIn.challenge) return null
     const token = mintToken()
-    this.db.query('INSERT INTO harness_outside_agents (profile_id, name, access, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(approval.profileId, approval.signIn.name, approval.access, hashToken(token), now, now + LIFETIME_MS)
+    this.db.query('INSERT INTO harness_outside_agents (profile_id, name, access, webhooks, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(approval.profileId, approval.signIn.name, approval.access, approval.webhooks, hashToken(token), now, now + LIFETIME_MS)
     return { token, expiresIn: LIFETIME_MS / 1000, access: approval.access }
   }
 
@@ -186,10 +193,11 @@ export class OutsideAgents {
   authenticate(request: Request, now = Date.now()): OutsideAgent | null {
     if (request.headers.has('origin')) return null
     const token = /^Bearer ([\w-]{43})$/iu.exec(request.headers.get('authorization') ?? '')?.[1]
-    return token
-      ? this.db.query<OutsideAgent, [number, string, number]>(`UPDATE harness_outside_agents SET last_used_at = ? WHERE token_hash = ? AND expires_at > ?
+    const row = token
+      ? this.db.query<AgentRow, [number, string, number]>(`UPDATE harness_outside_agents SET last_used_at = ? WHERE token_hash = ? AND expires_at > ?
         RETURNING ${columns}`).get(now, hashToken(token), now)
       : null
+    return row && { ...row, webhooks: row.webhooks === 1 }
   }
 
   /** Whether an agent may still act, asked again while a long request is open. */
@@ -199,23 +207,28 @@ export class OutsideAgents {
 
   list(profileId: number, now = Date.now()): OutsideAgent[] {
     this.db.query('DELETE FROM harness_outside_agents WHERE expires_at <= ?').run(now)
-    return this.db.query<OutsideAgent, [number]>(`SELECT ${columns} FROM harness_outside_agents WHERE profile_id = ? ORDER BY id`).all(profileId)
+    return this.db.query<AgentRow, [number]>(`SELECT ${columns} FROM harness_outside_agents WHERE profile_id = ? ORDER BY id`).all(profileId)
+      .map(row => ({ ...row, webhooks: row.webhooks === 1 }))
   }
 
   /** End an agent's access, with any approval still on its way. */
   revoke(profileId: number, id: number): boolean {
     this.approvalCode = null
     this.authorizations.clear()
-    return this.db.query('DELETE FROM harness_outside_agents WHERE id = ? AND profile_id = ?').run(id, profileId).changes === 1
+    const removed = this.db.query('DELETE FROM harness_outside_agents WHERE id = ? AND profile_id = ?').run(id, profileId).changes === 1
+    if (removed) this.ended?.(id)
+    return removed
   }
 
   /** An agent signing itself out. */
   forget(token: string): void {
-    this.db.query('DELETE FROM harness_outside_agents WHERE token_hash = ?').run(hashToken(token))
+    const row = this.db.query<{ id: number }, [string]>('DELETE FROM harness_outside_agents WHERE token_hash = ? RETURNING id').get(hashToken(token))
+    if (row) this.ended?.(row.id)
   }
 }
 
-const columns = 'id, profile_id AS profileId, name, access, created_at AS createdAt, expires_at AS expiresAt, last_used_at AS lastUsedAt'
+type AgentRow = Omit<OutsideAgent, 'webhooks'> & { webhooks: number }
+const columns = 'id, profile_id AS profileId, name, access, webhooks, created_at AS createdAt, expires_at AS expiresAt, last_used_at AS lastUsedAt'
 
 /** What tells an agent without a key how to ask for one. */
 export function signInRequired(origin: string): Response {
@@ -278,18 +291,21 @@ export async function respondOutsideAgents(agents: OutsideAgents, request: Reque
   reachable: boolean
   address: string
   profileExists: (id: number) => boolean
+  /** The sites an agent's news is going to. */
+  sites: (id: number) => string[]
 }): Promise<Response> {
   const headers = { 'cache-control': 'private, no-store' }
   const profileId = Number(url.searchParams.get('profile'))
   if (!options.profileExists(profileId)) return Response.json({ error: 'Choose a Harness profile.' }, { status: 404, headers })
   const view = (extra: object = {}, status = 200) =>
-    Response.json({ agents: agents.list(profileId), address: options.address, reachable: options.reachable, ...extra }, { status, headers })
+    Response.json({ agents: agents.list(profileId).map(agent => ({ ...agent, sites: options.sites(agent.id) })), address: options.address, reachable: options.reachable, ...extra }, { status, headers })
   if (request.method === 'GET') return view()
   if (request.method === 'DELETE')
     return agents.revoke(profileId, Number(url.searchParams.get('agent'))) ? view() : Response.json({ error: 'That agent was already removed.' }, { status: 404, headers })
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'DELETE, GET, POST' } })
-  const access = (await readRepositoryInput(request, 1024))?.access
+  const input = await readRepositoryInput(request, 1024)
+  const access = input?.access
   if (!isOutsideAgentAccess(access)) return Response.json({ error: 'Choose what the agent may do.' }, { status: 400, headers })
   if (!options.reachable) return Response.json({ error: 'Start Harness with remote access to approve an agent from another computer.' }, { status: 409, headers })
-  return view(agents.openApproval({ profileId, access }), 201)
+  return view(agents.openApproval({ profileId, access, webhooks: input?.webhooks === true }), 201)
 }

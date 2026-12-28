@@ -18,6 +18,7 @@ import { prepareDatabase } from './fixtures/host'
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'harness-outside-agents-')))
 const callback = 'http://127.0.0.1:53123/callback'
 const prompts: string[] = []
+const posted: { url: string, id: string, body: any }[] = []
 const clients: Client[] = []
 let host: Awaited<ReturnType<typeof serve>>
 let base: string
@@ -72,15 +73,19 @@ async function signIn(name: string, approve: (page: URL) => Promise<Response>) {
 }
 const decide = (page: URL, fields: Record<string, string>, headers: Record<string, string> = {}) =>
   fetch(page, { method: 'POST', body: new URLSearchParams(fields), headers, redirect: 'manual' })
-const onHost = (profile: number, access: OutsideAgentAccess) => (page: URL) =>
-  decide(page, { decision: 'approve', profile: String(profile), access }, { ...local, origin: base })
+const onHost = (profile: number, access: OutsideAgentAccess, webhooks = false) => (page: URL) =>
+  decide(page, { decision: 'approve', profile: String(profile), access, ...(webhooks ? { webhooks: 'on' } : {}) }, { ...local, origin: base })
 
 let work: number
 let personal: number
 const threads: Record<string, number> = {}
 beforeAll(async () => {
   prepareDatabase(join(folder, 'test.sqlite'))
-  host = await serve({ port: 0, remote: true, databasePath: join(folder, 'test.sqlite'), localTokenPath: join(folder, 'token'), scratchDirectory: join(folder, 'scratch'), resolveDriver: () => ({
+  host = await serve({ port: 0, remote: true, databasePath: join(folder, 'test.sqlite'), localTokenPath: join(folder, 'token'), scratchDirectory: join(folder, 'scratch'), async postWebhook(url, { headers, body }) {
+    const content = JSON.parse(body)
+    posted.push({ url: url.href, id: headers['x-mcp-subscription-id']!, body: content })
+    return { status: 200, body: JSON.stringify({ challenge: content.challenge }) }
+  }, resolveDriver: () => ({
     kind: 'claude',
     async probe() { return { status: 'ready' } },
     async create() {
@@ -119,13 +124,13 @@ test('a code from Settings works once, and a few wrong tries end it', () => {
   using db = new Database(':memory:')
   const agents = new OutsideAgents(db)
   expect(agents.redeemApproval('AAAA-AAAA', 1000)).toBeNull()
-  const offer = agents.openApproval({ profileId: 3, access: 'auto' }, 1000)
+  const offer = agents.openApproval({ profileId: 3, access: 'auto', webhooks: false }, 1000)
   expect(agents.redeemApproval('1111-1111', 1000)).toBeNull()
-  expect(agents.redeemApproval(offer.code.toLowerCase().replace('-', ' '), 2000)).toEqual({ profileId: 3, access: 'auto' })
+  expect(agents.redeemApproval(offer.code.toLowerCase().replace('-', ' '), 2000)).toEqual({ profileId: 3, access: 'auto', webhooks: false })
   expect(agents.redeemApproval(offer.code, 2000)).toBeNull()
-  const late = agents.openApproval({ profileId: 3, access: 'read' }, 1000)
+  const late = agents.openApproval({ profileId: 3, access: 'read', webhooks: false }, 1000)
   expect(agents.redeemApproval(late.code, late.expiresAt)).toBeNull()
-  const guessed = agents.openApproval({ profileId: 3, access: 'read' }, 1000)
+  const guessed = agents.openApproval({ profileId: 3, access: 'read', webhooks: false }, 1000)
   for (let index = 0; index < 5; index++) expect(agents.redeemApproval('1111-1111', 1000)).toBeNull()
   expect(agents.redeemApproval(guessed.code, 1000)).toBeNull()
 })
@@ -141,7 +146,7 @@ test('an approval works once, for a minute, and only for the program that asked'
   const read = readSignIn(params, origin)
   if (!('signIn' in read)) throw new Error('refused')
   const trade = (changes: Record<string, string> = {}, now = 2000, at = origin) => {
-    const code = new URL(agents.approve(read.signIn, { profileId: 3, access: 'read' }, origin, 1000)).searchParams.get('code')!
+    const code = new URL(agents.approve(read.signIn, { profileId: 3, access: 'read', webhooks: false }, origin, 1000)).searchParams.get('code')!
     const fields = new URLSearchParams({ code, client_id: clientId, redirect_uri: 'http://localhost:4000/callback', code_verifier: verifier, ...changes })
     return { fields, issued: agents.exchange(fields, at, now) }
   }
@@ -301,6 +306,59 @@ test('an agent hears news about its own profile and nothing else', async () => {
   expect(await frame()).toMatchObject({ method: 'notifications/events/terminated', params: { error: { code: -32024 } } })
   expect(await frame()).toMatchObject({ id: 7, result: { resultType: 'complete' } })
   expect(await frame()).toBeNull()
+})
+
+test('news goes to a web address only when that was approved, and stops with the agent', async () => {
+  const ask = async (token: string, method: string, params: Record<string, unknown> = {}) => await (await fetch(base + '/mcp', {
+    method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    headers: { 'authorization': 'Bearer ' + token, 'content-type': 'application/json', ...(params.name ? { 'mcp-name': String(params.name) } : {}) },
+  })).json() as any
+  const app = threads['app approval-required']!
+  const name = 'thread.run_settled'
+  const hook = { name, arguments: { thread_ids: [app] }, delivery: { mode: 'webhook', url: 'https://hooks.example.com/a?key=private', secret: 'whsec_' + Buffer.alloc(32, 1).toString('base64') } }
+  const plain = await signIn('Plain', onHost(work, 'full-access'))
+  expect((await ask(plain.token!, 'events/list')).result.events[0].delivery).toEqual(['poll', 'push'])
+  expect((await ask(plain.token!, 'events/subscribe', hook)).error).toMatchObject({ code: -32026, message: expect.stringContaining('did not allow') })
+  expect(posted).toEqual([])
+
+  const agent = await signIn('Hooked', onHost(work, 'read', true))
+  expect((await ask(agent.token!, 'events/list')).result.events[0].delivery).toEqual(['poll', 'push', 'webhook'])
+  expect((await ask(agent.token!, 'events/subscribe', { ...hook, arguments: { thread_ids: [threads['diary full-access']] } })).error.code).toBe(-32024)
+  const { result } = await ask(agent.token!, 'events/subscribe', hook)
+  expect(result).toMatchObject({ id: expect.stringMatching(/^sub_/u), truncated: false })
+  expect(posted.map(item => item.body.type)).toEqual(['verification'])
+  const rows = async () => (await (await settings(work)).json()).agents as { id: number, name: string, webhooks: boolean, sites: string[] }[]
+  // Settings names the site, and leaves out the rest of the address, which can hold a key.
+  expect((await rows()).find(row => row.name === 'Hooked')).toMatchObject({ webhooks: true, sites: ['hooks.example.com'] })
+  expect((await rows()).find(row => row.name === 'Plain')).toMatchObject({ webhooks: false, sites: [] })
+
+  await plain.call!('thread_send', { thread_id: app, message: 'Private words' })
+  for (let index = 0; index < 100 && posted.length < 2; index++) await Bun.sleep(20)
+  expect(posted[1]).toMatchObject({ url: hook.delivery.url, id: result.id, body: { name, data: { thread_id: app, project: 'app', outcome: 'completed' } } })
+  expect(JSON.stringify(posted)).not.toContain('Private words')
+
+  await settings(work, 'DELETE', undefined, '&agent=' + (await rows()).find(row => row.name === 'Hooked')!.id)
+  await plain.call!('thread_send', { thread_id: app, message: 'Later' })
+  expect(await plain.call!('thread_wait', { thread_id: app })).toMatchObject({ finished: true })
+  await Bun.sleep(100)
+  expect(posted.slice(2).map(item => item.body)).toEqual([{ type: 'terminated', error: { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } } }])
+
+  // The code made in Settings carries the choice, whatever the page says.
+  const { code } = await (await settings(work, 'POST', { access: 'read' })).json()
+  const elsewhere = await signIn('Elsewhere', page => decide(page, { decision: 'approve', code, webhooks: 'on' }))
+  expect((await ask(elsewhere.token!, 'events/list')).result.events[0].delivery).toEqual(['poll', 'push'])
+  const allowed = await (await settings(work, 'POST', { access: 'read', webhooks: true })).json()
+  const further = await signIn('Further', page => decide(page, { decision: 'approve', code: allowed.code }))
+  expect((await ask(further.token!, 'events/list')).result.events[0].delivery).toContain('webhook')
+})
+
+test('an agent approved before webhooks existed may not use them', () => {
+  using db = new Database(':memory:')
+  db.exec(`CREATE TABLE harness_outside_agents (id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, name TEXT NOT NULL, access TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, last_used_at INTEGER)`)
+  db.exec('INSERT INTO harness_outside_agents (profile_id, name, access, token_hash, created_at, expires_at) VALUES (3, \'Old\', \'read\', \'x\', 1, 9000)')
+  expect(new OutsideAgents(db).list(3, 2000)).toMatchObject([{ name: 'Old', webhooks: false }])
+  expect(new OutsideAgents(db).list(3, 2000)).toHaveLength(1)
 })
 
 test('revoking ends access at once, even during a wait', async () => {

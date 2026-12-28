@@ -12,6 +12,7 @@
 import type { ClientCommand, HarnessEvent, InputQuestion, InputResponse, PermissionMode } from '@harness/contract'
 import type { HarnessState, SessionState } from '@harness/engine'
 import type { ResolvedMcpServer } from './mcp'
+import type { EventWebhooks } from './event-webhooks'
 import type { MilestoneHub } from './milestones'
 import type { OutsideAgent } from './outside-agents'
 import { eventsExtension, respondEvents } from './milestones'
@@ -53,6 +54,7 @@ export interface AgentToolsHost {
   outsideActive?: (id: number) => boolean
   /** News about threads, for outside agents. */
   milestones?: MilestoneHub
+  webhooks?: EventWebhooks
 }
 
 type SecretRequest = { sessionId: number, turnId: number, name: string, question: InputQuestion, file?: Promise<string> }
@@ -199,9 +201,10 @@ export class AgentTools {
     if (message.method === 'ping') return reply(message.id, { result: {} })
     // Threads hear about each other through their tools, so events stay out of their way.
     if (outsider && this.host.milestones && message.method.startsWith('events/')) {
-      const { id, profileId } = outsider.agent
-      return respondEvents(this.host.milestones, {
+      const { id, profileId, webhooks } = outsider.agent
+      return await respondEvents(this.host.milestones, {
         agentId: id, profileId,
+        ...(webhooks ? { webhooks: this.host.webhooks } : {}),
         active: () => this.host.outsideActive?.(id) === true,
         thread: (threadId) => {
           const session = this.host.state().sessions.get(threadId)
