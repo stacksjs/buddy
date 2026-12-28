@@ -36,7 +36,8 @@ export default {
     bundleId: 'com.stacksjs.harness',
     deploymentTarget: '16.0',
     deviceFamilies: ['iphone', 'ipad'],
-    orientations: ['portrait', 'landscape-left', 'landscape-right'],
+    // The App Store takes an iPad app that shares the screen only if it turns every way.
+    orientations: ['portrait', 'landscape-left', 'landscape-right', 'portrait-upside-down'],
     backgroundRefresh: { enabled: true, minimumIntervalMinutes: 15 },
     capabilities,
   },
