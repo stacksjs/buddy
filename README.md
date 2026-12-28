@@ -62,30 +62,31 @@ Run `./buddy list` for every command.
 - Agents run with your user account. The access mode you pick for a thread decides what they may do without asking.
 - An administrator can restrict features with a policy file. `./buddy harness:policy` shows what applies.
 
-## Build a mobile development app
+## Phone app
 
-Start the local Harness host with `./buddy harness:serve`, then set `HARNESS_MOBILE_URL` to its address as seen from the device. The address can include a start path, such as a fixture thread. Enter pairing codes in the running app so they stay out of the build.
+The phone app reads and steers threads on the computers it is paired with. Its screens are native, drawn from `resources/native/mobile` by stx and Craft.
+
+1. Start the host with remote access: `./buddy harness:serve --remote`.
+2. In the app, scan the QR code from Settings > Access, or enter the address and the code from `./buddy harness:pair`.
+
+From the phone you can follow replies, send and queue messages, answer questions and approvals, stop an agent, organize threads, and start new ones in projects the host trusts. Attaching files, reviewing changes, and other settings stay on the computer.
+
+Notifications come from the phone checking its computers now and then in the background, so they can be late.
 
 ```sh
-HARNESS_MOBILE_URL=http://127.0.0.1:3789 ./buddy build:ios
+./buddy build:ios
 open storage/framework/mobile/ios/Harness.xcodeproj
 
-adb reverse tcp:3789 tcp:3789
-HARNESS_MOBILE_URL=http://127.0.0.1:3789 ./buddy build:android
+./buddy build:android
 ```
 
-Run the iOS project in the Simulator from Xcode. For Android, attach an emulator or a device with USB debugging and install the generated debug APK. For a phone connecting over the network, provide the reachable HTTPS address of a pairing-enabled Harness host.
+iOS needs Xcode, Android the Android SDK and Gradle. An app on a phone reaches a computer on the same network over plain HTTP. Anywhere else, use an HTTPS address.
 
-Buddy writes the projects and their build manifests under `storage/framework/mobile/`. Both development shells load the same Harness UI through Craft's WebView. iOS uses Xcode and Android uses the Android SDK and Gradle.
-
-Run the installed iOS offline attachment fixture with a Debug Simulator build and the project's Pantry XcodeGen installed. The driver creates a disposable simulator and a synthetic Harness host. It saves the XCTest result, the queue and reconnect screenshots, and the delivery checks to the artifact directory.
+[Mobile development builds](https://github.com/stacksjs/harness/actions/workflows/mobile-build.yml) builds both apps and walks through them against a small host. To do the same here with a Debug Simulator build:
 
 ```sh
-CRAFT_IOS_DRIVER_SRC=/path/to/craft/packages/ios/src/testing.ts \
-  bun --config=/dev/null scripts/drive-ios-offline.ts /path/to/Harness.app /path/to/ios-offline-artifacts
+bun --config=/dev/null scripts/drive-companion-ios.ts /path/to/Harness.app /path/to/artifacts
 ```
-
-To verify unpublished Craft Android changes in Harness, dispatch [Mobile development builds](https://github.com/stacksjs/harness/actions/workflows/mobile-build.yml) with the Craft commit SHA. This builds the Android app from that source and runs the system file picker and offline attachment checks against the installed APK.
 
 ## Develop
 
