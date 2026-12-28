@@ -8,7 +8,6 @@ import { join } from 'node:path'
 import { derivedId, emptyState, SqliteStore } from '@harness/engine'
 import { credentialFrom } from '../src/access'
 import { sanitizeDiagnosticText } from '../src/feedback'
-import { enableForgejoAutoMerge, listGitLabPipelineJobs } from '../src/forge-ci-automerge'
 import { fetchWithCredential } from '../src/credentialed-fetch'
 import { checkProviderPolicy, loadEffectivePolicy, mergePolicies, PolicyFileError } from '../src/managed-policy'
 import { serve } from '../src/server'
@@ -180,8 +179,8 @@ it('keeps a credential from following a redirect', async () => {
   const base = `http://127.0.0.1:${forge.port}`
   try {
     const results = await Promise.allSettled([
-      listGitLabPipelineJobs({ host: base, projectPath: 'a/b', token: 'glpat-fixture' }, 1),
-      enableForgejoAutoMerge({ baseUrl: base, owner: 'a', repo: 'b', token: 'fixture' }, 1),
+      fetchWithCredential('GitLab', fetch, base, { headers: { 'private-token': 'glpat-fixture' } }),
+      fetchWithCredential('Forgejo', fetch, base, { method: 'POST', headers: { authorization: 'token fixture' }, body: '{}' }),
     ])
     for (const result of results)
       expect(String((result as PromiseRejectedResult).reason)).toContain(`redirected this request to http://127.0.0.1:${elsewhere.port}`)

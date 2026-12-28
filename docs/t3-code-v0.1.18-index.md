@@ -63,7 +63,6 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Feature | Module | Reference |
 | --- | --- | --- |
 | Bitbucket and Azure DevOps pull requests, and combined pull requests | `forge-adapters.ts` | v0.1.18 |
-| Nothing: replaced by `hosted-pull-requests.ts` | `forge-ci-automerge.ts` | [#45027](https://github.com/pingdotgg/t3code/pull/45027), [#38773](https://github.com/pingdotgg/t3code/pull/38773) |
 | Interface translations | `i18n-catalog.ts`, `settings-i18n.ts` | [#41463](https://github.com/pingdotgg/t3code/pull/41463). The catalog has 20 strings, a small part of the interface. |
 | Custom frontend folder | `custom-frontend.ts` | [#51214](https://github.com/pingdotgg/t3code/pull/51214). T3 offers it on the desktop only, with approval for each checkout and signed responses. This module has neither. |
 | MCP apps | `mcp-apps.ts` | v0.1.18 |
@@ -73,8 +72,6 @@ These modules have tests, but no page, route, or command uses them. They do not 
 | Milestone feed | `milestones.ts` | [#40774](https://github.com/pingdotgg/t3code/pull/40774), [#41141](https://github.com/pingdotgg/t3code/pull/41141). T3 sends these events to outside agents that sign in over MCP. Harness has no such sign-in yet, so this needs that first. |
 | Git status across a project's repositories | `subagents-and-multirepo.ts` | [#35925](https://github.com/pingdotgg/t3code/pull/35925) |
 | Hosted relay | `hosted-relay.ts` | v0.1.18 |
-| Context budget advice | `context-budget.ts` | Harness only. It estimates from text length, and Harness already shows the figures agents report. T3's context budget is a check on its own repository. |
-| Idle compaction planner | `stream-and-compaction.ts` | v0.1.19. It duplicates what Harness already does for Claude. Its text batching was replaced by `text-batches.ts`, which the runtime uses. |
 | Cross-environment search | `workspace-parity.ts` | v0.1.18 |
 | Short topic labels on question cards | `thread-capabilities.ts` | v0.1.18. Its rename helper is no longer needed, because the host now holds its own name. |
 
