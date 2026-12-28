@@ -48,6 +48,7 @@ import { ComposerAttachments } from './composer-attachments'
 import { ComposerSecrets } from './composer-secrets'
 import { respondMcpSignIn } from './mcp-sign-in-http'
 import { IssueTrackerAccounts } from './issue-tracker-accounts'
+import { connectAgentPath, declineSignIn, isOutsideAgentAccess, outsideAgentsPath, readSignIn, respondAgentSignIn, respondOutsideAgents, signInRequired } from './outside-agents'
 import { HOST_SEARCH_CONNECT_PATH, HOST_SEARCH_PATH, respondSearchSettings, respondToSearchingHost, SearchHosts } from './host-search'
 import { probeJiraAccount } from './jira-issues'
 import { probeLinearAccount } from './linear-issues'
@@ -115,7 +116,7 @@ import type { ThreadAttention, ThreadAttentionBatch } from './thread-attention'
 import { recoverThreadAttention, threadAttention, threadAttentionEventTypes } from './thread-attention'
 import { escapeTranscriptText } from './transcript-markdown'
 import { open as openTunnel } from './tunnel'
-import { parseFreshDraftId, renderHarnessTemplate, renderHarnessView, viewProps } from './views'
+import { outsideAgentLevels, parseFreshDraftId, renderHarnessTemplate, renderHarnessView, viewProps } from './views'
 import { PullRequestReplyReceipts } from './pull-request-reply-receipts'
 import { loadWorkspaceReviewComments, pullRequestWorkspace, renderPullRequestMarkdown, reviewGuideKey, reviewGuideStillTrusted, reviewGuideTarget, submitWorkspaceInlineReview, submitWorkspaceReviewReply, updateWorkspaceFileViewed, updateWorkspacePullRequestLabels, updateWorkspacePullRequestLifecycle, updateWorkspacePullRequestReviewers, updateWorkspaceReviewConversation } from './pull-request-workspace'
 import type { PullRequestLabelDraft, PullRequestLabelEditor, PullRequestLifecycleDraft, PullRequestReplyDraft, PullRequestReviewerDraft, PullRequestReviewerEditor } from './pull-request-workspace'
@@ -571,6 +572,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       return events.length ? id : undefined
     },
     keepSecret: value => composerSecrets.keep(value),
+    outsideActive: id => operationStores.outsideAgents.active(id),
     async moveToWorktree(sessionId, turnId, text, baseBranch) {
       const project = engine.current.workspaces.get(engine.current.sessions.get(sessionId)?.workspaceId ?? 0)
       if (!project) return
@@ -1800,6 +1802,59 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   }
 
   const pairingHeaders = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
+
+  /** The address this request was made to. A tunnel ends HTTPS before it gets here. */
+  function requestOrigin(url: URL): string {
+    return tunnel && new URL(tunnel.url).host === url.host ? new URL(tunnel.url).origin : url.origin
+  }
+
+  /** Where someone decides whether an agent from another app may use their threads. */
+  async function connectAgentPage(request: Request, url: URL, onHost: boolean): Promise<Response> {
+    // The one script allowed here is the one that applies the light or dark setting.
+    const nonce = crypto.randomUUID()
+    const headers = {
+      'cache-control': 'private, no-store', 'content-type': 'text/html; charset=utf-8', 'x-frame-options': 'DENY',
+      'content-security-policy': `script-src 'nonce-${nonce}'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'`, 'referrer-policy': 'same-origin', 'x-robots-tag': 'noindex',
+    }
+    if (request.method !== 'GET' && request.method !== 'POST') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET, POST' } })
+    const origin = requestOrigin(url)
+    const read = readSignIn(url.searchParams, origin)
+    const leave = (location: string) => new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } })
+    if ('redirect' in read) return leave(read.redirect)
+    const levels = outsideAgentLevels(permissionCeiling)
+    const page = async (status: number, view: { problem?: string, error?: string }) => {
+      const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-connect-agent.stx'), {
+        problem: '', error: '', ...view, onHost, levels, profiles: onHost ? [...engine.current.profiles.values()].map(({ id, name }) => ({ id, name })) : [],
+      }).catch(() => null)
+      if (html === null) return new Response('Could not load this page.', { status: 503, headers })
+      const name = 'signIn' in read ? read.signIn.name : ''
+      // Put in after the template has run, so an app's name is never read as template code.
+      return new Response(new HTMLRewriter()
+        .on('title', { element(element) { element.setInnerContent('Connect an agent') } })
+        .on('script[data-stx-color-mode-boot]', { element(element) { element.setAttribute('nonce', nonce) } })
+        .on('[data-agent-name]', { element(element) { element.setInnerContent(name) } })
+        .transform(html), { status, headers })
+    }
+    if ('problem' in read) return page(400, { problem: read.problem })
+    if (request.method === 'GET') return page(200, {})
+
+    const form = new URLSearchParams(await readRepositoryBody(request, 4096) ?? '')
+    if (form.get('decision') === 'deny') return leave(declineSignIn(read.signIn, origin))
+    if (form.get('decision') !== 'approve') return page(400, { error: 'Choose whether to allow this agent.' })
+    const agents = operationStores.outsideAgents
+    if (!onHost) {
+      const approval = agents.redeemApproval((form.get('code') ?? '').slice(0, 40))
+      return approval
+        ? leave(agents.approve(read.signIn, approval, origin))
+        : page(403, { error: 'That code is wrong, was already used, or has expired. A few wrong tries end it. Create another on the host if you need to.' })
+    }
+    // One click is enough here, so it has to come from this page.
+    if (request.headers.get('origin') !== url.origin) return page(403, { error: 'Approve the agent from this page.' })
+    const [profileId, access] = [Number(form.get('profile')), form.get('access')]
+    if (!engine.current.profiles.has(profileId)) return page(400, { error: 'Choose a profile.' })
+    if (!isOutsideAgentAccess(access) || !levels.some(level => level.value === access)) return page(400, { error: 'Choose what the agent may do.' })
+    return leave(agents.approve(read.signIn, { profileId, access }, origin))
+  }
 
   function foundThread(params: URLSearchParams): { thread: string, turn: string | null } | null {
     const [thread, turn] = [params.get('thread'), params.get('turn')].map(id => id && /^[1-9]\d{0,14}$/u.test(id) ? id : null)
@@ -3210,6 +3265,20 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return agentTools.respond(request)
       }
 
+      // An agent from another app. Its key opens the thread tools and nothing
+      // else, and these are the only routes it can use to ask for one.
+      if (url.pathname === outsideAgentsPath) {
+        const origin = requestOrigin(url)
+        const agent = operationStores.outsideAgents.authenticate(request)
+        if (!agent) return signInRequired(origin)
+        srv?.timeout(request, 60)
+        return agentTools.respond(request, { agent, origin })
+      }
+      if (url.pathname === connectAgentPath)
+        return connectAgentPage(request, url, canManageDevices(request, url, srv?.requestIP(request)?.address ?? ''))
+      const agentSignIn = await respondAgentSignIn(operationStores.outsideAgents, request, url.pathname, requestOrigin(url))
+      if (agentSignIn) return agentSignIn
+
       // Delivery carries its own workflow-only credential. Keep its path out of pairing redirects.
       if (url.pathname.startsWith(workflowHookPrefix)) {
         const loopback = isLoopbackHost(url.hostname) && isLoopbackHost(srv.requestIP(request)?.address ?? '')
@@ -3798,6 +3867,15 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             canStartWorktree: layout ? canUseHostPrivileges(request, url) : hasProjectRepository || repositories.length > 0,
           }, { headers }))
           .catch(() => Response.json({ error: 'Could not read project repositories.' }, { status: 503, headers }))
+      }
+
+      if (url.pathname === '/outside-agents') {
+        if (!canManageDevices(request, url, srv.requestIP(request)?.address ?? ''))
+          return Response.json({ error: 'Open Harness on its own computer to change which agents use it.' }, { status: 403 })
+        return respondOutsideAgents(operationStores.outsideAgents, request, url, {
+          reachable: access !== null, profileExists: id => engine.current.profiles.has(id),
+          address: new URL(outsideAgentsPath, tunnel?.url ?? options.desktopTailnet?.status().origin ?? url.origin).href,
+        })
       }
 
       if (url.pathname === '/search-hosts') {

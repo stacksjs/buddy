@@ -14,6 +14,7 @@ import { PullRequestWatchStore } from './pull-request-watch'
 import { readRepositoryBody } from './repository-commit'
 import { EventLoopStallMonitor } from './runtime-resilience'
 import { SearchGrants } from './host-search'
+import { OutsideAgents } from './outside-agents'
 import { SharedThreadStore } from './shared-threads'
 import { inspectStorage, runStorageMaintenance } from './storage-maintenance'
 import { ThreadTagStore } from './thread-tags'
@@ -37,6 +38,7 @@ export class OperationStores {
   private readonly db: Database
   readonly sharedThreads: SharedThreadStore
   readonly searchGrants: SearchGrants
+  readonly outsideAgents: OutsideAgents
   readonly consent: NativeHistoryConsentStore
   readonly threadTags: ThreadTagStore
   readonly feedback: FeedbackStore
@@ -48,6 +50,7 @@ export class OperationStores {
     this.db = new Database(databasePath)
     this.sharedThreads = new SharedThreadStore(this.db)
     this.searchGrants = new SearchGrants(this.db)
+    this.outsideAgents = new OutsideAgents(this.db)
     this.consent = new NativeHistoryConsentStore(this.db)
     this.threadTags = new ThreadTagStore(this.db)
     this.feedback = new FeedbackStore(this.db)

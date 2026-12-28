@@ -27,6 +27,7 @@ export const settingsSections = $props.settingsSections || []
 export const keybindings = $props.keybindings || []
 // Settings this host owns, shared by every client connected to it.
 export const canChangePermissions = Boolean($props.canChangePermissions)
+export const outsideAgentLevels = $props.outsideAgentLevels || []
 export const sleepInhibitorAvailable = Boolean($props.sleepInhibitorAvailable)
 export const permissionOptions = $props.permissionOptions || []
 export const permissionCeiling = $props.permissionCeiling || null
@@ -234,6 +235,7 @@ defineClientPayload({
   machineName,
   modelSelectionDrivers,
   canChangePermissions,
+  outsideAgentLevels,
   sleepInhibitorAvailable,
   permissionOptions,
   permissionCeiling,
@@ -2149,6 +2151,7 @@ defineClientPayload({
         @else
           <p class="mb-3 text-[12px] opacity-60">Manage paired devices on the Harness host.</p>
         @endif
+        @include('../partials/harness-outside-agents')
       </section>
       @include('../partials/harness-mcp-servers')
       @include('../partials/harness-issue-trackers')
@@ -8759,6 +8762,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     if (settingsSelection() === 'maintenance' && storageAllowed && !storageBusy()) void readStorage()
     if (settingsSelection() === 'mcp') void refreshMcpServers()
     else closeKiroKeyForm()
+    if (settingsSelection() === 'access') void changeOutsideAgents('GET')
+    else clearAgentCode()
     if (settingsSelection() === 'environments') void changeHostSearch('GET')
     else clearSearchInvitation()
     if (settingsSelection() === 'trackers') void changeIssueTrackers('GET')
@@ -9385,6 +9390,71 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const teamChoices = () => trackers().accounts.flatMap(account => account.projects.map(team => ({
     value: account.id + ' ' + team.key, label: accountLabel(account) + ' · ' + team.name + ' (' + team.key + ')',
   })))
+
+  const outsideAgents = state({ agents: [], address: '', reachable: false })
+  const outsideAgentsBusy = state(false)
+  const outsideAgentsError = state('')
+  const outsideAgentsStatus = state('')
+  const outsideAgentAccess = state('read')
+  const outsideAgentCode = state('')
+  const outsideAgentAddress = useRef('outsideAgentAddressBox')
+  const outsideAgentLabels = Object.fromEntries(outsideAgentLevels.map(level => [level.value, level.label]))
+  let agentCodeExpiry = null
+
+  async function changeOutsideAgents(method, change) {
+    if (!profileSettingsId || !canChangePermissions || outsideAgentsBusy()) return false
+    outsideAgentsBusy.set(true)
+    outsideAgentsError.set('')
+    outsideAgentsStatus.set('')
+    try {
+      const answer = await (await import(codecUrl)).outsideAgentSettings(profileSettingsId, method, change)
+      outsideAgents.set(answer)
+      return answer
+    }
+    catch (error) {
+      outsideAgentsError.set(error.message)
+      return false
+    }
+    finally { outsideAgentsBusy.set(false) }
+  }
+
+  function clearAgentCode() {
+    agentCodeExpiry?.stop()
+    agentCodeExpiry = null
+    outsideAgentCode.set('')
+  }
+
+  async function createAgentCode() {
+    clearAgentCode()
+    const answer = await changeOutsideAgents('POST', { access: outsideAgentAccess() })
+    if (!answer) return
+    outsideAgentCode.set(answer.code)
+    agentCodeExpiry = useTimeout(clearAgentCode, Math.max(0, answer.expiresAt - Date.now()))
+  }
+
+  async function copyOutsideAgentAddress(event) {
+    try {
+      await composerDraftTools.writeClipboardText(event.currentTarget, outsideAgents().address, desktop()?.clipboard)
+      outsideAgentsStatus.set('Address copied.')
+    }
+    catch {
+      outsideAgentAddress.current?.select()
+      outsideAgentsStatus.set('Select and copy the address.')
+    }
+  }
+
+  async function revokeOutsideAgent(agent) {
+    if (!await stxConfirm(`End access for ${agent.name}? It takes effect right away, and any unused code stops working.`, { confirmText: 'Revoke access', cancelText: 'Keep access' })
+      || !await changeOutsideAgents('DELETE', { agent: agent.id })) return
+    clearAgentCode()
+    outsideAgentsStatus.set(agent.name + ' can no longer use this profile.')
+  }
+
+  function outsideAgentUse(agent) {
+    const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    return (outsideAgentLabels[agent.access] || 'Read only') + '. ' + (agent.lastUsedAt ? 'Last used ' + date.format(agent.lastUsedAt) : 'Not used yet')
+      + '. Ends ' + date.format(agent.expiresAt)
+  }
 
   const hostSearch = state({ reachable: true, grants: [], hosts: [] })
   const hostSearchBusy = state(false)

@@ -10,7 +10,7 @@ export const settingsSections = [
   { id: 'providers', label: 'Providers', icon: 'i-hugeicons-ai-chip', keywords: 'agents accounts log in login sign in api key usage limits resume continue compact claude codex' },
   { id: 'mcp', label: 'MCP servers', icon: 'i-hugeicons-plug-socket', keywords: 'tools connectors integrations model context protocol secrets tokens' },
   { id: 'trackers', label: 'Issue trackers', icon: 'i-hugeicons-task-01', keywords: 'issues linear jira atlassian teams accounts api key tickets' },
-  { id: 'access', label: 'Access', icon: 'i-hugeicons-shield-01', keywords: 'devices pairing phone remote https security' },
+  { id: 'access', label: 'Access', icon: 'i-hugeicons-shield-01', keywords: 'devices pairing phone remote https security outside agents mcp sign in claude code' },
   { id: 'environments', label: 'Environments', icon: 'i-hugeicons-computer', keywords: 'ssh remote host server rename name search threads across hosts' },
   { id: 'archived', label: 'Archive', icon: 'i-hugeicons-archive-02', keywords: 'archived threads history restore' },
   { id: 'maintenance', label: 'Maintenance', icon: 'i-hugeicons-wrench-01', keywords: 'recovery restart background activity keep awake sleep storage updates versions' },

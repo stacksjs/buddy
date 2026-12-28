@@ -32,6 +32,18 @@ const permissionLabels = {
   'full-access': { label: 'Full access', detail: 'Allow commands and file edits without routine approval prompts.' },
 } satisfies Record<PermissionMode, { label: string, detail: string }>
 
+/** What an agent from another app may be approved for on this host. */
+export function outsideAgentLevels(ceiling?: PermissionMode) {
+  return [
+    { value: 'read', label: 'Read only', detail: 'List threads, read them, and wait for them to finish.', checked: true },
+    ...permissionModes.filter(mode => !isPermissionModeAbove(mode, ceiling)).map(mode => ({
+      value: mode, label: `Read and message, up to ${permissionLabels[mode].label}`, checked: false,
+      detail: `Also message, rename, and start threads. ${mode === 'approval-required' ? 'Those threads ask before commands and file changes that need approval.'
+        : mode === 'full-access' ? 'Those threads can run commands and edit files without asking.' : permissionLabels[mode].detail}`,
+    })),
+  ]
+}
+
 interface ProjectSummary {
   id: number
   name: string
@@ -79,6 +91,7 @@ export interface ViewProps {
   canChangePermissions: boolean
   sleepInhibitorAvailable: boolean
   permissionCeiling: PermissionMode | null
+  outsideAgentLevels: ReturnType<typeof outsideAgentLevels>
   permissionOptions: Array<{ mode: PermissionMode, label: string, detail: string, restricted: boolean, providers: string[] | null }>
   canInitializeGit: boolean
   workflowsEnabled: boolean
@@ -317,6 +330,7 @@ export function viewProps(state: HarnessState, options: {
     canChangePermissions: options.canChangePermissions === true,
     sleepInhibitorAvailable: options.sleepInhibitorAvailable === true,
     permissionCeiling: options.permissionCeiling ?? null,
+    outsideAgentLevels: outsideAgentLevels(options.permissionCeiling),
     permissionOptions: permissionModes.map(mode => ({
       mode,
       ...permissionLabels[mode],
