@@ -283,6 +283,9 @@ const RESPONSIVE_SHELL = `
   font-size: 13px;
 }
 .harness-nav-search:hover { background: var(--workspace-hover); }
+/* Two to a row, so the links leave the height to the threads. */
+[data-navigation-pairs] { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+[data-navigation-pairs] > .harness-nav-search { white-space: nowrap; }
 [data-sidebar-resize] {
   z-index: 1; flex: 0 0 6px; margin-inline: -3px;
   cursor: col-resize; touch-action: none;

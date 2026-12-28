@@ -375,18 +375,20 @@ defineClientPayload({
           <span class="inline-block size-4 i-hugeicons-message-multiple-01" aria-hidden="true"></span>Threads
         </a>
         @if(projectCloneAllowed)
-          <a data-navigation-pr href="/pull-requests?profile={{ activeProfile }}" :href="'/pull-requests?profile=' + visibleProfile()" class="harness-nav-search">
-            <span class="inline-block size-4 i-hugeicons-git-pull-request" aria-hidden="true"></span>Pull requests
-          </a>
-          <a data-navigation-issues href="/issues?profile={{ activeProfile }}" :href="'/issues?profile=' + visibleProfile()" class="harness-nav-search">
-            <span class="inline-block size-4 i-hugeicons-task-01" aria-hidden="true"></span>Issues
-          </a>
-          <a data-navigation-inbox href="/inbox" class="harness-nav-search">
-            <span class="inline-block size-4 i-hugeicons-inbox" aria-hidden="true"></span>Inbox
-          </a>
-          <a data-navigation-tools href="/tools" class="harness-nav-search">
-            <span class="inline-block size-4 i-hugeicons-wrench-01" aria-hidden="true"></span>Project tools
-          </a>
+          <div data-navigation-pairs>
+            <a data-navigation-pr href="/pull-requests?profile={{ activeProfile }}" :href="'/pull-requests?profile=' + visibleProfile()" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-git-pull-request" aria-hidden="true"></span>Pull requests
+            </a>
+            <a data-navigation-issues href="/issues?profile={{ activeProfile }}" :href="'/issues?profile=' + visibleProfile()" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-task-01" aria-hidden="true"></span>Issues
+            </a>
+            <a data-navigation-inbox href="/inbox" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-inbox" aria-hidden="true"></span>Inbox
+            </a>
+            <a data-navigation-tools href="/tools" title="Project tools" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-wrench-01" aria-hidden="true"></span>Tools
+            </a>
+          </div>
           @if(workflowManagementAllowed)
             <a data-navigation-workflows href="/workflows?view=workspace&amp;profile={{ activeProfile }}" :href="'/workflows?view=workspace&profile=' + visibleProfile()" class="harness-nav-search">
               <span class="inline-block size-4 i-hugeicons-workflow-square-01" aria-hidden="true"></span>Workflows
