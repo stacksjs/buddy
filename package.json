@@ -38,6 +38,10 @@
       "types": "./dist/src/setup.d.ts",
       "import": "./dist/src/setup.js"
     },
+    "./runs": {
+      "types": "./dist/src/runs/index.d.ts",
+      "import": "./dist/src/runs/index.js"
+    },
     "./package.json": "./package.json"
   },
   "module": "./dist/src/index.js",

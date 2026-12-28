@@ -12,7 +12,7 @@ console.log('Building...')
 await rm(OUT_DIR, { recursive: true, force: true })
 
 const result = await Bun.build({
-  entrypoints: ['./src/index.ts', './src/setup.ts', './bin/cli.ts', './bin/entry.ts', './bin/stacks.ts'],
+  entrypoints: ['./src/index.ts', './src/setup.ts', './src/runs/index.ts', './bin/cli.ts', './bin/entry.ts', './bin/stacks.ts'],
   outdir: OUT_DIR,
   format: 'esm',
   target: 'bun',

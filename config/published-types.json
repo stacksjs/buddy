@@ -9,5 +9,5 @@
     "lib": ["esnext", "dom"],
     "types": ["bun"]
   },
-  "files": ["../dist/src/index.d.ts", "../dist/src/setup.d.ts"]
+  "files": ["../dist/src/index.d.ts", "../dist/src/setup.d.ts", "../dist/src/runs/index.d.ts"]
 }
