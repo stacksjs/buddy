@@ -34,7 +34,7 @@
   },
   // `include` is not merged on extends — this list restates the framework's
   // (with its paths re-rooted here) and adds the app's own `types/` and the
-  // Harness packages, which the inherited list cannot see. Keep both in step.
+  // Buddy packages, which the inherited list cannot see. Keep both in step.
   // Tests and scripts have their own config: tsconfig.tests.json.
   "include": [
     "types/**/*.d.ts",

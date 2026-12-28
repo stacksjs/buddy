@@ -195,7 +195,7 @@ jobs:
 
       - name: Start the Host
         run: |
-          bun buddy harness:serve --port 3789 > host.log 2>&1 &
+          bun buddy host:serve --port 3789 > host.log 2>&1 &
           for _ in $(seq 1 60); do
             curl -fsS http://127.0.0.1:3789/health > /dev/null 2>&1 && break
             sleep 1

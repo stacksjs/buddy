@@ -1,7 +1,7 @@
 /**
  * Guard against lockfile drift across Pantry (`pantry.lock`) and Bun (`bun.lock`).
  *
- * Pantry is Harness's primary package manager; `bun.lock` is also checked when
+ * Pantry is Buddy's primary package manager; `bun.lock` is also checked when
  * present so fallback Bun 1.3.x environments never hit `Unknown lockfile version`.
  */
 

@@ -54,4 +54,4 @@ jobs:
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
 
       - name: Conformance
-        run: bun buddy harness:doctor --conformance
+        run: bun buddy host:doctor --conformance
