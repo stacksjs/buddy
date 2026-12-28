@@ -1,4 +1,5 @@
 import { gitLabProject } from '@harness/contract'
+import process from 'node:process'
 import { RepositoryPullRequestError } from './repository-pull-request'
 
 const repositoryPattern = /^[a-z\d._-]+\/[a-z\d._-]+$/iu
@@ -17,6 +18,7 @@ export async function forgejoTeaLogins(signal: AbortSignal): Promise<TeaLogin[] 
   if (!tea) return []
   try {
     const child = Bun.spawn([tea, 'login', 'list', '--output', 'json'], {
+      env: process.env,
       stdout: 'pipe', stderr: 'ignore', stdin: 'ignore', signal, timeout: 4_000,
     })
     const [stdout, exit] = await Promise.all([new Response(child.stdout).text(), child.exited])
@@ -66,6 +68,7 @@ export async function forgejoTeaRequest(target: TeaIssueTarget & { path: string 
   if (!tea) throw new RepositoryPullRequestError('Install the Gitea CLI on this host to read Forgejo issues.')
   const child = Bun.spawn([tea, 'api', '--include', '--login', target.login, '--repo', target.apiName,
     '--method', request?.method ?? 'GET', ...(request ? ['--data', '@-'] : []), target.base + '/api/v1/' + endpoint], {
+    env: process.env,
     cwd: target.path, stdout: 'pipe', stderr: 'pipe', stdin: request ? new Blob([JSON.stringify(request.body)]) : 'ignore', signal, timeout: 15_000,
   })
   const [stdout, diagnostics, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])

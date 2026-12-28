@@ -1,4 +1,5 @@
 import type { WorkspaceState } from '@harness/engine'
+import process from 'node:process'
 import type { TeaIssueTarget } from './forgejo-tea'
 import { azureDevOpsIssueProject, gitLabProject, issueReference } from '@harness/contract'
 import { forgejoTeaLogins, forgejoTeaTarget } from './forgejo-tea'
@@ -76,9 +77,9 @@ async function authenticatedGitLabHosts(signal: AbortSignal) {
   const glab = gitLabCli()
   if (!glab) return []
   try {
-    const process = Bun.spawn([glab, 'auth', 'status'], { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', signal, timeout: 4_000 })
-    const [output, diagnostics, exit] = await Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited])
-    if (process.signalCode || (exit !== 0 && exit !== 1)) return null
+    const child = Bun.spawn([glab, 'auth', 'status'], { env: process.env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', signal, timeout: 4_000 })
+    const [output, diagnostics, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    if (child.signalCode || (exit !== 0 && exit !== 1)) return null
     const hosts = new Set<string>()
     // glab groups authentication status beneath each configured host.
     for (const line of (output + '\n' + diagnostics).split('\n')) {

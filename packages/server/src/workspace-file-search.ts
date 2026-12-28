@@ -1,5 +1,6 @@
 import { opendir, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import process from 'node:process'
 import { resolveWorkspaceEntry } from './workspace-files'
 
 const INDEX_LIMIT = 25_000
@@ -10,6 +11,7 @@ const ignoredDirectories = new Set(['.git', '.hg', '.svn', 'node_modules'])
 async function gitFileNames(root: string): Promise<string[] | undefined> {
   try {
     const child = Bun.spawn(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+      env: process.env,
       cwd: root, stdout: 'pipe', stderr: 'ignore', stdin: 'ignore', signal: AbortSignal.timeout(3000),
     })
     const paths = new Set<string>()

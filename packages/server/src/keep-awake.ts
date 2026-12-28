@@ -43,7 +43,7 @@ export function hostSleepInhibitor(): LaunchSleepInhibitor | undefined {
   if (!existsSync(command[0])) return
 
   return () => {
-    const child = Bun.spawn(command, { stdin: platform === 'darwin' ? 'ignore' : 'pipe', stdout: 'ignore', stderr: 'ignore' })
+    const child = Bun.spawn(command, { env: process.env, stdin: platform === 'darwin' ? 'ignore' : 'pipe', stdout: 'ignore', stderr: 'ignore' })
     child.unref()
     return {
       exited: child.exited,

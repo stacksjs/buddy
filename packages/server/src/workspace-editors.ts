@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import process from 'node:process'
 import { resolveWorkspaceEntry } from './workspace-files'
 
 type LaunchStyle = 'goto' | 'direct' | 'line-column'
@@ -121,6 +122,7 @@ export async function respondWorkspaceEditor(workspace: string, url: URL, method
   if (!launcher) return failure('This editor is unavailable on the Harness host.', 404)
   try {
     const child = Bun.spawn([launcher.command, ...launchArgs(launcher, root, target, info.isDirectory(), line, column)], {
+      env: process.env,
       cwd: root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', detached: true,
     })
     child.unref()

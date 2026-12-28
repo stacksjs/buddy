@@ -17,6 +17,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { ChatGptTransport } from '@harness/drivers'
 import { ChatGptCredentialStore, driverKinds, providerConfigPath, resolveDriver as resolveRegisteredDriver } from '@harness/drivers'
 import { AgentTools, agentToolsPath } from './agent-tools'
+import { dropReleaseKeys } from './host-environment'
 import type { DoomedWorktree } from './runtime'
 import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers, providerNames } from '@harness/contract'
 import { findDenShell } from './pty'
@@ -295,6 +296,7 @@ async function projectDirectory(path: string): Promise<string> {
 
 /** Start a host. It owns its database until `stop()`, and refuses one another host owns. */
 export async function serve(options: ServeOptions = {}): Promise<HarnessServer> {
+  dropReleaseKeys()
   let lease: HostLease | undefined
   try {
     return await startHost(options, path => lease = claimDatabase(path))
