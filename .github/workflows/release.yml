@@ -50,6 +50,10 @@ jobs:
       - name: Install Dependencies
         run: bun --config=/dev/null install --frozen-lockfile --linker hoisted
 
+      # Bun uses the Mac's own SQLite, which is older here than in CI.
+      - name: Test the Event Store on This SQLite
+        run: bun --config=/dev/null test packages/engine/test
+
       # Without a Developer ID certificate this app is signed for no one: a Mac asks
       # the person to allow it on first open. scripts/package-macos.ts names the
       # variables that sign and notarize it.
