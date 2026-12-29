@@ -116,6 +116,8 @@ try {
   // A window whose host falls over shows itself soon after.
   await Bun.sleep(5000)
   if (child.exitCode !== null || !windows(family(child.pid)).length) throw new Error('The app opened, then closed by itself.')
+  // Whatever the app writes belongs in its data folder. Inside the app it would break the signature.
+  run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app])
   console.log(`Buddy ${version} opened a ${shown[0]} window and answered on its port`)
 }
 catch (error) {

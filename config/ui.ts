@@ -1,4 +1,6 @@
 import type { StxOptions as UiOptions } from '@stacksjs/stx'
+import { resolve } from 'node:path'
+import process from 'node:process'
 
 /**
  * STX Configuration for Stacks
@@ -17,7 +19,9 @@ export default {
   // types. Stacks keeps every runtime-owned directory under storage/ rather
   // than a `.stx` in the project root - see `stxPath()` in @stacksjs/path,
   // which also exports this as STX_DIR for processes that never read a config.
-  stateDir: 'storage/framework/stx',
+  // The installed app keeps it with its data: writing inside the app would
+  // break its signature, and not everyone may change what is in /Applications.
+  stateDir: process.env.HARNESS_DATA_DIR ? resolve(process.env.HARNESS_DATA_DIR, 'storage/framework/stx') : 'storage/framework/stx',
 
   // Components, layouts and partials directories.
   //
