@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { devNull, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import process from 'node:process'
 
 interface ManagedChatGptBroker {
@@ -37,7 +37,7 @@ export async function openManagedChatGptBroker(accessToken: () => Promise<string
     })
     return {
       program: process.execPath,
-      args: ['--no-env-file', `--config=${devNull}`, join(import.meta.dir, 'token-helper.ts'), socket, capability],
+      args: ['--no-env-file', `--config=${devNull}`, join(import.meta.dir, `token-helper${extname(import.meta.path)}`), socket, capability],
       async close() {
         await server.stop(true)
         await rm(directory, { recursive: true, force: true })

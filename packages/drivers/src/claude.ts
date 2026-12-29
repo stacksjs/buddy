@@ -21,7 +21,7 @@ import { claudeExecutable } from './claude-executable'
 import type { BackgroundSubagentEvent, ConversationRewindInput, ConversationRewindResult, Driver, DriverConfig, DriverProbeOptions, ForkInput, ForkResult, NativeSubagentLaunch, ProbeResult, ProviderEvent, ProviderInstance, ProviderModel, StartTurnInput } from './types'
 import { lstat, readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { ClaudeHistoryRequest, ClaudeHistoryResult } from './claude-history-worker'
 import { claudeEnvironment } from './account-environment'
@@ -339,7 +339,7 @@ export class ClaudeInstance implements ProviderInstance {
     if (this.historyAbort) throw new Error('Claude Code is already reading conversation history for this thread.')
     const { CLAUDE_CONFIG_DIR, HOME, USERPROFILE } = claudeEnvironment(this.config)
     // SDK history APIs read their caller's environment. Each worker keeps its own account's configuration.
-    const worker = new Worker(new URL('./claude-history-worker.ts', import.meta.url), {
+    const worker = new Worker(new URL(`./claude-history-worker${extname(import.meta.path)}`, import.meta.url), {
       env: { CLAUDE_CONFIG_DIR, HOME, USERPROFILE },
     })
     const abort = new AbortController()
