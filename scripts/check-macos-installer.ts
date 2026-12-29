@@ -57,6 +57,14 @@ function windows(pids: number[]): string[] {
   return run(['/usr/bin/osascript', '-l', 'JavaScript', '-e', script]).split(' ').filter(Boolean)
 }
 
+/** Without a terminal the app writes to its log. */
+function logs(): { name: string, text: string }[] {
+  const folder = join(home, 'Library/Logs')
+  if (!existsSync(folder)) return []
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.log'))
+    .map(name => ({ name, text: readFileSync(join(folder, name), 'utf8') }))
+}
+
 let mounted = false
 let child: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined
 let output: Promise<string[]> | undefined
@@ -88,6 +96,23 @@ try {
   if (!shown.length) throw new Error('The app showed no window within a minute.')
   if (!existsSync(join(home, 'Library/Application Support/Buddy/database/stacks.sqlite'))) throw new Error('The app made no database in its own folder.')
 
+  // A page can answer while its script or styles could not be built, because the
+  // app lacks a file they need. Each page also names the scripts it loads.
+  const origin = `http://127.0.0.1:${port}`
+  const load = async (path: string) => {
+    const response = await fetch(origin + path, { signal: AbortSignal.timeout(20_000) })
+    if (!response.ok) throw new Error(`${path} answered ${response.status}.`)
+    return response.text()
+  }
+  const scripts = new Set<string>()
+  for (const page of ['/', '/threads', '/inbox', '/issues', '/pull-requests', '/usage', '/tools', '/settings/about/licenses']) {
+    for (const [, path] of (await load(page)).matchAll(/<script[^>]* src="(\/[^"]+)"/g)) scripts.add(path!)
+  }
+  if (!scripts.size) throw new Error('The app\'s pages load no scripts.')
+  await Promise.all([...scripts].map(load))
+  const complaints = logs().flatMap(({ text }) => text.split('\n')).filter(line => /\[stx[^\]]*\] error|File not found/i.test(line))
+  if (complaints.length) throw new Error(`The app could not build its pages:\n${complaints.join('\n').slice(0, 2000)}`)
+
   // A window whose host falls over shows itself soon after.
   await Bun.sleep(5000)
   if (child.exitCode !== null || !windows(family(child.pid)).length) throw new Error('The app opened, then closed by itself.')
@@ -104,10 +129,8 @@ finally {
       catch { /* It has already stopped. */ }
     }
     if (process.exitCode && output) {
-      // Without a terminal the app writes to its log instead.
       const said = await Promise.race([output, Bun.sleep(3000).then(() => [])])
-      const logs = existsSync(join(home, 'Library/Logs')) ? readdirSync(join(home, 'Library/Logs'), { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.log')) : []
-      for (const text of [...said, ...logs.map(name => `${name}:\n${readFileSync(join(home, 'Library/Logs', name), 'utf8')}`)]) {
+      for (const text of [...said, ...logs().map(({ name, text }) => `${name}:\n${text}`)]) {
         if (text.trim()) console.error(text.slice(-6000))
       }
     }
