@@ -56,6 +56,9 @@ jobs:
       - name: Build Mac App
         run: bun --config=/dev/null scripts/package-macos.ts
 
+      - name: Install and Open It
+        run: bun --config=/dev/null scripts/check-macos-installer.ts
+
       - name: Keep the Installer
         uses: actions/upload-artifact@v4
         with:
