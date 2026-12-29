@@ -16,6 +16,7 @@ import { joinPaths, loginShellPath } from './shell-path'
  */
 const resources = join(dirname(process.execPath), '../Resources')
 const app = join(resources, 'app')
+const main = join(app, 'packages/server/bundle/main.js')
 // Buddy was called Harness. Data kept under that name is used where it is,
 // because saved worktrees and their Git records hold its full path.
 const earlier = desktopAppPaths('Harness')
@@ -45,7 +46,7 @@ async function start(): Promise<number> {
   })
   if (applied.length) console.log(`Applied ${applied.length} database change(s).${backup ? ` The previous database is at ${backup}.` : ''}`)
 
-  const child = Bun.spawn([join(resources, 'bun'), join(app, 'app/Desktop/main.ts'), ...process.argv.slice(2)], {
+  const child = Bun.spawn([join(resources, 'bun'), main, ...process.argv.slice(2)], {
     cwd: app,
     env: {
       ...process.env,
@@ -89,7 +90,7 @@ function explain(reason: string): void {
 }
 
 try {
-  if (!existsSync(join(app, 'app/Desktop/main.ts'))) throw new Error('Part of the app is missing. Install Buddy again.')
+  if (!existsSync(main)) throw new Error('Part of the app is missing. Install Buddy again.')
   const code = await start()
   if (code !== 0) explain(`Buddy stopped unexpectedly (code ${code}).`)
   process.exit(code)

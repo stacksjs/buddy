@@ -1,15 +1,16 @@
 import { join } from 'node:path'
 import process from 'node:process'
+import { appRoot } from '@harness/server/app-root'
 
 /**
- * Buddy itself, run by the installed app from Resources/app.
+ * Buddy itself, run by the installed app as Resources/app/packages/server/bundle/main.js.
  *
  * The runtime is the app's own executable told to act as Bun. Agent CLIs may
  * be Bun executables too, so they must not inherit that instruction. Code that
  * starts another Buddy process goes through the wrapper, which sets it again.
  */
 delete process.env.BUN_BE_BUN
-process.execPath = join(import.meta.dir, '../../../bun')
+process.execPath = join(appRoot, '../bun')
 
 const { desktopStartupPath, readDesktopStartup } = await import('../Support/desktop-startup')
 const { runDesktopWindow } = await import('../Support/desktop-window')
@@ -26,5 +27,5 @@ await runDesktopWindow({
   startup: await readDesktopStartup(preferencePath),
   preferencePath,
   appUpdater,
-  buddyCommand: createBuddyCommand({ script: join(import.meta.dir, '../../../buddy') }),
+  buddyCommand: createBuddyCommand({ script: join(appRoot, '../buddy') }),
 })

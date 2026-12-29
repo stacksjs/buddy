@@ -5,7 +5,7 @@ import { workspaceReturn } from './settings-location'
 
 const catalogPath = '/settings/about/licenses'
 const packageName = /^(?:@[a-z\d._-]+\/)?[a-z\d][a-z\d._-]*$/i
-const noticeFile = /^(?:licen[cs]es?|copying|notice)(?:[._-][\w.-]+)?$/i
+export const noticeFile = /^(?:licen[cs]es?|copying|notice)(?:[._-][\w.-]+)?$/i
 
 interface PackageManifest {
   name?: string
