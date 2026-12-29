@@ -267,14 +267,21 @@ export class SqliteStore implements EngineStore {
   async recoverReceipts(): Promise<void> {
     // Older servers could stop after appending a batch and before recording
     // its receipt. The committed events are still authoritative.
+    // Bun uses the Mac's own SQLite, and macOS 15 has 3.43. It cannot order
+    // inside an aggregate (3.44), but a window keeps the order there too.
     this.db.exec(`
       INSERT INTO command_receipts (command_id, seqs, at, created_at, updated_at, uuid)
-      SELECT command_id, json_group_array(seq ORDER BY id), COALESCE(MIN(at), 0),
+      SELECT command_id, seqs, COALESCE(first_at, 0),
         datetime('now'), datetime('now'), lower(hex(randomblob(16)))
-      FROM events
-      WHERE command_id IS NOT NULL AND command_id != ''
-        AND NOT EXISTS (SELECT 1 FROM command_receipts WHERE command_receipts.command_id = events.command_id)
-      GROUP BY command_id
+      FROM (
+        SELECT command_id, json_group_array(seq) OVER batch AS seqs, MIN(at) OVER batch AS first_at,
+          ROW_NUMBER() OVER (PARTITION BY command_id ORDER BY id) AS position
+        FROM events
+        WHERE command_id IS NOT NULL AND command_id != ''
+          AND NOT EXISTS (SELECT 1 FROM command_receipts WHERE command_receipts.command_id = events.command_id)
+        WINDOW batch AS (PARTITION BY command_id ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+      )
+      WHERE position = 1
     `)
   }
 }

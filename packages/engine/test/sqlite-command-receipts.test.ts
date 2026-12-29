@@ -64,6 +64,37 @@ describe('durable command receipts', () => {
     }
   })
 
+  it('rebuilds each missing receipt from its own events, in the order they were saved', async () => {
+    const { db, store, close } = fixture()
+    try {
+      const add = db.prepare('INSERT INTO events (id, seq, type, payload, command_id, at) VALUES (?, ?, \'note\', \'{}\', ?, ?)')
+      // Two batches saved between each other, one of them out of sequence.
+      add.run(1, 30, 'first', 300)
+      add.run(2, 10, 'second', null)
+      add.run(3, 20, 'first', 200)
+      add.run(4, 11, 'second', null)
+      add.run(5, 25, 'first', 250)
+      add.run(6, 40, null, 1)
+      add.run(7, 41, '', 1)
+      add.run(8, 50, 'kept', 1)
+      db.exec("INSERT INTO command_receipts (command_id, seqs, at) VALUES ('kept', '[99]', 7)")
+
+      await store.recoverReceipts()
+      await store.recoverReceipts()
+
+      const receipts = db.query<{ command_id: string, seqs: string, at: number, uuid: string | null }, []>('SELECT command_id, seqs, at, uuid FROM command_receipts ORDER BY command_id').all()
+      expect(receipts.map(({ command_id, seqs, at }) => ({ command_id, seqs: JSON.parse(seqs), at }))).toEqual([
+        { command_id: 'first', seqs: [30, 20, 25], at: 200 },
+        { command_id: 'kept', seqs: [99], at: 7 },
+        { command_id: 'second', seqs: [10, 11], at: 0 },
+      ])
+      expect(receipts[0]!.uuid).not.toBe(receipts[2]!.uuid)
+    }
+    finally {
+      close()
+    }
+  })
+
   it('rebuilds a missing pre-upgrade receipt and replays the original event after restart', async () => {
     const { db, store, path, close } = fixture()
     const restartedStore = new SqliteStore(path)
