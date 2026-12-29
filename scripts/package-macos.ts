@@ -16,7 +16,7 @@ import process from 'node:process'
 import { installCraft } from './support/craft'
 
 /** Bun and Craft take 34 MB of it compressed. A jump means something new got in. */
-const MAX_DMG_MEGABYTES = 48
+const MAX_DMG_MEGABYTES = 32
 
 if (process.platform !== 'darwin') throw new Error('The Mac app is built on a Mac.')
 
