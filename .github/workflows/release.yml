@@ -3,13 +3,21 @@ name: Release
 # A tag ships everything at once: the Mac installer, the phone app to TestFlight,
 # and a GitHub release whose notes are written from the commits. Pantry signs,
 # uploads and publishes. The release appears only once both apps are through.
-# Started by hand, it sends the phone app alone to TestFlight, to try a version
-# before it is tagged.
+# Started by hand, it tries one app before the version is tagged: the phone app
+# goes to TestFlight, the Mac installer is only kept with the run.
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      app:
+        description: The app to try
+        type: choice
+        options:
+          - phone
+          - mac
+        default: phone
 
 permissions:
   contents: read
@@ -21,7 +29,7 @@ concurrency:
 jobs:
   macos:
     name: Mac installer
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.app == 'mac'
     runs-on: macos-15
     timeout-minutes: 30
 
@@ -36,6 +44,7 @@ jobs:
           install: 'false'
 
       - name: Verify Release Version
+        if: github.event_name == 'push'
         run: test "v$(bun -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
 
       - name: Install Dependencies
@@ -59,6 +68,7 @@ jobs:
 
   ios:
     name: iPhone and iPad app (TestFlight)
+    if: github.event_name == 'push' || inputs.app == 'phone'
     runs-on: xcode-27
     timeout-minutes: 60
     env:
