@@ -7,7 +7,7 @@
  * gets a home folder of its own and a PATH without Bun, so nothing it needs can
  * come from this computer.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -103,7 +103,14 @@ finally {
       try { process.kill(pid, 'SIGKILL') }
       catch { /* It has already stopped. */ }
     }
-    if (process.exitCode && output) console.error((await Promise.race([output, Bun.sleep(3000).then(() => [])])).join('\n').slice(-6000))
+    if (process.exitCode && output) {
+      // Without a terminal the app writes to its log instead.
+      const said = await Promise.race([output, Bun.sleep(3000).then(() => [])])
+      const logs = existsSync(join(home, 'Library/Logs')) ? readdirSync(join(home, 'Library/Logs'), { recursive: true, encoding: 'utf8' }).filter(name => name.endsWith('.log')) : []
+      for (const text of [...said, ...logs.map(name => `${name}:\n${readFileSync(join(home, 'Library/Logs', name), 'utf8')}`)]) {
+        if (text.trim()) console.error(text.slice(-6000))
+      }
+    }
   }
   if (mounted) Bun.spawnSync(['/usr/bin/hdiutil', 'detach', mount, '-force'])
   rmSync(directory, { recursive: true, force: true })
