@@ -2,8 +2,6 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import handleNativeRequest from '../app/Desktop/Agent'
-import { chooseFolder } from '../app/Desktop/folder-picker'
 import { parseCodexReview } from '../src/ai/providers/codex-cli'
 import { diffLines, fixPlace, gitHubUrl, visibleItems, workKey, type WorkItem } from '../src/runs/model'
 import { addCheckout, applyReviewFix, command, commitAppliedFix, createWorkspace, loadBuddyProjects, loadSaved, recoverReviewFixes, registerBuddyProject, removeFixWorktree, reviewReport, testAppliedFix, testResultLabel, unregisterBuddyProject, writeSaved } from '../src/runs'
@@ -44,31 +42,6 @@ test('filters by repository, issue kind, text, author and bot identity', () => {
   expect(visibleItems(items, filters)).toEqual([issue])
   expect(visibleItems(items, { ...filters, kind: 'pull' }).map(item => item.number)).toEqual([46])
   expect(visibleItems(items, { ...filters, query: '#44', otherAuthors: false }).map(item => item.number)).toEqual([44])
-})
-
-test('rejects free-form commands and invalid item identifiers in the native agent', async () => {
-  const action = await handleNativeRequest(new Request('http://localhost/api/runs', {
-    method: 'POST', body: JSON.stringify({ action: 'constructor', project: 'local' }),
-  }))
-  expect(action.status).toBe(400)
-  const details = await handleNativeRequest(new Request('http://localhost/api/item?repo=stacksjs%2Fstacks&kind=pull&number=1.2'))
-  expect(details.status).toBe(400)
-  const fix = await handleNativeRequest(new Request('http://localhost/api/runs/apply-fix', {
-    method: 'POST', body: JSON.stringify({ runId: 'saved-run', fixIndex: 0 }),
-  }))
-  expect(fix.status).toBe(409)
-  const commit = await handleNativeRequest(new Request('http://localhost/api/runs/commit-fix', {
-    method: 'POST', body: JSON.stringify({ runId: 'saved-run', fixIndex: 0, message: 'fix: test' }),
-  }))
-  expect(commit.status).toBe(409)
-  const testFix = await handleNativeRequest(new Request('http://localhost/api/runs/test-fix', {
-    method: 'POST', body: JSON.stringify({ runId: 'saved-run', fixIndex: 0 }),
-  }))
-  expect(testFix.status).toBe(409)
-  const relProject = await handleNativeRequest(new Request('http://localhost/api/projects', {
-    method: 'POST', body: JSON.stringify({ path: './relative-dir' }),
-  }))
-  expect(relProject.status).toBe(400)
 })
 
 test('recovers the exact proposed fix from an earlier saved preview', () => {
@@ -344,9 +317,6 @@ test('stops a command and what it started when asked to', async () => {
   expect(await result).toMatchObject({ output: 'begun\n', error: expect.stringContaining('Stopped before it finished') })
   expect(Date.now() - started).toBeLessThan(5_000)
   expect((await command(['sh', '-c', 'sleep 30'], { signal: stopping.signal })).code).not.toBe(0)
-
-  const cancel = await handleNativeRequest(new Request('http://localhost/api/runs/cancel', { method: 'POST', body: JSON.stringify({ runId: 'finished' }) }))
-  expect(cancel.status).toBe(409)
 })
 
 test('keeps a damaged list before the next save replaces it', () => {
@@ -384,43 +354,4 @@ test('adds the checkout a chosen folder is in, and only one that is on GitHub', 
     else process.env.BUDDY_PROJECTS_FILE = previous
     rmSync(directory, { recursive: true, force: true })
   }
-})
-
-test('tells closing the folder picker from a picker that did not open', async () => {
-  const answer = (code: number, output: string, error = '') => async () => ({ code, output, error })
-  expect(await chooseFolder(answer(0, '/Users/me/app/\n'))).toBe('/Users/me/app/')
-  expect(await chooseFolder(answer(1, '', 'execution error: User canceled. (-128)'))).toBeUndefined()
-  await expect(chooseFolder(answer(1, '', 'Not allowed'))).rejects.toThrow('could not open the folder picker. Not allowed')
-})
-
-test('stops a run from the window, and says when the history was damaged', async () => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'buddy-agent-')))
-  const checkout = join(directory, 'app')
-  mkdirSync(checkout)
-  await command(['git', 'init', '-q'], { cwd: checkout })
-  await command(['git', 'remote', 'add', 'origin', 'https://github.com/acme/app.git'], { cwd: checkout })
-  writeFileSync(join(directory, 'projects.json'), JSON.stringify([{ id: 'app', name: 'app', path: checkout }]))
-  writeFileSync(join(directory, 'buddy-cli'), `#!/bin/sh\necho scanning\ntouch '${join(directory, 'started')}'\nsleep 30\n`, { mode: 0o755 })
-  writeFileSync(join(directory, 'runs.json'), '[{')
-
-  // The agent keeps its state per process, as it does in the app.
-  const script = `
-    const { default: handle } = await import(${JSON.stringify(join(import.meta.dir, '../app/Desktop/Agent.ts'))})
-    const call = async (path, body) => await (await handle(new Request('http://localhost' + path, body ? { method: 'POST', body: JSON.stringify(body) } : {}))).json()
-    const run = await call('/api/runs', { action: 'scan', project: 'app' })
-    while (!await Bun.file(${JSON.stringify(join(directory, 'started'))}).exists()) await Bun.sleep(20)
-    await call('/api/runs/cancel', { runId: run.id })
-    let state
-    do { await Bun.sleep(50); state = await call('/api/runs') } while (state.runs[0].status === 'running')
-    console.log(JSON.stringify(state))
-    process.exit(0)`
-  const { output, error } = await command([process.execPath, '-e', script], {
-    env: { ...process.env, HOME: directory, STACKS_DESKTOP_DATA_DIR: directory, STACKS_DESKTOP_RESOURCES: JSON.stringify({ 'buddy-cli': join(directory, 'buddy-cli') }), BUDDY_PROJECTS_FILE: join(directory, 'projects.json'), GITHUB_TOKEN: 'none' },
-  })
-  expect(error).toBe('')
-  const state = JSON.parse(output) as { problem: string, runs: Array<{ status: string, output: string }> }
-
-  expect(state.problem).toContain('runs.json.bak')
-  expect(state.runs).toEqual([expect.objectContaining({ status: 'cancelled', output: expect.stringContaining('scanning') })])
-  rmSync(directory, { recursive: true, force: true })
 })

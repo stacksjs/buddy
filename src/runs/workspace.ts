@@ -31,7 +31,7 @@ export function loadBuddyProjects(): BuddyProjectEntry[] {
   })
 }
 
-/** Register any local Git checkout with Buddy Desktop (works for non-Stacks and Stacks repos alike). */
+/** Register any local Git checkout with the Buddy app (works for non-Stacks and Stacks repos alike). */
 export function registerBuddyProject(directory: string): BuddyProjectEntry {
   const absolute = realpathSync(resolve(directory))
   const existing = loadBuddyProjects()

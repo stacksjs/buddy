@@ -84,36 +84,12 @@ Neither half requires the other. Run the reviewer with no dependency workflows, 
 - **CI/CD Ready**: _Pre-built GitHub Actions workflows for all use cases_
 - **API Access**: _Programmatic control for advanced automation_
 
-## Buddy for Mac
+## Buddy for Mac, iPhone and iPad
 
-From this checkout, run `bun install --frozen-lockfile` and `bun run build:desktop`.
-Open `storage/framework/desktop/macos/Buddy.app`. The app uses stx and Craft’s
-native AppKit controls and runs its own local agent.
-
-- **Issues** and **Pull Requests** show GitHub activity across registered local
-  Stacks checkouts. Use `buddy stacks projects:scan` if a checkout is
-  missing, or **Add folder…** for any other checkout of a GitHub repository.
-  Buddy uses your GitHub CLI login or `GH_TOKEN`/`GITHUB_TOKEN`.
-  Your search, filters, selected item, and scroll position are saved between launches.
-- Select an issue or PR to see its description, linked work, and the Buddy
-  actions available for it. Review, CI diagnosis, merge gates, and issue triage
-  have previews. Actions that make changes ask for confirmation.
-- **Review & suggest fixes** in a PR inspector opens the review and proposed
-  patches in Runs. The review summary, findings, and test result are visible
-  there, with the full logs available on demand.
-  Open **Review diff** on a proposed fix, then select **Apply in new worktree**
-  to leave the patch uncommitted in a separate worktree at the reviewed commit.
-  **Run tests** finds related Bun tests in that worktree. Once they pass,
-  **Commit fix** commits the patch locally, on a `review-fix/…` branch, with the
-  message you enter. Copy the worktree path to continue in your editor.
-  **Remove worktree** deletes the folder unless it has changes of your own; Buddy
-  does the same when a run leaves the history.
-  Buddy uses your project’s configured AI provider when available. Projects
-  without a configured provider can use your existing Codex sign-in and model.
-- **Tools** runs Buddy’s existing local review, dependency, report, audit, and
-  diagnostics commands in the selected checkout. **Runs** keeps recent output
-  from those commands, including the repository and issue or PR. **Stop** ends a
-  command that is still running; what it already changed stays changed.
+The Buddy app runs these reviews, repairs, gates, reports and updates from a
+window, next to your coding agents. It has its own repository:
+[download it for Mac](https://github.com/stacksjs/harness/releases/latest).
+Runs saved by the earlier Mac app, built from this checkout, show up there too.
 
 ## Quick Start
 
