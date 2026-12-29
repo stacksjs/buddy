@@ -272,6 +272,34 @@ it('forks and remaps Claude history within the selected account without changing
   }
 })
 
+it('reads the history of an account that has no folder of its own', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-claude-default-')))
+  const { HOME, CLAUDE_CONFIG_DIR } = process.env
+  const providerSessionId = crypto.randomUUID()
+  const ids = Array.from({ length: 4 }, () => crypto.randomUUID())
+  const project = join(root, '.claude/projects', root.replace(/[^a-z0-9-]/giu, '-'))
+  try {
+    await mkdir(project, { recursive: true })
+    await writeFile(join(project, `${providerSessionId}.jsonl`), ids.map((uuid, index) => {
+      const type = index % 2 === 0 ? 'user' : 'assistant'
+      return JSON.stringify({ type, uuid, parentUuid: ids[index - 1] ?? null, sessionId: providerSessionId,
+        isSidechain: false, cwd: root, timestamp: '2026-01-01T00:00:00.000Z', version: '2.1.191', userType: 'external',
+        message: { role: type, content: [{ type: 'text', text: `Message ${index + 1}` }] },
+      })
+    }).join('\n') + '\n')
+    process.env.HOME = root
+    delete process.env.CLAUDE_CONFIG_DIR
+    const instance = new ClaudeInstance({ workspacePath: root })
+    expect(await instance.rewind({ providerSessionId, beforeTurnId: ids[3]!, newestTurnId: ids[3]!, retainedTurnId: ids[1]! })).toEqual({ outcome: 'rewound' })
+    expect((await instance.fork({ providerSessionId, providerTurnId: ids[1]!, inheritedProviderTurnIds: [], prompt: '', response: '' }))?.providerSessionId).toBeString()
+  }
+  finally {
+    process.env.HOME = HOME
+    if (CLAUDE_CONFIG_DIR !== undefined) process.env.CLAUDE_CONFIG_DIR = CLAUDE_CONFIG_DIR
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('verifies Claude rewind and restart continuation in the selected account', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-claude-rewind-')))
   const providerSessionId = crypto.randomUUID()

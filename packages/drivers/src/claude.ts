@@ -337,10 +337,13 @@ export class ClaudeInstance implements ProviderInstance {
 
   private async history<T extends ClaudeHistoryRequest>(request: T): Promise<ClaudeHistoryResult<T>> {
     if (this.historyAbort) throw new Error('Claude Code is already reading conversation history for this thread.')
-    const { CLAUDE_CONFIG_DIR, HOME, USERPROFILE } = claudeEnvironment(this.config)
+    // A worker turns an unset value into the text "undefined", which would be a folder's name here.
+    const environment = claudeEnvironment(this.config)
+    const env = Object.fromEntries(['CLAUDE_CONFIG_DIR', 'HOME', 'USERPROFILE']
+      .flatMap(name => environment[name] === undefined ? [] : [[name, environment[name]]]))
     // SDK history APIs read their caller's environment. Each worker keeps its own account's configuration.
     const worker = new Worker(new URL(`./claude-history-worker${extname(import.meta.path)}`, import.meta.url), {
-      env: { CLAUDE_CONFIG_DIR, HOME, USERPROFILE },
+      env,
     })
     const abort = new AbortController()
     this.historyAbort = abort
