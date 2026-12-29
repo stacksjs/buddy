@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import process from 'node:process'
 
 /**
@@ -8,6 +8,18 @@ import process from 'node:process'
  * started the host from.
  */
 export const appRoot = resolve(import.meta.dir, '../../..')
+
+/**
+ * Where `scripts/stage-desktop-app.ts` puts the installed app's code. It is as
+ * deep as this folder, so `appRoot` is right in both. A checkout has none.
+ */
+export const bundleRoot = join(appRoot, 'packages/server/bundle')
+
+/** A browser file prepared for the installed app, which carries no sources to build it from. */
+export async function preparedAsset(name: string): Promise<string | null> {
+  const file = Bun.file(join(bundleRoot, name))
+  return await file.exists() ? file.text() : null
+}
 
 /**
  * The folder Buddy writes to: its database, attachments, and tokens.

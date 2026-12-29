@@ -18,7 +18,7 @@
 import type { ExternalizedAsset } from '@stacksjs/stx'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { appRoot } from './app-root'
+import { appRoot, preparedAsset } from './app-root'
 
 /**
  * Re-exported, not assigned to globals: the island is a module and imports it,
@@ -113,8 +113,22 @@ export async function buildNativeProbe(): Promise<ExternalizedAsset | null> {
 export async function buildClientCodec(): Promise<ExternalizedAsset | null> {
   if (cached) return cached
 
-  const contract = join(appRoot, 'packages/contract/src/index.ts')
-  if (!existsSync(contract)) return null
+  const contents = await preparedAsset(CLIENT_CODEC) ?? await bundleClientCodec()
+  if (!contents) return null
+
+  cached = {
+    filename: `codec.${Bun.hash(contents).toString(16).slice(0, 8)}.js`,
+    contents,
+    contentType: 'text/javascript; charset=utf-8',
+  }
+  return cached
+}
+
+export const CLIENT_CODEC = 'codec.js'
+
+/** Bundle the codec from this checkout's sources. */
+export async function bundleClientCodec(): Promise<string | null> {
+  if (!existsSync(join(appRoot, 'packages/contract/src/index.ts'))) return null
 
   const built = await Bun.build({
     entrypoints: ['./client-codec-entry.ts'],
@@ -140,13 +154,5 @@ export async function buildClientCodec(): Promise<ExternalizedAsset | null> {
   })
 
   const output = built.outputs[0]
-  if (!built.success || !output) return null
-
-  const contents = await output.text()
-  cached = {
-    filename: `codec.${Bun.hash(contents).toString(16).slice(0, 8)}.js`,
-    contents,
-    contentType: 'text/javascript; charset=utf-8',
-  }
-  return cached
+  return built.success && output ? output.text() : null
 }
