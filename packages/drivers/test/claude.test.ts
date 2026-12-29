@@ -274,7 +274,6 @@ it('forks and remaps Claude history within the selected account without changing
 
 it('reads the history of an account that has no folder of its own', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-claude-default-')))
-  const { HOME, CLAUDE_CONFIG_DIR } = process.env
   const providerSessionId = crypto.randomUUID()
   const ids = Array.from({ length: 4 }, () => crypto.randomUUID())
   const project = join(root, '.claude/projects', root.replace(/[^a-z0-9-]/giu, '-'))
@@ -287,15 +286,19 @@ it('reads the history of an account that has no folder of its own', async () => 
         message: { role: type, content: [{ type: 'text', text: `Message ${index + 1}` }] },
       })
     }).join('\n') + '\n')
-    process.env.HOME = root
-    delete process.env.CLAUDE_CONFIG_DIR
-    const instance = new ClaudeInstance({ workspacePath: root })
-    expect(await instance.rewind({ providerSessionId, beforeTurnId: ids[3]!, newestTurnId: ids[3]!, retainedTurnId: ids[1]! })).toEqual({ outcome: 'rewound' })
-    expect((await instance.fork({ providerSessionId, providerTurnId: ids[1]!, inheritedProviderTurnIds: [], prompt: '', response: '' }))?.providerSessionId).toBeString()
+    // The home folder is settled when a process starts, so this needs one of its own.
+    const { CLAUDE_CONFIG_DIR: _, ...host } = process.env
+    const child = Bun.spawn([process.execPath, '-e', `
+      import { ClaudeInstance } from ${JSON.stringify(join(import.meta.dir, '../src/claude.ts'))}
+      const [root, providerSessionId, ...ids] = ${JSON.stringify([root, providerSessionId, ...ids])}
+      const instance = new ClaudeInstance({ workspacePath: root })
+      const { outcome } = await instance.rewind({ providerSessionId, beforeTurnId: ids[3], newestTurnId: ids[3], retainedTurnId: ids[1] })
+      const fork = await instance.fork({ providerSessionId, providerTurnId: ids[1], inheritedProviderTurnIds: [], prompt: '', response: '' })
+      console.log(outcome, typeof fork?.providerSessionId)
+    `], { cwd: import.meta.dir, env: { ...host, HOME: root }, stdout: 'pipe', stderr: 'inherit' })
+    expect(await new Response(child.stdout).text()).toBe('rewound string\n')
   }
   finally {
-    process.env.HOME = HOME
-    if (CLAUDE_CONFIG_DIR !== undefined) process.env.CLAUDE_CONFIG_DIR = CLAUDE_CONFIG_DIR
     await rm(root, { recursive: true, force: true })
   }
 })
