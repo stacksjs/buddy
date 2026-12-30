@@ -1225,6 +1225,10 @@ defineClientPayload({
     </div>
   </main>
 
+  @if(hasWorkspaceFiles)
+    @include('../partials/harness-workspace-quick-open')
+  @endif
+
   @if(workspaceEditorAllowed)
     @include('../partials/harness-workspace-editor')
     @includeWhen(activeSession, '../partials/harness-project-scripts')
@@ -4752,9 +4756,68 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const workspaceFileState = state(null)
   const workspaceFilePreview = derived(() => workspaceFileState()?.preview)
   const workspaceFileSelected = derived(() => workspaceFileState()?.selected || '')
+  const workspaceFileTabs = derived(() => workspaceFileState()?.tabs || [])
   const workspaceFileMode = state('source')
   const workspaceFileDraft = derived(() => workspaceFileState()?.draft ?? null)
+  const workspaceFilesPane = useRef('workspaceFilesPaneBox')
+  const workspaceCodeEditorRoot = useRef('workspaceCodeEditorRootBox')
   const workspaceFileEditor = useRef('workspaceFileEditorBox')
+  const workspaceEditorCursor = state({ line: 1, column: 1 })
+  const workspaceFileLanguageLabel = derived(() => {
+    const path = workspaceFileSelected()
+    if (!path) return ''
+    const base = path.split('/').pop()?.toLowerCase() ?? ''
+    if (base === 'dockerfile') return 'Dockerfile'
+    if (base === 'makefile') return 'Makefile'
+    const dot = base.lastIndexOf('.')
+    if (dot <= 0) return ''
+    const ext = base.slice(dot + 1)
+    const names = {
+      ts: 'TypeScript', tsx: 'TSX', mts: 'TypeScript', cts: 'TypeScript',
+      js: 'JavaScript', jsx: 'JSX', mjs: 'JavaScript', cjs: 'JavaScript',
+      stx: 'STX', html: 'HTML', htm: 'HTML', css: 'CSS', scss: 'SCSS',
+      json: 'JSON', jsonc: 'JSONC', md: 'Markdown', mdx: 'MDX',
+      py: 'Python', rs: 'Rust', go: 'Go', sh: 'Shell', bash: 'Shell', zsh: 'Shell',
+      sql: 'SQL', yaml: 'YAML', yml: 'YAML', toml: 'TOML', xml: 'XML', svg: 'SVG',
+      c: 'C', h: 'C', cpp: 'C++', hpp: 'C++', rb: 'Ruby', php: 'PHP', java: 'Java', swift: 'Swift',
+    }
+    return names[ext] || ''
+  })
+  const workspaceNewFileOpen = state(false)
+  const workspaceNewFilePath = state('')
+  const workspaceNewFileBusy = state(false)
+  const workspaceNewFileError = state('')
+  const workspaceNewFileInput = useRef('workspaceNewFileInputBox')
+  const workspaceQuickOpenDialog = useRef('workspaceQuickOpenDialogBox')
+  const workspaceQuickOpenInput = useRef('workspaceQuickOpenInputBox')
+  const workspaceQuickOpenQuery = state('')
+  const workspaceQuickOpenResults = state([])
+  const workspaceQuickOpenIndex = state(0)
+  const workspaceQuickOpenBusy = state(false)
+  const workspaceQuickOpenItems = derived(() => {
+    const query = workspaceQuickOpenQuery().trim()
+    const tabs = workspaceFileTabs()
+    const dirtyByPath = new Map(tabs.map(tab => [tab.path, tab.dirty]))
+    const rawPaths = query ? workspaceQuickOpenResults() : tabs.map(tab => tab.path)
+    const activeIndex = Math.min(Math.max(0, workspaceQuickOpenIndex()), Math.max(0, rawPaths.length - 1))
+    return rawPaths.slice(0, 30).map((path, index) => {
+      const slash = path.lastIndexOf('/')
+      return {
+        path,
+        name: slash >= 0 ? path.slice(slash + 1) : path,
+        dir: slash >= 0 ? path.slice(0, slash) : '',
+        dirty: Boolean(dirtyByPath.get(path)),
+        active: index === activeIndex,
+      }
+    })
+  })
+  let workspaceQuickOpenTrigger = null
+  let workspaceQuickOpenRequest = null
+  let workspaceQuickOpenTimer = null
+  let workspaceCodeEditorModulePromise = null
+  let workspaceCodeEditorModule = null
+  let workspaceCodeEditor = null
+  let workspaceCodeEditorLine = 0
   const workspaceFileLine = state(0)
   const workspaceFileColumn = state(0)
   const workspaceFileJump = state('')
@@ -10983,9 +11046,99 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         sessionId ? { session: String(sessionId) } : { workspace: String(draftProject.id) },
         next => workspaceFileState.set(next),
       )
+      void preloadWorkspaceCodeEditor()
     }
     return workspaceFilesController
   }
+
+  function preloadWorkspaceCodeEditor() {
+    if (!hasWorkspaceFiles) return Promise.resolve(null)
+    workspaceCodeEditorModulePromise ??= import('/_stx/code-editor.js')
+      .then((mod) => {
+        workspaceCodeEditorModule = mod
+        return mod
+      })
+      .catch(() => null)
+    return workspaceCodeEditorModulePromise
+  }
+
+  async function ensureWorkspaceCodeEditor() {
+    if (workspaceCodeEditor) return workspaceCodeEditor
+    const mod = await preloadWorkspaceCodeEditor()
+    const root = workspaceCodeEditorRoot.current
+    if (!mod || !root || !root.isConnected || workspaceCodeEditor) return workspaceCodeEditor
+    workspaceCodeEditor = mod.createWorkspaceCodeEditor(root, {
+      onChange(path, value) {
+        if (path === workspaceFileSelected()) workspaceFilesController?.change(value)
+      },
+      onCursor(line, column) {
+        workspaceEditorCursor.set({ line, column })
+      },
+      onSave() {
+        void saveWorkspaceFile()
+      },
+      onCloseTab() {
+        void closeWorkspaceFileTab(workspaceFileSelected())
+      },
+      onQuickOpen() {
+        void openWorkspaceQuickOpen()
+      },
+      onSwitchTab(index) {
+        void switchWorkspaceFileTab(index)
+      },
+    })
+    return workspaceCodeEditor
+  }
+
+  effect(() => {
+    const open = workspaceFilesOpen()
+    const selected = workspaceFileSelected()
+    const draft = workspaceFileDraft()
+    const preview = workspaceFilePreview()
+    const mode = workspaceFileMode()
+    if (!open || !selected) {
+      workspaceCodeEditorModule?.clearSourceHighlights()
+      return
+    }
+    if (draft) {
+      workspaceCodeEditorModule?.clearSourceHighlights()
+      const text = draft.text
+      const gitDiff = preview?.gitDiff ?? null
+      if (workspaceCodeEditor) {
+        void nextTick(() => {
+          if (!workspaceCodeEditor || !workspaceFileDraft() || workspaceFileSelected() !== selected) return
+          const line = workspaceCodeEditorLine
+          workspaceCodeEditorLine = 0
+          workspaceCodeEditor.openDocument(selected, workspaceFileDraft().text, workspaceFilePreview()?.gitDiff ?? null, line)
+        })
+      }
+      else {
+        const box = workspaceFileEditor.current
+        if (box && box.value !== text) box.value = text
+        void nextTick(async () => {
+          const editor = await ensureWorkspaceCodeEditor()
+          if (!editor || !workspaceFileDraft() || workspaceFileSelected() !== selected) return
+          const line = workspaceCodeEditorLine
+          workspaceCodeEditorLine = 0
+          editor.openDocument(selected, workspaceFileDraft().text, gitDiff, line)
+        })
+      }
+      return
+    }
+    if (preview?.lines && mode === 'source') {
+      const sourceText = preview.text ?? ''
+      void nextTick(() => {
+        void preloadWorkspaceCodeEditor().then((mod) => {
+          if (!mod || workspaceFileDraft() || workspaceFileSelected() !== selected || workspaceFileMode() !== 'source') return
+          const pre = workspaceFileSource.current?.querySelector('pre[data-workspace-source-text]')
+          if (pre) void mod.highlightSourceElement(pre, selected, sourceText)
+        })
+      })
+    }
+    else {
+      workspaceCodeEditorModule?.clearSourceHighlights()
+    }
+  })
 
   function closeWorkspaceFiles(restoreFocus = true) {
     terminalFileRequest?.abort()
@@ -11054,39 +11207,272 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
 
   function editWorkspaceFile() {
     const line = workspaceFileLine()
+    workspaceCodeEditorLine = line
     workspaceFileMode.set('source')
     workspaceFileNotice.set('')
     workspaceFilesController?.edit()
     void nextTick(() => {
+      const draft = workspaceFileDraft()
+      const selected = workspaceFileSelected()
+      if (!draft) return
+      if (workspaceCodeEditor) {
+        workspaceCodeEditorLine = 0
+        workspaceCodeEditor.openDocument(selected, draft.text, workspaceFilePreview()?.gitDiff ?? null, line)
+        workspaceCodeEditor.focus()
+        return
+      }
       const box = workspaceFileEditor.current
       if (!box) return
+      if (box.value !== draft.text) box.value = draft.text
       box.focus({ preventScroll: true })
       const at = box.value.split('\n').slice(0, Math.max(0, line - 1)).join('\n').length
       box.setSelectionRange(line > 1 ? at + 1 : 0, line > 1 ? at + 1 : 0)
     })
   }
 
-  function typeWorkspaceFile(event) { workspaceFilesController?.change(event.target.value) }
+  function typeWorkspaceFile(event) {
+    if (workspaceCodeEditor) return
+    workspaceFilesController?.change(event.target.value)
+  }
 
   async function saveWorkspaceFile(replace = false) {
     workspaceFileNotice.set('')
+    const selected = workspaceFileSelected()
     if (!await workspaceFilesController?.save(replace)) return
     workspaceFileNotice.set('Saved.')
-    if (!workspaceFileDraft()) void nextTick(() => workspaceFileHeading.current?.focus({ preventScroll: true }))
+    if (!workspaceFileDraft()) {
+      workspaceCodeEditor?.resetDocument(selected)
+      void nextTick(() => workspaceFileHeading.current?.focus({ preventScroll: true }))
+    }
   }
 
   async function discardWorkspaceFileEdit() {
+    const selected = workspaceFileSelected()
     const changed = workspaceFileDraft()?.text !== workspaceFilePreview()?.text
-    if (changed && !await stxConfirm(`Discard your changes to ${workspaceFileSelected().split('/').pop()}?`, { confirmText: 'Discard changes', cancelText: 'Keep editing' })) return
+    if (changed && !await stxConfirm(`Discard your changes to ${selected.split('/').pop()}?`, { confirmText: 'Discard changes', cancelText: 'Keep editing' })) return
+    workspaceCodeEditor?.resetDocument(selected)
     workspaceFilesController?.discard()
     workspaceFileNotice.set('')
     void nextTick(() => workspaceFileHeading.current?.focus({ preventScroll: true }))
   }
 
+  async function closeWorkspaceFileTab(path) {
+    if (!path) return
+    const dirty = workspaceFilesController?.isTabDirty(path)
+    if (dirty && !await stxConfirm(`Discard your changes to ${path.split('/').pop()}?`, { confirmText: 'Discard changes', cancelText: 'Keep editing' })) return
+    workspaceCodeEditor?.closeDocument(path)
+    const next = workspaceFilesController?.closeTab(path) || ''
+    workspaceFileNotice.set('')
+    if (!next) void nextTick(() => workspaceFileSearch.current?.focus({ preventScroll: true }))
+  }
+
+  async function switchWorkspaceFileTab(index) {
+    const tabs = workspaceFileTabs()
+    if (!tabs.length) return
+    const target = index === 8 && tabs.length > 9 ? tabs[tabs.length - 1] : tabs[index]
+    if (!target || target.path === workspaceFileSelected()) return
+    await openWorkspaceFile(target.path)
+  }
+
+  function toggleWorkspaceNewFile() {
+    if (workspaceNewFileOpen()) { closeWorkspaceNewFile(); return }
+    workspaceNewFilePath.set('')
+    workspaceNewFileError.set('')
+    workspaceNewFileOpen.set(true)
+    void nextTick(() => workspaceNewFileInput.current?.focus({ preventScroll: true }))
+  }
+
+  function closeWorkspaceNewFile() {
+    workspaceNewFileOpen.set(false)
+    workspaceNewFilePath.set('')
+    workspaceNewFileError.set('')
+  }
+
+  async function submitWorkspaceNewFile() {
+    if (workspaceNewFileBusy()) return
+    const controller = await loadWorkspaceFiles()
+    if (!controller) return
+    workspaceNewFileBusy.set(true)
+    workspaceNewFileError.set('')
+    try {
+      const result = await controller.createFile(workspaceNewFilePath())
+      if (!result.ok) {
+        workspaceNewFileError.set(result.error || 'Could not create file.')
+        return
+      }
+      closeWorkspaceNewFile()
+      workspaceFileNotice.set('Created ' + result.path + '.')
+      void nextTick(() => workspaceFileEditor.current?.focus({ preventScroll: true }))
+    }
+    finally {
+      workspaceNewFileBusy.set(false)
+    }
+  }
+
+  async function openWorkspaceQuickOpen(trigger = null) {
+    const dialog = workspaceQuickOpenDialog.current
+    if (!hasWorkspaceFiles || !dialog) return
+    if (dialog.open) {
+      workspaceQuickOpenInput.current?.focus({ preventScroll: true })
+      workspaceQuickOpenInput.current?.select()
+      return
+    }
+    workspaceQuickOpenTrigger = trigger || dialog.ownerDocument.activeElement
+    workspaceQuickOpenQuery.set('')
+    workspaceQuickOpenResults.set([])
+    workspaceQuickOpenIndex.set(0)
+    workspaceQuickOpenBusy.set(false)
+    dialog.showModal()
+    void nextTick(() => workspaceQuickOpenInput.current?.focus({ preventScroll: true }))
+    const controller = await loadWorkspaceFiles()
+    if (!controller) return
+    void controller.open()
+    if (!workspaceFileTabs().length) runWorkspaceQuickOpenSearch('')
+  }
+
+  function runWorkspaceQuickOpenSearch(query) {
+    clearTimeout(workspaceQuickOpenTimer)
+    workspaceQuickOpenRequest?.abort()
+    const trimmed = query.trim()
+    if (!trimmed && workspaceFileTabs().length) {
+      workspaceQuickOpenResults.set([])
+      workspaceQuickOpenBusy.set(false)
+      workspaceQuickOpenIndex.set(0)
+      return
+    }
+    const controller = new AbortController()
+    workspaceQuickOpenRequest = controller
+    workspaceQuickOpenBusy.set(true)
+    workspaceQuickOpenTimer = setTimeout(async () => {
+      try {
+        const files = await loadWorkspaceFiles()
+        if (!files || controller.signal.aborted) return
+        const results = await files.quickSearch(trimmed, controller.signal)
+        if (controller.signal.aborted) return
+        workspaceQuickOpenResults.set(results)
+        workspaceQuickOpenIndex.set(0)
+        workspaceQuickOpenBusy.set(false)
+      }
+      catch {
+        if (!controller.signal.aborted) workspaceQuickOpenBusy.set(false)
+      }
+    }, trimmed ? 90 : 0)
+  }
+
+  function searchWorkspaceQuickOpen(event) {
+    const value = event.currentTarget.value
+    workspaceQuickOpenQuery.set(value)
+    runWorkspaceQuickOpenSearch(value)
+  }
+
+  function workspaceQuickOpenKeydown(event) {
+    const items = workspaceQuickOpenItems()
+    if (event.key === 'ArrowDown') {
+      if (!items.length) return
+      event.preventDefault()
+      workspaceQuickOpenIndex.update(index => (index + 1) % items.length)
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      if (!items.length) return
+      event.preventDefault()
+      workspaceQuickOpenIndex.update(index => (index - 1 + items.length) % items.length)
+      return
+    }
+    if (event.key === 'Enter') {
+      if (!items.length) return
+      event.preventDefault()
+      const chosen = items[Math.min(workspaceQuickOpenIndex(), items.length - 1)]
+      if (chosen) void pickWorkspaceQuickOpen(chosen.path)
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeWorkspaceQuickOpen()
+    }
+  }
+
+  function workspaceQuickOpenBackdrop(event) {
+    if (event.target === workspaceQuickOpenDialog.current) closeWorkspaceQuickOpen()
+  }
+
+  function closeWorkspaceQuickOpen() {
+    clearTimeout(workspaceQuickOpenTimer)
+    workspaceQuickOpenRequest?.abort()
+    workspaceQuickOpenDialog.current?.close()
+  }
+
+  function finishWorkspaceQuickOpenClose() {
+    if (workspaceQuickOpenDialog.current?.open) return
+    const trigger = workspaceQuickOpenTrigger
+    workspaceQuickOpenTrigger = null
+    void nextTick(() => {
+      if (trigger?.isConnected && trigger.getClientRects?.().length) trigger.focus({ preventScroll: true })
+    })
+  }
+
+  async function pickWorkspaceQuickOpen(path) {
+    workspaceQuickOpenTrigger = null
+    closeWorkspaceQuickOpen()
+    if (!workspaceFilesOpen()) showWorkspaceFiles(workspaceFilesToggle.current)
+    const controller = await loadWorkspaceFiles()
+    if (!controller) return
+    void controller.open()
+    await openWorkspaceFile(path)
+  }
+
   function workspaceFileEditorKey(event) {
-    if (event.key.toLowerCase() !== 's' || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return
-    event.preventDefault()
-    void saveWorkspaceFile()
+    if (workspaceCodeEditor) return
+    if (event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return
+    const key = event.key.toLowerCase()
+    if (key === 's') {
+      event.preventDefault()
+      event.stopPropagation()
+      void saveWorkspaceFile()
+    }
+    else if (key === 'w') {
+      event.preventDefault()
+      event.stopPropagation()
+      void closeWorkspaceFileTab(workspaceFileSelected())
+    }
+    else if (key === 'p') {
+      event.preventDefault()
+      event.stopPropagation()
+      void openWorkspaceQuickOpen(event.target)
+    }
+    else if (key >= '1' && key <= '9') {
+      event.preventDefault()
+      event.stopPropagation()
+      void switchWorkspaceFileTab(Number(key) - 1)
+    }
+  }
+
+  function workspaceFilesKey(event) {
+    if (event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return
+    const key = event.key.toLowerCase()
+    if (key === 's' && workspaceFileDraft()) {
+      event.preventDefault()
+      event.stopPropagation()
+      void saveWorkspaceFile()
+      return
+    }
+    if (key === 'w' && workspaceFileSelected()) {
+      event.preventDefault()
+      event.stopPropagation()
+      void closeWorkspaceFileTab(workspaceFileSelected())
+      return
+    }
+    if (key === 'p') {
+      event.preventDefault()
+      event.stopPropagation()
+      void openWorkspaceQuickOpen(event.target)
+      return
+    }
+    if (key >= '1' && key <= '9' && workspaceFileTabs().length > 0) {
+      event.preventDefault()
+      event.stopPropagation()
+      void switchWorkspaceFileTab(Number(key) - 1)
+    }
   }
 
   function backWorkspaceFiles() {
@@ -11166,6 +11552,11 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   })
   onDestroy(() => {
     terminalFileRequest?.abort()
+    clearTimeout(workspaceQuickOpenTimer)
+    workspaceQuickOpenRequest?.abort()
+    workspaceCodeEditor?.destroy()
+    workspaceCodeEditor = null
+    workspaceCodeEditorModule?.clearSourceHighlights()
     workspaceFilesController?.dispose()
   })
 
@@ -13831,6 +14222,30 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       if (!event.repeat && !composerFileMenu() && moveWorkspaceFocus(command === 'workspace.focusNext' ? 1 : -1)) event.preventDefault()
       return
     }
+    if (hasWorkspaceFiles && !event.isComposing && !event.altKey && !event.shiftKey && (event.metaKey || event.ctrlKey)) {
+      const lowerKey = event.key.toLowerCase()
+      const inFilesPane = workspaceFilesOpen() && Boolean(workspaceFilesPane.current?.contains(event.target))
+      if (lowerKey === 'p' && !threadUndoBlocked() && !profileModalOpen() && !stashOpen()) {
+        event.preventDefault()
+        void openWorkspaceQuickOpen(event.target)
+        return
+      }
+      if (lowerKey === 's' && workspaceFilesOpen() && workspaceFileDraft() && (inFilesPane || event.target !== promptRef.current)) {
+        event.preventDefault()
+        void saveWorkspaceFile()
+        return
+      }
+      if (lowerKey === 'w' && inFilesPane && workspaceFileSelected()) {
+        event.preventDefault()
+        void closeWorkspaceFileTab(workspaceFileSelected())
+        return
+      }
+      if (lowerKey >= '1' && lowerKey <= '9' && workspaceFilesOpen() && workspaceFileTabs().length > 0 && (inFilesPane || Boolean(workspaceFileDraft()))) {
+        event.preventDefault()
+        void switchWorkspaceFileTab(Number(lowerKey) - 1)
+        return
+      }
+    }
     const editable = event.target?.closest?.('textarea, input, [contenteditable="true"]')
     if (command === 'composer.permissions' && canCompose && promptRef.current?.form && !promptRef.current.form.hidden
       && !threadUndoBlocked() && !approvalFeedbackTarget() && !editingFollowUp() && (!editable || editable === promptRef.current)) {
@@ -13901,7 +14316,15 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         event.preventDefault()
         closeSidebar()
       }
-      else if (workspaceFilesOpen()) {
+      else if (workspaceQuickOpenDialog.current?.open) {
+        event.preventDefault()
+        closeWorkspaceQuickOpen()
+      }
+      else if (workspaceNewFileOpen()) {
+        event.preventDefault()
+        closeWorkspaceNewFile()
+      }
+      else if (workspaceFilesOpen() && !workspaceCodeEditorRoot.current?.contains(event.target)) {
         event.preventDefault()
         closeWorkspaceFiles()
       }
@@ -13983,7 +14406,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
 
   function threadUndoBlocked() {
     return projectDialog.current?.open || cloneDialog.current?.open || settingsDialogRef.current?.open || threadSearchDialog.current?.open
-      || threadActionsDialog.current?.open || workspaceEditorDialog.current?.open
+      || threadActionsDialog.current?.open || workspaceEditorDialog.current?.open || workspaceQuickOpenDialog.current?.open
       || promptLinkDialog.current?.open || shareClipboardDialog.current?.open
   }
 

@@ -1,7 +1,13 @@
-<section data-workspace-focus tabindex="-1" id="harness-workspace-files" data-files aria-labelledby="workspace-files-title" hidden :hidden="!workspaceFilesOpen()" :data-file-selected="Boolean(workspaceFileSelected())">
+<section data-workspace-focus tabindex="-1" id="harness-workspace-files" ref="workspaceFilesPaneBox" data-files aria-labelledby="workspace-files-title" hidden :hidden="!workspaceFilesOpen()" :data-file-selected="Boolean(workspaceFileSelected())" @keydown="workspaceFilesKey">
   <header data-workspace-files-header class="flex gap-2 items-center justify-between px-3 py-1.5">
     <h2 id="workspace-files-title" class="font-semibold text-[13px]">Files</h2>
     <div class="flex gap-1 items-center">
+      <button type="button" data-workspace-quick-open-trigger class="harness-icon-button" aria-label="Quick open file" title="Quick open file (Cmd+P)" @click="openWorkspaceQuickOpen($event)">
+        <span class="size-4 i-hugeicons-search-01" aria-hidden="true"></span>
+      </button>
+      <button type="button" data-workspace-new-file-trigger class="harness-icon-button" aria-label="New file" title="New file" :aria-expanded="workspaceNewFileOpen() ? 'true' : 'false'" @click="toggleWorkspaceNewFile">
+        <span class="size-4 i-hugeicons-file-add" aria-hidden="true"></span>
+      </button>
       <button type="button" class="harness-icon-button" aria-label="Refresh workspace files" title="Refresh files" @click="refreshWorkspaceFiles">
         <span class="size-4 i-hugeicons-refresh" aria-hidden="true"></span>
       </button>
@@ -18,6 +24,14 @@
         </button>
         <span class="min-w-0 text-xs truncate" :title="workspaceFileState()?.folder || ''" :text="workspaceFileState()?.folder || ''"></span>
       </div>
+      <form data-workspace-new-file-form hidden :hidden="!workspaceNewFileOpen()" @submit.prevent="submitWorkspaceNewFile">
+        <input type="text" ref="workspaceNewFileInputBox" aria-label="New file path" placeholder="path/to/file.ts" :value="workspaceNewFilePath()" @input="workspaceNewFilePath.set($event.currentTarget.value)" class="flex-1 px-2 py-1 min-w-0 text-xs bg-transparent border border-black/15 rounded-md dark:border-white/20">
+        <button type="submit" :disabled="workspaceNewFileBusy()" class="px-2 py-1 font-medium text-xs border border-black/15 rounded-md dark:border-white/20" :text="workspaceNewFileBusy() ? 'Creating...' : 'Create'"></button>
+        <button type="button" class="harness-icon-button" aria-label="Cancel new file" title="Cancel" @click="closeWorkspaceNewFile">
+          <span class="size-3.5 i-hugeicons-cancel-01" aria-hidden="true"></span>
+        </button>
+        <p role="alert" class="w-full text-[11px] text-red-600 dark:text-red-400" hidden :hidden="!workspaceNewFileError()" :text="workspaceNewFileError()"></p>
+      </form>
       <input type="search" ref="workspaceFileSearchBox" aria-label="Search workspace files" placeholder="Search files" :value="workspaceFileState()?.query || ''" @input="searchWorkspaceFiles" class="mx-2 my-2 px-2 py-1 min-w-0 text-xs bg-transparent border border-black/15 rounded-md dark:border-white/20">
       <p role="status" class="px-3 text-xs" hidden :hidden="!workspaceFileState()?.treeBusy">Loading files…</p>
       <p role="status" class="px-3 text-xs" hidden :hidden="!workspaceFileState()?.treeError" :text="workspaceFileState()?.treeError || ''"></p>
@@ -28,6 +42,7 @@
             <button type="button" data-workspace-file-row :data-entry-kind="row.kind" :data-file-path="row.path" :data-selected="row.kind === 'file' && row.path === workspaceFileSelected()" :aria-current="row.kind === 'file' && row.path === workspaceFileSelected() ? 'true' : null" :aria-expanded="row.kind === 'directory' ? String(row.open) : null" :style="{ '--workspace-file-depth': row.depth }" :title="row.path" @click="selectWorkspaceEntry(row)">
               <span aria-hidden="true" class="shrink-0 size-4" :class="row.kind === 'directory' ? (row.open ? 'i-hugeicons-arrow-down-01' : 'i-hugeicons-arrow-right-01') : row.kind === 'more' ? 'i-hugeicons-more-horizontal' : 'i-hugeicons-file-02'"></span>
               <span class="truncate" :text="row.kind === 'more' ? 'Load more' : row.name"></span>
+              <span data-git-badge hidden :hidden="!row.gitStatus" :data-git-status="row.gitStatus || null" :text="row.gitStatus === '?' ? 'U' : (row.gitStatus || '')" aria-hidden="true"></span>
             </button>
             <button type="button" data-workspace-path-copy hidden :hidden="row.kind === 'more'" class="harness-icon-button" :aria-label="'Copy path of ' + row.name" title="Copy path" @click="copyWorkspacePath($event, row.path)">
               <span class="size-4 i-hugeicons-copy-01" aria-hidden="true"></span>
@@ -37,6 +52,21 @@
       </ul>
     </div>
     <div data-workspace-file-detail hidden :hidden="!workspaceFileSelected()">
+      <div data-workspace-editor-tabs role="tablist" aria-label="Open files" hidden :hidden="!workspaceFileTabs().length">
+        <template :for="tab in workspaceFileTabs()" :key="tab.path">
+          <div data-workspace-tab-item :data-active="tab.path === workspaceFileSelected() ? 'true' : null" :data-dirty="tab.dirty ? 'true' : null">
+            <button type="button" role="tab" data-workspace-tab :data-tab-path="tab.path" :aria-selected="tab.path === workspaceFileSelected() ? 'true' : 'false'" :title="tab.path" @click="openWorkspaceFile(tab.path)">
+              <span class="shrink-0 size-3.5 i-hugeicons-file-02" aria-hidden="true"></span>
+              <span data-workspace-tab-label class="truncate" :text="tab.label"></span>
+              <span data-workspace-tab-dirty hidden :hidden="!tab.dirty" aria-label="Unsaved changes" title="Unsaved changes"></span>
+              <span data-workspace-tab-git hidden :hidden="!tab.gitStatus || tab.dirty" :data-git-status="tab.gitStatus || null" :text="tab.gitStatus === 'untracked' ? 'U' : tab.gitStatus === 'added' ? 'A' : 'M'" aria-hidden="true"></span>
+            </button>
+            <button type="button" data-workspace-tab-close :aria-label="'Close ' + tab.name" :title="'Close ' + tab.name + ' (Cmd+W)'" @click="closeWorkspaceFileTab(tab.path)">
+              <span class="size-3.5 i-hugeicons-cancel-01" aria-hidden="true"></span>
+            </button>
+          </div>
+        </template>
+      </div>
       <div data-workspace-file-toolbar>
         <button type="button" data-workspace-file-back @click="backWorkspaceFiles" class="harness-icon-button" aria-label="Back to files" title="Back to files">
           <span class="size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
@@ -52,7 +82,7 @@
           <span class="size-4 i-hugeicons-link-01" aria-hidden="true"></span>
         </button>
         @if(workspaceEditorAllowed)
-          <button type="button" data-workspace-file-editor :disabled="!workspaceFilePreview()" class="harness-icon-button" @click="chooseWorkspaceEditor($event, workspaceFileSelected(), workspaceFileLine(), false, workspaceFileColumn())" aria-label="Open file in editor" title="Open in editor" aria-haspopup="dialog">
+          <button type="button" data-workspace-file-editor :disabled="!workspaceFilePreview()" class="harness-icon-button" @click="chooseWorkspaceEditor($event, workspaceFileSelected(), workspaceFileLine(), false, workspaceFileColumn())" aria-label="Open file in editor" title="Open in external editor" aria-haspopup="dialog">
             <span class="size-4 i-hugeicons-source-code" aria-hidden="true"></span>
           </button>
         @endif
@@ -61,9 +91,16 @@
         </a>
       </div>
       <div data-workspace-file-options data-workspace-file-editing hidden :hidden="!workspaceFileDraft()">
-        <button type="button" :disabled="workspaceFileState()?.saving" @click="saveWorkspaceFile()" :text="workspaceFileState()?.saving ? 'Saving…' : 'Save'"></button>
-        <button type="button" :disabled="workspaceFileState()?.saving" @click="discardWorkspaceFileEdit" :text="workspaceFileDraft()?.text === workspaceFilePreview()?.text ? 'Cancel' : 'Discard'"></button>
-        <span class="text-xs opacity-70" hidden :hidden="workspaceFileDraft()?.text === workspaceFilePreview()?.text">Unsaved changes</span>
+        <div class="flex flex-wrap gap-1.5 items-center">
+          <button type="button" data-workspace-save-button :disabled="workspaceFileState()?.saving" @click="saveWorkspaceFile()" :text="workspaceFileState()?.saving ? 'Saving…' : 'Save'"></button>
+          <button type="button" :disabled="workspaceFileState()?.saving" @click="discardWorkspaceFileEdit" :text="workspaceFileDraft()?.text === workspaceFilePreview()?.text ? 'Cancel' : 'Discard'"></button>
+          <span class="text-xs opacity-70" hidden :hidden="workspaceFileDraft()?.text === workspaceFilePreview()?.text">Unsaved changes</span>
+        </div>
+        <div data-workspace-editor-meta class="flex gap-2 items-center text-[11px] opacity-75">
+          <span data-workspace-git-summary hidden :hidden="!workspaceFilePreview()?.gitSummary" :text="workspaceFilePreview()?.gitSummary || ''"></span>
+          <span data-workspace-editor-lang hidden :hidden="!workspaceFileLanguageLabel()" :text="workspaceFileLanguageLabel()"></span>
+          <span data-workspace-editor-cursor :text="'Ln ' + workspaceEditorCursor().line + ', Col ' + workspaceEditorCursor().column"></span>
+        </div>
       </div>
       <div role="alert" data-workspace-file-conflict class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.conflict">
         <p>This file changed since you started editing it.</p>
@@ -72,29 +109,76 @@
       </div>
       <p role="alert" class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.saveError" :text="workspaceFileState()?.saveError || ''"></p>
       <div data-workspace-file-options hidden :hidden="!workspaceFilePreview()?.lines || Boolean(workspaceFileDraft())">
-        <button type="button" hidden :hidden="!workspaceFilePreview()?.version" @click="editWorkspaceFile">Edit</button>
-        <div class="flex gap-1 items-center" hidden :hidden="!workspaceFilePreview()?.rendered" aria-label="File view" role="group">
-          <button type="button" :aria-pressed="workspaceFileMode() === 'rendered'" @click="workspaceFileMode.set('rendered')">Preview</button>
-          <button type="button" :aria-pressed="workspaceFileMode() === 'source'" @click="workspaceFileMode.set('source')">Source</button>
+        <div class="flex flex-wrap gap-1.5 items-center">
+          <button type="button" data-workspace-edit-button hidden :hidden="!workspaceFilePreview()?.version" @click="editWorkspaceFile">Edit</button>
+          <div class="flex gap-1 items-center" hidden :hidden="!workspaceFilePreview()?.rendered" aria-label="File view" role="group">
+            <button type="button" :aria-pressed="workspaceFileMode() === 'rendered'" @click="workspaceFileMode.set('rendered')">Preview</button>
+            <button type="button" :aria-pressed="workspaceFileMode() === 'source'" @click="workspaceFileMode.set('source')">Source</button>
+          </div>
+          <form class="flex gap-1 items-center" @submit.prevent="showWorkspaceFileLine(Number(workspaceFileJump()))">
+            <input type="number" aria-label="Line number" inputmode="numeric" placeholder="Line" min="1" :max="workspaceFilePreview()?.lines || 1" required :value="workspaceFileJump()" @input="workspaceFileJump.set($event.currentTarget.value)">
+            <button type="submit">Go</button>
+          </form>
+          <button type="button" data-workspace-file-quote hidden :hidden="workspaceFileMode() !== 'source' || !workspaceQuoteLines()" @mousedown="$event.preventDefault()" @click="quoteWorkspaceFile" :text="workspaceQuoteLabel()"></button>
         </div>
-        <form class="flex gap-1 items-center" @submit.prevent="showWorkspaceFileLine(Number(workspaceFileJump()))">
-          <input type="number" aria-label="Line number" inputmode="numeric" placeholder="Line" min="1" :max="workspaceFilePreview()?.lines || 1" required :value="workspaceFileJump()" @input="workspaceFileJump.set($event.currentTarget.value)">
-          <button type="submit">Go</button>
-        </form>
-        <button type="button" data-workspace-file-quote hidden :hidden="workspaceFileMode() !== 'source' || !workspaceQuoteLines()" @mousedown="$event.preventDefault()" @click="quoteWorkspaceFile" :text="workspaceQuoteLabel()"></button>
-        <span class="text-xs" hidden :hidden="!workspaceFileColumn()" :text="'Column ' + workspaceFileColumn()"></span>
+        <div data-workspace-editor-meta class="flex gap-2 items-center text-[11px] opacity-75">
+          <span data-workspace-git-summary hidden :hidden="!workspaceFilePreview()?.gitSummary" :text="workspaceFilePreview()?.gitSummary || ''"></span>
+          <span data-workspace-editor-lang hidden :hidden="!workspaceFileLanguageLabel()" :text="workspaceFileLanguageLabel()"></span>
+          <span class="text-xs" hidden :hidden="!workspaceFileColumn()" :text="'Column ' + workspaceFileColumn()"></span>
+        </div>
       </div>
       <p role="status" class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.previewBusy">Loading preview…</p>
       <p role="status" class="px-3 py-2 text-xs" hidden :hidden="!workspaceFileState()?.previewError" :text="workspaceFileState()?.previewError || ''"></p>
       <p class="px-3 py-1 text-xs opacity-70" hidden :hidden="!workspaceFilePreview()?.truncated">Showing the start of this file. Download it to read the rest.</p>
-      <div data-workspace-source ref="workspaceFileSourceBox" aria-label="File source" role="region" tabindex="0" hidden :hidden="!workspaceFilePreview()?.lines || workspaceFileMode() !== 'source' || Boolean(workspaceFileDraft())" :data-view-line="workspaceFileLine()" :data-view-column="workspaceFileColumn()" :style="{ '--workspace-file-line': workspaceFileLine() }">
+      <div data-workspace-source ref="workspaceFileSourceBox" aria-label="File source" role="region" tabindex="0" hidden :hidden="!workspaceFilePreview()?.lines || workspaceFileMode() !== 'source' || Boolean(workspaceFileDraft())" :data-view-line="workspaceFileLine()" :data-view-column="workspaceFileColumn()" :style="{ '--workspace-file-line': workspaceFileLine() }" @dblclick="editWorkspaceFile">
         <div data-workspace-source-inner>
+          <div data-workspace-source-git aria-hidden="true" hidden :hidden="!(workspaceFilePreview()?.gitGutter?.length)">
+            <template :for="mark in workspaceFilePreview()?.gitGutter || []" :key="mark.line">
+              <span data-workspace-git-line :data-git-diff="mark.kind || null"></span>
+            </template>
+          </div>
           <pre data-workspace-source-numbers aria-hidden="true" :text="workspaceFilePreview()?.numbers || ''"></pre>
           <pre data-workspace-source-text :text="workspaceFilePreview()?.text || ''"></pre>
         </div>
       </div>
-      <textarea ref="workspaceFileEditorBox" data-workspace-file-text aria-label="File text" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"
-        hidden :hidden="!workspaceFileDraft()" :value="workspaceFileDraft()?.text ?? ''" @input="typeWorkspaceFile" @keydown="workspaceFileEditorKey"></textarea>
+      <div
+        ref="workspaceCodeEditorRootBox"
+        data-workspace-code-editor
+        data-stx-code-editor
+        hidden
+        :hidden="!workspaceFileDraft()"
+      >
+        <div data-ce="scroller" class="stx-ce-scroller">
+          <div data-ce="content" class="stx-ce-content">
+            <div data-ce="gutter" aria-hidden="true" class="stx-ce-gutter">
+              <div data-ce="gutter-rows" class="stx-ce-gutter-rows"></div>
+            </div>
+            <div data-ce="region" class="stx-ce-region">
+              <div data-ce="active-line" aria-hidden="true" class="stx-ce-active-line" style="display: none"></div>
+              <div data-ce="decorations" aria-hidden="true" class="stx-ce-layer"></div>
+              <div data-ce="rows" aria-hidden="true" class="stx-ce-rows"></div>
+              <textarea
+                ref="workspaceFileEditorBox"
+                data-ce="input"
+                data-workspace-file-text
+                class="stx-ce-input"
+                aria-label="File text"
+                spellcheck="false"
+                autocapitalize="off"
+                autocorrect="off"
+                autocomplete="off"
+                wrap="off"
+                @input="typeWorkspaceFile"
+                @keydown="workspaceFileEditorKey"
+              ></textarea>
+              <div data-ce="widgets" aria-hidden="true" class="stx-ce-layer"></div>
+              <span data-ce="measure" aria-hidden="true" class="stx-ce-measure"></span>
+              <span data-ce="measure-font" aria-hidden="true" class="stx-ce-measure">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</span>
+            </div>
+          </div>
+        </div>
+        <div data-ce="status" role="status" aria-live="polite" class="sr-only"></div>
+      </div>
       <template :if="workspaceFilePreview()?.rendered && workspaceFileMode() === 'rendered' && !workspaceFileDraft()">
         <iframe data-workspace-file-frame :src="workspaceFilePreview()?.content" title="File preview" sandbox referrerpolicy="no-referrer"></iframe>
       </template>

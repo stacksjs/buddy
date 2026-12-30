@@ -1,5 +1,5 @@
 import type { NativeClipboard } from './browser-clipboard'
-import type { WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceTerminalTarget } from './workspace-files'
+import type { WorkspaceFileEntry, WorkspaceFileGitDiff, WorkspaceFilePreview, WorkspaceTerminalTarget } from './workspace-files'
 import { writeClipboardText } from './browser-clipboard'
 import { fileLink } from './browser-file-mentions'
 
@@ -7,7 +7,28 @@ type Scope = { session: string } | { workspace: string }
 type Folder = { root: string, entries: WorkspaceFileEntry[], next: number | null, truncated: boolean }
 type Row = WorkspaceFileEntry & { depth: number, open?: boolean } | { kind: 'more', path: string, depth: number }
 
-type ViewFile = WorkspaceFilePreview & { content: string, download: string, numbers: string, lines: number }
+export interface WorkspaceOpenTab {
+  path: string
+  name: string
+  /** Disambiguated label when two open tabs share the same filename. */
+  label: string
+  dirty: boolean
+  gitStatus?: WorkspaceFileGitDiff['status']
+}
+
+export interface WorkspaceGitGutterLine {
+  line: number
+  kind: '' | 'added' | 'modified' | 'deleted'
+}
+
+type ViewFile = WorkspaceFilePreview & {
+  content: string
+  download: string
+  numbers: string
+  lines: number
+  gitGutter: WorkspaceGitGutterLine[]
+  gitSummary: string
+}
 
 export interface WorkspaceFilesState {
   /** The project folder on the host, once a folder has been listed. */
@@ -18,6 +39,7 @@ export interface WorkspaceFilesState {
   treeBusy: boolean
   treeError: string
   selected: string
+  tabs: WorkspaceOpenTab[]
   preview: ViewFile | null
   previewBusy: boolean
   previewError: string
@@ -58,21 +80,89 @@ function fileDrafts(scope: Scope) {
   }
 }
 
+/** Compute unique tab labels so duplicate basenames show their parent directory like Zed. */
+export function buildOpenTabs(
+  paths: readonly string[],
+  dirtyFor: (path: string) => boolean,
+  gitStatusFor: (path: string) => WorkspaceFileGitDiff['status'] | undefined,
+): WorkspaceOpenTab[] {
+  const counts = new Map<string, number>()
+  for (const path of paths) {
+    const name = path.split('/').pop() || path
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return paths.map((path) => {
+    const parts = path.split('/')
+    const name = parts[parts.length - 1] || path
+    const duplicate = (counts.get(name) ?? 0) > 1
+    const parent = parts.length > 1 ? parts[parts.length - 2] : ''
+    const label = duplicate && parent ? `${parent}/${name}` : name
+    const gitStatus = gitStatusFor(path)
+    return {
+      path,
+      name,
+      label,
+      dirty: dirtyFor(path),
+      ...(gitStatus && gitStatus !== 'clean' ? { gitStatus } : {}),
+    }
+  })
+}
+
+function buildGitGutter(lines: number, gitDiff?: WorkspaceFileGitDiff): { gitGutter: WorkspaceGitGutterLine[], gitSummary: string } {
+  if (!gitDiff || lines <= 0) return { gitGutter: [], gitSummary: '' }
+  const added = new Set(gitDiff.added)
+  const modified = new Set(gitDiff.modified)
+  const deleted = new Set(gitDiff.deleted)
+  const hasMarkers = added.size > 0 || modified.size > 0 || deleted.size > 0
+  const gitGutter: WorkspaceGitGutterLine[] = hasMarkers
+    ? Array.from({ length: lines }, (_, index) => {
+        const line = index + 1
+        const kind: WorkspaceGitGutterLine['kind'] = modified.has(line) ? 'modified' : added.has(line) ? 'added' : (deleted.has(line) || (line === 1 && deleted.has(0))) ? 'deleted' : ''
+        return { line, kind }
+      })
+    : []
+  const parts: string[] = []
+  if (added.size) parts.push(`+${added.size}`)
+  if (modified.size) parts.push(`~${modified.size}`)
+  if (deleted.size) parts.push(`-${deleted.size}`)
+  return { gitGutter, gitSummary: parts.join(' ') }
+}
+
 export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFilesState) => void) {
   const folders = new Map<string, Folder>()
   const expanded = new Set<string>()
   const loading = new Map<string, AbortController>()
+  const openPaths: string[] = []
+  const baselineText = new Map<string, string>()
+  const tabGitStatus = new Map<string, WorkspaceFileGitDiff['status']>()
   let fileRequest: AbortController | undefined
   let searchRequest: AbortController | undefined
   let searchDelay: ReturnType<typeof setTimeout> | undefined
   let current: WorkspaceFilesState = {
-    root: '', rows: [], query: '', folder: '', treeBusy: false, treeError: '', selected: '', preview: null, previewBusy: false, previewError: '',
+    root: '', rows: [], query: '', folder: '', treeBusy: false, treeError: '', selected: '', tabs: [], preview: null, previewBusy: false, previewError: '',
     draft: null, saving: false, saveError: '', conflict: false,
   }
   const drafts = fileDrafts(scope)
 
+  function isTabDirty(path: string): boolean {
+    const draft = path === current.selected ? current.draft : drafts.read(path)
+    if (!draft) return false
+    const saved = baselineText.get(path)
+    return saved === undefined ? true : draft.text !== saved
+  }
+
+  function nextTabs(): WorkspaceOpenTab[] {
+    return buildOpenTabs(openPaths, isTabDirty, path => tabGitStatus.get(path))
+  }
+
+  function ensureTab(path: string): void {
+    if (!path) return
+    if (!openPaths.includes(path)) openPaths.push(path)
+  }
+
   function set(patch: Partial<WorkspaceFilesState>): void {
     current = { ...current, ...patch }
+    if (!('tabs' in patch)) current = { ...current, tabs: nextTabs() }
     changed(current)
   }
 
@@ -172,10 +262,14 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
     fileRequest?.abort()
     const controller = new AbortController()
     fileRequest = controller
+    ensureTab(path)
     set({ selected: path, preview: null, previewBusy: true, previewError: '', draft: null, saving: false, saveError: '', conflict: false })
     try {
       const file = await request<WorkspaceFilePreview>('preview', { path }, controller.signal)
       if (controller.signal.aborted) return
+      if (file.text !== undefined) baselineText.set(path, file.text)
+      if (file.gitDiff) tabGitStatus.set(path, file.gitDiff.status)
+      else tabGitStatus.delete(path)
       const draft = drafts.read(path)
       set({ previewBusy: false, preview: shown(file), draft, conflict: Boolean(draft && draft.version !== file.version) })
     }
@@ -184,17 +278,27 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
     }
   }
 
-  function shown(file: WorkspaceFilePreview) {
+  function shown(file: WorkspaceFilePreview): ViewFile {
     const { path, version } = file
     const lines = file.text === undefined ? 0 : file.text.split('\n').length
     const numbers = Array.from({ length: lines }, (_, index) => index + 1).join('\n')
+    const { gitGutter, gitSummary } = buildGitGutter(lines, file.gitDiff)
     // The version makes a formatted page reload after a save.
-    return { ...file, lines, numbers, content: endpoint('content', { path, ...(version && { version }) }), download: endpoint('download', { path }) }
+    return {
+      ...file,
+      lines,
+      numbers,
+      gitGutter,
+      gitSummary,
+      content: endpoint('content', { path, ...(version && { version }) }),
+      download: endpoint('download', { path }),
+    }
   }
 
   function edit(): void {
     const preview = current.preview
     if (!preview?.version || current.draft) return
+    if (preview.text !== undefined) baselineText.set(current.selected, preview.text)
     set({ draft: { text: preview.text ?? '', version: preview.version }, saveError: '', conflict: false })
   }
 
@@ -212,6 +316,68 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
     if (reload && current.selected) void openFile(current.selected)
   }
 
+  /** Close a tab, clearing any unsaved draft for it, and return the next active tab path (or empty string). */
+  function closeTab(path: string): string {
+    const index = openPaths.indexOf(path)
+    if (index < 0) return current.selected
+    openPaths.splice(index, 1)
+    drafts.write(path, null)
+    baselineText.delete(path)
+    tabGitStatus.delete(path)
+    if (current.selected !== path) {
+      set({ tabs: nextTabs() })
+      return current.selected
+    }
+    const next = openPaths[index] ?? openPaths[index - 1] ?? ''
+    if (!next) {
+      back()
+      return ''
+    }
+    void openFile(next)
+    return next
+  }
+
+  async function switchTab(index: number): Promise<string> {
+    if (index < 0 || index >= openPaths.length) return current.selected
+    const target = openPaths[index]!
+    if (target !== current.selected) await openFile(target)
+    return target
+  }
+
+  async function quickSearch(query: string, signal: AbortSignal): Promise<string[]> {
+    const { results } = await request<{ results: string[] }>('search', { q: query }, signal)
+    return results
+  }
+
+  /** Create a new workspace-confined file, refresh the folder listing, and open it in edit mode. */
+  async function createFile(path: string, text = ''): Promise<{ ok: boolean, path?: string, error?: string }> {
+    const clean = path.trim()
+    if (!clean) return { ok: false, error: 'Enter a file path.' }
+    try {
+      const response = await fetch(endpoint('content', { path: clean }), {
+        method: 'POST',
+        mode: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({ text }),
+      })
+      const result = await response.json().catch(() => null) as { path?: string, error?: string } | null
+      if (!response.ok || !result?.path) return { ok: false, error: result?.error || 'Could not create this file.' }
+      const createdPath = result.path
+      const segments = createdPath.split('/')
+      for (let depth = 1; depth < segments.length; depth++) expanded.add(segments.slice(0, depth).join('/'))
+      folders.clear()
+      void loadFolder(current.folder)
+      for (const dir of expanded) void loadFolder(dir)
+      await openFile(createdPath)
+      edit()
+      return { ok: true, path: createdPath }
+    }
+    catch {
+      return { ok: false, error: 'Could not reach Buddy to create this file.' }
+    }
+  }
+
   /** Save the text. `replace` also replaces a version of the file it was not typed over. */
   async function save(replace = false): Promise<boolean> {
     const path = current.selected
@@ -226,17 +392,44 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
         method: 'PUT', mode: 'same-origin', headers: { 'content-type': 'application/json' }, signal,
         body: JSON.stringify({ text: draft.text, version: version ?? draft.version }),
       })
-      const result = await response.json().catch(() => null) as { version?: string, size?: number, error?: string, conflict?: boolean } | null
+      const result = await response.json().catch(() => null) as { version?: string, size?: number, gitDiff?: WorkspaceFileGitDiff, error?: string, conflict?: boolean } | null
       if (!response.ok || !result?.version) {
         if (here()) set({ saving: false, conflict: Boolean(result?.conflict), saveError: result?.conflict ? '' : result?.error || 'Could not save this file.' })
         return false
+      }
+      baselineText.set(path, draft.text)
+      if (result.gitDiff) {
+        tabGitStatus.set(path, result.gitDiff.status)
+        const nextBadge = result.gitDiff.status === 'clean'
+          ? undefined
+          : result.gitDiff.status === 'untracked'
+            ? '?'
+            : result.gitDiff.status === 'added'
+              ? 'A'
+              : 'M'
+        let treeUpdated = false
+        for (const folder of folders.values()) {
+          for (const entry of folder.entries) {
+            if (entry.path === path) {
+              entry.gitStatus = nextBadge
+              treeUpdated = true
+            }
+          }
+        }
+        if (treeUpdated && !current.query.trim()) showTree()
       }
       // Text typed while the save ran stays, over the version just written.
       const newer = here() ? current.draft! : drafts.read(path)
       const rest = newer && newer.text !== draft.text ? { text: newer.text, version: result.version } : null
       drafts.write(path, rest)
       if (here()) {
-        const preview = shown({ ...current.preview!, text: draft.text, size: result.size ?? current.preview!.size, version: result.version })
+        const preview = shown({
+          ...current.preview!,
+          text: draft.text,
+          size: result.size ?? current.preview!.size,
+          version: result.version,
+          ...(result.gitDiff ? { gitDiff: result.gitDiff } : {}),
+        })
         set({ saving: false, draft: rest, conflict: false, preview })
       }
       return true
@@ -284,7 +477,7 @@ export function createWorkspaceFiles(scope: Scope, changed: (state: WorkspaceFil
   return { open: () => folders.has(current.folder) ? undefined : loadFolder(current.folder), openFolder, toggleFolder,
     resolveTerminalTarget: (path: string, signal: AbortSignal, cwd?: string) =>
       request<WorkspaceTerminalTarget>('terminal-target', cwd ? { path, cwd } : { path }, signal),
-    loadMore: (path: string) => loadFolder(path, true), search, openFile, edit, change, discard, save, back, refresh, dispose }
+    loadMore: (path: string) => loadFolder(path, true), search, quickSearch, openFile, edit, change, discard, save, closeTab, switchTab, isTabDirty, createFile, back, refresh, dispose }
 }
 
 export function workspaceFileLocation(element: Element | null | undefined): { path: string, line: number, column: number } | null {
