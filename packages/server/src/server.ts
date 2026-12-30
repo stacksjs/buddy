@@ -132,6 +132,8 @@ import type { PullRequestLabelDraft, PullRequestLabelEditor, PullRequestLifecycl
 import { TerminalHistoryStore } from './terminal-history'
 import { WorkspaceTerminals } from './workspace-terminals'
 import { checkFeaturePolicy, checkProviderPolicy, loadEffectivePolicy } from './managed-policy'
+import { BuddiesSseHub, type BuddiesBoardStoreOptions } from './buddies-board'
+import { isBuddiesApiRoute, respondBuddiesApi } from './buddies-http'
 import { mcpIntegrationRoutes, McpIntegrationStores, respondMcpIntegrations } from './mcp-integrations-http'
 import { operationRoutes, OperationStores, respondOperations } from './operations-http'
 import { projectInboxRoutes, respondProjectInbox } from './project-inbox'
@@ -213,6 +215,8 @@ export interface ServeOptions {
    * `access.ts` for why a tunnel makes the peer address meaningless.
    */
   remote?: boolean
+  /** Optional overrides for Buddies Board git inspection in isolated tests. */
+  buddies?: BuddiesBoardStoreOptions
   /** Where a local client reads the authenticated host token in remote mode. */
   localTokenPath?: string
 }
@@ -390,7 +394,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const projectScripts = new ProjectScripts(databasePath)
   const projectSetup = new ProjectSetup(databasePath)
   const mcpIntegrations = new McpIntegrationStores(databasePath)
-  const operationStores = new OperationStores(databasePath)
+  const operationStores = new OperationStores(databasePath, { buddies: options.buddies })
+  const buddiesHub = new BuddiesSseHub()
   const projectTools = new ProjectTools({ directory: resolve(databasePath + '.harness-runs'), state: () => engine.current, ...options.projectTools })
   const searchHosts = new SearchHosts(resolve(databasePath + '.harness-secrets', 'search-hosts'))
   const settlementAbort = new AbortController()
@@ -402,6 +407,13 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     onApplied(events) {
       try { threadMessageIndex.observe(events) }
       catch { threadMessageIndex.close() }
+      try {
+        if (operationStores.buddies.observeEngineEvents(engine.current, events))
+          buddiesHub.broadcast(profileId => operationStores.buddies.buildBoardState(engine.current, { profileId }))
+      }
+      catch {
+        // Keep engine state progression isolated from board observers
+      }
     },
     commitCommand(envelope, events) {
       const identity = { commandId: envelope.id, at: envelope.at }
@@ -4429,6 +4441,79 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return respondOperations(operationStores, engine.current, databasePath, request, url, store)
       }
 
+      if (url.pathname === '/favicon.ico' && request.method === 'GET')
+        return new Response(null, { status: 204, headers: { 'cache-control': 'public, max-age=86400' } })
+
+      if (url.pathname === '/buddies' || isBuddiesApiRoute(url.pathname)) {
+        const site = request.headers.get('sec-fetch-site')
+        const page = url.pathname === '/buddies'
+        if (!canUseHostPrivileges(request, url) || !isLoopbackHost(srv.requestIP(request)?.address ?? '')
+          || site === 'cross-site' || site === 'same-site')
+          return new Response(page ? 'This page is available on the Buddy host.' : null, { status: 403 })
+        if (!page) {
+          if (url.pathname === '/api/buddies/stream') srv.timeout(request, 255)
+          return respondBuddiesApi({
+            store: operationStores.buddies,
+            hub: buddiesHub,
+            getState: () => engine.current,
+            dispatchNativePrompt: async (sessionId, prompt) => {
+              const session = engine.current.sessions.get(sessionId)
+              if (!session)
+                return { ok: false, status: 404, error: `Buddy thread #${sessionId} was not found.` }
+              const workspace = engine.current.workspaces.get(session.workspaceId)
+              if (!workspace?.trusted)
+                return { ok: false, status: 409, error: 'Trust the project workspace before dispatching prompts.' }
+              if (session.state === 'stopped' || session.navigation?.archivedAt)
+                return { ok: false, status: 409, error: 'This Buddy thread is stopped or archived.' }
+              const busy = isTurnActive(session.state) || session.followUps.entries.length > 0
+              try {
+                const result = await engine.dispatch({
+                  id: `buddies_suggest_${crypto.randomUUID()}`,
+                  at: Date.now(),
+                  command: {
+                    type: busy ? 'session.queue.add' : 'session.turn.start',
+                    sessionId,
+                    text: prompt,
+                  },
+                })
+                if (closing) return { ok: false, status: 503, error: 'Buddy host is shutting down.' }
+                broadcast(result.events)
+                if (!busy) startAcceptedTurn(result.events, true)
+                else advanceFollowUps(sessionId)
+                const started = result.events.find(item => item.payload.type === 'turn.started')
+                const turnId = started?.payload.type === 'turn.started' ? started.payload.turnId : undefined
+                return {
+                  ok: true,
+                  turnId,
+                  queued: busy,
+                  threadHref: `/s/${sessionId}${turnId ? `#turn-${turnId}` : ''}`,
+                }
+              }
+              catch (error) {
+                return {
+                  ok: false,
+                  status: 409,
+                  error: error instanceof Error ? error.message : 'Could not start turn for this Buddy thread.',
+                }
+              }
+            },
+          }, request, url)
+        }
+        const headers = { 'cache-control': 'private, no-store', 'content-type': 'text/html; charset=utf-8',
+          'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' }
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
+        const rawProfile = url.searchParams.get('profile')
+        const profileId = rawProfile && Number.isSafeInteger(Number(rawProfile)) && Number(rawProfile) > 0 ? Number(rawProfile) : null
+        const initialBoard = operationStores.buddies.buildBoardState(engine.current, { profileId })
+        const profiles = [...engine.current.profiles.values()].map(p => ({ id: p.id, name: p.name }))
+        return renderHarnessTemplate(join(appRoot, 'resources/views/harness-buddies.stx'), {
+          from: workspaceReturn(url.searchParams.get('from')),
+          profileId,
+          profiles,
+          board: initialBoard,
+        }).then(html => new Response(html, { headers }))
+      }
+
       if (projectToolRoutes.has(url.pathname) || projectInboxRoutes.has(url.pathname) || url.pathname === '/tools' || url.pathname === '/inbox') {
         const site = request.headers.get('sec-fetch-site')
         const page = url.pathname === '/tools' || url.pathname === '/inbox'
@@ -5249,6 +5334,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       clearInterval(composerStashTimer)
       pullRequestWatcher.close()
       milestones.close()
+      buddiesHub.closeAll()
       companionStreams.close()
       webhooks.close()
       for (const timer of compactTimers.values()) clearTimeout(timer)

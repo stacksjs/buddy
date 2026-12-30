@@ -6,6 +6,8 @@
 import type { HarnessState } from '@harness/engine'
 import { isTurnActive } from '@harness/engine'
 import { Database } from 'bun:sqlite'
+import type { BuddiesBoardStoreOptions } from './buddies-board'
+import { BuddiesBoardStore } from './buddies-board'
 import { evaluateHostWarnings, formatHostTelemetrySummary, sampleHostTelemetry } from './host-telemetry'
 import { buildSanitizedDiagnosticTrace, FEEDBACK_CATEGORIES, FeedbackStore, type FeedbackCategory } from './feedback'
 import { conditionalCompressedJson } from './http-caching'
@@ -46,9 +48,10 @@ export class OperationStores {
   readonly feedback: FeedbackStore
   readonly pullRequestWatches: PullRequestWatchStore
   readonly reviewGuides: ReviewGuides
+  readonly buddies: BuddiesBoardStore
   readonly eventLoop = new EventLoopStallMonitor()
 
-  constructor(databasePath: string) {
+  constructor(databasePath: string, options: { buddies?: BuddiesBoardStoreOptions } = {}) {
     this.db = new Database(databasePath)
     this.sharedThreads = new SharedThreadStore(this.db)
     this.searchGrants = new SearchGrants(this.db)
@@ -59,6 +62,7 @@ export class OperationStores {
     this.feedback = new FeedbackStore(this.db)
     this.pullRequestWatches = new PullRequestWatchStore(this.db)
     this.reviewGuides = new ReviewGuides(this.db)
+    this.buddies = new BuddiesBoardStore(this.db, options.buddies)
   }
 
   close() {
