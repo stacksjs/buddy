@@ -371,8 +371,11 @@ defineClientPayload({
             <span class="inline-block size-4 i-hugeicons-pencil-edit-02" aria-hidden="true"></span>
           </button>
         </div>
-        <a data-navigation-threads href="/threads?profile={{ activeProfile }}" :href="'/threads?profile=' + visibleProfile()" class="harness-nav-search">
+        <a data-navigation-threads href="/threads?profile={{ activeProfile }}" :href="'/threads?profile=' + visibleProfile()" class="duration-150 ease-in-out transition-colors harness-nav-search">
           <span class="inline-block size-4 i-hugeicons-message-multiple-01" aria-hidden="true"></span>Threads
+        </a>
+        <a data-navigation-buddies href="/buddies?profile={{ activeProfile }}" :href="'/buddies?profile=' + visibleProfile()" class="duration-150 ease-in-out transition-colors harness-nav-search">
+          <span class="inline-block size-4 i-hugeicons-user-group" aria-hidden="true"></span>Buddies
         </a>
         @if(projectCloneAllowed)
           <div data-navigation-pairs>

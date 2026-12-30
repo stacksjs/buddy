@@ -1,0 +1,2369 @@
+<script server>
+export const fromHref = $props.from || '/'
+export const initialProfileId = $props.profileId ?? null
+export const initialProfiles = $props.profiles || []
+export const initialBoard = $props.board || {
+  buddies: [],
+  events: [],
+  overseerNotes: [],
+  workday: null,
+  commitsByRepo: [],
+  rules: [],
+  totals: {
+    total: 0,
+    nativeCount: 0,
+    externalCount: 0,
+    urgent: 0,
+    active: 0,
+    cli: 0,
+    done: 0,
+    commitsToday: 0,
+    suggestionsReady: 0,
+    authorWarnings: 0,
+  },
+  serverTime: Date.now(),
+}
+defineClientPayload({ initialBoard, initialProfileId, initialProfiles })
+</script>
+
+<script client>
+const LANE_ORDER = ['urgent', 'active', 'cli', 'done']
+const LANE_META = {
+  urgent: {
+    title: 'Urgent - Needs Immediate Attention',
+    subtitle: 'Waiting on tool approval, a question reply, or a failed turn',
+    emptyTitle: 'No urgent buddies right now',
+    emptyBody: 'Any Buddy thread waiting on approval or an answer, or any external buddy reporting a blocker, pins here automatically.',
+  },
+  active: {
+    title: 'Active - Writing Code',
+    subtitle: 'Live Buddy threads streaming code and external buddies in coding mode',
+    emptyTitle: 'No buddies actively coding right now',
+    emptyBody: 'Start a Buddy thread or report from Antigravity, Claude Code, or Codex via POST /api/buddies/report to watch live progress here.',
+  },
+  cli: {
+    title: 'CLI Mode - Running Background Tasks',
+    subtitle: 'Buddies executing shell commands, builds, test suites, or background sub-buddies',
+    emptyTitle: 'No buddies running CLI tasks right now',
+    emptyBody: 'When a Buddy thread runs a shell tool or an external buddy switches to CLI mode, its card lands here until finished.',
+  },
+  done: {
+    title: 'Done - Ready for Next Prompt',
+    subtitle: 'Idle Buddy threads and completed external turns waiting for your next step',
+    emptyTitle: 'No idle buddies waiting yet',
+    emptyBody: 'Completed Buddy threads and finished external turns land here with 1-click Overseer suggestions when queued.',
+  },
+}
+
+function pickDefaultLane(buddies) {
+  for (const lane of LANE_ORDER) {
+    if (buddies.some(item => item.lane === lane))
+      return lane
+  }
+  return 'active'
+}
+
+const buddiesRoot = useRef('buddiesRoot')
+const board = state(initialBoard)
+const connected = state(false)
+const refreshing = state(false)
+const clockNow = state(Date.now())
+const selectedProfile = state(initialProfileId ? String(initialProfileId) : '')
+const sourceFilter = state('all')
+
+const savedLane = useLocalStorage('harness.buddies.lane', '')
+const hasSavedLane = LANE_ORDER.includes(savedLane())
+const selectedLane = state(hasSavedLane ? savedLane() : pickDefaultLane(initialBoard.buddies || []))
+const userPinnedLane = state(hasSavedLane)
+
+const sidebarOpen = state((initialBoard.overseerNotes || []).length > 0)
+const sidebarTab = state('overseer')
+const rulesDrawerOpen = state(false)
+const workdayOpen = state(false)
+const commitsOpen = state(false)
+const promptBuddyId = state('')
+
+const copiedId = state('')
+const workdayCopied = state(false)
+const commitsCopied = state(false)
+const runningBuddyId = state('')
+const actionBanner = state(null)
+const actionError = state('')
+
+// Overseer note composer state
+const noteComposerOpen = state(false)
+const noteLevel = state('info')
+const noteTitle = state('')
+const noteBody = state('')
+const noteApp = state('')
+const noteSaving = state(false)
+
+// Standing rules drawer CRUD state
+const newRuleCategory = state('workflow')
+const newRuleText = state('')
+const ruleSaving = state(false)
+const editingRuleId = state('')
+const editRuleCategory = state('workflow')
+const editRuleText = state('')
+
+// Workday quick-add item state
+const workdayFormOpen = state(false)
+const workdayItemApp = state('')
+const workdayItemStatus = state('shipped')
+const workdayItemSummary = state('')
+const workdayItemDetail = state('')
+const workdaySaving = state(false)
+
+let eventSource = null
+let copiedTimer
+let workdayCopiedTimer
+let commitsCopiedTimer
+let bannerTimer
+
+const allBuddies = derived(() => {
+  const list = Array.isArray(board().buddies) ? board().buddies : []
+  const filter = sourceFilter()
+  if (filter === 'native') return list.filter(b => b.source === 'native')
+  if (filter === 'external') return list.filter(b => b.source === 'external')
+  return list
+})
+
+const urgentBuddies = derived(() => allBuddies().filter(b => b.lane === 'urgent'))
+const activeBuddies = derived(() => allBuddies().filter(b => b.lane === 'active'))
+const cliBuddies = derived(() => allBuddies().filter(b => b.lane === 'cli'))
+const doneBuddies = derived(() => allBuddies().filter(b => b.lane === 'done'))
+const filteredBuddies = derived(() => allBuddies().filter(b => b.lane === selectedLane()))
+const selectedLaneMeta = derived(() => LANE_META[selectedLane()] || LANE_META.active)
+
+const urgentCount = derived(() => urgentBuddies().length)
+const activeCount = derived(() => activeBuddies().length)
+const cliCount = derived(() => cliBuddies().length)
+const doneCount = derived(() => doneBuddies().length)
+const doneSuggestionsCount = derived(() => doneBuddies().filter(b => Boolean(b.suggestion)).length)
+
+const overseerNotes = derived(() => Array.isArray(board().overseerNotes) ? board().overseerNotes : [])
+const urgentNoteCount = derived(() => overseerNotes().filter(n => n.level === 'urgent').length)
+const recentEvents = derived(() => (Array.isArray(board().events) ? board().events : []).slice(0, 30))
+const standingRules = derived(() => Array.isArray(board().rules) ? board().rules : [])
+const commitsToday = derived(() => board().totals?.commitsToday || 0)
+
+const activePromptBuddy = derived(() => {
+  const id = promptBuddyId()
+  if (!id) return null
+  const found = (board().buddies || []).find(b => b.id === id)
+  return found && found.suggestion ? found : null
+})
+
+const workday = derived(() => board().workday || null)
+const workdayItems = derived(() => {
+  const wd = workday()
+  if (!wd || !Array.isArray(wd.items)) return []
+  return wd.items.map((item, idx) => ({ ...item, order: idx + 1 }))
+})
+const liveFallbackItems = derived(() =>
+  (board().buddies || []).map((buddy, idx) => ({
+    id: buddy.id,
+    order: idx + 1,
+    app: buddy.app,
+    status: buddy.lane === 'done' ? 'shipped' : buddy.lane === 'urgent' ? 'blocked' : 'in-progress',
+    summary: buddy.done,
+    detail: buddy.commitsToday > 0
+      ? buddy.commitsToday + (buddy.commitsToday === 1 ? ' commit' : ' commits')
+      : buddy.model,
+  })),
+)
+const workdayDateLabel = derived(() => {
+  const wd = workday()
+  if (wd && wd.date) return wd.date
+  const nowDate = new Date(clockNow())
+  const yr = nowDate.getFullYear()
+  const mo = String(nowDate.getMonth() + 1).padStart(2, '0')
+  const dy = String(nowDate.getDate()).padStart(2, '0')
+  return yr + '-' + mo + '-' + dy
+})
+const workdayShippedCount = derived(() => workdayItems().filter(i => i.status === 'shipped').length)
+const workdayInProgressCount = derived(() => workdayItems().filter(i => i.status === 'in-progress').length)
+const workdayBlockedCount = derived(() => workdayItems().filter(i => i.status === 'blocked').length)
+
+const commitBreakdown = derived(() => {
+  const list = Array.isArray(board().commitsByRepo) ? board().commitsByRepo : []
+  if (list.length === 0) return []
+  const top = Math.max(1, list[0].commits)
+  const total = Math.max(1, commitsToday() || list.reduce((sum, item) => sum + item.commits, 0))
+  return list.map((item, idx) => ({
+    ...item,
+    rank: idx + 1,
+    barPct: Math.max(6, Math.round((item.commits / top) * 100)),
+    sharePct: Math.max(1, Math.round((item.commits / total) * 100)),
+  }))
+})
+
+function profileQuerySuffix() {
+  const pid = selectedProfile()
+  return pid ? '?profile=' + encodeURIComponent(pid) : ''
+}
+
+function showBanner(text, href) {
+  clearTimeout(bannerTimer)
+  actionError.set('')
+  actionBanner.set({ text, href: href || '' })
+  bannerTimer = setTimeout(() => actionBanner.set(null), 6000)
+}
+
+function selectLane(lane) {
+  if (!LANE_ORDER.includes(lane)) return
+  userPinnedLane.set(true)
+  selectedLane.set(lane)
+  savedLane.set(lane)
+}
+
+function selectSourceFilter(filter) {
+  if (filter === 'all' || filter === 'native' || filter === 'external')
+    sourceFilter.set(filter)
+}
+
+function changeProfile(event) {
+  selectedProfile.set(event.target.value)
+  connectStream()
+  void refreshBoard()
+}
+
+function toggleSidebar() {
+  sidebarOpen.update(open => !open)
+}
+
+function selectSidebarTab(tab) {
+  if (tab === 'overseer' || tab === 'activity')
+    sidebarTab.set(tab)
+}
+
+function openRulesDrawer() {
+  rulesDrawerOpen.set(true)
+}
+
+function closeRulesDrawer() {
+  rulesDrawerOpen.set(false)
+  editingRuleId.set('')
+}
+
+function openPromptModal(buddy) {
+  if (buddy && buddy.suggestion)
+    promptBuddyId.set(buddy.id)
+}
+
+function closePromptModal() {
+  promptBuddyId.set('')
+}
+
+function openWorkdayModal() {
+  workdayOpen.set(true)
+}
+
+function closeWorkdayModal() {
+  workdayOpen.set(false)
+}
+
+function openCommitsModal() {
+  commitsOpen.set(true)
+}
+
+function closeCommitsModal() {
+  commitsOpen.set(false)
+}
+
+function applyBoardSnapshot(payload) {
+  if (!payload || !Array.isArray(payload.buddies)) return
+  board.set(payload)
+  clockNow.set(Date.now())
+  if (!userPinnedLane() && !payload.buddies.some(b => b.lane === selectedLane()) && payload.buddies.length > 0)
+    selectedLane.set(pickDefaultLane(payload.buddies))
+}
+
+function connectStream() {
+  if (eventSource) {
+    eventSource.close()
+    eventSource = null
+  }
+  if (typeof EventSource === 'undefined') return
+  const stream = new EventSource('/api/buddies/stream' + profileQuerySuffix())
+  eventSource = stream
+  stream.onopen = () => {
+    connected.set(true)
+  }
+  stream.onerror = () => {
+    connected.set(false)
+  }
+  stream.addEventListener('state', (event) => {
+    try {
+      const parsed = JSON.parse(event.data)
+      connected.set(true)
+      applyBoardSnapshot(parsed)
+    }
+    catch {
+      // Ignore malformed SSE payload
+    }
+  })
+}
+
+async function refreshBoard() {
+  if (refreshing()) return
+  refreshing.set(true)
+  try {
+    const response = await fetch('/api/buddies/board' + profileQuerySuffix(), { mode: 'same-origin' })
+    if (response.ok) {
+      const data = await response.json()
+      applyBoardSnapshot(data)
+    }
+  }
+  catch {
+    // Keep current snapshot when offline
+  }
+  refreshing.set(false)
+}
+
+async function writeClipboard(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+    catch {
+      return false
+    }
+  }
+  return false
+}
+
+async function copyPrompt(buddy) {
+  if (!buddy || !buddy.suggestion || !buddy.suggestion.prompt) return
+  const ok = await writeClipboard(buddy.suggestion.prompt)
+  if (ok) {
+    clearTimeout(copiedTimer)
+    copiedId.set(buddy.id)
+    copiedTimer = setTimeout(() => copiedId.set(''), 2000)
+  }
+}
+
+async function runSuggestion(buddy) {
+  if (!buddy || buddy.source !== 'native' || !buddy.suggestion || runningBuddyId()) return
+  runningBuddyId.set(buddy.id)
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/suggestions/' + encodeURIComponent(buddy.id) + '/run' + profileQuerySuffix(), {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || !data?.ok) {
+      actionError.set(data?.error || 'Could not dispatch suggestion into this Buddy thread.')
+    }
+    else {
+      if (data.board) applyBoardSnapshot(data.board)
+      if (promptBuddyId() === buddy.id) closePromptModal()
+      showBanner(
+        (data.queued ? 'Queued suggestion on ' : 'Dispatched suggestion to ') + buddy.title + '.',
+        data.threadHref || buddy.threadHref || '',
+      )
+    }
+  }
+  catch {
+    actionError.set('Network error while dispatching suggestion.')
+  }
+  runningBuddyId.set('')
+}
+
+async function removeExternalBuddy(buddy) {
+  if (!buddy || buddy.source !== 'external') return
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/external/' + encodeURIComponent(buddy.id) + profileQuerySuffix(), {
+      method: 'DELETE',
+      mode: 'same-origin',
+    })
+    if (response.ok) {
+      showBanner('Removed external buddy ' + buddy.app + ' from board (commits preserved).')
+      void refreshBoard()
+    }
+  }
+  catch {
+    actionError.set('Could not remove external buddy.')
+  }
+}
+
+async function submitNote() {
+  const title = noteTitle().trim()
+  const body = noteBody().trim()
+  if (!title || !body || noteSaving()) return
+  noteSaving.set(true)
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/notes', {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        level: noteLevel(),
+        title,
+        body,
+        app: noteApp().trim() || undefined,
+      }),
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && data?.ok) {
+      if (Array.isArray(data.overseerNotes))
+        board.update(prev => ({ ...prev, overseerNotes: data.overseerNotes }))
+      noteTitle.set('')
+      noteBody.set('')
+      noteApp.set('')
+      noteComposerOpen.set(false)
+    }
+    else {
+      actionError.set(data?.error || 'Could not save Overseer note.')
+    }
+  }
+  catch {
+    actionError.set('Could not save Overseer note.')
+  }
+  noteSaving.set(false)
+}
+
+async function dismissNote(noteId) {
+  if (!noteId) return
+  try {
+    const response = await fetch('/api/buddies/notes/' + encodeURIComponent(noteId), {
+      method: 'DELETE',
+      mode: 'same-origin',
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && Array.isArray(data?.overseerNotes))
+      board.update(prev => ({ ...prev, overseerNotes: data.overseerNotes }))
+  }
+  catch {
+    // SSE will resync
+  }
+}
+
+async function clearUrgentNotes() {
+  try {
+    const response = await fetch('/api/buddies/notes?level=urgent', {
+      method: 'DELETE',
+      mode: 'same-origin',
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && Array.isArray(data?.overseerNotes))
+      board.update(prev => ({ ...prev, overseerNotes: data.overseerNotes }))
+  }
+  catch {
+    // SSE will resync
+  }
+}
+
+async function submitNewRule() {
+  const text = newRuleText().trim()
+  if (!text || ruleSaving()) return
+  ruleSaving.set(true)
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/rules', {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ category: newRuleCategory(), text }),
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && Array.isArray(data?.rules)) {
+      board.update(prev => ({ ...prev, rules: data.rules }))
+      newRuleText.set('')
+    }
+    else {
+      actionError.set(data?.error || 'Could not add standing rule.')
+    }
+  }
+  catch {
+    actionError.set('Could not add standing rule.')
+  }
+  ruleSaving.set(false)
+}
+
+function startEditRule(rule) {
+  editingRuleId.set(rule.id)
+  editRuleCategory.set(rule.category)
+  editRuleText.set(rule.text)
+}
+
+function cancelEditRule() {
+  editingRuleId.set('')
+}
+
+async function saveEditRule(ruleId) {
+  const text = editRuleText().trim()
+  if (!text || ruleSaving()) return
+  ruleSaving.set(true)
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/rules/' + encodeURIComponent(ruleId), {
+      method: 'PATCH',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ category: editRuleCategory(), text }),
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && Array.isArray(data?.rules)) {
+      board.update(prev => ({ ...prev, rules: data.rules }))
+      editingRuleId.set('')
+    }
+    else {
+      actionError.set(data?.error || 'Could not update standing rule.')
+    }
+  }
+  catch {
+    actionError.set('Could not update standing rule.')
+  }
+  ruleSaving.set(false)
+}
+
+async function deleteRule(ruleId) {
+  try {
+    const response = await fetch('/api/buddies/rules/' + encodeURIComponent(ruleId), {
+      method: 'DELETE',
+      mode: 'same-origin',
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && Array.isArray(data?.rules)) {
+      board.update(prev => ({ ...prev, rules: data.rules }))
+      if (editingRuleId() === ruleId) editingRuleId.set('')
+    }
+  }
+  catch {
+    actionError.set('Could not delete standing rule.')
+  }
+}
+
+async function submitWorkdayItem() {
+  const app = workdayItemApp().trim()
+  const summary = workdayItemSummary().trim()
+  if (!app || !summary || workdaySaving()) return
+  workdaySaving.set(true)
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/workday', {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        append: true,
+        items: [{
+          app,
+          status: workdayItemStatus(),
+          summary,
+          detail: workdayItemDetail().trim() || undefined,
+        }],
+      }),
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && data?.workday) {
+      board.update(prev => ({ ...prev, workday: data.workday }))
+      workdayItemApp.set('')
+      workdayItemSummary.set('')
+      workdayItemDetail.set('')
+      workdayFormOpen.set(false)
+    }
+    else {
+      actionError.set(data?.error || 'Could not add workday item.')
+    }
+  }
+  catch {
+    actionError.set('Could not add workday item.')
+  }
+  workdaySaving.set(false)
+}
+
+async function copyWorkdaySummary() {
+  const wd = workday()
+  const list = workdayItems().length > 0 ? workdayItems() : liveFallbackItems()
+  if (list.length === 0) return
+  const lines = []
+  lines.push(wd ? wd.headline + ' (' + wd.date + ')' : 'Workday Progress (' + workdayDateLabel() + ')')
+  if (wd && wd.overview) lines.push(wd.overview)
+  lines.push('')
+  for (const item of list) {
+    const detail = item.detail ? ' (' + item.detail + ')' : ''
+    lines.push(item.order + '. [' + item.status + '] ' + item.app + ': ' + item.summary + detail)
+  }
+  const ok = await writeClipboard(lines.join('\n'))
+  if (ok) {
+    clearTimeout(workdayCopiedTimer)
+    workdayCopied.set(true)
+    workdayCopiedTimer = setTimeout(() => workdayCopied.set(false), 2000)
+  }
+}
+
+async function copyCommitsBreakdown() {
+  const list = commitBreakdown()
+  if (list.length === 0) return
+  const lines = ['Commits today (' + commitsToday() + ' total across ' + list.length + ' repos):']
+  for (const item of list)
+    lines.push(item.rank + '. ' + item.repo + ': ' + item.commits + (item.commits === 1 ? ' commit' : ' commits'))
+  const ok = await writeClipboard(lines.join('\n'))
+  if (ok) {
+    clearTimeout(commitsCopiedTimer)
+    commitsCopied.set(true)
+    commitsCopiedTimer = setTimeout(() => commitsCopied.set(false), 2000)
+  }
+}
+
+function formatWorkdayStatus(status) {
+  if (status === 'shipped') return 'Shipped'
+  if (status === 'blocked') return 'Blocked'
+  return 'In progress'
+}
+
+function formatModeBadge(buddy) {
+  if (buddy.mode === 'coding') return 'Coding - ' + buddy.modeDetail
+  if (buddy.mode === 'cli') return 'CLI - ' + buddy.modeDetail
+  if (buddy.mode === 'question') return buddy.modeDetail || 'Needs attention'
+  return buddy.modeDetail || 'Turn complete - idle'
+}
+
+function formatAge(ts, nowMs) {
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000))
+  if (diffSec < 10) return 'just now'
+  if (diffSec < 60) return diffSec + 's ago'
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return diffMin + 'm ago'
+  const diffHr = Math.floor(diffMin / 60)
+  return diffHr + 'h ago'
+}
+
+function formatDuration(startedAt, nowMs) {
+  const diffMin = Math.max(1, Math.floor((nowMs - startedAt) / 60000))
+  if (diffMin < 60) return diffMin + 'm'
+  const hrs = Math.floor(diffMin / 60)
+  const mins = diffMin % 60
+  return mins > 0 ? hrs + 'h ' + mins + 'm' : hrs + 'h'
+}
+
+function formatClockTime(ts) {
+  return new Date(ts).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+}
+
+function buddyTrail(buddy, index) {
+  const matches = (board().events || []).filter(e => e.app === buddy.app && e.source === buddy.source)
+  const item = matches[index]
+  if (!item) return ''
+  return formatClockTime(item.ts) + '  ' + item.summary
+}
+
+useEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    if (promptBuddyId()) closePromptModal()
+    else if (rulesDrawerOpen()) closeRulesDrawer()
+    else if (workdayOpen()) closeWorkdayModal()
+    else if (commitsOpen()) closeCommitsModal()
+  }
+})
+
+useInterval(() => {
+  clockNow.set(Date.now())
+}, 15000)
+
+onMount(() => {
+  connectStream()
+})
+
+onUnmounted(() => {
+  if (eventSource) {
+    eventSource.close()
+    eventSource = null
+  }
+  clearTimeout(copiedTimer)
+  clearTimeout(workdayCopiedTimer)
+  clearTimeout(commitsCopiedTimer)
+  clearTimeout(bannerTimer)
+})
+</script>
+
+<main data-harness-shell data-buddies-page ref="buddiesRoot" class="text-neutral-900 dark:text-neutral-100">
+  <div class="flex flex-col gap-6 mx-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8 max-w-7xl">
+    <header class="flex flex-col gap-4 p-4 sm:p-5 rounded-3xl buddies-panel" data-buddies-header>
+      <div class="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div class="flex gap-3 items-center min-w-0">
+          <a
+            href="{{ fromHref }}"
+            aria-label="Back to workspace"
+            title="Back to workspace"
+            class="flex items-center justify-center shrink-0 size-11 rounded-2xl duration-150 ease-in-out transition-colors buddies-chip buddies-link"
+          >
+            <span class="text-base i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+          </a>
+
+          <div class="flex items-center justify-center shrink-0 h-10 w-10 rounded-2xl buddies-chip-cli">
+            <span class="text-xl i-hugeicons-user-group" aria-hidden="true"></span>
+          </div>
+
+          <div class="min-w-0">
+            <div class="flex flex-wrap gap-2 items-center">
+              <h1 class="m-0 font-semibold text-lg tracking-tight buddies-ink-primary">Buddies Board</h1>
+              <span class="px-2.5 py-0.5 font-medium text-xs whitespace-nowrap rounded-full buddies-chip">Orchestrator</span>
+            </div>
+            <p class="m-0 mt-0.5 text-xs buddies-ink-muted">Live focus lanes for Buddy threads and external buddies</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 items-center xl:justify-end min-w-0 tabular-nums text-xs">
+          <div
+            class="flex gap-2 items-center px-3 py-2 font-medium whitespace-nowrap rounded-full"
+            :class="connected() ? 'buddies-chip-done' : 'buddies-chip-active'"
+            data-sse-status="true"
+          >
+            <span
+              class="shrink-0 h-2 w-2 rounded-full"
+              :class="connected() ? 'buddies-dot-live' : 'buddies-dot-reconnecting'"
+            ></span>
+            <span :text="connected() ? 'SSE Live' : 'Syncing'">SSE Live</span>
+          </div>
+
+          <div :if="initialProfiles.length > 1" class="flex items-center">
+            <label class="sr-only" for="buddies-profile-filter">Filter by profile</label>
+            <select
+              id="buddies-profile-filter"
+              :value="selectedProfile()"
+              @change="changeProfile"
+              class="px-3 min-h-10 font-medium text-xs rounded-full buddies-select"
+            >
+              <option value="">All profiles</option>
+              <option :for="prof in initialProfiles" :key="prof.id" :value="String(prof.id)" :text="prof.name"></option>
+            </select>
+          </div>
+
+          <div class="flex gap-1 p-1 rounded-full buddies-rail" role="group" aria-label="Filter by buddy source">
+            <button
+              type="button"
+              data-source-filter="all"
+              class="px-2.5 py-1.5 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn"
+              :class="sourceFilter() === 'all' ? 'buddies-chip-strong' : 'buddies-ink-muted'"
+              :aria-pressed="sourceFilter() === 'all' ? 'true' : 'false'"
+              @click="selectSourceFilter('all')"
+            >All</button>
+            <button
+              type="button"
+              data-source-filter="native"
+              class="px-2.5 py-1.5 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn"
+              :class="sourceFilter() === 'native' ? 'buddies-chip-strong' : 'buddies-ink-muted'"
+              :aria-pressed="sourceFilter() === 'native' ? 'true' : 'false'"
+              @click="selectSourceFilter('native')"
+            >Native</button>
+            <button
+              type="button"
+              data-source-filter="external"
+              class="px-2.5 py-1.5 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn"
+              :class="sourceFilter() === 'external' ? 'buddies-chip-strong' : 'buddies-ink-muted'"
+              :aria-pressed="sourceFilter() === 'external' ? 'true' : 'false'"
+              @click="selectSourceFilter('external')"
+            >External</button>
+          </div>
+
+          <button
+            type="button"
+            data-open-commits="true"
+            class="flex gap-1.5 items-center px-3 min-h-10 font-semibold whitespace-nowrap rounded-full buddies-btn"
+            :class="commitsOpen() ? 'buddies-tab-active' : 'buddies-chip-strong'"
+            @click="openCommitsModal()"
+          >
+            <span class="text-sm i-hugeicons-git-commit" aria-hidden="true"></span>
+            <span :text="commitsToday()">0</span>
+            <span :text="commitsToday() === 1 ? 'Commit today' : 'Commits today'">Commits today</span>
+          </button>
+
+          <button
+            type="button"
+            data-open-workday="true"
+            class="flex gap-1.5 items-center px-3.5 min-h-10 font-semibold whitespace-nowrap rounded-full buddies-btn"
+            :class="workdayOpen() ? 'buddies-tab-done' : workdayItems().length > 0 ? 'buddies-chip-done' : 'buddies-chip'"
+            @click="openWorkdayModal()"
+          >
+            <span class="text-sm i-hugeicons-check-list" aria-hidden="true"></span>
+            <span>Workday Progress</span>
+            <span
+              class="px-1.5 py-0.5 font-semibold tabular-nums text-xs rounded-full"
+              :class="workdayItems().length > 0 ? 'buddies-chip-done' : 'buddies-chip-strong'"
+              :text="workdayItems().length"
+            >0</span>
+          </button>
+
+          <button
+            type="button"
+            data-open-rules="true"
+            class="flex gap-1.5 items-center px-3.5 min-h-10 font-semibold whitespace-nowrap rounded-full buddies-btn"
+            :class="rulesDrawerOpen() ? 'buddies-tab-active' : 'buddies-chip'"
+            @click="openRulesDrawer()"
+          >
+            <span class="text-sm i-hugeicons-shield-01" aria-hidden="true"></span>
+            <span>Rules</span>
+            <span class="px-1.5 py-0.5 font-semibold tabular-nums text-xs rounded-full buddies-chip-strong" :text="standingRules().length">0</span>
+          </button>
+
+          <button
+            type="button"
+            data-toggle-sidebar="true"
+            class="flex gap-1.5 items-center px-3.5 min-h-10 font-semibold whitespace-nowrap rounded-full buddies-btn"
+            :class="sidebarOpen() ? 'buddies-tab-cli' : overseerNotes().length > 0 ? 'buddies-chip-ai' : 'buddies-chip'"
+            :aria-expanded="sidebarOpen() ? 'true' : 'false'"
+            @click="toggleSidebar()"
+          >
+            <span class="text-sm i-hugeicons-sidebar-right-01" aria-hidden="true"></span>
+            <span>Overseer</span>
+            <span
+              class="px-1.5 py-0.5 font-semibold tabular-nums text-xs rounded-full"
+              :class="overseerNotes().length > 0 ? 'buddies-chip-ai' : 'buddies-chip-strong'"
+              :text="overseerNotes().length"
+            >0</span>
+          </button>
+
+          <button
+            type="button"
+            data-refresh-board="true"
+            aria-label="Refresh buddies board"
+            title="Refresh buddies board"
+            class="flex items-center justify-center size-10 rounded-full buddies-btn buddies-chip"
+            :disabled="refreshing()"
+            @click="refreshBoard()"
+          >
+            <span class="text-sm i-hugeicons-refresh" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+
+      <nav class="grid gap-2 grid-cols-2 sm:grid-cols-4 p-1.5 rounded-2xl buddies-rail" aria-label="Filter buddies by focus lane">
+        <button
+          type="button"
+          data-filter-lane="urgent"
+          class="flex gap-2 items-center justify-between px-3.5 min-h-11 font-semibold text-xs whitespace-nowrap rounded-xl buddies-tab"
+          :class="selectedLane() === 'urgent' ? 'buddies-tab-urgent' : ''"
+          :aria-pressed="selectedLane() === 'urgent' ? 'true' : 'false'"
+          @click="selectLane('urgent')"
+        >
+          <span class="flex gap-2 items-center min-w-0">
+            <span
+              class="shrink-0 h-2 w-2 rounded-full"
+              :class="urgentCount() > 0 ? 'buddies-dot-urgent-pulse' : 'buddies-dot-urgent'"
+            ></span>
+            <span class="truncate">Urgent</span>
+          </span>
+          <span
+            class="px-2 py-0.5 font-semibold tabular-nums text-xs rounded-full"
+            :class="urgentCount() > 0 ? 'buddies-chip-urgent' : 'buddies-chip'"
+            :text="urgentCount()"
+          >0</span>
+        </button>
+
+        <button
+          type="button"
+          data-filter-lane="active"
+          class="flex gap-2 items-center justify-between px-3.5 min-h-11 font-semibold text-xs whitespace-nowrap rounded-xl buddies-tab"
+          :class="selectedLane() === 'active' ? 'buddies-tab-active' : ''"
+          :aria-pressed="selectedLane() === 'active' ? 'true' : 'false'"
+          @click="selectLane('active')"
+        >
+          <span class="flex gap-2 items-center min-w-0">
+            <span class="shrink-0 h-2 w-2 rounded-full buddies-dot-active"></span>
+            <span class="truncate">Active</span>
+          </span>
+          <span
+            class="px-2 py-0.5 font-semibold tabular-nums text-xs rounded-full"
+            :class="activeCount() > 0 ? 'buddies-chip-active' : 'buddies-chip'"
+            :text="activeCount()"
+          >0</span>
+        </button>
+
+        <button
+          type="button"
+          data-filter-lane="cli"
+          class="flex gap-2 items-center justify-between px-3.5 min-h-11 font-semibold text-xs whitespace-nowrap rounded-xl buddies-tab"
+          :class="selectedLane() === 'cli' ? 'buddies-tab-cli' : ''"
+          :aria-pressed="selectedLane() === 'cli' ? 'true' : 'false'"
+          @click="selectLane('cli')"
+        >
+          <span class="flex gap-2 items-center min-w-0">
+            <span class="shrink-0 h-2 w-2 rounded-full buddies-dot-cli"></span>
+            <span class="truncate">CLI Mode</span>
+          </span>
+          <span
+            class="px-2 py-0.5 font-semibold tabular-nums text-xs rounded-full"
+            :class="cliCount() > 0 ? 'buddies-chip-cli' : 'buddies-chip'"
+            :text="cliCount()"
+          >0</span>
+        </button>
+
+        <button
+          type="button"
+          data-filter-lane="done"
+          class="flex gap-2 items-center justify-between px-3.5 min-h-11 font-semibold text-xs whitespace-nowrap rounded-xl buddies-tab"
+          :class="selectedLane() === 'done' ? 'buddies-tab-done' : ''"
+          :aria-pressed="selectedLane() === 'done' ? 'true' : 'false'"
+          @click="selectLane('done')"
+        >
+          <span class="flex gap-2 items-center min-w-0">
+            <span class="shrink-0 h-2 w-2 rounded-full buddies-dot-done"></span>
+            <span class="truncate">Done</span>
+          </span>
+          <span class="flex gap-1.5 items-center shrink-0">
+            <span
+              :if="doneSuggestionsCount() > 0"
+              class="flex gap-1 items-center px-2 py-0.5 font-semibold tabular-nums text-xs rounded-full buddies-chip-ai"
+              title="Overseer suggestions ready"
+            >
+              <span class="text-xs i-hugeicons-sparkles" aria-hidden="true"></span>
+              <span :text="doneSuggestionsCount()">0</span>
+            </span>
+            <span
+              class="px-2 py-0.5 font-semibold tabular-nums text-xs rounded-full"
+              :class="doneCount() > 0 ? 'buddies-chip-done' : 'buddies-chip'"
+              :text="doneCount()"
+            >0</span>
+          </span>
+        </button>
+      </nav>
+    </header>
+
+    <div
+      :if="actionBanner()"
+      role="status"
+      data-action-banner="true"
+      class="flex flex-wrap gap-3 items-center justify-between px-4 py-3 text-sm rounded-2xl buddies-chip-done"
+    >
+      <div class="flex gap-2 items-center min-w-0">
+        <span class="text-base i-hugeicons-checkmark-circle-02" aria-hidden="true"></span>
+        <span class="font-medium" :text="actionBanner()?.text"></span>
+      </div>
+      <div class="flex gap-2 items-center shrink-0">
+        <a
+          :if="actionBanner()?.href"
+          :href="actionBanner()?.href"
+          class="flex gap-1 items-center px-3 py-1.5 font-semibold text-xs rounded-full duration-150 ease-in-out transition-colors buddies-chip-strong buddies-link"
+        >
+          <span>Open thread</span>
+          <span class="text-xs i-hugeicons-arrow-right-01" aria-hidden="true"></span>
+        </a>
+        <button
+          type="button"
+          class="flex items-center justify-center size-7 rounded-full buddies-btn buddies-chip"
+          @click="actionBanner.set(null)"
+          aria-label="Dismiss notification"
+        >
+          <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <div
+      :if="actionError()"
+      role="alert"
+      data-action-error="true"
+      class="flex gap-3 items-center justify-between px-4 py-3 text-sm rounded-2xl buddies-chip-urgent"
+    >
+      <div class="flex gap-2 items-center min-w-0">
+        <span class="text-base i-hugeicons-alert-circle" aria-hidden="true"></span>
+        <span class="font-medium" :text="actionError()"></span>
+      </div>
+      <button
+        type="button"
+        class="flex items-center justify-center size-7 rounded-full buddies-btn buddies-chip"
+        @click="actionError.set('')"
+        aria-label="Dismiss error"
+      >
+        <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <div class="flex flex-col-reverse gap-6 lg:flex-row lg:items-start">
+      <section class="flex flex-1 flex-col gap-4 min-w-0" aria-label="Selected focus lane">
+        <div class="flex flex-wrap gap-3 items-center justify-between px-1">
+          <div class="flex flex-wrap gap-2.5 items-center min-w-0">
+            <span
+              class="shrink-0 h-2.5 w-2.5 rounded-full"
+              :class="selectedLane() === 'urgent' ? 'buddies-dot-urgent' : selectedLane() === 'active' ? 'buddies-dot-active' : selectedLane() === 'cli' ? 'buddies-dot-cli' : 'buddies-dot-done'"
+            ></span>
+            <h2
+              class="m-0 font-semibold text-base tracking-tight"
+              :class="selectedLane() === 'urgent' ? 'buddies-ink-urgent' : selectedLane() === 'active' ? 'buddies-ink-active' : selectedLane() === 'cli' ? 'buddies-ink-cli' : 'buddies-ink-done'"
+              :text="selectedLaneMeta().title"
+            ></h2>
+            <span
+              class="px-2.5 py-0.5 font-semibold tabular-nums text-xs rounded-full"
+              :class="selectedLane() === 'urgent' ? 'buddies-chip-urgent' : selectedLane() === 'active' ? 'buddies-chip-active' : selectedLane() === 'cli' ? 'buddies-chip-cli' : 'buddies-chip-done'"
+              :text="filteredBuddies().length"
+            >0</span>
+            <span class="text-xs buddies-ink-muted" :text="selectedLaneMeta().subtitle"></span>
+          </div>
+
+          <div class="flex flex-wrap gap-2 items-center">
+            <button
+              type="button"
+              :if="doneSuggestionsCount() > 0 && selectedLane() !== 'done'"
+              class="flex gap-1.5 items-center px-3 py-1.5 font-semibold text-xs rounded-full buddies-btn buddies-chip-ai"
+              @click="selectLane('done')"
+            >
+              <span class="text-xs i-hugeicons-sparkles" aria-hidden="true"></span>
+              <span :text="doneSuggestionsCount() + (doneSuggestionsCount() === 1 ? ' suggestion ready in Done' : ' suggestions ready in Done')"></span>
+            </button>
+
+            <button
+              type="button"
+              :if="urgentCount() > 0 && selectedLane() !== 'urgent'"
+              class="flex gap-1.5 items-center px-3 py-1.5 font-semibold text-xs rounded-full buddies-btn buddies-chip-urgent"
+              @click="selectLane('urgent')"
+            >
+              <span class="text-xs i-hugeicons-alert-circle" aria-hidden="true"></span>
+              <span :text="urgentCount() + (urgentCount() === 1 ? ' urgent buddy waiting' : ' urgent buddies waiting')"></span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          :if="filteredBuddies().length === 0"
+          data-lane-empty="true"
+          class="flex flex-col gap-3 items-center px-6 py-12 text-center rounded-3xl buddies-panel"
+        >
+          <div
+            class="flex items-center justify-center h-12 w-12 rounded-2xl"
+            :class="selectedLane() === 'urgent' ? 'buddies-chip-urgent' : selectedLane() === 'active' ? 'buddies-chip-active' : selectedLane() === 'cli' ? 'buddies-chip-cli' : 'buddies-chip-done'"
+          >
+            <span class="text-2xl i-hugeicons-user-group" aria-hidden="true"></span>
+          </div>
+          <h3 class="m-0 font-semibold text-base buddies-ink-primary" :text="selectedLaneMeta().emptyTitle"></h3>
+          <p class="m-0 max-w-xl leading-relaxed text-sm buddies-ink-secondary" :text="selectedLaneMeta().emptyBody"></p>
+        </div>
+
+        <div :if="filteredBuddies().length > 0" class="flex flex-col gap-4" data-buddies-list="true">
+          <article
+            :for="buddy in filteredBuddies()"
+            :key="buddy.id"
+            :data-buddy-card="buddy.id"
+            :data-buddy-source="buddy.source"
+            class="flex flex-col gap-4 p-5 sm:p-6 w-full rounded-3xl buddies-card buddies-card-enter"
+            :class="buddy.lane === 'urgent' ? 'buddies-card-urgent' : buddy.lane === 'cli' ? 'buddies-card-cli' : buddy.lane === 'done' ? 'buddies-card-done' : 'buddies-card-active'"
+          >
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div class="flex flex-wrap gap-2 items-center min-w-0">
+                <h3
+                  class="m-0 font-semibold text-xl tracking-tight"
+                  :class="buddy.lane === 'urgent' ? 'buddies-ink-urgent' : buddy.lane === 'cli' ? 'buddies-ink-cli' : buddy.lane === 'done' ? 'buddies-ink-done' : 'buddies-ink-active'"
+                  :text="buddy.app"
+                ></h3>
+
+                <span
+                  :if="buddy.title && buddy.title.toLowerCase() !== buddy.app.toLowerCase()"
+                  class="max-w-xs font-medium text-sm truncate buddies-ink-primary"
+                  :text="buddy.title"
+                ></span>
+
+                <a
+                  :if="buddy.source === 'native' && buddy.threadHref"
+                  :href="buddy.threadHref"
+                  class="flex gap-1 items-center px-2.5 py-1 font-semibold text-xs whitespace-nowrap rounded-full duration-150 ease-in-out transition-colors buddies-chip-cli buddies-link"
+                >
+                  <span class="text-xs i-hugeicons-link-square-01" aria-hidden="true"></span>
+                  <span>Buddy thread</span>
+                </a>
+
+                <span
+                  :if="buddy.source === 'external'"
+                  class="px-2.5 py-1 font-medium text-xs whitespace-nowrap rounded-full buddies-chip"
+                >External buddy</span>
+
+                <span class="px-2.5 py-1 font-medium text-xs whitespace-nowrap rounded-full buddies-chip" :text="buddy.model"></span>
+
+                <span
+                  class="px-2.5 py-1 font-medium text-xs whitespace-nowrap rounded-full"
+                  :class="buddy.origin === 'chris' ? 'buddies-chip-active' : 'buddies-chip'"
+                  :text="buddy.originLabel"
+                ></span>
+
+                <span
+                  :if="buddy.branch"
+                  class="flex gap-1.5 items-center px-2.5 py-1 max-w-full min-w-0 text-xs rounded-full buddies-chip buddies-mono"
+                >
+                  <span class="shrink-0 text-xs i-hugeicons-git-branch" aria-hidden="true"></span>
+                  <span class="truncate" :text="buddy.branch"></span>
+                </span>
+
+                <span
+                  class="flex gap-1.5 items-center px-2.5 py-1 font-medium text-xs whitespace-nowrap rounded-full"
+                  :class="buddy.authorOk ? 'buddies-chip-done' : 'buddies-chip-urgent'"
+                  :title="buddy.authorOk ? 'Verified git author and committer identity' : (buddy.authorIssues || []).join('; ')"
+                >
+                  <span :class="buddy.authorOk ? 'i-hugeicons-shield-01 text-xs' : 'i-hugeicons-alert-circle text-xs'" aria-hidden="true"></span>
+                  <span :text="buddy.authorOk ? 'glennmichael123' : 'WRONG AUTHOR'"></span>
+                </span>
+
+                <span
+                  :if="buddy.suggestion"
+                  class="flex gap-1.5 items-center px-2.5 py-1 font-semibold text-xs whitespace-nowrap rounded-full buddies-chip-ai"
+                >
+                  <span class="shrink-0 h-1.5 w-1.5 rounded-full buddies-dot-ai-pulse"></span>
+                  <span class="text-xs i-hugeicons-sparkles" aria-hidden="true"></span>
+                  <span>Suggestion ready</span>
+                </span>
+              </div>
+
+              <div
+                class="flex gap-2 items-center self-start lg:self-auto px-3.5 py-1.5 max-w-full font-semibold text-xs rounded-full"
+                :class="buddy.mode === 'question' ? 'buddies-chip-urgent' : buddy.mode === 'done' ? 'buddies-chip-done' : buddy.mode === 'cli' ? 'buddies-chip-cli' : 'buddies-chip-active'"
+              >
+                <span class="buddies-spinner" :if="buddy.mode === 'coding' || buddy.mode === 'cli'"></span>
+                <span
+                  class="shrink-0 text-sm"
+                  :class="buddy.mode === 'coding' ? 'i-hugeicons-source-code' : buddy.mode === 'cli' ? 'i-hugeicons-command-line' : buddy.mode === 'question' ? 'i-hugeicons-help-circle' : 'i-hugeicons-checkmark-circle-02'"
+                  aria-hidden="true"
+                ></span>
+                <span class="truncate" :text="formatModeBadge(buddy)"></span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-x-5 gap-y-2 items-center justify-between tabular-nums text-xs buddies-ink-muted">
+              <div class="flex flex-wrap gap-x-4 gap-y-1 items-center min-w-0">
+                <span class="flex gap-1.5 items-center min-w-0 buddies-mono">
+                  <span class="shrink-0 text-xs i-hugeicons-folder-01" aria-hidden="true"></span>
+                  <span class="truncate" :text="buddy.dir"></span>
+                </span>
+
+                <span class="flex gap-1 items-center whitespace-nowrap">
+                  <span class="text-xs i-hugeicons-git-commit" aria-hidden="true"></span>
+                  <span :text="buddy.commitsToday + (buddy.commitsToday === 1 ? ' commit today' : ' commits today')"></span>
+                </span>
+
+                <span class="flex gap-1 items-center whitespace-nowrap">
+                  <span class="text-xs i-hugeicons-clock-01" aria-hidden="true"></span>
+                  <span :text="'Session ' + formatDuration(buddy.startedAt, clockNow())"></span>
+                </span>
+              </div>
+
+              <div class="flex gap-2.5 items-center whitespace-nowrap">
+                <span :text="'Updated ' + formatAge(buddy.updatedAt, clockNow())"></span>
+                <a
+                  :if="buddy.source === 'native' && buddy.threadHref"
+                  :href="buddy.threadHref"
+                  class="font-semibold duration-150 ease-in-out transition-colors buddies-ink-cli buddies-link"
+                >Open thread</a>
+                <button
+                  :if="buddy.source === 'external'"
+                  type="button"
+                  data-remove-external="true"
+                  class="px-2.5 py-1 font-medium text-xs rounded-full buddies-btn buddies-chip"
+                  @click="removeExternalBuddy(buddy)"
+                >Leave board</button>
+              </div>
+            </div>
+
+            <div
+              :if="buddy.suggestion"
+              data-suggestion-banner="true"
+              class="flex flex-wrap gap-3 items-center justify-between px-4 py-3 rounded-2xl buddies-suggestion-well"
+            >
+              <div class="flex flex-1 flex-wrap gap-2 items-center min-w-0">
+                <span class="shrink-0 text-base buddies-ink-ai i-hugeicons-sparkles" aria-hidden="true"></span>
+                <span class="font-semibold text-sm buddies-ink-ai" :text="'AI suggestion: ' + buddy.suggestion.summary"></span>
+                <span
+                  class="tabular-nums text-xs buddies-ink-muted"
+                  :text="buddy.suggestion.author + ' - ' + formatAge(buddy.suggestion.updatedAt, clockNow())"
+                ></span>
+              </div>
+
+              <div class="flex flex-wrap gap-2 items-center shrink-0">
+                <button
+                  :if="buddy.source === 'native'"
+                  type="button"
+                  data-run-suggestion="true"
+                  class="flex gap-1.5 items-center px-3.5 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn-primary"
+                  :disabled="runningBuddyId() === buddy.id"
+                  @click="runSuggestion(buddy)"
+                >
+                  <span class="text-sm i-hugeicons-play" aria-hidden="true"></span>
+                  <span :text="runningBuddyId() === buddy.id ? 'Dispatching...' : 'Run suggestion'">Run suggestion</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-view-prompt="true"
+                  class="flex gap-1.5 items-center px-3 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip"
+                  @click="openPromptModal(buddy)"
+                >
+                  <span class="text-sm i-hugeicons-eye" aria-hidden="true"></span>
+                  <span>View prompt</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-copy-prompt="true"
+                  class="flex gap-1.5 items-center px-3 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn"
+                  :class="copiedId() === buddy.id ? 'buddies-chip-done' : 'buddies-chip-ai'"
+                  @click="copyPrompt(buddy)"
+                >
+                  <span
+                    class="text-sm"
+                    :class="copiedId() === buddy.id ? 'i-hugeicons-tick-02' : 'i-hugeicons-copy-01'"
+                    aria-hidden="true"
+                  ></span>
+                  <span :text="copiedId() === buddy.id ? 'Copied prompt' : 'Copy prompt'">Copy prompt</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid gap-3 grid-cols-1 lg:grid-cols-3">
+              <div class="flex flex-col gap-1.5 p-4 rounded-2xl buddies-well">
+                <div class="flex gap-2 items-center">
+                  <span class="shrink-0 text-base buddies-ink-done i-hugeicons-tick-02" aria-hidden="true"></span>
+                  <span class="font-semibold text-xs tracking-wider uppercase buddies-ink-done">Done</span>
+                </div>
+                <p class="m-0 break-words leading-relaxed text-sm buddies-ink-primary" :text="buddy.done"></p>
+              </div>
+
+              <div class="flex flex-col gap-1.5 p-4 rounded-2xl buddies-well">
+                <div class="flex gap-2 items-center">
+                  <span class="shrink-0 text-base buddies-ink-cli i-hugeicons-arrow-right-01" aria-hidden="true"></span>
+                  <span class="font-semibold text-xs tracking-wider uppercase buddies-ink-cli">Next</span>
+                </div>
+                <p class="m-0 break-words leading-relaxed text-sm buddies-ink-secondary" :text="buddy.next"></p>
+              </div>
+
+              <div
+                class="flex flex-col gap-1.5 p-4 rounded-2xl"
+                :class="buddy.blocking ? 'buddies-well-urgent' : 'buddies-well'"
+              >
+                <div class="flex gap-2 items-center">
+                  <span
+                    class="shrink-0 text-base"
+                    :class="buddy.blocking ? 'i-hugeicons-alert-circle buddies-ink-urgent' : 'i-hugeicons-minus-sign-circle buddies-ink-muted'"
+                    aria-hidden="true"
+                  ></span>
+                  <span
+                    class="font-semibold text-xs tracking-wider uppercase"
+                    :class="buddy.blocking ? 'buddies-ink-urgent' : 'buddies-ink-muted'"
+                  >Blocking</span>
+                </div>
+                <p
+                  class="m-0 break-words leading-relaxed text-sm"
+                  :class="buddy.blocking ? 'buddies-ink-urgent font-medium' : 'buddies-ink-muted'"
+                  :text="buddy.blocking || 'None'"
+                ></p>
+              </div>
+            </div>
+
+            <div :if="buddyTrail(buddy, 0)" class="flex flex-col gap-1.5 px-4 py-3 rounded-2xl buddies-well">
+              <span class="font-semibold text-xs tracking-wider uppercase buddies-ink-muted">Recent updates</span>
+              <div class="flex flex-col gap-1 tabular-nums text-xs buddies-ink-secondary buddies-mono">
+                <span class="truncate" :if="buddyTrail(buddy, 0)" :text="buddyTrail(buddy, 0)"></span>
+                <span class="truncate opacity-80" :if="buddyTrail(buddy, 1)" :text="buddyTrail(buddy, 1)"></span>
+                <span class="truncate opacity-65" :if="buddyTrail(buddy, 2)" :text="buddyTrail(buddy, 2)"></span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <aside
+        :if="sidebarOpen()"
+        data-overseer-sidebar="true"
+        aria-label="Overseer notes and live activity"
+        class="flex lg:sticky lg:top-5 flex-col gap-4 shrink-0 p-4 sm:p-5 w-full lg:max-h-[calc(100vh-2.5rem)] lg:w-96 xl:w-[420px] rounded-3xl buddies-panel buddies-sidebar-enter"
+      >
+        <div class="flex gap-2 items-center justify-between">
+          <div class="flex gap-2 items-center min-w-0">
+            <span class="shrink-0 text-base buddies-ink-ai i-hugeicons-sparkles" aria-hidden="true"></span>
+            <h2 class="m-0 font-semibold text-sm tracking-tight truncate buddies-ink-primary">Overseer Console</h2>
+          </div>
+
+          <button
+            type="button"
+            class="flex gap-1 items-center px-2.5 py-1.5 font-medium text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip"
+            @click="toggleSidebar()"
+            aria-label="Hide Overseer sidebar"
+          >
+            <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+            <span>Hide</span>
+          </button>
+        </div>
+
+        <div class="grid gap-1.5 grid-cols-2 p-1 rounded-2xl buddies-rail">
+          <button
+            type="button"
+            data-sidebar-tab="overseer"
+            class="flex gap-1.5 items-center justify-center px-2.5 min-h-10 font-semibold text-xs whitespace-nowrap rounded-xl buddies-tab"
+            :class="sidebarTab() === 'overseer' ? 'buddies-tab-cli' : ''"
+            @click="selectSidebarTab('overseer')"
+          >
+            <span>Notes</span>
+            <span class="px-1.5 py-0.5 tabular-nums text-xs rounded-full buddies-chip" :text="overseerNotes().length">0</span>
+          </button>
+
+          <button
+            type="button"
+            data-sidebar-tab="activity"
+            class="flex gap-1.5 items-center justify-center px-2.5 min-h-10 font-semibold text-xs whitespace-nowrap rounded-xl buddies-tab"
+            :class="sidebarTab() === 'activity' ? 'buddies-tab-done' : ''"
+            @click="selectSidebarTab('activity')"
+          >
+            <span>Live Activity</span>
+            <span class="px-1.5 py-0.5 tabular-nums text-xs rounded-full buddies-chip" :text="recentEvents().length">0</span>
+          </button>
+        </div>
+
+        <div :if="sidebarTab() === 'overseer'" class="flex overflow-y-auto flex-1 flex-col gap-3 min-h-0">
+          <div class="flex flex-wrap gap-2 items-center justify-between px-1">
+            <span class="font-semibold text-xs buddies-ink-primary">Overseer Notes</span>
+            <div class="flex gap-1.5 items-center">
+              <button
+                :if="urgentNoteCount() > 0"
+                type="button"
+                data-clear-urgent-notes="true"
+                class="flex gap-1 items-center px-2.5 py-1 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip-urgent"
+                @click="clearUrgentNotes()"
+              >
+                <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+                <span>Clear urgent</span>
+              </button>
+              <button
+                type="button"
+                data-toggle-note-composer="true"
+                class="flex gap-1 items-center px-2.5 py-1 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip-ai"
+                @click="noteComposerOpen.update(v => !v)"
+              >
+                <span class="text-xs i-hugeicons-add-01" aria-hidden="true"></span>
+                <span :text="noteComposerOpen() ? 'Cancel' : 'Add note'">Add note</span>
+              </button>
+            </div>
+          </div>
+
+          <form
+            :if="noteComposerOpen()"
+            data-note-form="true"
+            class="flex flex-col gap-2.5 p-3.5 rounded-2xl buddies-well"
+            @submit.prevent="submitNote"
+          >
+            <div class="grid gap-2 grid-cols-2">
+              <select
+                aria-label="Note level"
+                :value="noteLevel()"
+                @change="noteLevel.set($event.target.value)"
+                class="px-2.5 min-h-9 text-xs rounded-xl buddies-input"
+              >
+                <option value="info">Info</option>
+                <option value="warn">Warn</option>
+                <option value="urgent">Urgent</option>
+                <option value="done">Done</option>
+              </select>
+              <input
+                type="text"
+                aria-label="Related app or repo"
+                placeholder="Repo / app (optional)"
+                :value="noteApp()"
+                @input="noteApp.set($event.target.value)"
+                class="px-2.5 min-h-9 text-xs rounded-xl buddies-input"
+              >
+            </div>
+            <input
+              type="text"
+              aria-label="Note title"
+              placeholder="Summary title"
+              :value="noteTitle()"
+              @input="noteTitle.set($event.target.value)"
+              required
+              class="px-3 min-h-9 text-xs rounded-xl buddies-input"
+            >
+            <textarea
+              aria-label="Note body"
+              placeholder="Guidance, blocker context, or handoff note"
+              rows="3"
+              :value="noteBody()"
+              @input="noteBody.set($event.target.value)"
+              required
+              class="px-3 py-2 text-xs rounded-xl buddies-input"
+            ></textarea>
+            <button
+              type="submit"
+              :disabled="noteSaving()"
+              class="self-end px-3.5 min-h-9 font-semibold text-xs rounded-full buddies-btn-primary"
+            >Save note</button>
+          </form>
+
+          <p :if="overseerNotes().length === 0" class="m-0 p-3.5 text-xs rounded-2xl buddies-ink-muted buddies-well">
+            No Overseer notes yet. Urgent notes auto-clear when the linked buddy recovers or resumes.
+          </p>
+
+          <div :if="overseerNotes().length > 0" class="flex flex-col gap-2.5" data-overseer-notes-list="true">
+            <div
+              :for="note in overseerNotes()"
+              :key="note.id"
+              :data-overseer-note="note.id"
+              class="flex flex-col gap-1.5 p-3.5 rounded-2xl buddies-well"
+            >
+              <div class="flex flex-wrap gap-2 items-center justify-between">
+                <div class="flex gap-2 items-center min-w-0">
+                  <span
+                    class="px-2 py-0.5 font-semibold text-xs uppercase rounded-full"
+                    :class="note.level === 'urgent' ? 'buddies-chip-urgent' : note.level === 'warn' ? 'buddies-chip-active' : note.level === 'done' ? 'buddies-chip-done' : 'buddies-chip-cli'"
+                    :text="note.level"
+                  ></span>
+                  <span class="font-semibold text-xs truncate buddies-ink-primary" :text="note.title"></span>
+                </div>
+                <div class="flex gap-1.5 items-center shrink-0">
+                  <span class="tabular-nums text-xs buddies-ink-muted" :text="formatAge(note.ts, clockNow())"></span>
+                  <button
+                    type="button"
+                    data-dismiss-note="true"
+                    class="flex items-center justify-center shrink-0 size-6 rounded-full buddies-btn buddies-chip"
+                    @click="dismissNote(note.id)"
+                    aria-label="Dismiss Overseer note"
+                  >
+                    <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
+              <p class="m-0 break-words leading-relaxed text-xs buddies-ink-secondary" :text="note.body"></p>
+              <div class="flex gap-2 items-center justify-between text-xs buddies-ink-muted">
+                <span :text="note.author"></span>
+                <span :if="note.app" class="buddies-mono" :text="note.app"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div :if="sidebarTab() === 'activity'" class="flex overflow-y-auto flex-1 flex-col gap-3 min-h-0">
+          <div class="flex gap-2 items-center justify-between px-1">
+            <div class="flex gap-1.5 items-center">
+              <span class="text-sm buddies-ink-done i-hugeicons-radio-01" aria-hidden="true"></span>
+              <span class="font-semibold text-xs buddies-ink-primary">Live Ingest &amp; Thread Stream</span>
+            </div>
+            <span class="text-xs buddies-ink-muted">Latest 30</span>
+          </div>
+
+          <p :if="recentEvents().length === 0" class="m-0 p-3.5 text-xs rounded-2xl buddies-ink-muted buddies-well">
+            Waiting for Buddy thread events or external POST /api/buddies/report pings.
+          </p>
+
+          <div :if="recentEvents().length > 0" class="flex flex-col gap-2">
+            <div
+              :for="evt in recentEvents()"
+              :key="evt.id"
+              class="flex gap-2.5 items-start px-3 py-2.5 text-xs rounded-xl buddies-mono buddies-well"
+            >
+              <span
+                class="shrink-0 mt-1.5 h-2 w-2 rounded-full"
+                :class="evt.lane === 'urgent' ? 'buddies-dot-urgent' : evt.lane === 'cli' ? 'buddies-dot-cli' : evt.lane === 'done' ? 'buddies-dot-done' : 'buddies-dot-active'"
+              ></span>
+              <div class="flex flex-1 flex-col gap-0.5 min-w-0">
+                <div class="flex flex-wrap gap-2 items-center tabular-nums">
+                  <span class="buddies-ink-muted" :text="formatClockTime(evt.ts)"></span>
+                  <span class="font-semibold buddies-ink-primary" :text="evt.app"></span>
+                  <span class="buddies-ink-muted" :text="evt.model"></span>
+                </div>
+                <span class="break-words buddies-ink-secondary" :text="evt.summary"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Standing Rules Drawer -->
+  <div
+    :if="rulesDrawerOpen()"
+    data-rules-drawer="true"
+    class="flex fixed inset-0 z-50 justify-end buddies-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Standing Orchestrator rules"
+    @click="closeRulesDrawer()"
+  >
+    <div
+      class="flex flex-col gap-4 p-5 sm:p-6 h-full max-w-xl w-full buddies-drawer"
+      @click.stop
+    >
+      <div class="flex gap-3 items-center justify-between">
+        <div class="flex gap-2.5 items-center min-w-0">
+          <div class="flex items-center justify-center shrink-0 h-9 w-9 rounded-xl buddies-chip-active">
+            <span class="text-lg i-hugeicons-shield-01" aria-hidden="true"></span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="m-0 font-semibold text-base tracking-tight buddies-ink-primary">Standing Orchestrator Rules</h2>
+            <p class="m-0 mt-0.5 text-xs buddies-ink-muted">Shared guardrails applied across all native and external buddies</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          data-close-rules="true"
+          class="flex gap-1 items-center px-3 min-h-9 font-medium text-xs rounded-full buddies-btn buddies-chip"
+          @click="closeRulesDrawer()"
+        >
+          <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+          <span>Close</span>
+        </button>
+      </div>
+
+      <form data-add-rule-form="true" class="flex flex-col gap-2.5 p-4 rounded-2xl buddies-well" @submit.prevent="submitNewRule">
+        <div class="flex gap-2 items-center justify-between">
+          <label for="buddies-new-rule-category" class="font-semibold text-xs buddies-ink-primary">Add standing rule</label>
+          <select
+            id="buddies-new-rule-category"
+            :value="newRuleCategory()"
+            @change="newRuleCategory.set($event.target.value)"
+            class="px-2.5 min-h-8 text-xs rounded-xl buddies-input"
+          >
+            <option value="git">Git</option>
+            <option value="commits">Commits</option>
+            <option value="stack">Stack</option>
+            <option value="workflow">Workflow</option>
+            <option value="general">General</option>
+          </select>
+        </div>
+        <textarea
+          aria-label="New standing rule text"
+          rows="2"
+          placeholder="Describe a standing rule for all buddies..."
+          :value="newRuleText()"
+          @input="newRuleText.set($event.target.value)"
+          required
+          class="px-3 py-2 text-xs rounded-xl buddies-input"
+        ></textarea>
+        <button
+          type="submit"
+          data-submit-rule="true"
+          :disabled="ruleSaving()"
+          class="flex gap-1.5 items-center self-end px-3.5 min-h-9 font-semibold text-xs rounded-full buddies-btn-primary"
+        >
+          <span class="text-xs i-hugeicons-add-01" aria-hidden="true"></span>
+          <span>Add rule</span>
+        </button>
+      </form>
+
+      <div class="flex overflow-y-auto flex-1 flex-col gap-2.5 min-h-0" data-rules-list="true">
+        <p :if="standingRules().length === 0" class="m-0 p-4 text-xs rounded-2xl buddies-ink-muted buddies-well">
+          No standing rules configured yet.
+        </p>
+
+        <div
+          :for="rule in standingRules()"
+          :key="rule.id"
+          :data-rule-item="rule.id"
+          class="flex flex-col gap-2 p-3.5 rounded-2xl buddies-well"
+        >
+          <div :if="editingRuleId() !== rule.id" class="flex flex-col gap-2">
+            <div class="flex gap-2 items-center justify-between">
+              <span
+                class="px-2 py-0.5 font-semibold text-xs uppercase rounded-full"
+                :class="rule.category === 'git' ? 'buddies-chip-urgent' : rule.category === 'commits' ? 'buddies-chip-active' : rule.category === 'stack' ? 'buddies-chip-cli' : rule.category === 'workflow' ? 'buddies-chip-done' : 'buddies-chip'"
+                :text="rule.category"
+              ></span>
+              <div class="flex gap-1 items-center">
+                <button
+                  type="button"
+                  data-edit-rule="true"
+                  class="flex items-center justify-center size-7 rounded-full buddies-btn buddies-chip"
+                  aria-label="Edit rule"
+                  @click="startEditRule(rule)"
+                >
+                  <span class="text-xs i-hugeicons-edit-02" aria-hidden="true"></span>
+                </button>
+                <button
+                  type="button"
+                  data-delete-rule="true"
+                  class="flex items-center justify-center size-7 rounded-full buddies-btn buddies-chip-urgent"
+                  aria-label="Delete rule"
+                  @click="deleteRule(rule.id)"
+                >
+                  <span class="text-xs i-hugeicons-delete-02" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+            <p class="m-0 break-words leading-relaxed text-xs buddies-ink-secondary" :text="rule.text"></p>
+          </div>
+
+          <form :if="editingRuleId() === rule.id" class="flex flex-col gap-2" @submit.prevent="saveEditRule(rule.id)">
+            <select
+              aria-label="Edit rule category"
+              :value="editRuleCategory()"
+              @change="editRuleCategory.set($event.target.value)"
+              class="self-start px-2.5 min-h-8 text-xs rounded-xl buddies-input"
+            >
+              <option value="git">Git</option>
+              <option value="commits">Commits</option>
+              <option value="stack">Stack</option>
+              <option value="workflow">Workflow</option>
+              <option value="general">General</option>
+            </select>
+            <textarea
+              aria-label="Edit rule text"
+              rows="3"
+              :value="editRuleText()"
+              @input="editRuleText.set($event.target.value)"
+              required
+              class="px-3 py-2 text-xs rounded-xl buddies-input"
+            ></textarea>
+            <div class="flex gap-2 justify-end">
+              <button
+                type="button"
+                class="px-3 min-h-8 font-medium text-xs rounded-full buddies-btn buddies-chip"
+                @click="cancelEditRule()"
+              >Cancel</button>
+              <button
+                type="submit"
+                :disabled="ruleSaving()"
+                class="px-3 min-h-8 font-semibold text-xs rounded-full buddies-btn-primary"
+              >Save</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Overseer Suggested Prompt Modal -->
+  <div
+    :if="activePromptBuddy()"
+    data-prompt-modal="true"
+    class="flex fixed inset-0 z-50 items-center justify-center p-4 sm:p-6 buddies-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Overseer suggested prompt"
+    @click="closePromptModal()"
+  >
+    <div class="flex flex-col gap-4 p-5 sm:p-6 max-h-[85vh] max-w-3xl w-full rounded-3xl buddies-modal" @click.stop>
+      <div class="flex flex-wrap gap-3 items-center justify-between">
+        <div class="flex flex-wrap gap-2.5 items-center min-w-0">
+          <div class="flex items-center justify-center shrink-0 h-9 w-9 rounded-xl buddies-chip-ai">
+            <span class="text-lg i-hugeicons-sparkles" aria-hidden="true"></span>
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap gap-2 items-center">
+              <h2 class="m-0 font-semibold text-base tracking-tight buddies-ink-primary" :text="activePromptBuddy()?.app || ''"></h2>
+              <span class="px-2.5 py-0.5 font-semibold text-xs whitespace-nowrap rounded-full buddies-chip-ai">Overseer suggestion</span>
+            </div>
+            <p
+              class="m-0 mt-0.5 tabular-nums text-xs buddies-ink-muted"
+              :text="activePromptBuddy()?.suggestion ? activePromptBuddy().suggestion.author + ' - ' + formatAge(activePromptBuddy().suggestion.updatedAt, clockNow()) + ' - ' + activePromptBuddy().dir : ''"
+            ></p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 items-center shrink-0">
+          <button
+            :if="activePromptBuddy()?.source === 'native'"
+            type="button"
+            data-modal-run-suggestion="true"
+            class="flex gap-1.5 items-center px-3.5 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn-primary"
+            :disabled="runningBuddyId() === activePromptBuddy()?.id"
+            @click="runSuggestion(activePromptBuddy())"
+          >
+            <span class="text-sm i-hugeicons-play" aria-hidden="true"></span>
+            <span :text="runningBuddyId() === activePromptBuddy()?.id ? 'Dispatching...' : 'Run suggestion'">Run suggestion</span>
+          </button>
+
+          <button
+            type="button"
+            data-modal-copy-prompt="true"
+            class="flex gap-1.5 items-center px-3.5 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn"
+            :class="copiedId() === activePromptBuddy()?.id ? 'buddies-chip-done' : 'buddies-chip-ai'"
+            @click="copyPrompt(activePromptBuddy())"
+          >
+            <span
+              class="text-sm"
+              :class="copiedId() === activePromptBuddy()?.id ? 'i-hugeicons-tick-02' : 'i-hugeicons-copy-01'"
+              aria-hidden="true"
+            ></span>
+            <span :text="copiedId() === activePromptBuddy()?.id ? 'Copied prompt' : 'Copy prompt'">Copy prompt</span>
+          </button>
+
+          <button
+            type="button"
+            data-close-modal="true"
+            class="flex gap-1 items-center px-3 min-h-9 font-medium text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip"
+            @click="closePromptModal()"
+          >
+            <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+            <span>Close</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="px-4 py-3 rounded-2xl buddies-suggestion-well">
+        <p class="m-0 font-semibold text-sm buddies-ink-ai" :text="activePromptBuddy()?.suggestion ? 'AI suggestion: ' + activePromptBuddy().suggestion.summary : ''"></p>
+      </div>
+
+      <div class="overflow-y-auto flex-1 p-4 sm:p-5 min-h-0 rounded-2xl buddies-well">
+        <pre class="m-0 break-words leading-relaxed text-xs whitespace-pre-wrap sm:text-sm select-all buddies-ink-primary buddies-mono" :text="activePromptBuddy()?.suggestion ? activePromptBuddy().suggestion.prompt : ''"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workday Progress Rollup Modal -->
+  <div
+    :if="workdayOpen()"
+    data-workday-modal="true"
+    class="flex fixed inset-0 z-50 items-center justify-center p-4 sm:p-6 buddies-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Combined workday progress breakdown"
+    @click="closeWorkdayModal()"
+  >
+    <div class="flex flex-col gap-4 p-5 sm:p-6 max-h-[85vh] max-w-3xl w-full rounded-3xl buddies-modal" @click.stop>
+      <div class="flex flex-wrap gap-3 items-center justify-between">
+        <div class="flex flex-wrap gap-2.5 items-center min-w-0">
+          <div class="flex items-center justify-center shrink-0 h-9 w-9 rounded-xl buddies-chip-done">
+            <span class="text-lg i-hugeicons-check-list" aria-hidden="true"></span>
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap gap-2 items-center">
+              <h2 class="m-0 font-semibold text-base tracking-tight buddies-ink-primary">Workday Progress</h2>
+              <span class="px-2.5 py-0.5 font-medium tabular-nums text-xs whitespace-nowrap rounded-full buddies-chip" :text="workdayDateLabel()"></span>
+              <span class="flex gap-1 items-center px-2.5 py-0.5 font-semibold tabular-nums text-xs whitespace-nowrap rounded-full buddies-chip-strong">
+                <span class="text-xs i-hugeicons-git-commit" aria-hidden="true"></span>
+                <span :text="commitsToday() + (commitsToday() === 1 ? ' commit' : ' commits')">0 commits</span>
+              </span>
+            </div>
+            <p
+              class="m-0 mt-0.5 tabular-nums text-xs buddies-ink-muted"
+              :text="workday() ? 'Summarized by ' + workday().author + ' - ' + formatAge(workday().updatedAt, clockNow()) : 'Combined progress across all native and external buddies'"
+            ></p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 items-center shrink-0">
+          <button
+            type="button"
+            data-toggle-workday-form="true"
+            class="flex gap-1.5 items-center px-3 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip-ai"
+            @click="workdayFormOpen.update(v => !v)"
+          >
+            <span class="text-xs i-hugeicons-add-01" aria-hidden="true"></span>
+            <span :text="workdayFormOpen() ? 'Cancel' : 'Add item'">Add item</span>
+          </button>
+
+          <button
+            :if="workdayItems().length > 0 || liveFallbackItems().length > 0"
+            type="button"
+            data-copy-workday="true"
+            class="flex gap-1.5 items-center px-3.5 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn"
+            :class="workdayCopied() ? 'buddies-chip-done' : 'buddies-chip-cli'"
+            @click="copyWorkdaySummary()"
+          >
+            <span class="text-sm" :class="workdayCopied() ? 'i-hugeicons-tick-02' : 'i-hugeicons-copy-01'" aria-hidden="true"></span>
+            <span :text="workdayCopied() ? 'Copied breakdown' : 'Copy breakdown'">Copy breakdown</span>
+          </button>
+
+          <button
+            type="button"
+            data-close-workday="true"
+            class="flex gap-1 items-center px-3 min-h-9 font-medium text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip"
+            @click="closeWorkdayModal()"
+          >
+            <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+            <span>Close</span>
+          </button>
+        </div>
+      </div>
+
+      <form
+        :if="workdayFormOpen()"
+        data-workday-form="true"
+        class="flex flex-col gap-2.5 p-4 rounded-2xl buddies-well"
+        @submit.prevent="submitWorkdayItem"
+      >
+        <div class="grid gap-2 sm:grid-cols-3">
+          <input
+            type="text"
+            aria-label="Repository or app name"
+            placeholder="Repo or app"
+            :value="workdayItemApp()"
+            @input="workdayItemApp.set($event.target.value)"
+            required
+            class="px-3 min-h-9 text-xs rounded-xl buddies-input"
+          >
+          <select
+            aria-label="Item status"
+            :value="workdayItemStatus()"
+            @change="workdayItemStatus.set($event.target.value)"
+            class="px-2.5 min-h-9 text-xs rounded-xl buddies-input"
+          >
+            <option value="shipped">Shipped</option>
+            <option value="in-progress">In progress</option>
+            <option value="blocked">Blocked</option>
+          </select>
+          <input
+            type="text"
+            aria-label="Highlight detail"
+            placeholder="Detail (e.g. 4 commits)"
+            :value="workdayItemDetail()"
+            @input="workdayItemDetail.set($event.target.value)"
+            class="px-3 min-h-9 text-xs rounded-xl buddies-input"
+          >
+        </div>
+        <div class="flex gap-2">
+          <input
+            type="text"
+            aria-label="Accomplishment summary"
+            placeholder="What shipped or progressed today"
+            :value="workdayItemSummary()"
+            @input="workdayItemSummary.set($event.target.value)"
+            required
+            class="flex-1 px-3 min-h-9 text-xs rounded-xl buddies-input"
+          >
+          <button
+            type="submit"
+            :disabled="workdaySaving()"
+            class="px-4 min-h-9 font-semibold text-xs rounded-full buddies-btn-primary"
+          >Save</button>
+        </div>
+      </form>
+
+      <div :if="workday()" class="flex flex-col gap-2 px-4 py-3.5 rounded-2xl buddies-workday-well">
+        <div class="flex flex-wrap gap-2 items-center justify-between">
+          <p class="m-0 font-semibold text-sm buddies-ink-primary" :text="workday().headline"></p>
+          <div class="flex flex-wrap gap-1.5 items-center tabular-nums text-xs">
+            <span :if="workdayShippedCount() > 0" class="px-2 py-0.5 font-semibold whitespace-nowrap rounded-full buddies-chip-done" :text="workdayShippedCount() + ' Shipped'"></span>
+            <span :if="workdayInProgressCount() > 0" class="px-2 py-0.5 font-semibold whitespace-nowrap rounded-full buddies-chip-cli" :text="workdayInProgressCount() + ' In progress'"></span>
+            <span :if="workdayBlockedCount() > 0" class="px-2 py-0.5 font-semibold whitespace-nowrap rounded-full buddies-chip-urgent" :text="workdayBlockedCount() + ' Blocked'"></span>
+          </div>
+        </div>
+        <p :if="workday().overview" class="m-0 leading-relaxed text-xs buddies-ink-secondary" :text="workday().overview"></p>
+      </div>
+
+      <div class="flex overflow-y-auto flex-1 flex-col gap-3 min-h-0">
+        <ol :if="workdayItems().length > 0" class="flex flex-col gap-2.5 m-0 p-0 list-none" data-workday-list="true">
+          <li
+            :for="item in workdayItems()"
+            :key="item.id"
+            class="flex gap-3 items-start p-3.5 sm:p-4 rounded-2xl buddies-well"
+          >
+            <span
+              class="flex items-center justify-center shrink-0 mt-0.5 h-6 w-6 font-semibold tabular-nums text-xs rounded-full"
+              :class="item.status === 'shipped' ? 'buddies-chip-done' : item.status === 'blocked' ? 'buddies-chip-urgent' : 'buddies-chip-cli'"
+              :text="item.order"
+            ></span>
+            <div class="flex flex-1 flex-col gap-1.5 min-w-0">
+              <div class="flex flex-wrap gap-2 items-center">
+                <span class="font-semibold text-xs buddies-ink-primary" :text="item.app"></span>
+                <span
+                  class="px-2 py-0.5 font-semibold text-xs whitespace-nowrap rounded-full"
+                  :class="item.status === 'shipped' ? 'buddies-chip-done' : item.status === 'blocked' ? 'buddies-chip-urgent' : 'buddies-chip-cli'"
+                  :text="formatWorkdayStatus(item.status)"
+                ></span>
+                <span :if="item.detail" class="px-2 py-0.5 font-medium tabular-nums text-xs whitespace-nowrap rounded-full buddies-chip" :text="item.detail"></span>
+              </div>
+              <p class="m-0 break-words leading-relaxed text-sm buddies-ink-secondary" :text="item.summary"></p>
+            </div>
+          </li>
+        </ol>
+
+        <div :if="workdayItems().length === 0" class="flex flex-col gap-3">
+          <div class="flex flex-col gap-1.5 p-4 rounded-2xl buddies-well">
+            <p class="m-0 font-semibold text-sm buddies-ink-primary">No Overseer workday summary published yet today</p>
+            <p class="m-0 leading-relaxed text-xs buddies-ink-secondary">
+              Use Add item above or POST to <code class="buddies-mono">/api/buddies/workday</code> to publish a combined workday rollup across all buddies.
+            </p>
+          </div>
+
+          <div :if="liveFallbackItems().length > 0" class="flex flex-col gap-2">
+            <span class="px-1 font-semibold text-xs tracking-wide uppercase buddies-ink-muted">Live snapshots currently on board</span>
+            <ol class="flex flex-col gap-2 m-0 p-0 list-none">
+              <li
+                :for="item in liveFallbackItems()"
+                :key="item.id"
+                class="flex gap-3 items-start p-3 rounded-2xl buddies-well"
+              >
+                <span
+                  class="flex items-center justify-center shrink-0 mt-0.5 h-6 w-6 font-semibold tabular-nums text-xs rounded-full"
+                  :class="item.status === 'shipped' ? 'buddies-chip-done' : item.status === 'blocked' ? 'buddies-chip-urgent' : 'buddies-chip-cli'"
+                  :text="item.order"
+                ></span>
+                <div class="flex flex-1 flex-col gap-1 min-w-0">
+                  <div class="flex flex-wrap gap-2 items-center">
+                    <span class="font-semibold text-xs buddies-ink-primary" :text="item.app"></span>
+                    <span class="px-2 py-0.5 font-medium text-xs whitespace-nowrap rounded-full buddies-chip" :text="item.detail"></span>
+                  </div>
+                  <p class="m-0 break-words leading-relaxed text-xs buddies-ink-secondary" :text="item.summary"></p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Commits Breakdown Modal -->
+  <div
+    :if="commitsOpen()"
+    data-commits-modal="true"
+    class="flex fixed inset-0 z-50 items-center justify-center p-4 sm:p-6 buddies-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Commits breakdown per repository"
+    @click="closeCommitsModal()"
+  >
+    <div class="flex flex-col gap-4 p-5 sm:p-6 max-h-[85vh] max-w-2xl w-full rounded-3xl buddies-modal" @click.stop>
+      <div class="flex flex-wrap gap-3 items-center justify-between">
+        <div class="flex flex-wrap gap-2.5 items-center min-w-0">
+          <div class="flex items-center justify-center shrink-0 h-9 w-9 rounded-xl buddies-chip-active">
+            <span class="text-lg i-hugeicons-git-commit" aria-hidden="true"></span>
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap gap-2 items-center">
+              <h2 class="m-0 font-semibold text-base tracking-tight buddies-ink-primary">Commits Today</h2>
+              <span class="px-2.5 py-0.5 font-semibold tabular-nums text-xs whitespace-nowrap rounded-full buddies-chip-strong" :text="commitsToday() + (commitsToday() === 1 ? ' commit' : ' commits')">0 commits</span>
+              <span class="px-2.5 py-0.5 font-medium tabular-nums text-xs whitespace-nowrap rounded-full buddies-chip" :text="commitBreakdown().length + (commitBreakdown().length === 1 ? ' repo' : ' repos')">0 repos</span>
+            </div>
+            <p class="m-0 mt-0.5 text-xs buddies-ink-muted">Local git daily commit ledger across workspaces</p>
+          </div>
+        </div>
+
+        <div class="flex gap-2 items-center shrink-0">
+          <button
+            :if="commitBreakdown().length > 0"
+            type="button"
+            data-copy-commits="true"
+            class="flex gap-1.5 items-center px-3.5 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn"
+            :class="commitsCopied() ? 'buddies-chip-done' : 'buddies-chip-cli'"
+            @click="copyCommitsBreakdown()"
+          >
+            <span class="text-sm" :class="commitsCopied() ? 'i-hugeicons-tick-02' : 'i-hugeicons-copy-01'" aria-hidden="true"></span>
+            <span :text="commitsCopied() ? 'Copied' : 'Copy'">Copy</span>
+          </button>
+
+          <button
+            type="button"
+            data-close-commits="true"
+            class="flex gap-1 items-center px-3 min-h-9 font-medium text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip"
+            @click="closeCommitsModal()"
+          >
+            <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
+            <span>Close</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex overflow-y-auto flex-1 flex-col gap-2.5 min-h-0">
+        <p :if="commitBreakdown().length === 0" class="m-0 p-4 text-xs rounded-2xl buddies-ink-muted buddies-well">
+          No repository commits recorded yet today.
+        </p>
+
+        <ol :if="commitBreakdown().length > 0" class="flex flex-col gap-2 m-0 p-0 list-none" data-commits-list="true">
+          <li
+            :for="item in commitBreakdown()"
+            :key="item.repo"
+            class="flex flex-col gap-2 px-3.5 py-3 rounded-2xl buddies-well"
+          >
+            <div class="flex gap-3 items-center justify-between min-w-0">
+              <div class="flex gap-2.5 items-center min-w-0">
+                <span class="flex items-center justify-center shrink-0 h-6 w-6 font-semibold tabular-nums text-xs rounded-full buddies-chip" :text="item.rank"></span>
+                <span class="font-semibold text-sm truncate buddies-ink-primary" :text="item.repo"></span>
+              </div>
+              <div class="flex gap-2 items-center shrink-0 tabular-nums">
+                <span class="text-xs buddies-ink-muted" :text="item.sharePct + '%'"></span>
+                <span class="px-2.5 py-0.5 font-semibold text-xs whitespace-nowrap rounded-full buddies-chip-strong" :text="item.commits + (item.commits === 1 ? ' commit' : ' commits')"></span>
+              </div>
+            </div>
+            <div class="overflow-hidden h-1.5 w-full rounded-full buddies-bar-track">
+              <div class="h-full rounded-full buddies-bar-fill" :style="'width: ' + item.barPct + '%'"></div>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</main>
+
+<style>
+[data-buddies-page] {
+  --bd-canvas: #f4f6fa;
+  --bd-dot: rgba(15, 23, 42, 0.06);
+  --bd-panel: rgba(255, 255, 255, 0.9);
+  --bd-rail: #e9eef5;
+  --bd-card: #ffffff;
+  --bd-well: rgba(255, 255, 255, 0.88);
+  --bd-border: rgba(15, 23, 42, 0.09);
+  --bd-chip: rgba(15, 23, 42, 0.075);
+  --bd-chip-hover: rgba(15, 23, 42, 0.13);
+  --bd-chip-strong: rgba(15, 23, 42, 0.12);
+  --bd-card-shadow: 0 2px 6px rgba(15, 23, 42, 0.045), 0 12px 28px rgba(15, 23, 42, 0.055);
+  --bd-panel-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.04);
+  --bd-tab-shadow: 0 2px 8px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.05);
+
+  --bd-ink-primary: #141923;
+  --bd-ink-secondary: #3f4d63;
+  --bd-ink-muted: #5d6c82;
+
+  --bd-tone-urgent: #e11d48;
+  --bd-ink-urgent: #9f1239;
+  --bd-chip-urgent: rgba(225, 29, 72, 0.14);
+
+  --bd-tone-active: #d97706;
+  --bd-ink-active: #92400e;
+  --bd-chip-active: rgba(217, 119, 6, 0.14);
+
+  --bd-tone-cli: #2563eb;
+  --bd-ink-cli: #1d4ed8;
+  --bd-chip-cli: rgba(37, 99, 235, 0.13);
+
+  --bd-tone-done: #16a34a;
+  --bd-ink-done: #166534;
+  --bd-chip-done: rgba(22, 163, 74, 0.14);
+
+  --bd-tone-ai: #7c3aed;
+  --bd-ink-ai: #5b21b6;
+  --bd-chip-ai: rgba(124, 58, 237, 0.14);
+
+  --bd-btn-primary-bg: #1e293b;
+  --bd-btn-primary-hover: #0f172a;
+  --bd-btn-primary-ink: #f8fafc;
+
+  min-height: 100dvh;
+  background-color: var(--bd-canvas);
+  background-image: radial-gradient(var(--bd-dot) 1.15px, transparent 1.15px);
+  background-size: 22px 22px;
+  color: var(--bd-ink-primary);
+}
+
+.dark [data-buddies-page],
+:root[data-theme='dark'] [data-buddies-page] {
+  --bd-canvas: #0b0e14;
+  --bd-dot: rgba(226, 232, 240, 0.055);
+  --bd-panel: rgba(20, 25, 36, 0.92);
+  --bd-rail: #101520;
+  --bd-card: #171d29;
+  --bd-well: rgba(9, 12, 19, 0.58);
+  --bd-border: rgba(226, 232, 240, 0.12);
+  --bd-chip: rgba(241, 245, 249, 0.09);
+  --bd-chip-hover: rgba(241, 245, 249, 0.16);
+  --bd-chip-strong: rgba(241, 245, 249, 0.14);
+  --bd-card-shadow: 0 2px 8px rgba(0, 0, 0, 0.34), 0 14px 32px rgba(0, 0, 0, 0.25);
+  --bd-panel-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  --bd-tab-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
+
+  --bd-ink-primary: #eef2f8;
+  --bd-ink-secondary: #b4c0d2;
+  --bd-ink-muted: #8493aa;
+
+  --bd-tone-urgent: #fb7185;
+  --bd-ink-urgent: #fda4af;
+  --bd-chip-urgent: rgba(251, 113, 133, 0.19);
+
+  --bd-tone-active: #f59e0b;
+  --bd-ink-active: #fcd34d;
+  --bd-chip-active: rgba(245, 158, 11, 0.18);
+
+  --bd-tone-cli: #60a5fa;
+  --bd-ink-cli: #93c5fd;
+  --bd-chip-cli: rgba(96, 165, 250, 0.18);
+
+  --bd-tone-done: #4ade80;
+  --bd-ink-done: #86efac;
+  --bd-chip-done: rgba(74, 222, 128, 0.17);
+
+  --bd-tone-ai: #a78bfa;
+  --bd-ink-ai: #ddd6fe;
+  --bd-chip-ai: rgba(167, 139, 250, 0.22);
+
+  --bd-btn-primary-bg: #eef2f8;
+  --bd-btn-primary-hover: #ffffff;
+  --bd-btn-primary-ink: #0f172a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not([data-theme='light']) [data-buddies-page] {
+    --bd-canvas: #0b0e14;
+    --bd-dot: rgba(226, 232, 240, 0.055);
+    --bd-panel: rgba(20, 25, 36, 0.92);
+    --bd-rail: #101520;
+    --bd-card: #171d29;
+    --bd-well: rgba(9, 12, 19, 0.58);
+    --bd-border: rgba(226, 232, 240, 0.12);
+    --bd-chip: rgba(241, 245, 249, 0.09);
+    --bd-chip-hover: rgba(241, 245, 249, 0.16);
+    --bd-chip-strong: rgba(241, 245, 249, 0.14);
+    --bd-card-shadow: 0 2px 8px rgba(0, 0, 0, 0.34), 0 14px 32px rgba(0, 0, 0, 0.25);
+    --bd-panel-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+    --bd-tab-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
+
+    --bd-ink-primary: #eef2f8;
+    --bd-ink-secondary: #b4c0d2;
+    --bd-ink-muted: #8493aa;
+
+    --bd-tone-urgent: #fb7185;
+    --bd-ink-urgent: #fda4af;
+    --bd-chip-urgent: rgba(251, 113, 133, 0.19);
+
+    --bd-tone-active: #f59e0b;
+    --bd-ink-active: #fcd34d;
+    --bd-chip-active: rgba(245, 158, 11, 0.18);
+
+    --bd-tone-cli: #60a5fa;
+    --bd-ink-cli: #93c5fd;
+    --bd-chip-cli: rgba(96, 165, 250, 0.18);
+
+    --bd-tone-done: #4ade80;
+    --bd-ink-done: #86efac;
+    --bd-chip-done: rgba(74, 222, 128, 0.17);
+
+    --bd-tone-ai: #a78bfa;
+    --bd-ink-ai: #ddd6fe;
+    --bd-chip-ai: rgba(167, 139, 250, 0.22);
+
+    --bd-btn-primary-bg: #eef2f8;
+    --bd-btn-primary-hover: #ffffff;
+    --bd-btn-primary-ink: #0f172a;
+  }
+}
+
+.buddies-mono {
+  font-family: 'SF Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
+}
+
+.buddies-panel {
+  background-color: var(--bd-panel);
+  border: 1px solid var(--bd-border);
+  box-shadow: var(--bd-panel-shadow);
+  backdrop-filter: blur(10px);
+}
+
+.buddies-rail {
+  background-color: var(--bd-rail);
+}
+
+.buddies-ink-primary { color: var(--bd-ink-primary); }
+.buddies-ink-secondary { color: var(--bd-ink-secondary); }
+.buddies-ink-muted { color: var(--bd-ink-muted); }
+.buddies-ink-urgent { color: var(--bd-ink-urgent); }
+.buddies-ink-active { color: var(--bd-ink-active); }
+.buddies-ink-cli { color: var(--bd-ink-cli); }
+.buddies-ink-done { color: var(--bd-ink-done); }
+.buddies-ink-ai { color: var(--bd-ink-ai); }
+
+.buddies-chip { background-color: var(--bd-chip); color: var(--bd-ink-secondary); }
+.buddies-chip-strong { background-color: var(--bd-chip-strong); color: var(--bd-ink-primary); }
+.buddies-chip-urgent { background-color: var(--bd-chip-urgent); color: var(--bd-ink-urgent); }
+.buddies-chip-active { background-color: var(--bd-chip-active); color: var(--bd-ink-active); }
+.buddies-chip-cli { background-color: var(--bd-chip-cli); color: var(--bd-ink-cli); }
+.buddies-chip-done { background-color: var(--bd-chip-done); color: var(--bd-ink-done); }
+.buddies-chip-ai { background-color: var(--bd-chip-ai); color: var(--bd-ink-ai); }
+
+.buddies-link {
+  text-decoration: none;
+  transition: color 150ms ease-in-out, background-color 150ms ease-in-out, border-color 150ms ease-in-out;
+}
+
+.buddies-link:hover {
+  filter: brightness(0.95);
+}
+
+.buddies-link:focus-visible,
+.buddies-btn:focus-visible,
+.buddies-btn-primary:focus-visible,
+.buddies-tab:focus-visible,
+.buddies-input:focus-visible,
+.buddies-select:focus-visible {
+  outline: 2px solid var(--bd-tone-cli);
+  outline-offset: 2px;
+}
+
+.buddies-btn {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  transition: background-color 150ms ease-in-out, color 150ms ease-in-out, box-shadow 150ms ease-in-out, transform 150ms ease-in-out, opacity 150ms ease-in-out;
+}
+
+.buddies-btn:hover:not(:disabled) {
+  filter: brightness(0.96);
+  transform: translateY(-1px);
+}
+
+.buddies-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.buddies-btn:disabled,
+.buddies-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.buddies-btn-primary {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  background-color: var(--bd-btn-primary-bg);
+  color: var(--bd-btn-primary-ink);
+  transition: background-color 150ms ease-in-out, color 150ms ease-in-out, box-shadow 150ms ease-in-out, transform 150ms ease-in-out, opacity 150ms ease-in-out;
+}
+
+.buddies-btn-primary:hover:not(:disabled) {
+  background-color: var(--bd-btn-primary-hover);
+  transform: translateY(-1px);
+}
+
+.buddies-btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.buddies-tab {
+  appearance: none;
+  border: 0;
+  background-color: transparent;
+  color: var(--bd-ink-secondary);
+  cursor: pointer;
+  transition: background-color 150ms ease-in-out, color 150ms ease-in-out, box-shadow 150ms ease-in-out, transform 150ms ease-in-out;
+}
+
+.buddies-tab:hover {
+  background-color: var(--bd-chip);
+  color: var(--bd-ink-primary);
+}
+
+.buddies-tab:active {
+  transform: scale(0.98);
+}
+
+.buddies-tab-urgent {
+  background-color: color-mix(in srgb, var(--bd-tone-urgent) 18%, var(--bd-card));
+  color: var(--bd-ink-urgent);
+  box-shadow: var(--bd-tab-shadow);
+}
+
+.buddies-tab-active {
+  background-color: color-mix(in srgb, var(--bd-tone-active) 18%, var(--bd-card));
+  color: var(--bd-ink-active);
+  box-shadow: var(--bd-tab-shadow);
+}
+
+.buddies-tab-cli {
+  background-color: color-mix(in srgb, var(--bd-tone-cli) 16%, var(--bd-card));
+  color: var(--bd-ink-cli);
+  box-shadow: var(--bd-tab-shadow);
+}
+
+.buddies-tab-done {
+  background-color: color-mix(in srgb, var(--bd-tone-done) 17%, var(--bd-card));
+  color: var(--bd-ink-done);
+  box-shadow: var(--bd-tab-shadow);
+}
+
+.buddies-select,
+.buddies-input {
+  background-color: var(--bd-card);
+  color: var(--bd-ink-primary);
+  border: 1px solid var(--bd-border);
+  transition: border-color 150ms ease-in-out, background-color 150ms ease-in-out;
+}
+
+.buddies-card {
+  border: 1px solid var(--bd-border);
+  box-shadow: var(--bd-card-shadow);
+}
+
+.buddies-card-urgent { background-color: color-mix(in srgb, var(--bd-tone-urgent) 13%, var(--bd-card)); }
+.buddies-card-active { background-color: color-mix(in srgb, var(--bd-tone-active) 12%, var(--bd-card)); }
+.buddies-card-cli { background-color: color-mix(in srgb, var(--bd-tone-cli) 11%, var(--bd-card)); }
+.buddies-card-done { background-color: color-mix(in srgb, var(--bd-tone-done) 12%, var(--bd-card)); }
+
+.buddies-well {
+  background-color: var(--bd-well);
+  border: 1px solid var(--bd-border);
+}
+
+.buddies-well-urgent {
+  background-color: color-mix(in srgb, var(--bd-tone-urgent) 12%, var(--bd-well));
+  border: 1px solid color-mix(in srgb, var(--bd-tone-urgent) 28%, transparent);
+}
+
+.buddies-suggestion-well {
+  background-color: color-mix(in srgb, var(--bd-tone-ai) 12%, var(--bd-well));
+  border: 1px solid color-mix(in srgb, var(--bd-tone-ai) 24%, transparent);
+}
+
+.buddies-workday-well {
+  background-color: color-mix(in srgb, var(--bd-tone-done) 11%, var(--bd-well));
+  border: 1px solid color-mix(in srgb, var(--bd-tone-done) 24%, transparent);
+}
+
+.buddies-bar-track { background-color: var(--bd-chip); }
+.buddies-bar-fill {
+  background-color: color-mix(in srgb, var(--bd-tone-active) 70%, var(--bd-tone-cli));
+  transition: width 150ms ease-in-out;
+}
+
+.buddies-backdrop {
+  background-color: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(6px);
+  animation: buddies-fade-in 150ms ease-out both;
+}
+
+.dark .buddies-backdrop,
+:root[data-theme='dark'] .buddies-backdrop {
+  background-color: rgba(2, 6, 14, 0.74);
+}
+
+.buddies-modal {
+  background-color: var(--bd-card);
+  border: 1px solid var(--bd-border);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.24), 0 4px 16px rgba(15, 23, 42, 0.12);
+  animation: buddies-modal-in 150ms ease-out both;
+}
+
+.buddies-drawer {
+  background-color: var(--bd-card);
+  border-left: 1px solid var(--bd-border);
+  box-shadow: -16px 0 48px rgba(15, 23, 42, 0.22);
+  animation: buddies-drawer-in 150ms ease-out both;
+}
+
+.buddies-dot-urgent { background-color: var(--bd-tone-urgent); }
+.buddies-dot-active { background-color: var(--bd-tone-active); }
+.buddies-dot-cli { background-color: var(--bd-tone-cli); }
+.buddies-dot-done { background-color: var(--bd-tone-done); }
+.buddies-dot-live { background-color: var(--bd-tone-done); animation: buddies-pulse 2.2s ease-in-out infinite; }
+.buddies-dot-reconnecting { background-color: var(--bd-tone-active); animation: buddies-blink 1.1s ease-in-out infinite; }
+.buddies-dot-urgent-pulse { background-color: var(--bd-tone-urgent); animation: buddies-pulse 1.6s ease-in-out infinite; }
+.buddies-dot-ai-pulse { background-color: var(--bd-tone-ai); animation: buddies-pulse 1.8s ease-in-out infinite; }
+
+.buddies-spinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, transparent 18%, currentColor 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  animation: buddies-spin 0.85s linear infinite;
+}
+
+.buddies-card-enter { animation: buddies-enter 150ms ease-out both; }
+.buddies-sidebar-enter { animation: buddies-drawer-in 150ms ease-out both; }
+
+@keyframes buddies-spin { to { transform: rotate(360deg); } }
+@keyframes buddies-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.86); } }
+@keyframes buddies-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@keyframes buddies-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes buddies-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes buddies-modal-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes buddies-drawer-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-buddies-page] *,
+  [data-buddies-page] *::before,
+  [data-buddies-page] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
