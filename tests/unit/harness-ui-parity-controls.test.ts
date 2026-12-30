@@ -29,6 +29,9 @@ describe('Buddy STX workspace and usage parity controls', () => {
     expect(source).toContain('/api/triage?')
     expect(source).toContain('/api/feedback')
     expect(source).toContain('data-navigation-buddies')
+    expect(source).toContain('data-buddies-nav-urgent')
+    expect(source).toContain('data-buddies-nav-suggestions')
+    expect(source).toContain('/api/buddies/summary')
   })
 
   test('harness-buddies.stx uses buddies terminology, STX callable signals, 150ms transitions, and zero em-dashes', () => {
@@ -40,6 +43,9 @@ describe('Buddy STX workspace and usage parity controls', () => {
     expect(source).toContain('data-filter-lane="cli"')
     expect(source).toContain('data-filter-lane="done"')
     expect(source).toContain('data-run-suggestion="true"')
+    expect(source).toContain('data-open-suggest-form="true"')
+    expect(source).toContain('data-dismiss-suggestion="true"')
+    expect(source).toContain('data-sync-github="true"')
     expect(source).toContain('data-rules-drawer="true"')
     expect(source).toContain('data-workday-modal="true"')
     expect(source).toContain('data-overseer-sidebar="true"')

@@ -1,12 +1,14 @@
 /**
  * Headless browser E2E check for the Buddies Board & Overseer surface.
  *
- * Verifies in both light and dark color schemes:
+ * Verifies in Chromium/WebKit across light and dark color schemes:
+ * - Live Urgent and Suggestion badge pills on `[data-navigation-buddies]` in `/`
  * - Navigation from workspace `/` via `[data-navigation-buddies]` to `/buddies`
  * - 4 focus lanes (`Urgent`, `Active`, `CLI Mode`, `Done`) with native + external buddies
  * - Zero console errors and zero page errors
  * - Crisp `150ms ease-in-out` transitions on links and interactive buttons
- * - Workday Progress modal, Commits modal, Overseer Notes sidebar, Standing Rules CRUD drawer
+ * - Inline "+ Queue suggestion" authoring and Dismiss controls on `Done` cards
+ * - Workday Progress modal, Commits modal + GitHub sync, Overseer sidebar, Standing Rules drawer
  * - 1-click "Run suggestion" dispatching into a native Buddy thread + auto-clearing suggestion
  * - Live SSE update when an external buddy reports while the page is open
  *
@@ -19,10 +21,11 @@ import { strict as assert } from 'node:assert'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { Database } from 'bun:sqlite'
-import { chromium } from 'playwright-core'
+import { chromium, webkit } from 'playwright-core'
 import { derivedId } from '../packages/engine/src/index'
-import { nativeBuddyId, serve } from '../packages/server/src/index'
+import { localDateKey, nativeBuddyId, serve } from '../packages/server/src/index'
 import { launchBrowser } from './support/browser'
 
 const directory = realpathSync(mkdtempSync(join(tmpdir(), 'harness-buddies-drive-')))
@@ -68,19 +71,37 @@ const host = await serve({
   scratchDirectory: join(directory, 'scratch'),
   resolveDriver: () => driver,
   buddies: {
+    githubPollIntervalMs: 0,
     inspectGit: repoDir => ({
       isRepo: true,
       app: 'buddy-app',
       dir: repoDir,
-      branch: 'feat/buddies-board-overseer',
+      branch: 'feat/buddies-overseer-phase-2',
       commitsToday: 3,
       authorOk: true,
       authorIssues: [],
     }),
+    syncGitHubCommits: async () => ({
+      login: 'glennmichael123',
+      date: localDateKey(),
+      totalCommits: 7,
+      byRepo: { 'buddy-app': 4, 'stacks': 2 },
+      byRepoFullName: { 'buddy-app': 'stacksjs/harness', 'stacks': 'stacksjs/stacks' },
+      fetchedAt: Date.now(),
+    }),
   },
 })
 
-const browser = await launchBrowser(chromium)
+const browserEngine = process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium
+const schemes: ReadonlyArray<'light' | 'dark'> = process.env.HARNESS_COLOR_SCHEME === 'dark'
+  ? ['dark']
+  : process.env.HARNESS_COLOR_SCHEME === 'light'
+    ? ['light']
+    : ['light', 'dark']
+const screenshotDir = process.env.HARNESS_SCREENSHOT_DIR
+if (screenshotDir) mkdirSync(screenshotDir, { recursive: true })
+
+const browser = await launchBrowser(browserEngine)
 try {
   const base = `http://127.0.0.1:${host.server.port}`
   const at = Date.now()
@@ -105,7 +126,7 @@ try {
   })
   assert.equal(suggestNative.status, 201)
 
-  // Seed external buddies (one Done with suggestion, one CLI Mode)
+  // Seed external buddies: Done (with suggestion), Done (without suggestion for inline authoring), CLI, and Urgent (for sidebar badge)
   await fetch(`${base}/api/buddies/report`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -137,6 +158,23 @@ try {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
+      id: 'ext-author-target',
+      mode: 'done',
+      app: 'docs-site',
+      dir: '~/Documents/Projects/docs-site',
+      branch: 'main',
+      model: 'Claude Sonnet',
+      origin: 'self',
+      done: 'Finished guide updates',
+      next: 'Waiting for next prompt',
+      commitsToday: 1,
+      authorOk: true,
+    }),
+  })
+  await fetch(`${base}/api/buddies/report`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
       id: 'ext-codex',
       mode: 'cli',
       detail: 'bun run test:packages',
@@ -149,6 +187,20 @@ try {
       next: 'Running package suite',
       commitsToday: 1,
       authorOk: true,
+    }),
+  })
+  await fetch(`${base}/api/buddies/report`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      id: 'ext-urgent-initial',
+      mode: 'question',
+      app: 'billing',
+      dir: '~/Documents/Projects/billing',
+      model: 'Claude Opus',
+      done: 'Prepared invoice patch',
+      next: 'Waiting for confirm',
+      blocking: 'Should we keep retry backoff at 30s?',
     }),
   })
 
@@ -176,7 +228,9 @@ try {
     }),
   })
 
-  for (const scheme of ['light', 'dark'] as const) {
+  for (let idx = 0; idx < schemes.length; idx += 1) {
+    const scheme = schemes[idx]!
+    const isPrimaryPass = idx === 0
     const context = await browser.newContext({
       viewport: { width: 1280, height: 900 },
       colorScheme: scheme,
@@ -192,9 +246,13 @@ try {
       }
     })
 
-    // Navigate via workspace sidebar link
+    // Navigate via workspace sidebar link and verify live Urgent + Suggestions badge pills
     await page.goto(base)
-    await page.locator('[data-navigation-buddies]').click()
+    const buddiesNav = page.locator('[data-navigation-buddies]')
+    await buddiesNav.waitFor({ state: 'visible' })
+    await buddiesNav.locator('[data-buddies-nav-urgent]').waitFor({ state: 'visible', timeout: 5_000 })
+    await buddiesNav.locator('[data-buddies-nav-suggestions]').waitFor({ state: 'visible', timeout: 5_000 })
+    await buddiesNav.click()
     await page.waitForURL(url => url.pathname === '/buddies')
     const root = page.locator('[data-buddies-page]')
     await root.waitFor({ state: 'visible' })
@@ -216,7 +274,6 @@ try {
       const pageBg = getComputedStyle(document.querySelector('[data-buddies-page]')!).backgroundColor
       return {
         linkDuration: linkStyle?.transitionDuration ?? '',
-        linkTiming: linkStyle?.transitionTimingFunction ?? '',
         btnDuration: btnStyle?.transitionDuration ?? '',
         btnTiming: btnStyle?.transitionTimingFunction ?? '',
         pageBg,
@@ -234,7 +291,7 @@ try {
     await root.locator('[data-filter-lane="cli"]').click()
     await root.locator('[data-buddy-card="ext-codex"]').waitFor({ state: 'visible' })
 
-    // Check Done lane shows both native Buddy thread and external buddy
+    // Check Done lane shows native Buddy thread and external buddies
     await root.locator('[data-filter-lane="done"]').click()
     await root.locator(`[data-buddy-card="${nativeDoneId}"]`).waitFor({ state: 'visible' })
     await root.locator('[data-buddy-card="ext-antigravity"]').waitFor({ state: 'visible' })
@@ -248,6 +305,10 @@ try {
     await page.locator('[data-close-modal]').click()
     await page.locator('[data-prompt-modal]').waitFor({ state: 'hidden' })
 
+    if (screenshotDir) {
+      await page.screenshot({ path: join(screenshotDir, `buddies-done-${browserEngine.name()}-${scheme}.png`), animations: 'disabled' })
+    }
+
     // Workday Progress modal opens and displays items
     await root.locator('[data-open-workday]').click()
     await page.locator('[data-workday-modal]').waitFor({ state: 'visible' })
@@ -255,10 +316,21 @@ try {
     await page.locator('[data-close-workday]').click()
     await page.locator('[data-workday-modal]').waitFor({ state: 'hidden' })
 
-    // Standing Rules drawer opens and supports adding + deleting a rule
+    // Commits modal + GitHub commits sync
+    await root.locator('[data-open-commits]').click()
+    await page.locator('[data-commits-modal]').waitFor({ state: 'visible' })
+    if (isPrimaryPass) {
+      await page.locator('[data-sync-github]').click()
+      await page.locator('[data-commits-modal]').getByText('Live from GitHub @glennmichael123 today').waitFor({ timeout: 5_000 })
+      await page.locator('[data-commits-list]').getByText('stacksjs/harness').waitFor()
+    }
+    await page.locator('[data-close-commits]').click()
+    await page.locator('[data-commits-modal]').waitFor({ state: 'hidden' })
+
+    // Standing Rules drawer opens and supports adding a rule
     await root.locator('[data-open-rules]').click()
     await page.locator('[data-rules-drawer]').waitFor({ state: 'visible' })
-    if (scheme === 'light') {
+    if (isPrimaryPass) {
       await page.locator('[data-add-rule-form] textarea').fill('Keep browser E2E checks green in light and dark mode.')
       await page.locator('[data-submit-rule]').click()
       await page.locator('[data-rules-list]').getByText('Keep browser E2E checks green in light and dark mode.').waitFor()
@@ -266,8 +338,17 @@ try {
     await page.locator('[data-close-rules]').click()
     await page.locator('[data-rules-drawer]').waitFor({ state: 'hidden' })
 
-    // In light mode, test 1-click "Run suggestion" on native Buddy thread + live SSE update
-    if (scheme === 'light') {
+    // On primary pass, test inline "+ Queue suggestion" + Dismiss, 1-click native Run suggestion, and live SSE update
+    if (isPrimaryPass) {
+      const targetCard = root.locator('[data-buddy-card="ext-author-target"]')
+      await targetCard.locator('[data-open-suggest-form]').click()
+      await targetCard.locator('[data-suggest-form] input').fill('Verify docs links')
+      await targetCard.locator('[data-suggest-form] textarea').fill('Run docs link check across all guides.')
+      await targetCard.locator('[data-submit-suggestion]').click()
+      await targetCard.locator('[data-suggestion-banner]').getByText('AI suggestion: Verify docs links').waitFor({ timeout: 5_000 })
+      await targetCard.locator('[data-dismiss-suggestion]').click()
+      await targetCard.locator('[data-suggestion-banner]').waitFor({ state: 'hidden', timeout: 5_000 })
+
       const nativeCard = root.locator(`[data-buddy-card="${nativeDoneId}"]`)
       await nativeCard.locator('[data-run-suggestion]').click()
       await root.locator('[data-action-banner]').waitFor({ state: 'visible' })
@@ -295,13 +376,13 @@ try {
       await root.locator('[data-buddy-card="ext-urgent-sse"]').waitFor({ state: 'visible', timeout: 5_000 })
     }
 
-    assert.deepEqual(errors, [], `Browser errors in ${scheme} mode: ${errors.join('\n')}`)
-    console.log(`PASS buddies browser drive (${scheme} mode)`)
+    assert.deepEqual(errors, [], `Browser errors in ${browserEngine.name()} (${scheme} mode): ${errors.join('\n')}`)
+    console.log(`PASS buddies browser drive (${browserEngine.name()}, ${scheme} mode)`)
     await context.close()
   }
 }
 finally {
   await browser.close()
-  await host.stop()
+  host.stop()
   rmSync(directory, { recursive: true, force: true })
 }

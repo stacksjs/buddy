@@ -13,8 +13,12 @@ import {
   deriveNativeBuddyCard,
   EXPECTED_GIT_EMAIL,
   EXPECTED_GIT_NAME,
+  fetchBuddyGitHubCommitsToday,
   inspectBuddyGitWorkspace,
+  localDateKey,
+  localDayBoundsIso,
   nativeBuddyId,
+  parseBuddyGitHubCommitsResponse,
 } from '../src/buddies-board'
 import { serve } from '../src/server'
 import { prepareDatabase } from './fixtures/host'
@@ -396,6 +400,100 @@ describe('Buddies Board native thread lane mapping and git identity guard', () =
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('parses and merges GitHub commits-today snapshots into Buddies Board totals and repo breakdowns', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'buddies-github-sync-'))
+    const db = new Database(join(dir, 'buddies.sqlite'))
+    try {
+      const now = Date.now()
+      const bounds = localDayBoundsIso(now)
+      expect(bounds.from).toContain(`${bounds.dateKey}T00:00:00`)
+      expect(bounds.to).toContain(`${bounds.dateKey}T23:59:59`)
+
+      const parsed = parseBuddyGitHubCommitsResponse({
+        data: {
+          user: {
+            contributionsCollection: {
+              totalCommitContributions: 8,
+              restrictedContributionsCount: 2,
+              commitContributionsByRepository: [
+                { repository: { name: 'harness', nameWithOwner: 'stacksjs/harness' }, contributions: { totalCount: 5 } },
+                { repository: { name: 'stacks', nameWithOwner: 'stacksjs/stacks' }, contributions: { totalCount: 3 } },
+              ],
+            },
+          },
+        },
+      }, 'glennmichael123', bounds.dateKey, now)
+
+      expect(parsed).toMatchObject({
+        login: 'glennmichael123',
+        date: bounds.dateKey,
+        totalCommits: 10,
+        byRepo: { harness: 5, stacks: 3 },
+        byRepoFullName: { harness: 'stacksjs/harness', stacks: 'stacksjs/stacks' },
+      })
+
+      const fetched = await fetchBuddyGitHubCommitsToday({
+        login: 'glennmichael123',
+        token: 'test-token',
+        now,
+        fetchImpl: async () => Response.json({
+          data: {
+            user: {
+              contributionsCollection: {
+                totalCommitContributions: 6,
+                restrictedContributionsCount: 1,
+                commitContributionsByRepository: [
+                  { repository: { name: 'harness', nameWithOwner: 'stacksjs/harness' }, contributions: { totalCount: 6 } },
+                ],
+              },
+            },
+          },
+        }),
+      })
+      expect(fetched?.totalCommits).toBe(7)
+
+      // Fail-open when token is missing
+      expect(await fetchBuddyGitHubCommitsToday({ token: null })).toBeNull()
+
+      const store = new BuddiesBoardStore(db, {
+        inspectGit: repoDir => ({
+          isRepo: false,
+          app: 'harness',
+          dir: repoDir,
+          commitsToday: 0,
+          authorOk: true,
+          authorIssues: [],
+        }),
+        syncGitHubCommits: async () => fetched,
+      })
+
+      store.reportExternal({
+        id: 'ext-gh-1',
+        mode: 'done',
+        app: 'harness',
+        dir: '~/Documents/Projects/harness',
+        model: 'Antigravity Neon',
+        commitsToday: 2,
+      }, null, now)
+
+      const synced = await store.syncGitHubCommitsToday()
+      expect(synced?.totalCommits).toBe(7)
+
+      const board = store.buildBoardState(null, { now })
+      expect(board.totals.commitsSource).toBe('github')
+      expect(board.totals.githubLogin).toBe('glennmichael123')
+      expect(board.totals.commitsToday).toBe(7)
+      expect(board.commitsByRepo).toEqual([
+        { repo: 'harness', fullName: 'stacksjs/harness', commits: 6 },
+      ])
+      expect(board.buddies[0]?.commitsToday).toBe(6)
+    }
+    finally {
+      db.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('Buddies Board HTTP server, SSE stream, and 1-click native suggestion dispatch', () => {
@@ -442,6 +540,7 @@ describe('Buddies Board HTTP server, SSE stream, and 1-click native suggestion d
       databasePath: dbPath,
       resolveDriver: () => fakeDriver(),
       buddies: {
+        githubPollIntervalMs: 0,
         inspectGit: repoDir => ({
           isRepo: true,
           app: 'buddy-workspace',
@@ -450,6 +549,14 @@ describe('Buddies Board HTTP server, SSE stream, and 1-click native suggestion d
           commitsToday: 2,
           authorOk: true,
           authorIssues: [],
+        }),
+        syncGitHubCommits: async () => ({
+          login: 'glennmichael123',
+          date: localDateKey(),
+          totalCommits: 9,
+          byRepo: { 'buddy-workspace': 6, 'stacks': 3 },
+          byRepoFullName: { 'buddy-workspace': 'stacksjs/harness', 'stacks': 'stacksjs/stacks' },
+          fetchedAt: Date.now(),
         }),
       },
     })
@@ -609,7 +716,51 @@ describe('Buddies Board HTTP server, SSE stream, and 1-click native suggestion d
       })
       expect(wdRes.status).toBe(201)
 
-      // 7. SSR page /buddies renders cleanly without em-dashes
+      // 7. Summary endpoint and on-demand GitHub commits sync
+      const summaryRes = await fetch(`${base}/api/buddies/summary`)
+      expect(summaryRes.status).toBe(200)
+      const summary = await summaryRes.json() as {
+        totals: { nativeCount: number, externalCount: number, commitsToday: number, commitsSource: string }
+      }
+      expect(summary.totals.nativeCount).toBe(1)
+      expect(summary.totals.externalCount).toBe(1)
+      expect(summary.totals.commitsSource).toBe('local')
+
+      const syncRes = await fetch(`${base}/api/buddies/commits/sync`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      expect(syncRes.status).toBe(200)
+      const syncedPayload = await syncRes.json() as {
+        ok: boolean
+        synced: boolean
+        totals: { commitsToday: number, commitsSource: string, githubLogin?: string }
+      }
+      expect(syncedPayload.ok).toBe(true)
+      expect(syncedPayload.synced).toBe(true)
+      expect(syncedPayload.totals.commitsToday).toBe(9)
+      expect(syncedPayload.totals.commitsSource).toBe('github')
+      expect(syncedPayload.totals.githubLogin).toBe('glennmichael123')
+
+      // 8. Dismissing an attached suggestion via DELETE /api/buddies/suggestions/:buddyId
+      const attachForDismiss = await fetch(`${base}/api/buddies/suggestions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          buddyId: nativeId,
+          summary: 'Dismissable suggestion',
+          prompt: 'Prompt to dismiss',
+        }),
+      })
+      expect(attachForDismiss.status).toBe(201)
+      const dismissRes = await fetch(`${base}/api/buddies/suggestions/${nativeId}`, { method: 'DELETE' })
+      expect(dismissRes.status).toBe(200)
+      const dismissBody = await dismissRes.json() as { ok: boolean, board: { totals: { suggestionsReady: number } } }
+      expect(dismissBody.ok).toBe(true)
+      expect(dismissBody.board.totals.suggestionsReady).toBe(0)
+
+      // 9. SSR page /buddies renders cleanly without em-dashes
       const pageRes = await fetch(`${base}/buddies`)
       expect(pageRes.status).toBe(200)
       const html = await pageRes.text()
@@ -618,11 +769,15 @@ describe('Buddies Board HTTP server, SSE stream, and 1-click native suggestion d
       expect(html).toContain('Workday Progress')
       expect(html).not.toContain('—')
 
-      // 8. Cross-site requests are refused with 403
+      // 10. Cross-site requests are refused with 403
       const crossSite = await fetch(`${base}/api/buddies/board`, {
         headers: { 'sec-fetch-site': 'cross-site' },
       })
       expect(crossSite.status).toBe(403)
+      const crossSiteSummary = await fetch(`${base}/api/buddies/summary`, {
+        headers: { 'sec-fetch-site': 'cross-site' },
+      })
+      expect(crossSiteSummary.status).toBe(403)
     }
     finally {
       await host.stop()
