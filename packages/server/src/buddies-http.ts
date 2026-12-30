@@ -3,7 +3,9 @@
  *
  * Handles:
  *   - GET    /api/buddies/board
+ *   - GET    /api/buddies/summary
  *   - GET    /api/buddies/stream
+ *   - POST   /api/buddies/commits/sync
  *   - POST   /api/buddies/report
  *   - POST   /api/buddies/leave
  *   - DELETE /api/buddies/external/:id
@@ -116,6 +118,31 @@ export async function respondBuddiesApi(
   if (pathname === '/api/buddies/board') {
     if (method !== 'GET') return new Response(null, { status: 405, headers: { ...HEADERS, allow: 'GET' } })
     return json(store.buildBoardState(getState(), { profileId }))
+  }
+
+  if (pathname === '/api/buddies/summary') {
+    if (method !== 'GET') return new Response(null, { status: 405, headers: { ...HEADERS, allow: 'GET' } })
+    const board = store.buildBoardState(getState(), { profileId })
+    return json({
+      totals: board.totals,
+      overseerNotesCount: board.overseerNotes.length,
+      urgentNotesCount: board.overseerNotes.filter(note => note.level === 'urgent').length,
+      serverTime: board.serverTime,
+    })
+  }
+
+  if (pathname === '/api/buddies/commits/sync') {
+    if (method !== 'POST') return new Response(null, { status: 405, headers: { ...HEADERS, allow: 'POST' } })
+    const snapshot = await store.syncGitHubCommitsToday()
+    if (snapshot) broadcastAll()
+    const board = store.buildBoardState(getState(), { profileId })
+    return json({
+      ok: true,
+      synced: Boolean(snapshot),
+      snapshot,
+      totals: board.totals,
+      commitsByRepo: board.commitsByRepo,
+    })
   }
 
   if (pathname === '/api/buddies/stream') {

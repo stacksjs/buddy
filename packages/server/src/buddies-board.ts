@@ -32,6 +32,28 @@ export type RuleCategory = 'git' | 'commits' | 'stack' | 'workflow' | 'general'
 export const EXPECTED_GIT_NAME = 'glennmichael123'
 export const EXPECTED_GIT_EMAIL = 'gtorregosa@gmail.com'
 
+const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql'
+const GITHUB_FETCH_TIMEOUT_MS = 4_500
+
+const DAILY_COMMITS_QUERY = `
+query($login: String!, $from: DateTime!, $to: DateTime!) {
+  user(login: $login) {
+    contributionsCollection(from: $from, to: $to) {
+      totalCommitContributions
+      restrictedContributionsCount
+      commitContributionsByRepository(maxRepositories: 100) {
+        repository {
+          name
+          nameWithOwner
+        }
+        contributions {
+          totalCount
+        }
+      }
+    }
+  }
+}`
+
 const MAX_EVENTS = 100
 const MAX_OVERSEER_NOTES = 40
 const MAX_WORKDAY_ITEMS = 60
@@ -146,7 +168,17 @@ export interface WorkdayProgress {
 
 export interface RepoCommitBreakdown {
   repo: string
+  fullName?: string
   commits: number
+}
+
+export interface GitHubCommitsSnapshot {
+  login: string
+  date: string
+  totalCommits: number
+  byRepo: Record<string, number>
+  byRepoFullName?: Record<string, string>
+  fetchedAt: number
 }
 
 export interface BuddiesBoardTotals {
@@ -158,6 +190,8 @@ export interface BuddiesBoardTotals {
   cli: number
   done: number
   commitsToday: number
+  commitsSource: 'github' | 'local'
+  githubLogin?: string
   suggestionsReady: number
   authorWarnings: number
 }
@@ -307,6 +341,161 @@ export function localDateKey(now = Date.now()): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+export function localDayBoundsIso(now = Date.now()): { dateKey: string, from: string, to: string } {
+  const d = new Date(now)
+  const dateKey = localDateKey(now)
+  const offsetMin = -d.getTimezoneOffset()
+  const sign = offsetMin >= 0 ? '+' : '-'
+  const absMin = Math.abs(offsetMin)
+  const hh = String(Math.floor(absMin / 60)).padStart(2, '0')
+  const mm = String(absMin % 60).padStart(2, '0')
+  const tz = `${sign}${hh}:${mm}`
+  return {
+    dateKey,
+    from: `${dateKey}T00:00:00${tz}`,
+    to: `${dateKey}T23:59:59${tz}`,
+  }
+}
+
+export function resolveBuddyGitHubLogin(explicit?: string): string {
+  return explicit?.trim()
+    || process.env.BUDDY_GITHUB_LOGIN?.trim()
+    || EXPECTED_GIT_NAME
+}
+
+export function resolveBuddyGitHubToken(login = resolveBuddyGitHubLogin()): string | null {
+  const envToken = process.env.BUDDY_GITHUB_TOKEN?.trim()
+    || process.env.GH_TOKEN?.trim()
+    || process.env.GITHUB_TOKEN?.trim()
+  if (envToken)
+    return envToken
+
+  const env = workspaceGitEnvironment()
+  const candidates = [
+    ['gh', 'auth', 'token', '--user', login],
+    ['gh', 'auth', 'token'],
+  ]
+  for (const cmd of candidates) {
+    try {
+      const proc = Bun.spawnSync(cmd, {
+        env,
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      if (proc.exitCode === 0) {
+        const token = proc.stdout.toString().trim()
+        if (token) return token
+      }
+    }
+    catch {
+      // gh CLI unavailable
+    }
+  }
+  return null
+}
+
+interface GraphQLCommitsResponse {
+  data?: {
+    user?: {
+      contributionsCollection?: {
+        totalCommitContributions?: number
+        restrictedContributionsCount?: number
+        commitContributionsByRepository?: Array<{
+          repository?: {
+            name?: string
+            nameWithOwner?: string
+          }
+          contributions?: {
+            totalCount?: number
+          }
+        }>
+      }
+    }
+  }
+}
+
+export function parseBuddyGitHubCommitsResponse(
+  payload: GraphQLCommitsResponse,
+  login: string,
+  dateKey: string,
+  now = Date.now(),
+): GitHubCommitsSnapshot | null {
+  const collection = payload?.data?.user?.contributionsCollection
+  if (!collection || typeof collection.totalCommitContributions !== 'number')
+    return null
+
+  const restricted = typeof collection.restrictedContributionsCount === 'number'
+    ? Math.max(0, collection.restrictedContributionsCount)
+    : 0
+  const totalCommits = Math.max(0, Math.floor(collection.totalCommitContributions) + Math.floor(restricted))
+
+  const byRepo: Record<string, number> = {}
+  const byRepoFullName: Record<string, string> = {}
+  for (const entry of collection.commitContributionsByRepository ?? []) {
+    const repoName = entry?.repository?.name?.trim().toLowerCase()
+    const fullName = entry?.repository?.nameWithOwner?.trim()
+    const count = entry?.contributions?.totalCount
+    if (repoName && typeof count === 'number' && count > 0) {
+      byRepo[repoName] = Math.max(byRepo[repoName] ?? 0, Math.floor(count))
+      if (fullName)
+        byRepoFullName[repoName] = fullName
+    }
+  }
+
+  return {
+    login,
+    date: dateKey,
+    totalCommits,
+    byRepo,
+    ...(Object.keys(byRepoFullName).length > 0 ? { byRepoFullName } : {}),
+    fetchedAt: now,
+  }
+}
+
+export async function fetchBuddyGitHubCommitsToday(options: {
+  login?: string
+  token?: string | null
+  now?: number
+  fetchImpl?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>
+} = {}): Promise<GitHubCommitsSnapshot | null> {
+  if (process.env.BUDDY_DISABLE_GITHUB === '1')
+    return null
+
+  const login = resolveBuddyGitHubLogin(options.login)
+  const token = options.token !== undefined ? options.token : resolveBuddyGitHubToken(login)
+  if (!token)
+    return null
+
+  const now = options.now ?? Date.now()
+  const { dateKey, from, to } = localDayBoundsIso(now)
+  const doFetch = options.fetchImpl ?? fetch
+
+  try {
+    const res = await doFetch(GITHUB_GRAPHQL_URL, {
+      method: 'POST',
+      headers: {
+        'authorization': `Bearer ${token}`,
+        'content-type': 'application/json',
+        'user-agent': 'stacksjs-buddy',
+      },
+      body: JSON.stringify({
+        query: DAILY_COMMITS_QUERY,
+        variables: { login, from, to },
+      }),
+      signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
+    })
+
+    if (!res.ok)
+      return null
+
+    const body = await res.json() as GraphQLCommitsResponse
+    return parseBuddyGitHubCommitsResponse(body, login, dateKey, now)
+  }
+  catch {
+    return null
+  }
 }
 
 export function shortenHomePath(dirPath: string): string {
@@ -831,14 +1020,18 @@ interface WorkdayRow {
 
 export interface BuddiesBoardStoreOptions {
   inspectGit?: (dir: string, now: Date) => GitWorkspaceInspection
+  syncGitHubCommits?: () => Promise<GitHubCommitsSnapshot | null>
+  githubPollIntervalMs?: number
 }
 
 export class BuddiesBoardStore {
   private readonly inspectGitFn: (dir: string, now: Date) => GitWorkspaceInspection
+  private readonly syncGitHubFn: () => Promise<GitHubCommitsSnapshot | null>
   private readonly gitCache = new Map<string, { inspectedAt: number, info: GitWorkspaceInspection }>()
 
   constructor(private readonly db: Database, options: BuddiesBoardStoreOptions = {}) {
     this.inspectGitFn = options.inspectGit ?? ((dir, now) => inspectBuddyGitWorkspace(dir, now))
+    this.syncGitHubFn = options.syncGitHubCommits ?? (() => fetchBuddyGitHubCommitsToday())
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS harness_buddies_external (
         id TEXT PRIMARY KEY,
@@ -917,6 +1110,15 @@ export class BuddiesBoardStore {
         app TEXT NOT NULL,
         model TEXT NOT NULL,
         summary TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS harness_buddies_github_commits (
+        date TEXT PRIMARY KEY,
+        login TEXT NOT NULL,
+        total_commits INTEGER NOT NULL DEFAULT 0,
+        by_repo_json TEXT NOT NULL DEFAULT '{}',
+        by_repo_full_name_json TEXT NOT NULL DEFAULT '{}',
+        fetched_at INTEGER NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS harness_buddies_meta (
@@ -1093,6 +1295,72 @@ export class BuddiesBoardStore {
         map.set(row.repo_key, { repoName: row.repo_name, commits: row.commits })
     }
     return map
+  }
+
+  saveGitHubCommitsSnapshot(snapshot: GitHubCommitsSnapshot): void {
+    this.db.query(`
+      INSERT INTO harness_buddies_github_commits (
+        date, login, total_commits, by_repo_json, by_repo_full_name_json, fetched_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(date) DO UPDATE SET
+        login = excluded.login,
+        total_commits = excluded.total_commits,
+        by_repo_json = excluded.by_repo_json,
+        by_repo_full_name_json = excluded.by_repo_full_name_json,
+        fetched_at = excluded.fetched_at
+    `).run(
+      snapshot.date,
+      snapshot.login,
+      Math.max(0, Math.floor(snapshot.totalCommits)),
+      JSON.stringify(snapshot.byRepo),
+      JSON.stringify(snapshot.byRepoFullName ?? {}),
+      snapshot.fetchedAt,
+    )
+  }
+
+  readGitHubCommitsSnapshot(now = Date.now()): GitHubCommitsSnapshot | null {
+    const today = localDateKey(now)
+    const row = this.db.query<{
+      date: string
+      login: string
+      total_commits: number
+      by_repo_json: string
+      by_repo_full_name_json: string
+      fetched_at: number
+    }, [string]>(
+      'SELECT date, login, total_commits, by_repo_json, by_repo_full_name_json, fetched_at FROM harness_buddies_github_commits WHERE date = ?',
+    ).get(today)
+    if (!row) return null
+    try {
+      const byRepo = JSON.parse(row.by_repo_json) as Record<string, number>
+      const byRepoFullName = JSON.parse(row.by_repo_full_name_json) as Record<string, string>
+      return {
+        date: row.date,
+        login: row.login,
+        totalCommits: Math.max(0, Math.floor(row.total_commits)),
+        byRepo: byRepo && typeof byRepo === 'object' ? byRepo : {},
+        ...(byRepoFullName && typeof byRepoFullName === 'object' && Object.keys(byRepoFullName).length > 0
+          ? { byRepoFullName }
+          : {}),
+        fetchedAt: row.fetched_at,
+      }
+    }
+    catch {
+      return null
+    }
+  }
+
+  async syncGitHubCommitsToday(): Promise<GitHubCommitsSnapshot | null> {
+    try {
+      const snapshot = await this.syncGitHubFn()
+      if (!snapshot) return null
+      this.saveGitHubCommitsSnapshot(snapshot)
+      return snapshot
+    }
+    catch {
+      return null
+    }
   }
 
   listNotes(): OverseerNote[] {
@@ -1902,7 +2170,15 @@ export class BuddiesBoardStore {
       return card
     })
 
-    const buddies = [...nativeCards, ...externalCards]
+    const githubSnapshot = this.readGitHubCommitsSnapshot(now)
+
+    const buddies = [...nativeCards, ...externalCards].map((buddy) => {
+      if (!githubSnapshot) return buddy
+      const ghCount = githubSnapshot.byRepo[buddy.app.trim().toLowerCase()] ?? 0
+      if (ghCount > buddy.commitsToday)
+        return { ...buddy, commitsToday: ghCount }
+      return buddy
+    })
 
     // Float buddies with an Overseer suggestion to the top within the same lane
     buddies.sort((a, b) => {
@@ -1944,18 +2220,37 @@ export class BuddiesBoardStore {
       }
     }
 
-    const repoMerged = new Map<string, number>()
-    for (const entry of commitsByKey.values()) {
-      if (entry.commits <= 0) continue
-      const key = entry.repoName.trim().toLowerCase()
-      repoMerged.set(key, Math.max(repoMerged.get(key) ?? 0, entry.commits))
+    const commitsByRepo: RepoCommitBreakdown[] = []
+    let commitsToday = 0
+    let commitsSource: 'github' | 'local' = 'local'
+
+    if (githubSnapshot) {
+      commitsSource = 'github'
+      for (const [repoKey, count] of Object.entries(githubSnapshot.byRepo)) {
+        if (typeof count === 'number' && count > 0) {
+          const fullName = githubSnapshot.byRepoFullName?.[repoKey]
+          commitsByRepo.push({
+            repo: repoKey,
+            ...(fullName ? { fullName } : {}),
+            commits: Math.floor(count),
+          })
+        }
+      }
+      commitsToday = githubSnapshot.totalCommits
+    }
+    else {
+      const repoMerged = new Map<string, number>()
+      for (const entry of commitsByKey.values()) {
+        if (entry.commits <= 0) continue
+        const key = entry.repoName.trim().toLowerCase()
+        repoMerged.set(key, Math.max(repoMerged.get(key) ?? 0, entry.commits))
+      }
+      for (const [repo, commits] of repoMerged.entries())
+        commitsByRepo.push({ repo, commits })
+      commitsToday = commitsByRepo.reduce((sum, item) => sum + item.commits, 0)
     }
 
-    const commitsByRepo: RepoCommitBreakdown[] = [...repoMerged.entries()]
-      .map(([repo, commits]) => ({ repo, commits }))
-      .sort((a, b) => (b.commits - a.commits) || a.repo.localeCompare(b.repo))
-
-    const commitsToday = commitsByRepo.reduce((sum, item) => sum + item.commits, 0)
+    commitsByRepo.sort((a, b) => (b.commits - a.commits) || a.repo.localeCompare(b.repo))
 
     return {
       buddies,
@@ -1973,6 +2268,8 @@ export class BuddiesBoardStore {
         cli,
         done,
         commitsToday,
+        commitsSource,
+        ...(githubSnapshot ? { githubLogin: githubSnapshot.login } : {}),
         suggestionsReady,
         authorWarnings,
       },

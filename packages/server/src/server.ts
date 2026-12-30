@@ -396,6 +396,21 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const mcpIntegrations = new McpIntegrationStores(databasePath)
   const operationStores = new OperationStores(databasePath, { buddies: options.buddies })
   const buddiesHub = new BuddiesSseHub()
+  const buddiesGitHubPollMs = options.buddies?.githubPollIntervalMs
+    ?? (port !== 0 && process.env.BUDDY_DISABLE_GITHUB !== '1' ? 60_000 : 0)
+  let buddiesGitHubTimer: ReturnType<typeof setInterval> | null = null
+  if (buddiesGitHubPollMs > 0) {
+    const syncBuddiesGitHub = () => {
+      void operationStores.buddies.syncGitHubCommitsToday().then((snapshot) => {
+        if (snapshot && !closing)
+          buddiesHub.broadcast(profileId => operationStores.buddies.buildBoardState(engine.current, { profileId }))
+      }).catch(() => {})
+    }
+    syncBuddiesGitHub()
+    buddiesGitHubTimer = setInterval(syncBuddiesGitHub, buddiesGitHubPollMs)
+    if (typeof buddiesGitHubTimer === 'object' && 'unref' in buddiesGitHubTimer)
+      buddiesGitHubTimer.unref()
+  }
   const projectTools = new ProjectTools({ directory: resolve(databasePath + '.harness-runs'), state: () => engine.current, ...options.projectTools })
   const searchHosts = new SearchHosts(resolve(databasePath + '.harness-secrets', 'search-hosts'))
   const settlementAbort = new AbortController()
@@ -5332,6 +5347,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       clearTimeout(maintenanceTimer)
       clearTimeout(settlementRetry)
       clearInterval(composerStashTimer)
+      if (buddiesGitHubTimer) {
+        clearInterval(buddiesGitHubTimer)
+        buddiesGitHubTimer = null
+      }
       pullRequestWatcher.close()
       milestones.close()
       buddiesHub.closeAll()
