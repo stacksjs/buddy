@@ -144,6 +144,7 @@ try {
   await editorInput.press('Control+2')
   await files.getByRole('heading', { name: 'beta.ts', exact: true }).waitFor()
   await files.getByRole('button', { name: 'Edit', exact: true }).click()
+  await codeEditor.locator('[data-workspace-file-text]:focus').waitFor()
   await editorInput.fill('export const count = 2\nexport const doubled = count * 2\n')
   await files.locator('[data-workspace-tab-item][data-dirty="true"] [data-tab-path="src/beta.ts"]').waitFor()
 

@@ -11105,11 +11105,12 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       const text = draft.text
       const gitDiff = preview?.gitDiff ?? null
       if (workspaceCodeEditor) {
+        const line = workspaceCodeEditorLine
+        workspaceCodeEditorLine = 0
+        workspaceCodeEditor.openDocument(selected, text, gitDiff, line)
         void nextTick(() => {
           if (!workspaceCodeEditor || !workspaceFileDraft() || workspaceFileSelected() !== selected) return
-          const line = workspaceCodeEditorLine
-          workspaceCodeEditorLine = 0
-          workspaceCodeEditor.openDocument(selected, workspaceFileDraft().text, workspaceFilePreview()?.gitDiff ?? null, line)
+          workspaceCodeEditor.relayout()
         })
       }
       else {
@@ -11211,13 +11212,18 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     workspaceFileMode.set('source')
     workspaceFileNotice.set('')
     workspaceFilesController?.edit()
+    const initialDraft = workspaceFileDraft()
+    const initialSelected = workspaceFileSelected()
+    if (workspaceCodeEditor && initialDraft && initialSelected) {
+      workspaceCodeEditorLine = 0
+      workspaceCodeEditor.openDocument(initialSelected, initialDraft.text, workspaceFilePreview()?.gitDiff ?? null, line)
+    }
     void nextTick(() => {
       const draft = workspaceFileDraft()
       const selected = workspaceFileSelected()
       if (!draft) return
       if (workspaceCodeEditor) {
-        workspaceCodeEditorLine = 0
-        workspaceCodeEditor.openDocument(selected, draft.text, workspaceFilePreview()?.gitDiff ?? null, line)
+        workspaceCodeEditor.relayout()
         workspaceCodeEditor.focus()
         return
       }
