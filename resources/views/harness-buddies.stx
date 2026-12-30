@@ -87,8 +87,15 @@ const copiedId = state('')
 const workdayCopied = state(false)
 const commitsCopied = state(false)
 const runningBuddyId = state('')
+const syncingCommits = state(false)
 const actionBanner = state(null)
 const actionError = state('')
+
+// Inline suggestion authoring state on Done cards
+const suggestBuddyId = state('')
+const suggestSummary = state('')
+const suggestPrompt = state('')
+const suggestSaving = state(false)
 
 // Overseer note composer state
 const noteComposerOpen = state(false)
@@ -196,6 +203,17 @@ const commitBreakdown = derived(() => {
     barPct: Math.max(6, Math.round((item.commits / top) * 100)),
     sharePct: Math.max(1, Math.round((item.commits / total) * 100)),
   }))
+})
+const commitsRemainder = derived(() => {
+  const list = Array.isArray(board().commitsByRepo) ? board().commitsByRepo : []
+  const listed = list.reduce((sum, item) => sum + item.commits, 0)
+  return Math.max(0, commitsToday() - listed)
+})
+const commitsSourceLabel = derived(() => {
+  const totals = board().totals
+  if (totals?.commitsSource === 'github' && totals?.githubLogin)
+    return 'Live from GitHub @' + totals.githubLogin + ' today'
+  return 'Local git daily commit ledger across workspaces'
 })
 
 function profileQuerySuffix() {
@@ -372,6 +390,103 @@ async function runSuggestion(buddy) {
     actionError.set('Network error while dispatching suggestion.')
   }
   runningBuddyId.set('')
+}
+
+function openSuggestForm(buddy) {
+  if (!buddy) return
+  suggestBuddyId.set(buddy.id)
+  suggestSummary.set('')
+  suggestPrompt.set('')
+}
+
+function closeSuggestForm() {
+  suggestBuddyId.set('')
+  suggestSummary.set('')
+  suggestPrompt.set('')
+}
+
+async function submitSuggestion(buddy) {
+  const summary = suggestSummary().trim()
+  const prompt = suggestPrompt().trim()
+  if (!buddy || !summary || !prompt || suggestSaving()) return
+  suggestSaving.set(true)
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/suggestions', {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        buddyId: buddy.id,
+        summary,
+        prompt,
+        author: 'Overseer',
+      }),
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && data?.ok) {
+      closeSuggestForm()
+      showBanner('Queued suggestion on ' + buddy.title + '.')
+      void refreshBoard()
+    }
+    else {
+      actionError.set(data?.error || 'Could not queue suggestion.')
+    }
+  }
+  catch {
+    actionError.set('Could not queue suggestion.')
+  }
+  suggestSaving.set(false)
+}
+
+async function dismissSuggestion(buddy) {
+  if (!buddy) return
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/suggestions/' + encodeURIComponent(buddy.id) + profileQuerySuffix(), {
+      method: 'DELETE',
+      mode: 'same-origin',
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && data?.board) {
+      applyBoardSnapshot(data.board)
+      if (promptBuddyId() === buddy.id) closePromptModal()
+    }
+    else if (!response.ok) {
+      actionError.set(data?.error || 'Could not dismiss suggestion.')
+    }
+  }
+  catch {
+    actionError.set('Could not dismiss suggestion.')
+  }
+}
+
+async function syncGitHubCommits() {
+  if (syncingCommits()) return
+  syncingCommits.set(true)
+  actionError.set('')
+  try {
+    const response = await fetch('/api/buddies/commits/sync' + profileQuerySuffix(), {
+      method: 'POST',
+      mode: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    const data = await response.json().catch(() => null)
+    if (response.ok && data?.ok) {
+      void refreshBoard()
+      showBanner(data.synced
+        ? 'Synced live GitHub commits (' + (data.totals?.commitsToday ?? 0) + ' today).'
+        : 'GitHub sync unavailable; showing local commit ledger.')
+    }
+    else {
+      actionError.set(data?.error || 'Could not sync GitHub commits.')
+    }
+  }
+  catch {
+    actionError.set('Could not sync GitHub commits.')
+  }
+  syncingCommits.set(false)
 }
 
 async function removeExternalBuddy(buddy) {
@@ -1148,6 +1263,16 @@ onUnmounted(() => {
 
               <div class="flex gap-2.5 items-center whitespace-nowrap">
                 <span :text="'Updated ' + formatAge(buddy.updatedAt, clockNow())"></span>
+                <button
+                  :if="buddy.lane === 'done' && !buddy.suggestion && suggestBuddyId() !== buddy.id"
+                  type="button"
+                  data-open-suggest-form="true"
+                  class="flex gap-1 items-center px-2.5 py-1 font-semibold text-xs rounded-full buddies-btn buddies-chip-ai"
+                  @click="openSuggestForm(buddy)"
+                >
+                  <span class="text-xs i-hugeicons-sparkles" aria-hidden="true"></span>
+                  <span>Queue suggestion</span>
+                </button>
                 <a
                   :if="buddy.source === 'native' && buddy.threadHref"
                   :href="buddy.threadHref"
@@ -1162,6 +1287,54 @@ onUnmounted(() => {
                 >Leave board</button>
               </div>
             </div>
+
+            <form
+              :if="suggestBuddyId() === buddy.id && !buddy.suggestion"
+              data-suggest-form="true"
+              class="flex flex-col gap-2.5 p-4 rounded-2xl buddies-suggestion-well"
+              @submit.prevent="submitSuggestion(buddy)"
+            >
+              <div class="flex gap-2 items-center justify-between">
+                <span class="flex gap-1.5 items-center font-semibold text-xs buddies-ink-ai">
+                  <span class="text-sm i-hugeicons-sparkles" aria-hidden="true"></span>
+                  <span>Queue Overseer next prompt</span>
+                </span>
+                <button
+                  type="button"
+                  class="px-2.5 py-1 font-medium text-xs rounded-full buddies-btn buddies-chip"
+                  @click="closeSuggestForm()"
+                >Cancel</button>
+              </div>
+              <input
+                type="text"
+                aria-label="Suggestion summary"
+                placeholder="Short 1-line summary (e.g. Run dark-mode contrast audit)"
+                :value="suggestSummary()"
+                @input="suggestSummary.set($event.target.value)"
+                required
+                class="px-3 min-h-9 text-xs rounded-xl buddies-input"
+              >
+              <textarea
+                aria-label="Suggestion prompt"
+                rows="3"
+                placeholder="Full next prompt to run or copy into this buddy..."
+                :value="suggestPrompt()"
+                @input="suggestPrompt.set($event.target.value)"
+                required
+                class="px-3 py-2 text-xs rounded-xl buddies-input"
+              ></textarea>
+              <div class="flex gap-2 justify-end">
+                <button
+                  type="submit"
+                  data-submit-suggestion="true"
+                  :disabled="suggestSaving()"
+                  class="flex gap-1.5 items-center px-3.5 min-h-9 font-semibold text-xs rounded-full buddies-btn-primary"
+                >
+                  <span class="text-xs i-hugeicons-sparkles" aria-hidden="true"></span>
+                  <span :text="suggestSaving() ? 'Saving...' : 'Save suggestion'">Save suggestion</span>
+                </button>
+              </div>
+            </form>
 
             <div
               :if="buddy.suggestion"
@@ -1213,6 +1386,17 @@ onUnmounted(() => {
                     aria-hidden="true"
                   ></span>
                   <span :text="copiedId() === buddy.id ? 'Copied prompt' : 'Copy prompt'">Copy prompt</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-dismiss-suggestion="true"
+                  aria-label="Dismiss suggestion"
+                  title="Dismiss suggestion"
+                  class="flex items-center justify-center size-9 rounded-full buddies-btn buddies-chip"
+                  @click="dismissSuggestion(buddy)"
+                >
+                  <span class="text-xs i-hugeicons-cancel-01" aria-hidden="true"></span>
                 </button>
               </div>
             </div>
@@ -1921,11 +2105,22 @@ onUnmounted(() => {
               <span class="px-2.5 py-0.5 font-semibold tabular-nums text-xs whitespace-nowrap rounded-full buddies-chip-strong" :text="commitsToday() + (commitsToday() === 1 ? ' commit' : ' commits')">0 commits</span>
               <span class="px-2.5 py-0.5 font-medium tabular-nums text-xs whitespace-nowrap rounded-full buddies-chip" :text="commitBreakdown().length + (commitBreakdown().length === 1 ? ' repo' : ' repos')">0 repos</span>
             </div>
-            <p class="m-0 mt-0.5 text-xs buddies-ink-muted">Local git daily commit ledger across workspaces</p>
+            <p class="m-0 mt-0.5 text-xs buddies-ink-muted" :text="commitsSourceLabel()"></p>
           </div>
         </div>
 
-        <div class="flex gap-2 items-center shrink-0">
+        <div class="flex flex-wrap gap-2 items-center shrink-0">
+          <button
+            type="button"
+            data-sync-github="true"
+            class="flex gap-1.5 items-center px-3 min-h-9 font-semibold text-xs whitespace-nowrap rounded-full buddies-btn buddies-chip-active"
+            :disabled="syncingCommits()"
+            @click="syncGitHubCommits()"
+          >
+            <span class="text-sm i-hugeicons-refresh" aria-hidden="true"></span>
+            <span :text="syncingCommits() ? 'Syncing...' : 'Sync GitHub'">Sync GitHub</span>
+          </button>
+
           <button
             :if="commitBreakdown().length > 0"
             type="button"
@@ -1964,7 +2159,14 @@ onUnmounted(() => {
             <div class="flex gap-3 items-center justify-between min-w-0">
               <div class="flex gap-2.5 items-center min-w-0">
                 <span class="flex items-center justify-center shrink-0 h-6 w-6 font-semibold tabular-nums text-xs rounded-full buddies-chip" :text="item.rank"></span>
-                <span class="font-semibold text-sm truncate buddies-ink-primary" :text="item.repo"></span>
+                <div class="flex flex-wrap gap-x-2 gap-y-0.5 items-baseline min-w-0">
+                  <span class="font-semibold text-sm truncate buddies-ink-primary" :text="item.repo"></span>
+                  <span
+                    :if="item.fullName && item.fullName.toLowerCase() !== item.repo.toLowerCase()"
+                    class="text-xs truncate buddies-ink-muted buddies-mono"
+                    :text="item.fullName"
+                  ></span>
+                </div>
               </div>
               <div class="flex gap-2 items-center shrink-0 tabular-nums">
                 <span class="text-xs buddies-ink-muted" :text="item.sharePct + '%'"></span>
@@ -1976,6 +2178,14 @@ onUnmounted(() => {
             </div>
           </li>
         </ol>
+
+        <div
+          :if="commitsRemainder() > 0"
+          class="flex gap-2 items-center justify-between px-3.5 py-2.5 text-xs rounded-2xl buddies-ink-muted buddies-well"
+        >
+          <span>Other or restricted GitHub contributions not listed per repository</span>
+          <span class="font-semibold tabular-nums buddies-ink-secondary" :text="'+' + commitsRemainder()"></span>
+        </div>
       </div>
     </div>
   </div>

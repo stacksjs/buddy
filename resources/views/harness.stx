@@ -375,7 +375,28 @@ defineClientPayload({
           <span class="inline-block size-4 i-hugeicons-message-multiple-01" aria-hidden="true"></span>Threads
         </a>
         <a data-navigation-buddies href="/buddies?profile={{ activeProfile }}" :href="'/buddies?profile=' + visibleProfile()" class="duration-150 ease-in-out transition-colors harness-nav-search">
-          <span class="inline-block size-4 i-hugeicons-user-group" aria-hidden="true"></span>Buddies
+          <span class="inline-block size-4 i-hugeicons-user-group" aria-hidden="true"></span>
+          <span>Buddies</span>
+          <span class="flex gap-1 items-center ml-auto">
+            <span
+              data-buddies-nav-urgent
+              hidden
+              :hidden="buddiesUrgentCount() <= 0"
+              :title="buddiesUrgentCount() + (buddiesUrgentCount() === 1 ? ' urgent buddy waiting' : ' urgent buddies waiting')"
+              class="px-1.5 py-0.5 font-semibold leading-none tabular-nums text-[11px] text-rose-700 dark:text-rose-200 bg-rose-500/15 dark:bg-rose-400/20 rounded-full"
+              :text="buddiesUrgentCount()"
+            ></span>
+            <span
+              data-buddies-nav-suggestions
+              hidden
+              :hidden="buddiesSuggestionsCount() <= 0"
+              :title="buddiesSuggestionsCount() + (buddiesSuggestionsCount() === 1 ? ' Overseer suggestion ready' : ' Overseer suggestions ready')"
+              class="inline-flex gap-0.5 items-center px-1.5 py-0.5 font-semibold leading-none tabular-nums text-[11px] text-violet-700 dark:text-violet-200 bg-violet-500/15 dark:bg-violet-400/20 rounded-full"
+            >
+              <span class="size-3 i-hugeicons-sparkles" aria-hidden="true"></span>
+              <span :text="buddiesSuggestionsCount()"></span>
+            </span>
+          </span>
         </a>
         @if(projectCloneAllowed)
           <div data-navigation-pairs>
@@ -2450,6 +2471,8 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const hostHealthSeverity = state('')
   const triageNextHref = state('')
   const triageTooltip = state('Next thread needing attention')
+  const buddiesUrgentCount = state(0)
+  const buddiesSuggestionsCount = state(0)
   const composerToolsReady = state(false)
   const promptSuggestions = derived(() => {
     const turnId = liveTurns().at(-1)?.id || lastTurnId
@@ -13303,7 +13326,12 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     const query = new URLSearchParams()
     if (Number(activeProfile)) query.set('profile', String(activeProfile))
     if (Number(activeSessionId)) query.set('exclude', String(activeSessionId))
-    const [health, triage] = await Promise.all([readHeaderStatus('/api/host/health'), readHeaderStatus('/api/triage?' + query)])
+    const buddiesQuery = Number(activeProfile) ? '?profile=' + encodeURIComponent(String(activeProfile)) : ''
+    const [health, triage, buddiesSummary] = await Promise.all([
+      readHeaderStatus('/api/host/health'),
+      readHeaderStatus('/api/triage?' + query),
+      readHeaderStatus('/api/buddies/summary' + buddiesQuery),
+    ])
     if (health) {
       const worst = health.warnings.find(item => item.severity === 'critical') || health.warnings[0]
       hostHealthSeverity.set(worst?.severity || '')
@@ -13314,6 +13342,10 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       const next = triage.nextItem
       triageNextHref.set(next?.href || '')
       triageTooltip.set(next ? 'Go to ' + next.title + ': ' + next.summary : '')
+    }
+    if (buddiesSummary?.totals) {
+      buddiesUrgentCount.set(Number(buddiesSummary.totals.urgent) || 0)
+      buddiesSuggestionsCount.set(Number(buddiesSummary.totals.suggestionsReady) || 0)
     }
   }
   useInterval(() => void refreshHeaderStatus(), 60_000)
