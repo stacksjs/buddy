@@ -62,6 +62,7 @@ import { probeLinearAccount } from './linear-issues'
 import { respondIssueTrackers } from './issue-tracker-accounts-http'
 import { splitCommandLine } from './browser-mcp-servers'
 import { buildClientCodec, buildNativeProbe } from './client-bundle'
+import { CODE_EDITOR_ASSET, respondCodeEditorAsset } from './code-editor-asset'
 import { PreviewBrowser, PreviewBrowserError, previewBrowserDestination } from './preview-browser'
 import { parsePreviewBrowserInput, parsePreviewBrowserSize } from './preview-browser-input'
 import { PreviewBrowserProfiles, PreviewProfileError } from './preview-browser-profiles'
@@ -119,7 +120,7 @@ import { organizeThreads, threadsResult, threadsWorkspace, type ThreadsResult } 
 import { ThreadMessageIndex } from './thread-message-index'
 import { respondWorkspaceEditor } from './workspace-editors'
 import { createWorkspaceFileSearch } from './workspace-file-search'
-import { respondWorkspaceFile, saveWorkspaceFile } from './workspace-files'
+import { createWorkspaceFile, respondWorkspaceFile, saveWorkspaceFile } from './workspace-files'
 import { threadSidebarLayout } from './thread-sidebar'
 import type { ThreadAttention, ThreadAttentionBatch } from './thread-attention'
 import { recoverThreadAttention, threadAttention, threadAttentionEventTypes } from './thread-attention'
@@ -3962,6 +3963,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       // Shared page assets. Checked before the page routes because their
       // paths are fixed and a render must never shadow them.
       if (url.pathname === TRANSCRIPT_HIGHLIGHT_WORKER) return respondTranscriptHighlightWorker(request)
+      if (url.pathname === CODE_EDITOR_ASSET) return respondCodeEditorAsset(request)
       // A page kept open across a host restart may request its old URL before
       // the first HTML navigation. Content addressing still checks the build.
       if (/^\/_stx\/(?:codec\.[0-9a-f]{1,8}|native-probe\.[0-9a-f]{16})\.js$/u.test(url.pathname))
@@ -4068,7 +4070,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         return response.catch(() => Response.json({ error: 'Could not read workspace files.' }, { status: 503, headers }))
       }
 
-      if (request.method === 'PUT' && url.pathname === '/workspace-files/content') {
+      if ((request.method === 'PUT' || request.method === 'POST') && url.pathname === '/workspace-files/content') {
         const headers = { 'cache-control': 'private, no-store' }
         const origin = request.headers.get('origin')
         const site = request.headers.get('sec-fetch-site')
@@ -4077,7 +4079,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return new Response(null, { status: 403, headers })
         const root = await workspaceFileRoot(url.searchParams)
         if (!root) return Response.json({ error: 'Workspace files are unavailable.' }, { status: 404, headers })
-        return saveWorkspaceFile(root, url, request)
+        return request.method === 'POST' ? createWorkspaceFile(root, url, request) : saveWorkspaceFile(root, url, request)
       }
 
       if (url.pathname === '/threads') {

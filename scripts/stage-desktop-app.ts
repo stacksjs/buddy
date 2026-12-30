@@ -11,6 +11,7 @@ import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { Database } from 'bun:sqlite'
 import { bundleClientCodec, CLIENT_CODEC } from '../packages/server/src/client-bundle'
+import { bundleCodeEditor, CODE_EDITOR_BUNDLE } from '../packages/server/src/code-editor-asset'
 import { noticeFile } from '../packages/server/src/open-source-licenses'
 import { bundleHighlightWorker, HIGHLIGHT_WORKER } from '../packages/server/src/transcript-highlight-asset'
 
@@ -230,7 +231,7 @@ for (const path of readdirSync(bundle)) {
   if (readFileSync(join(bundle, path), 'utf8').includes(root)) throw new Error(`${path} names a folder that only exists on this computer.`)
 }
 cpSync(join(root, 'packages/server/src/pty-shim.c'), join(bundle, 'pty-shim.c'))
-for (const [name, contents] of [[CLIENT_CODEC, await bundleClientCodec()], [HIGHLIGHT_WORKER, await bundleHighlightWorker()]] as const) {
+for (const [name, contents] of [[CLIENT_CODEC, await bundleClientCodec()], [HIGHLIGHT_WORKER, await bundleHighlightWorker()], [CODE_EDITOR_BUNDLE, await bundleCodeEditor()]] as const) {
   if (!contents) throw new Error(`${name} could not be built.`)
   writeFileSync(join(bundle, name), contents)
 }

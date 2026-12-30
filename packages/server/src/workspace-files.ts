@@ -1,12 +1,14 @@
 import type { FileHandle } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { open, opendir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, open, opendir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { terminalLinkUrl } from '@harness/ansi'
+import { workspaceGitEnvironment } from './git-environment'
 import { decodeText } from './legacy-text'
 import { readRepositoryInput } from './repository-commit'
 import { MAX_DOCUMENT_BYTES, renderWorkspaceDocument, rendersAsDocument } from './workspace-file-rendering'
@@ -17,10 +19,23 @@ const DIRECTORY_PAGE = 200
 const DIRECTORY_LIMIT = 25_000
 const headers = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }
 
+export type WorkspaceFileGitStatus = 'M' | 'A' | '?'
+
+export interface WorkspaceFileGitDiff {
+  status: 'clean' | 'modified' | 'added' | 'untracked'
+  /** 1-based line numbers added relative to HEAD. */
+  added: number[]
+  /** 1-based line numbers modified relative to HEAD. */
+  modified: number[]
+  /** 1-based line numbers after which lines were deleted (0 means before line 1). */
+  deleted: number[]
+}
+
 export interface WorkspaceFileEntry {
   path: string
   name: string
   kind: 'directory' | 'file'
+  gitStatus?: WorkspaceFileGitStatus
 }
 
 export interface WorkspaceFilePreview {
@@ -33,6 +48,8 @@ export interface WorkspaceFilePreview {
   rendered?: boolean
   /** Names these exact bytes. Present when the file can be edited here. */
   version?: string
+  /** Line-level git diff gutter markers relative to HEAD, when inside a repository. */
+  gitDiff?: WorkspaceFileGitDiff
 }
 
 export interface WorkspaceTerminalTarget {
@@ -122,16 +139,149 @@ async function resolveTerminalTarget(workspace: string, root: string, value: str
     : { path, kind: 'file', line: target.line, column: target.line ? target.column : 0 }
 }
 
+const GIT_TIMEOUT_MS = 1500
+const GIT_OUTPUT_LIMIT = 512 * 1024
+
+function runGit(cwd: string, args: string[], timeoutMs = GIT_TIMEOUT_MS): Promise<{ ok: boolean, out: string }> {
+  return new Promise((done) => {
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn('git', ['--no-optional-locks', '-c', 'diff.autoRefreshIndex=false', ...args], {
+        cwd,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: workspaceGitEnvironment(),
+      })
+    }
+    catch {
+      done({ ok: false, out: '' })
+      return
+    }
+    const chunks: Buffer[] = []
+    let bytes = 0
+    let finished = false
+    const finish = (ok: boolean) => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      done({ ok, out: Buffer.concat(chunks).toString('utf8') })
+    }
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL') }
+      catch {}
+      finish(false)
+    }, timeoutMs)
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (bytes >= GIT_OUTPUT_LIMIT) return
+      const slice = bytes + chunk.length > GIT_OUTPUT_LIMIT ? chunk.subarray(0, GIT_OUTPUT_LIMIT - bytes) : chunk
+      bytes += slice.length
+      chunks.push(slice)
+    })
+    child.on('error', () => finish(false))
+    child.on('close', code => finish(code === 0))
+  })
+}
+
+/** Parse zero-context unified diff hunk headers into 1-based added, modified, and deleted gutter line numbers. */
+export function parseGitDiffGutter(patch: string): { added: number[], modified: number[], deleted: number[] } {
+  const added = new Set<number>()
+  const modified = new Set<number>()
+  const deleted = new Set<number>()
+  const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu
+  for (const match of patch.matchAll(hunk)) {
+    const oldCount = match[2] === undefined ? 1 : Number(match[2])
+    const newStart = Number(match[3])
+    const newCount = match[4] === undefined ? 1 : Number(match[4])
+    if (oldCount === 0 && newCount > 0) {
+      const end = Math.min(PREVIEW_LINES, newStart + newCount - 1)
+      for (let line = Math.max(1, newStart); line <= end; line++) added.add(line)
+    }
+    else if (oldCount > 0 && newCount === 0) {
+      if (newStart <= PREVIEW_LINES) deleted.add(Math.max(0, newStart))
+    }
+    else if (oldCount > 0 && newCount > 0) {
+      const changed = Math.min(oldCount, newCount)
+      const changedEnd = Math.min(PREVIEW_LINES, newStart + changed - 1)
+      for (let line = Math.max(1, newStart); line <= changedEnd; line++) modified.add(line)
+      if (newCount > oldCount) {
+        const addedEnd = Math.min(PREVIEW_LINES, newStart + newCount - 1)
+        for (let line = Math.max(1, newStart + changed); line <= addedEnd; line++) added.add(line)
+      }
+      else if (oldCount > newCount) {
+        const anchor = Math.min(PREVIEW_LINES, newStart + newCount - 1)
+        if (anchor >= 0) deleted.add(anchor)
+      }
+    }
+  }
+  const sortAsc = (set: Set<number>) => Array.from(set).sort((a, b) => a - b)
+  return { added: sortAsc(added), modified: sortAsc(modified), deleted: sortAsc(deleted) }
+}
+
+/** Read line-level git diff markers for a single workspace-confined file relative to HEAD. */
+export async function readWorkspaceFileGitDiff(root: string, relativePath: string, lineCount: number): Promise<WorkspaceFileGitDiff | undefined> {
+  if (!relativePath) return undefined
+  const statusRes = await runGit(root, ['status', '--porcelain=v1', '-z', '--', relativePath])
+  if (!statusRes.ok) return undefined
+  const entries = statusRes.out.split('\0').filter(Boolean)
+  const first = entries[0]
+  if (!first) return { status: 'clean', added: [], modified: [], deleted: [] }
+  const code = first.slice(0, 2)
+  if (code === '??' || code[0] === 'A') {
+    const count = Math.min(Math.max(0, lineCount), PREVIEW_LINES)
+    const added = Array.from({ length: count }, (_, index) => index + 1)
+    return { status: code === '??' ? 'untracked' : 'added', added, modified: [], deleted: [] }
+  }
+  let diffRes = await runGit(root, ['diff', '--no-color', '--no-ext-diff', '--unified=0', 'HEAD', '--', relativePath])
+  if (!diffRes.ok) diffRes = await runGit(root, ['diff', '--no-color', '--no-ext-diff', '--unified=0', '--cached', '--', relativePath])
+  if (!diffRes.ok) return undefined
+  const parsed = parseGitDiffGutter(diffRes.out)
+  const hasChanges = parsed.added.length > 0 || parsed.modified.length > 0 || parsed.deleted.length > 0
+  return { status: hasChanges ? 'modified' : 'clean', ...parsed }
+}
+
+async function readWorkspaceGitStatuses(root: string): Promise<Map<string, WorkspaceFileGitStatus>> {
+  const statuses = new Map<string, WorkspaceFileGitStatus>()
+  const res = await runGit(root, ['status', '--porcelain=v1', '-z', '--untracked-files=normal'], 1000)
+  if (!res.ok || !res.out) return statuses
+  const parts = res.out.split('\0')
+  for (let index = 0; index < parts.length; index++) {
+    const raw = parts[index]
+    if (!raw || raw.length < 4) continue
+    const code = raw.slice(0, 2)
+    let filePath = raw.slice(3)
+    // Renamed/copied records carry an extra NUL-separated original path next.
+    if (code[0] === 'R' || code[0] === 'C') index++
+    if (!filePath) continue
+    filePath = filePath.replace(/\/+$/u, '')
+    const badge: WorkspaceFileGitStatus = code === '??' ? '?' : code[0] === 'A' ? 'A' : 'M'
+    statuses.set(filePath, badge)
+    // Mark ancestor folders so modified files are visible when folders are collapsed.
+    const segments = filePath.split('/')
+    for (let depth = 1; depth < segments.length; depth++) {
+      const folder = segments.slice(0, depth).join('/')
+      if (!statuses.has(folder) || badge === 'M') statuses.set(folder, badge === 'M' ? 'M' : statuses.get(folder) ?? badge)
+    }
+  }
+  return statuses
+}
+
 async function listFolder(workspace: string, root: string, path: string, params: URLSearchParams): Promise<Response> {
   const folder = await resolveWorkspaceEntry(root, path)
   const handle = folder ? await opendir(folder).catch(() => null) : null
   if (!handle) return unavailable()
+  const gitStatusesPromise = readWorkspaceGitStatuses(root)
   const entries: WorkspaceFileEntry[] = []
   let inspected = 0
   for await (const entry of handle) {
     if (++inspected > DIRECTORY_LIMIT) break
     if (/^\.(?:git|hg|svn)$/iu.test(entry.name) || (!entry.isDirectory() && !entry.isFile())) continue
     entries.push({ path: path ? `${path}/${entry.name}` : entry.name, name: entry.name, kind: entry.isDirectory() ? 'directory' : 'file' })
+  }
+  const gitStatuses = await gitStatusesPromise
+  if (gitStatuses.size > 0) {
+    for (const entry of entries) {
+      const badge = gitStatuses.get(entry.path)
+      if (badge) entry.gitStatus = badge
+    }
   }
   entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.kind === 'directory' ? -1 : 1))
   const offset = Math.max(0, Math.min(DIRECTORY_LIMIT, Number.parseInt(params.get('offset') ?? '0', 10) || 0))
@@ -235,7 +385,74 @@ export async function saveWorkspaceFile(workspace: string, url: URL, request: Re
   }
   catch { return failure('Could not save this file.', 503) }
   finally { await rm(pending, { force: true }) }
-  return Response.json({ version: versionOf(next), size: next.length }, { headers })
+  const lineCount = next.toString('utf8').split('\n').length
+  const gitDiff = await readWorkspaceFileGitDiff(root, path, lineCount).catch(() => undefined)
+  return Response.json({ version: versionOf(next), size: next.length, ...(gitDiff && { gitDiff }) }, { headers })
+}
+
+/** Create a new text file strictly inside the workspace root, rejecting traversal and symlink escapes. */
+export async function createWorkspaceFile(workspace: string, url: URL, request: Request): Promise<Response> {
+  const failure = (error: string, status: number, details = {}) => Response.json({ error, ...details }, { status, headers })
+  const rawPath = (url.searchParams.get('path') ?? '').trim()
+  const root = await realpath(workspace).catch(() => null)
+  if (!root || !rawPath || rawPath.length > 4096 || rawPath.includes('\0') || rawPath.includes('\\')
+    || isAbsolute(rawPath) || rawPath.endsWith('/')) {
+    return failure('Choose a valid relative file path inside the workspace.', 400)
+  }
+  const segments = rawPath.split('/')
+  if (segments.some(part => !part || /^(?:\.{1,2}|\.git|\.hg|\.svn)$/iu.test(part))) {
+    return failure('That path is not allowed inside the workspace.', 400)
+  }
+  const input = await readRepositoryInput(request, PREVIEW_BYTES * 6 + 1024)
+  if (!input) return failure('Check the file and try again.', 400)
+  const text = input.text ?? ''
+  if (typeof text !== 'string') return failure('File contents must be text.', 400)
+  const bytes = Buffer.from(text.replace(/\r\n?/gu, '\n'), 'utf8')
+  if (!editableText(bytes)) return failure('File contents are too large or contain binary bytes.', 413)
+
+  // Verify every existing parent directory stays inside root without following symlinks outside it.
+  let current = root
+  for (const dirName of segments.slice(0, -1)) {
+    const nextDir = join(current, dirName)
+    const info = await lstat(nextDir).catch(() => null)
+    if (info) {
+      if (info.isSymbolicLink() || !info.isDirectory()) return failure('Cannot create a file through a symlink or file path.', 400)
+      const resolved = await realpath(nextDir).catch(() => null)
+      const within = resolved ? relative(root, resolved) : '..'
+      if (!resolved || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) return unavailable(404)
+      current = resolved
+    }
+    else {
+      await mkdir(nextDir, { recursive: false }).catch(() => null)
+      const resolved = await realpath(nextDir).catch(() => null)
+      const within = resolved ? relative(root, resolved) : '..'
+      if (!resolved || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) return unavailable(404)
+      current = resolved
+    }
+  }
+
+  const target = join(current, segments[segments.length - 1]!)
+  const withinTarget = relative(root, target)
+  if (!withinTarget || withinTarget === '..' || withinTarget.startsWith(`..${sep}`) || isAbsolute(withinTarget)) return unavailable(404)
+
+  const existing = await lstat(target).catch(() => null)
+  if (existing) return failure('A file or folder already exists at that path.', 409, { exists: true })
+
+  try {
+    const file = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644)
+    try {
+      await file.writeFile(bytes)
+      await file.sync()
+    }
+    finally { await file.close() }
+  }
+  catch (error: unknown) {
+    if ((error as { code?: string })?.code === 'EEXIST') return failure('A file already exists at that path.', 409, { exists: true })
+    return failure('Could not create this file.', 503)
+  }
+  const normalizedPath = segments.join('/')
+  const gitDiff = await readWorkspaceFileGitDiff(root, normalizedPath, bytes.toString('utf8').split('\n').length).catch(() => undefined)
+  return Response.json({ path: normalizedPath, version: versionOf(bytes), size: bytes.length, ...(gitDiff && { gitDiff }) }, { status: 201, headers })
 }
 
 const documentHeaders = {
@@ -290,7 +507,14 @@ export async function respondWorkspaceFile(workspace: string, url: URL, request:
     if (!info.isFile() || !checked || checked.dev !== info.dev || checked.ino !== info.ino) return unavailable()
     const download = url.pathname === '/workspace-files/download'
     const { media, preview } = download ? { media: null, preview: null } : await readFilePreview(file, path, info.size)
-    if (url.pathname === '/workspace-files/preview') return Response.json(preview, { headers })
+    if (url.pathname === '/workspace-files/preview') {
+      if (preview && (preview.kind === 'text' || preview.kind === 'html')) {
+        const lineCount = preview.text === undefined ? 0 : preview.text.split('\n').length
+        const gitDiff = await readWorkspaceFileGitDiff(root, path, lineCount).catch(() => undefined)
+        if (gitDiff) preview.gitDiff = gitDiff
+      }
+      return Response.json(preview, { headers })
+    }
     if (preview?.rendered) {
       if (preview.kind === 'html') return htmlResponse(preview.text ?? '')
       const bytes = await file.readFile()
