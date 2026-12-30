@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { respondWorkspaceFile, saveWorkspaceFile } from '../src/workspace-files'
+import { workspaceGitEnvironment } from '../src/git-environment'
+import { createWorkspaceFile, parseGitDiffGutter, readWorkspaceFileGitDiff, respondWorkspaceFile, saveWorkspaceFile } from '../src/workspace-files'
 
 let base: string
 let root: string
@@ -25,6 +27,10 @@ async function page(path: string) {
 function save(path: string, body: object) {
   const url = at('content', path)
   return saveWorkspaceFile(root, url, new Request(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+}
+function create(path: string, body: object = {}) {
+  const url = at('content', path)
+  return createWorkspaceFile(root, url, new Request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
 }
 
 describe('editing a workspace file', () => {
@@ -117,5 +123,108 @@ describe('reading a workspace file as a page', () => {
     const { response, html } = await page('bad.epub')
     expect(response.status).toBe(200)
     expect(html).toContain('could not be opened')
+  })
+})
+
+describe('creating workspace files with strict path confinement', () => {
+  it('creates nested files inside the workspace and refuses duplicates', async () => {
+    const res = await create('src/nested/new-file.ts', { text: 'export const ok = true\n' })
+    expect(res.status).toBe(201)
+    const body = await res.json()
+    expect(body).toMatchObject({ path: 'src/nested/new-file.ts', size: 23 })
+    expect(read('src/nested/new-file.ts')).toBe('export const ok = true\n')
+    expect((await preview('src/nested/new-file.ts')).version).toBe(body.version)
+
+    const duplicate = await create('src/nested/new-file.ts', { text: 'overwrite\n' })
+    expect(duplicate.status).toBe(409)
+    expect(read('src/nested/new-file.ts')).toBe('export const ok = true\n')
+  })
+
+  it('rejects traversal, vcs directories, null bytes, and symlink directory escapes', async () => {
+    const outsideDir = join(base, 'outside-dir')
+    mkdirSync(outsideDir, { recursive: true })
+    symlinkSync(outsideDir, join(root, 'symdir'))
+
+    for (const bad of ['../pwn.ts', 'src/../../pwn.ts', '/tmp/pwn.ts', '.git/hooks/pre-commit', 'a\0b.ts', 'dir/', 'symdir/pwn.ts', 'src\\win.ts']) {
+      const res = await create(bad, { text: 'nope\n' })
+      expect(res.status).toBeGreaterThanOrEqual(400)
+      expect(res.status).toBeLessThan(500)
+    }
+    expect(existsSync(join(base, 'pwn.ts'))).toBe(false)
+    expect(existsSync(join(outsideDir, 'pwn.ts'))).toBe(false)
+    expect((await create('src/bad-type.ts', { text: 123 })).status).toBe(400)
+    expect((await create('src/too-big.ts', { text: 'x'.repeat(300 * 1024) })).status).toBe(413)
+  })
+})
+
+describe('workspace file git diff gutter markers', () => {
+  it('parses unified zero-context hunks into added, modified, and deleted lines', () => {
+    const patch = [
+      '@@ -0,0 +1,2 @@',
+      '+first',
+      '+second',
+      '@@ -5 +5 @@',
+      '-old',
+      '+new',
+      '@@ -10,2 +10,4 @@',
+      '-a',
+      '-b',
+      '+a2',
+      '+b2',
+      '+c3',
+      '+d4',
+      '@@ -20,3 +19,0 @@',
+      '-x',
+      '-y',
+      '-z',
+    ].join('\n')
+    expect(parseGitDiffGutter(patch)).toEqual({
+      added: [1, 2, 12, 13],
+      modified: [5, 10, 11],
+      deleted: [19],
+    })
+  })
+
+  it('computes live git gutter markers and tree status badges against HEAD', async () => {
+    const repo = join(base, 'git-repo')
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env: workspaceGitEnvironment(), stdio: 'pipe' })
+    git('init')
+    git('config', 'user.name', 'Test User')
+    git('config', 'user.email', 'test@example.com')
+    writeFileSync(join(repo, 'src/app.ts'), 'const a = 1\nconst b = 2\nconst c = 3\n')
+    writeFileSync(join(repo, 'clean.ts'), 'export const clean = true\n')
+    git('add', '.')
+    git('commit', '-m', 'init')
+
+    // Modify line 2 and add line 4; also create an untracked file.
+    writeFileSync(join(repo, 'src/app.ts'), 'const a = 1\nconst b = 20\nconst c = 3\nconst d = 4\n')
+    writeFileSync(join(repo, 'untracked.ts'), 'export const fresh = 1\n')
+
+    const modifiedDiff = await readWorkspaceFileGitDiff(repo, 'src/app.ts', 4)
+    expect(modifiedDiff).toEqual({ status: 'modified', added: [4], modified: [2], deleted: [] })
+    expect(await readWorkspaceFileGitDiff(repo, 'clean.ts', 1)).toEqual({ status: 'clean', added: [], modified: [], deleted: [] })
+    expect(await readWorkspaceFileGitDiff(repo, 'untracked.ts', 1)).toEqual({ status: 'untracked', added: [1], modified: [], deleted: [] })
+
+    const previewUrl = at('preview', 'src/app.ts')
+    const previewJson = await (await respondWorkspaceFile(repo, previewUrl, new Request(previewUrl))).json()
+    expect(previewJson.gitDiff).toEqual({ status: 'modified', added: [4], modified: [2], deleted: [] })
+
+    const treeUrl = at('tree', '')
+    const treeJson = await (await respondWorkspaceFile(repo, treeUrl, new Request(treeUrl))).json()
+    const srcFolder = treeJson.entries.find((entry: { path: string }) => entry.path === 'src')
+    const untrackedEntry = treeJson.entries.find((entry: { path: string }) => entry.path === 'untracked.ts')
+    expect(srcFolder?.gitStatus).toBe('M')
+    expect(untrackedEntry?.gitStatus).toBe('?')
+
+    // Saving returns refreshed gitDiff immediately.
+    const saveUrl = at('content', 'src/app.ts')
+    const saveRes = await saveWorkspaceFile(repo, saveUrl, new Request(saveUrl, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'const a = 1\nconst b = 2\nconst c = 3\n', version: previewJson.version }),
+    }))
+    expect(saveRes.status).toBe(200)
+    expect((await saveRes.json()).gitDiff).toEqual({ status: 'clean', added: [], modified: [], deleted: [] })
   })
 })

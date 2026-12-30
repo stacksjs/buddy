@@ -105,6 +105,10 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/file-editor
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-code-editor.ts
+        env:
+          HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/code-editor
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-handoff-history.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/handoff-history

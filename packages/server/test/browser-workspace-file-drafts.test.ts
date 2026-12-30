@@ -1,6 +1,7 @@
 import type { WorkspaceFilesState } from '../src/browser-workspace-files'
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { createWorkspaceFiles } from '../src/browser-workspace-files'
+import { languageForFilePath } from '../src/browser-code-editor'
+import { buildOpenTabs, createWorkspaceFiles } from '../src/browser-workspace-files'
 
 const realFetch = globalThis.fetch
 const realStore = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
@@ -97,4 +98,51 @@ it('keeps what is typed while a save is running', async () => {
   expect(await files.save()).toBe(false)
   expect(state().saveError).toContain('Your text is kept')
   expect(state().draft?.text).toBe('two and more\n')
+})
+
+it('tracks multiple open tabs, disambiguated labels, dirty state, tab switching, and closing', async () => {
+  const { files, state } = pane()
+  await files.openFile('src/index.ts')
+  await files.openFile('test/index.ts')
+  await files.openFile('README.md')
+
+  expect(state().tabs.map(tab => tab.label)).toEqual(['src/index.ts', 'test/index.ts', 'README.md'])
+  expect(state().tabs.every(tab => !tab.dirty)).toBe(true)
+
+  // Editing marks only the edited tab dirty, even after switching tabs.
+  files.edit()
+  files.change('updated\n')
+  expect(files.isTabDirty('README.md')).toBe(true)
+  expect(state().tabs.find(tab => tab.path === 'README.md')?.dirty).toBe(true)
+
+  await files.switchTab(0)
+  expect(state().selected).toBe('src/index.ts')
+  expect(state().tabs.find(tab => tab.path === 'README.md')?.dirty).toBe(true)
+  expect(state().tabs.find(tab => tab.path === 'src/index.ts')?.dirty).toBe(false)
+
+  // Closing the active tab activates its neighbor.
+  const next = files.closeTab('src/index.ts')
+  expect(next).toBe('test/index.ts')
+  expect(state().tabs.map(tab => tab.path)).toEqual(['test/index.ts', 'README.md'])
+  expect(state().tabs.find(tab => tab.path === 'test/index.ts')?.label).toBe('index.ts')
+
+  // Closing a background dirty tab clears its draft.
+  files.closeTab('README.md')
+  expect(files.isTabDirty('README.md')).toBe(false)
+  expect(state().tabs.map(tab => tab.path)).toEqual(['test/index.ts'])
+})
+
+it('maps file paths to syntax languages and disambiguates duplicate tab names', () => {
+  expect(languageForFilePath('src/app.ts')).toBe('typescript')
+  expect(languageForFilePath('resources/views/harness.stx')).toBe('html')
+  expect(languageForFilePath('config/settings.json')).toBe('json')
+  expect(languageForFilePath('Dockerfile')).toBe('dockerfile')
+  expect(languageForFilePath('UNKNOWN')).toBe('plaintext')
+
+  const tabs = buildOpenTabs(['a/mod.ts', 'b/mod.ts', 'readme.md'], path => path === 'a/mod.ts', () => undefined)
+  expect(tabs).toEqual([
+    { path: 'a/mod.ts', name: 'mod.ts', label: 'a/mod.ts', dirty: true },
+    { path: 'b/mod.ts', name: 'mod.ts', label: 'b/mod.ts', dirty: false },
+    { path: 'readme.md', name: 'readme.md', label: 'readme.md', dirty: false },
+  ])
 })
