@@ -71,7 +71,7 @@ for (const path of sourceFiles('packages', 'resources', 'config', 'package.json'
   // The bundle holds the packages' code. The rest is their manifests and notices.
   if (/^packages\/[^/]+\/(?:src|test|tests)\//.test(path)) continue
   // The website this project started from and the phone app are not part of this app.
-  if (/^resources\/(?:assets|emails|native|stores|views\/(?!harness))/.test(path)) continue
+  if (/^resources\/(?:assets|emails|native|stores|views\/(?!buddy))/.test(path)) continue
   copy(path)
 }
 
@@ -130,10 +130,10 @@ function keepSource(path: string): void {
   pageModules.add(path)
   if (!existsSync(join(app, path))) copy(path)
   const source = readFileSync(join(root, path), 'utf8')
-  for (const match of source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*(['"])(\.{1,2}\/[^'"\n]+|@harness\/[^'"\n]+)\1/g)) {
+  for (const match of source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*(['"])(\.{1,2}\/[^'"\n]+|@buddy\/[^'"\n]+)\1/g)) {
     const specifier = match[2]!
     if (specifier.startsWith('@buddy/')) {
-      const [, name, subpath] = /^@harness\/([^/]+)(\/.+)?$/.exec(specifier)!
+      const [, name, subpath] = /^@buddy\/([^/]+)(\/.+)?$/.exec(specifier)!
       const entry = manifestOf(join(root, 'packages', name!)).exports?.[subpath ? `.${subpath}` : '.']
       if (!entry || subpath) throw new Error(`${path} imports ${specifier}, which the installed app cannot find.`)
       workspaces.add(name!)
@@ -153,7 +153,7 @@ for (const path of sourceFiles('resources', 'config')) {
 // Workspace packages are links in a checkout. A bundle cannot rely on links
 // surviving the copy, so each one re-exports the real file.
 for (const name of workspaces) {
-  const target = join(app, 'node_modules/@harness', name)
+  const target = join(app, 'node_modules/@buddy', name)
   const entry = join(app, 'packages', name, manifestOf(join(root, 'packages', name)).exports!['.']!)
   mkdirSync(target, { recursive: true })
   writeFileSync(join(target, 'index.ts'), `export * from ${JSON.stringify(relative(target, entry))}\n`)
