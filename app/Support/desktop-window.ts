@@ -86,6 +86,20 @@ function openWindow(craftBin: string, args: string[]) {
   return { exited, close, wasInterrupted: () => interrupted }
 }
 
+/**
+ * Make the window's first page while the window is still opening, so what only
+ * the first one needs is ready when the window asks. Returns whether it was
+ * made. The window makes the page itself when this could not.
+ */
+export async function prepareFirstPage(address: string, token?: string): Promise<boolean> {
+  try {
+    const page = await fetch(address, token ? { headers: { authorization: `Bearer ${token}` } } : undefined)
+    await page.arrayBuffer()
+    return page.ok
+  }
+  catch { return false }
+}
+
 // Craft reserves this result for the configured native menu action.
 const returnFromRemote = 42
 
@@ -368,6 +382,7 @@ export async function runDesktopWindow(options: DesktopWindowOptions): Promise<n
     // The window authenticates through a one-time token in the URL; the
     // server swaps it for a cookie and redirects, so it does not linger.
     window = openLocalWindow(craftBin, access ? `${landing}?token=${access.localToken}` : landing, dimensions, options.tray === true)
+    void prepareFirstPage(landing, access?.localToken)
     let code: number
     try {
       code = await window.exited
