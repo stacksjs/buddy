@@ -9,6 +9,8 @@ export interface ThreadNavigation {
   autoSettle?: 'never' | null
   archivedAt?: number | null
   snoozedUntil?: number | null
+  /** The last turn someone has seen the end of. Null once the thread is marked as unread. */
+  readTurnId?: number | null
 }
 
 export type ThreadDrop = {
@@ -24,7 +26,7 @@ export type ThreadOrganizationAction =
   | { action: 'reorder-pin', targetSessionId: number, placement: 'before' | 'after' }
   | ({ action: 'drop' } & ThreadDrop)
   | { action: 'undo', sourceCommandId: string }
-  | { action: 'pin' | 'unpin' | 'settle' | 'unsettle' | 'archive' | 'restore' | 'wake' }
+  | { action: 'pin' | 'unpin' | 'settle' | 'unsettle' | 'archive' | 'restore' | 'wake' | 'read' | 'unread' }
 
 export type ThreadPlacement = Pick<ThreadNavigation, typeof threadPlacementKeys[number]>
 

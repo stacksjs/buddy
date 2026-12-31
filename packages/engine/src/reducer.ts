@@ -9,7 +9,7 @@
 import { acceptedIssueProjects } from '@buddy/contract'
 import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, DriverKind, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, UsageLimitStop } from '@buddy/contract'
 import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, modelSelectionDrivers, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, usageLimitContinuation, usageLimitReset, validInputAnswers, validTerminalExcerpts, providerNames } from '@buddy/contract'
-import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, usageLimitDeadline, workspaceSettings } from './projections'
+import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isThreadUnread, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, usageLimitDeadline, workspaceSettings } from './projections'
 import { claudeIdleCompaction, effectiveClaudeCompaction } from './idle-compaction'
 import type { AppendableEvent } from './store'
 import type { HarnessState, SessionState } from './projections'
@@ -317,7 +317,9 @@ function organizeThreadEvents(state: HarnessState, session: SessionState, comman
       const group = destination === 'pinned' ? pinned.filter(isVisiblePin)
         : [...state.sessions.values()].reverse().filter(candidate => sameActiveGroup(candidate)
           && candidate.state !== 'stopped' && !candidate.navigation?.settledAt).sort(activeThreadOrder)
-      const target = anchor ? group.find(candidate => candidate.id === anchor.sessionId && threadShelf(candidate) === destination)
+      // A working thread keeps its place in its project, so others can be put beside it.
+      const isPlaced = (candidate: SessionState) => threadShelf(candidate) === destination || (destination === 'active' && threadShelf(candidate) === 'working')
+      const target = anchor ? group.find(candidate => candidate.id === anchor.sessionId && isPlaced(candidate))
         : group.find(candidate => candidate !== session && threadShelf(candidate) === destination)
       if (anchor && !target) throw new InvalidCommand('Choose a destination thread in this section.')
       if (target === session) return []
@@ -400,6 +402,10 @@ function organizeThreadEvents(state: HarnessState, session: SessionState, comman
       return [change({ snoozedUntil: command.until })]
     case 'wake':
       return snoozedUntil ? [change({ snoozedUntil: null, settledAt: null })] : []
+    case 'read':
+      return isThreadUnread(session) ? [change({ readTurnId: session.turns.at(-1)!.id })] : []
+    case 'unread':
+      return session.navigation?.readTurnId === null || isThreadUnread(session) ? [] : [change({ readTurnId: null })]
     default:
       throw new InvalidCommand('Unknown thread action.')
   }

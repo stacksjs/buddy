@@ -2,7 +2,7 @@ import type { CommandEnvelope, Command } from '@buddy/contract'
 import { defaultHostSettings, defaultSnoozePresets, snoozeUntilWoken } from '@buddy/contract'
 import { beforeEach, describe, expect, it } from 'bun:test'
 import { CommandRejected, Engine } from '../src/engine'
-import { activeThreadOrder, emptyState, replay, threadShelf } from '../src/projections'
+import { activeThreadOrder, emptyState, isThreadUnread, replay, threadShelf } from '../src/projections'
 import { derivedId, InvalidCommand, reduce } from '../src/reducer'
 import { MemoryStore } from '../src/store'
 
@@ -31,6 +31,12 @@ async function withWorkspace(engine: Engine): Promise<{ profileId: number, works
 
   await engine.dispatch(envelope({ type: 'workspace.trust', workspaceId, trusted: true }))
   return { profileId, workspaceId }
+}
+
+async function finishTurn(engine: Engine, sessionId: number): Promise<void> {
+  await engine.dispatch(envelope({ type: 'session.turn.start', sessionId, text: 'Go on' }))
+  const turnId = engine.current.sessions.get(sessionId)!.turns.at(-1)!.id
+  await engine.dispatchInternal(envelope({ type: 'thread.turn.complete', sessionId, turnId, tokensIn: 1, tokensOut: 1, cost: 0 }))
 }
 
 beforeEach(() => {
@@ -402,6 +408,31 @@ describe('Engine — the M1 exit criterion', () => {
 })
 
 describe('Thread navigation', () => {
+  it('remembers the last finished turn someone read', async () => {
+    const { engine } = await bootedEngine()
+    clock = Date.UTC(2027, 0, 5)
+    const { workspaceId } = await withWorkspace(engine)
+    const create = envelope({ type: 'session.create', workspaceId, driverKind: 'claude' })
+    await engine.dispatch(create)
+    const sessionId = derivedId(create.id)
+    const session = () => engine.current.sessions.get(sessionId)!
+    const organize = (action: 'read' | 'unread') => engine.dispatch(envelope({ type: 'session.organize', sessionId, action }))
+    expect(isThreadUnread(session())).toBe(false)
+
+    await finishTurn(engine, sessionId)
+    expect(isThreadUnread(session())).toBe(true)
+    await organize('read')
+    expect(isThreadUnread(session())).toBe(false)
+    const { lastSeq } = session()
+    await organize('read')
+    expect(session().lastSeq).toBe(lastSeq)
+    await organize('unread')
+    expect(isThreadUnread(session())).toBe(true)
+    await organize('read')
+    await finishTurn(engine, sessionId)
+    expect(isThreadUnread(session())).toBe(true)
+  })
+
   it('undoes consecutive unpins together, keeps the preceding action, and preserves each rank after restart', async () => {
     const { engine, store } = await bootedEngine()
     const { workspaceId } = await withWorkspace(engine)

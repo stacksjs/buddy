@@ -350,6 +350,22 @@ export function threadShelf(session: SessionState) {
   return session.state === 'running' ? 'working' : 'active'
 }
 
+/** Reading was not recorded before this, so what finished earlier counts as read. */
+const READS_RECORDED_SINCE = Date.UTC(2026, 11, 31)
+
+/**
+ * Whether the thread finished something nobody has looked at yet.
+ *
+ * A turn someone stopped was seen by whoever stopped it, and a compaction the
+ * host ran by itself is not news.
+ */
+export function isThreadUnread(session: SessionState): boolean {
+  const last = session.turns.at(-1)
+  if (isTurnActive(session.state) || last?.automaticCompaction || (last?.status !== 'complete' && last?.status !== 'failed')) return false
+  const readTurnId = session.navigation?.readTurnId
+  return readTurnId === undefined ? (session.lastActivityAt ?? 0) >= READS_RECORDED_SINCE : readTurnId !== last.id
+}
+
 export function activeThreadOrder(first: SessionState, second: SessionState): number {
   return (first.navigation?.activeOrder ?? 0) - (second.navigation?.activeOrder ?? 0)
 }
