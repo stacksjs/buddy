@@ -87,6 +87,12 @@ export class DatabaseNotReadyError extends Error {
 
 export class SqliteStore implements EngineStore {
   private db: Database
+  private readonly nextSeqStmt: ReturnType<Database['query']>
+  private readonly insertEventStmt: ReturnType<Database['query']>
+  private readonly insertReceiptStmt: ReturnType<Database['query']>
+  private readonly readSessionStmt: ReturnType<Database['query']>
+  private readonly readCommandReceiptStmt: ReturnType<Database['query']>
+  private readonly readCommandEventsStmt: ReturnType<Database['query']>
 
   constructor(path: string) {
     this.db = new Database(path)
@@ -94,6 +100,9 @@ export class SqliteStore implements EngineStore {
     // writes itself, so the only contention is projections reading while a
     // command appends.
     this.db.exec('PRAGMA journal_mode = WAL')
+    this.db.exec('PRAGMA synchronous = NORMAL')
+    this.db.exec('PRAGMA temp_store = MEMORY')
+    this.db.exec('PRAGMA cache_size = -16000')
     this.db.exec('PRAGMA foreign_keys = ON')
     // Buddy opens this file from several places: the thread index, saved
     // accounts, a CLI command. Wait for their write rather than fail ours.
@@ -103,6 +112,29 @@ export class SqliteStore implements EngineStore {
       this.db.close()
       throw new DatabaseNotReadyError(path)
     }
+
+    // Prepare hot-path statements once per connection instead of re-compiling
+    // SQL on every command dispatch and projection read.
+    this.nextSeqStmt = this.db.query(
+      'SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM events WHERE session_id IS ?',
+    )
+    this.insertEventStmt = this.db.query(
+      `INSERT INTO events (session_id, turn_id, seq, type, payload, command_id, at, created_at, updated_at, uuid)
+      VALUES (?, ?, ?, ?, ?, ?, ?, datetime(?, 'unixepoch'), datetime('now'), lower(hex(randomblob(16))))`,
+    )
+    this.insertReceiptStmt = this.db.query(
+      `INSERT INTO command_receipts (command_id, seqs, at, created_at, updated_at, uuid)
+       VALUES (?, ?, ?, datetime('now'), datetime('now'), lower(hex(randomblob(16))))`,
+    )
+    this.readSessionStmt = this.db.query(
+      `SELECT ${eventColumns} FROM events WHERE session_id IS ? AND seq > ? ORDER BY seq ASC`,
+    )
+    this.readCommandReceiptStmt = this.db.query(
+      'SELECT 1 FROM command_receipts WHERE command_id = ?',
+    )
+    this.readCommandEventsStmt = this.db.query(
+      `SELECT ${eventColumns} FROM events WHERE command_id = ? ORDER BY id ASC`,
+    )
   }
 
   close(): void {
@@ -110,26 +142,24 @@ export class SqliteStore implements EngineStore {
   }
 
   private appendEvents(events: AppendableEvent[]): HarnessEvent[] {
-    // `IS` rather than `=` so the global stream (session_id NULL) gets its own
-    // running sequence instead of matching nothing and restarting at 1 forever.
-    const nextSeq = this.db.query<{ next: number }, [number | null]>(
-      'SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM events WHERE session_id IS ?',
-    )
-    const insert = this.db.query(
-      `INSERT INTO events (session_id, turn_id, seq, type, payload, command_id, at, created_at, updated_at, uuid)
-      VALUES (?, ?, ?, ?, ?, ?, ?, datetime(?, 'unixepoch'), datetime('now'), lower(hex(randomblob(16))))`,
-    )
-
     const out: HarnessEvent[] = []
     const recordedSeconds = Math.floor(Date.now() / 1000)
+    // Cache the next sequence per touched session across the batch so a multi-event
+    // command only queries MAX(seq) once per session instead of once per row.
+    const nextBySession = new Map<number | null, number>()
 
     for (const event of events) {
       const column = toColumn(event.sessionId)
-      const seq = nextSeq.get(column)?.next ?? 1
+      let seq = nextBySession.get(column)
+      if (seq === undefined) {
+        const row = this.nextSeqStmt.get(column) as { next: number } | null
+        seq = row?.next ?? 1
+      }
+      nextBySession.set(column, seq + 1)
       // `turnId` is denormalised out of the payload so the column can be
       // filtered on without parsing every row's JSON.
       const turnId = (event.payload as { turnId?: number }).turnId ?? null
-      insert.run(
+      this.insertEventStmt.run(
         column,
         turnId,
         seq,
@@ -153,11 +183,7 @@ export class SqliteStore implements EngineStore {
   }
 
   async read(sessionId: number, sinceSeq = 0): Promise<HarnessEvent[]> {
-    const rows = this.db
-      .query<EventRow, [number | null, number]>(
-        `SELECT ${eventColumns} FROM events WHERE session_id IS ? AND seq > ? ORDER BY seq ASC`,
-      )
-      .all(toColumn(sessionId), sinceSeq)
+    const rows = this.readSessionStmt.all(toColumn(sessionId), sinceSeq) as EventRow[]
 
     return rows.map(fromRow)
   }
@@ -246,22 +272,17 @@ export class SqliteStore implements EngineStore {
   ): Promise<HarnessEvent[]> {
     return this.db.transaction(() => {
       const committed = events.length > 0 ? this.appendEvents(events) : []
-      this.db.query(
-        `INSERT INTO command_receipts (command_id, seqs, at, created_at, updated_at, uuid)
-         VALUES (?, ?, ?, datetime('now'), datetime('now'), lower(hex(randomblob(16))))`,
-      ).run(command.commandId, JSON.stringify(committed.map(event => event.seq)), command.at)
+      this.insertReceiptStmt.run(command.commandId, JSON.stringify(committed.map(event => event.seq)), command.at)
       saveIntents?.(this.db, committed)
       return committed
     }).immediate()
   }
 
   async readCommand(commandId: string): Promise<HarnessEvent[] | null> {
-    const receipt = this.db.query('SELECT 1 FROM command_receipts WHERE command_id = ?').get(commandId)
+    const receipt = this.readCommandReceiptStmt.get(commandId)
     if (!receipt) return null
 
-    return this.db.query<EventRow, [string]>(
-      `SELECT ${eventColumns} FROM events WHERE command_id = ? ORDER BY id ASC`,
-    ).all(commandId).map(fromRow)
+    return (this.readCommandEventsStmt.all(commandId) as EventRow[]).map(fromRow)
   }
 
   async recoverReceipts(): Promise<void> {
