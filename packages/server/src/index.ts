@@ -164,3 +164,4 @@ export type {
 export { isBuddiesApiRoute, respondBuddiesApi } from './buddies-http'
 export type { BuddiesHttpDeps } from './buddies-http'
 export type { DiscoveredDevPort } from './port-scanner'
+export { bundledBuddy } from './project-tools'

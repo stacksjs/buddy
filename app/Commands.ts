@@ -43,4 +43,5 @@ export default {
   'usage': 'Usage',
   'ops': 'Ops',
   'buddies': 'Buddies',
+  'bot': 'Bot',
 } satisfies CommandRegistry

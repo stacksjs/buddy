@@ -7,6 +7,7 @@ describe('Buddy operational Buddy CLI commands', () => {
     expect(commands.usage).toBe('Usage')
     expect(commands.service).toBe('Service')
     expect(commands.ops).toBe('Ops')
+    expect(commands.bot).toBe('Bot')
   })
 
   test('gives every command one definition', async () => {
@@ -25,6 +26,11 @@ describe('Buddy operational Buddy CLI commands', () => {
       register(cli)
     }
     expect(names).toContain('host:storage')
+    expect(names).toContain('bot:review')
+    expect(names).toContain('bot:scan')
+    expect(names).toContain('bot:audit')
+    expect(names).toContain('bot:security')
+    expect(names).toContain('bot:doctor')
     expect(names.filter((name, index) => names.indexOf(name) !== index)).toEqual([])
   })
 })
