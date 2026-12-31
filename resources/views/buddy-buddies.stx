@@ -1216,7 +1216,7 @@ onUnmounted(() => {
                   :title="buddy.authorOk ? 'Verified git author and committer identity' : (buddy.authorIssues || []).join('; ')"
                 >
                   <span :class="buddy.authorOk ? 'i-hugeicons-shield-01 text-xs' : 'i-hugeicons-alert-circle text-xs'" aria-hidden="true"></span>
-                  <span :text="buddy.authorOk ? 'glennmichael123' : 'WRONG AUTHOR'"></span>
+                  <span :text="buddy.authorOk ? (totals().githubLogin || 'Author verified') : 'WRONG AUTHOR'"></span>
                 </span>
 
                 <span

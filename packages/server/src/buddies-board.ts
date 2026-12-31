@@ -32,6 +32,49 @@ export type RuleCategory = 'git' | 'commits' | 'stack' | 'workflow' | 'general'
 export const EXPECTED_GIT_NAME = 'glennmichael123'
 export const EXPECTED_GIT_EMAIL = 'gtorregosa@gmail.com'
 
+let cachedGlobalGitIdentity: { name: string | null, email: string | null } | null = null
+
+function readGlobalGitIdentity(): { name: string | null, email: string | null } {
+  if (cachedGlobalGitIdentity) return cachedGlobalGitIdentity
+  const env = workspaceGitEnvironment()
+  const read = (key: string): string | null => {
+    try {
+      const proc = Bun.spawnSync(['git', 'config', '--global', '--get', key], {
+        env,
+        stdout: 'pipe',
+        stderr: 'ignore',
+      })
+      const value = proc.exitCode === 0 ? proc.stdout.toString().trim() : ''
+      return value || null
+    }
+    catch {
+      return null
+    }
+  }
+  cachedGlobalGitIdentity = { name: read('user.name'), email: read('user.email') }
+  return cachedGlobalGitIdentity
+}
+
+/**
+ * Resolve the expected git author/committer identity from environment overrides
+ * (`BUDDY_EXPECTED_GIT_NAME`, `BUDDY_EXPECTED_GIT_EMAIL`), falling back to the
+ * host's global git config and finally the legacy default constants.
+ */
+export function resolveExpectedGitIdentity(
+  env: Record<string, string | undefined> = process.env,
+): { name: string, email: string } {
+  const envName = env.BUDDY_EXPECTED_GIT_NAME?.trim()
+  const envEmail = env.BUDDY_EXPECTED_GIT_EMAIL?.trim()
+  if (envName && envEmail)
+    return { name: envName, email: envEmail }
+
+  const globalId = readGlobalGitIdentity()
+  return {
+    name: envName || globalId.name || EXPECTED_GIT_NAME,
+    email: envEmail || globalId.email || EXPECTED_GIT_EMAIL,
+  }
+}
+
 const GITHUB_GRAPHQL_URL = 'https://api.github.com/graphql'
 const GITHUB_FETCH_TIMEOUT_MS = 4_500
 
@@ -300,7 +343,7 @@ export const DEFAULT_STANDING_RULES: ReadonlyArray<{ id: string, category: RuleC
   {
     id: 'rule-git-identity',
     category: 'git',
-    text: 'Commit and rebase with both author and committer set to glennmichael123 <gtorregosa@gmail.com>, with no Co-Authored-By trailers. Verify with git log --format="%h %an <%ae> | %cn <%ce> | %s" origin/main..HEAD before pushing.',
+    text: 'Commit and rebase with your configured git author and committer identity, with no Co-Authored-By trailers. Verify with git log --format="%h %an <%ae> | %cn <%ce> | %s" origin/main..HEAD before pushing.',
   },
   {
     id: 'rule-commit-discipline',
@@ -697,9 +740,7 @@ export function inspectBuddyGitWorkspace(
   const todayCommits = todayRes.ok ? parseCommitLog(todayRes.stdout) : []
   const matchingToday = todayCommits.filter(commit =>
     commit.authorName === expectedName
-    || commit.authorEmail === expectedEmail
-    || /glenn/iu.test(commit.authorName)
-    || /gtorregosa/iu.test(commit.authorEmail),
+    || commit.authorEmail === expectedEmail,
   )
 
   const hasOriginMain = runGit(['rev-parse', '--verify', 'origin/main'], effectiveDir).ok

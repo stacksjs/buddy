@@ -13,6 +13,7 @@ import {
   deriveNativeBuddyCard,
   EXPECTED_GIT_EMAIL,
   EXPECTED_GIT_NAME,
+  resolveExpectedGitIdentity,
   fetchBuddyGitHubCommitsToday,
   inspectBuddyGitWorkspace,
   localDateKey,
@@ -812,5 +813,12 @@ describe('Buddies Board HTTP server, SSE stream, and 1-click native suggestion d
     finally {
       await host.stop()
     }
+  })
+
+  it('resolves expected git identity from environment overrides cleanly', () => {
+    expect(resolveExpectedGitIdentity({
+      BUDDY_EXPECTED_GIT_NAME: 'Chris',
+      BUDDY_EXPECTED_GIT_EMAIL: 'chris@example.com',
+    })).toEqual({ name: 'Chris', email: 'chris@example.com' })
   })
 })

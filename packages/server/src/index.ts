@@ -115,6 +115,7 @@ export {
   deriveNativeBuddyCard,
   EXPECTED_GIT_EMAIL,
   EXPECTED_GIT_NAME,
+  resolveExpectedGitIdentity,
   extractRepoNameFromRemote,
   fetchBuddyGitHubCommitsToday,
   inspectBuddyGitWorkspace,
