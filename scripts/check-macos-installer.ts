@@ -104,8 +104,8 @@ try {
     if (!response.ok) throw new Error(`${path} answered ${response.status}.`)
     return response.text()
   }
-  const scripts = new Set<string>()
-  for (const page of ['/', '/threads', '/inbox', '/issues', '/pull-requests', '/usage', '/tools', '/settings/about/licenses']) {
+  const scripts = new Set<string>(['/_stx/code-editor.js'])
+  for (const page of ['/', '/threads', '/buddies', '/inbox', '/issues', '/pull-requests', '/usage', '/tools', '/settings/about/licenses']) {
     for (const [, path] of (await load(page)).matchAll(/<script[^>]* src="(\/[^"]+)"/g)) scripts.add(path!)
   }
   if (!scripts.size) throw new Error('The app\'s pages load no scripts.')

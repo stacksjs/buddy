@@ -40,7 +40,7 @@ jobs:
       - name: Setup Pantry
         uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
-          version: '0.11.231'
+          version: '0.11.239'
           install: 'false'
 
       - name: Verify Release Version
@@ -94,7 +94,7 @@ jobs:
       - name: Setup Pantry
         uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
-          version: '0.11.231'
+          version: '0.11.239'
           install: 'false'
 
       - name: Verify Release Version
@@ -119,7 +119,7 @@ jobs:
         id: pantry
         uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
-          version: '0.11.231'
+          version: '0.11.239'
           install: 'false'
           apple-signing: 'true'
           apple-signing-application-certificate: ${{ steps.keys.outputs.APPLE_IOS_CERTIFICATE_BASE64 }}
@@ -176,7 +176,7 @@ jobs:
       - name: Deliver to TestFlight
         uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
-          version: '0.11.231'
+          version: '0.11.239'
           install: 'false'
           release-tag: v${{ steps.version.outputs.version }}
           release-app-store: 'true'
@@ -218,7 +218,7 @@ jobs:
       - name: Publish the Release
         uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
-          version: '0.11.231'
+          version: '0.11.239'
           install: 'false'
           release: 'true'
           release-tag: ${{ github.ref_name }}
