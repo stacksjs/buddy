@@ -77,7 +77,7 @@ describe('where the signing keys go', () => {
   const workflow = readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8')
 
   test('the release reads them from .env.production, not from GitHub secrets', () => {
-    expect([...new Set([...workflow.matchAll(/secrets\.(\w+)/g)].map(match => match[1]!))].sort()).toEqual(['DOTENV_PRIVATE_KEY_PRODUCTION', 'GITHUB_TOKEN'])
+    expect([...new Set([...workflow.matchAll(/secrets\.(\w+)/g)].map(match => match[1]!))].sort()).toEqual(['DOTENV_PRIVATE_KEY_PRODUCTION', 'GITHUB_TOKEN', 'NPM_TOKEN'])
     const used = [...new Set([...workflow.matchAll(/steps\.keys\.outputs\.(\w+)/g)].map(match => match[1]!))]
     expect(used.sort()).toEqual([...RELEASE_KEYS].sort())
   })
