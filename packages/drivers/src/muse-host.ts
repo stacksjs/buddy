@@ -58,7 +58,7 @@ export function museEnvironment(config: Pick<DriverConfig, 'home' | 'previewOwne
     ...(config.home ? { HOME: config.home } : {}),
     ...(config.previewOwner ? { [PREVIEW_THREAD_ENV]: config.previewOwner } : {}),
   }
-  if (host.HARNESS_MUSE_API_KEY !== '1') delete env.META_API_KEY
+  if ((host.BUDDY_MUSE_API_KEY || host.HARNESS_MUSE_API_KEY) !== '1') delete env.META_API_KEY
   return env
 }
 

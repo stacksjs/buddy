@@ -10,7 +10,7 @@ export type DesktopStartup = { kind: 'direct', origin: string } | DesktopSshConn
 
 /** Where the environment the window opens is saved. */
 export function desktopStartupPath(): string {
-  return process.env.HARNESS_DESKTOP_STARTUP_FILE || join(dataRoot(), 'storage/private/desktop-startup')
+  return process.env.BUDDY_DESKTOP_STARTUP_FILE || process.env.HARNESS_DESKTOP_STARTUP_FILE || join(dataRoot(), 'storage/private/desktop-startup')
 }
 
 export async function readDesktopStartup(path: string): Promise<DesktopStartup | undefined> {

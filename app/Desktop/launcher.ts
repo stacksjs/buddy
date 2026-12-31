@@ -26,7 +26,7 @@ const paths = !holdsDatabase(current.dataDir) && holdsDatabase(earlier.dataDir) 
 logToFileWhenDetached(paths.logFile)
 
 async function start(): Promise<number> {
-  const dataDir = process.env.HARNESS_DATA_DIR || paths.dataDir
+  const dataDir = process.env.BUDDY_DATA_DIR || process.env.HARNESS_DATA_DIR || paths.dataDir
   mkdirSync(join(dataDir, 'database'), { recursive: true, mode: 0o700 })
 
   applyWidenedPath()
@@ -46,13 +46,16 @@ async function start(): Promise<number> {
   })
   if (applied.length) console.log(`Applied ${applied.length} database change(s).${backup ? ` The previous database is at ${backup}.` : ''}`)
 
+  // The same port each time, because the window keeps drafts per address.
+  const port = String(pickAgentPort({ port: Number(process.env.BUDDY_PORT || process.env.HARNESS_PORT) || undefined, portFile: join(dataDir, 'host.port') }))
   const child = Bun.spawn([join(resources, 'bun'), main, ...process.argv.slice(2)], {
     cwd: app,
     env: {
       ...process.env,
+      BUDDY_DATA_DIR: dataDir,
       HARNESS_DATA_DIR: dataDir,
-      // The same port each time, because the window keeps drafts per address.
-      HARNESS_PORT: String(pickAgentPort({ port: Number(process.env.HARNESS_PORT) || undefined, portFile: join(dataDir, 'host.port') })),
+      BUDDY_PORT: port,
+      HARNESS_PORT: port,
       CRAFT_BIN: join(dirname(process.execPath), 'craft-runtime'),
     },
     stdin: 'ignore',
@@ -85,7 +88,7 @@ async function forward(stream: ReadableStream<Uint8Array>, write: (line: string)
 /** Say why, in a window: an app that quits without a word looks broken. */
 function explain(reason: string): void {
   console.error(reason)
-  if (process.env.HARNESS_DESKTOP_QUIET) return
+  if (process.env.BUDDY_DESKTOP_QUIET || process.env.HARNESS_DESKTOP_QUIET) return
   Bun.spawnSync(['osascript', '-e', 'on run argv', '-e', 'display alert "Buddy could not start" message (item 1 of argv) as critical', '-e', 'end run', `${reason}\n\nLog: ${paths.logFile}`])
 }
 

@@ -104,8 +104,8 @@ async function orchestrate(): Promise<void> {
     throw new Error(`Buddy SSR resolves ${runtime} at ${manifestPath}, but bun.lock records ${locked}. Check for a stale workspace install and rerun buddy upgrade or use a clean frozen install.`)
   console.log(`SSR runtime: ${runtime} (${relative(root, manifestPath)})`)
 
-  const slack = Number(process.env.HARNESS_BUDGET_SLACK ?? '1')
-  const dir = mkdtempSync(join(tmpdir(), 'harness-budgets-'))
+  const slack = Number(process.env.BUDDY_BUDGET_SLACK ?? process.env.HARNESS_BUDGET_SLACK ?? '1')
+  const dir = mkdtempSync(join(tmpdir(), 'buddy-budgets-'))
   const dbPath = join(dir, 'budgets.sqlite')
 
   const { Database } = await import('bun:sqlite')

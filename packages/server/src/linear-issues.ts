@@ -9,7 +9,7 @@ import type { PullRequestReplyReceipts } from './pull-request-reply-receipts'
 import type { IssueRelatedRequest, IssueScope } from './issue-workspace'
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
-import { gitLabProject, issueRepositoryKey, linearIssueTeam, parseIssueUrl } from '@buddy/contract'
+import { buddyEnv, gitLabProject, issueRepositoryKey, linearIssueTeam, parseIssueUrl } from '@buddy/contract'
 import { issueActivityCursor } from './issue-activity'
 import { issueReactionEmoji, reactionBar } from './issue-reactions'
 import { parsePullRequest } from './prompt-links'
@@ -148,7 +148,7 @@ export function linearIssueBindingsFor(workspace: WorkspaceState): LinearIssueRe
 
 /** Teams named in the host's environment, which came before accounts in Settings. */
 function environmentBindings() {
-  const raw = process.env.HARNESS_LINEAR_TEAMS
+  const raw = buddyEnv('LINEAR_TEAMS')
   if (!raw || raw.length > 32_768) return []
   try {
     const bindings = JSON.parse(raw)

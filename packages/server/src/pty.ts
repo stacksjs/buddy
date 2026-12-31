@@ -85,7 +85,7 @@ function terminalShellCandidates(options: PtyOptions): string[] {
   const fallback = process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash'
   if (!options.useHostShellOverride) return [options.shell ?? process.env.SHELL ?? fallback]
   const path = { PATH: process.env.PATH }
-  const override = process.env.HARNESS_TERMINAL_SHELL?.trim()
+  const override = (process.env.BUDDY_TERMINAL_SHELL || process.env.HARNESS_TERMINAL_SHELL)?.trim()
   const configured = override && (isAbsolute(override) || !/[\\/]/u.test(override)) ? Bun.which(override, path) : null
   const login = process.env.SHELL?.trim()
   const candidates = [configured, login && Bun.which(login, path), Bun.which(fallback, path), '/bin/sh']

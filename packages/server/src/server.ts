@@ -19,7 +19,7 @@ import { ChatGptCredentialStore, driverKinds, providerConfigPath, resolveDriver 
 import { AgentTools, agentToolsPath } from './agent-tools'
 import { dropReleaseKeys } from './host-environment'
 import type { DoomedWorktree } from './runtime'
-import { CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers, providerNames } from '@buddy/contract'
+import { buddyEnv, CborError, decode, encode, environmentDescriptorPath, issueReference, issueRepositoryKey, inputResponseValues, isClientCommand, isPermissionMode, isPermissionModeAbove, needsHostPrivileges, normalizePullRequestTitle, questionAllowsAttachments, samePullRequestIdentity, validInputAnswers, providerNames } from '@buddy/contract'
 import { findDenShell } from './pty'
 import type { EventLogCursor, HarnessState, HostLease, SessionState } from '@buddy/engine'
 import { checkpointReviewRepositories, claimDatabase, claudeIdleCompaction, conversationRewindPoint, effectiveClaudeCompaction, Engine, forkResponsePoint, inactivityDeadline, InvalidCommand, isTurnActive, isVisiblePin, profilePinnedThreads, reduce, sharesCheckout, SqliteStore, threadUndoOffer, usageLimitDeadline, workspaceSettings } from '@buddy/engine'
@@ -324,7 +324,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const port = options.port ?? 3789
   const hostname = options.hostname ?? '127.0.0.1'
   const remote = options.remote === true
-  const ceilingSetting = options.permissionCeiling ?? process.env.HARNESS_PERMISSION_CEILING
+  const ceilingSetting = options.permissionCeiling ?? buddyEnv('PERMISSION_CEILING')
   if (ceilingSetting !== undefined && !isPermissionMode(ceilingSetting))
     throw new Error('HARNESS_PERMISSION_CEILING must be approval-required, auto-accept-edits, auto, or full-access.')
   const permissionCeiling = ceilingSetting
@@ -1783,7 +1783,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const terminals = new WorkspaceTerminals<HarnessSocket>(send, new TerminalHistoryStore(databasePath))
   const previewScans = new Map<string, ReturnType<typeof readPreviewServers>>()
   const previewTunnels = new PreviewTunnels<HarnessSocket>()
-  const previewExecutable = options.previewBrowserExecutable ?? process.env.HARNESS_PREVIEW_CHROMIUM
+  const previewExecutable = options.previewBrowserExecutable ?? buddyEnv('PREVIEW_CHROMIUM')
   const previewProfiles = new PreviewBrowserProfiles(resolve(databasePath + '.harness-secrets', 'browser-profiles'))
   const previewBrowser = previewExecutable && isAbsolute(previewExecutable) ? new PreviewBrowser(previewExecutable, previewProfiles) : null
 
@@ -3236,8 +3236,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     return result
   }
 
-  const allowWorkflowWebhooks = options.workflowWebhooks !== false && process.env.HARNESS_WORKFLOW_WEBHOOKS !== '0' && startPolicy.allowWorkflowWebhooks
-  const workflowLocation = options.workflowDirectory ?? process.env.HARNESS_WORKFLOWS
+  const allowWorkflowWebhooks = options.workflowWebhooks !== false && buddyEnv('WORKFLOW_WEBHOOKS') !== '0' && startPolicy.allowWorkflowWebhooks
+  const workflowLocation = options.workflowDirectory ?? buddyEnv('WORKFLOWS')
   const workflows = workflowLocation
     ? await (await import('./workflows/runner')).WorkflowRunner.open(workflowLocation, databasePath, () => engine.current,
       (await import('./workflows/agent-runtime')).workflowAgentRuntime(engine, id => store.readCommand(id), broadcast, startAcceptedTurn,

@@ -1,7 +1,7 @@
 import type { ComposerAttachment, ProviderContextUsage } from '@buddy/contract'
 import type { HandoffHistoryMetadata, HistoricalContext, ReadHandoffHistory } from '@buddy/drivers'
 import type { TurnState } from '@buddy/engine'
-import { textWithPromptContext } from '@buddy/contract'
+import { buddyEnv, textWithPromptContext } from '@buddy/contract'
 
 interface HistoricalItem {
   id: string
@@ -16,7 +16,7 @@ const maxHistoryBytes = 64_000
 const defaultContextWindow = 128_000
 
 function historyLimit(): number {
-  const configured = Number(process.env.HARNESS_CONTEXT_HANDOFF_TOKEN_CAP?.trim() || defaultHistoryLimit)
+  const configured = Number(buddyEnv('CONTEXT_HANDOFF_TOKEN_CAP')?.trim() || defaultHistoryLimit)
   return Number.isSafeInteger(configured) ? Math.max(1_024, Math.min(maxHistoryBytes, configured)) : defaultHistoryLimit
 }
 
