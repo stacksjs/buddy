@@ -29,6 +29,12 @@ const SECRET_PATTERNS: RegExp[] = [
   /\b((?:bearer|basic)\s+)[\w.\-~+/=]{16,}/gi,
   // Stripe live keys
   /\b[rs]k_live_[A-Za-z0-9]{16,}\b/g,
+  // Linear API keys
+  /\blin_api_[A-Za-z0-9]{20,}\b/g,
+  // PyPI, RubyGems, and HuggingFace tokens
+  /\b(?:pypi-[A-Za-z0-9_-]{24,}|rubygems_[a-f0-9]{32,}|hf_[A-Za-z0-9]{20,})\b/g,
+  // Telegram bot API URLs
+  /(https?:\/\/api\.telegram\.org\/bot)[^/\s\u0022\u0027)]+/gi,
   // Passwords embedded in URLs (https://user:pass@host, postgres://user:pass@host)
   /(\b[a-z][a-z\d+.-]*:\/\/[^/\s:@]*:)[^/\s@]+@/gi,
 ]
@@ -148,20 +154,24 @@ export function redact(value: string): string {
  *
  * @param value - Value to sanitize; objects and arrays are walked
  */
-export function redactDeep(value: unknown): unknown {
+export function redactDeep(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
   if (typeof value === 'string')
     return redact(value)
 
+  if (!value || typeof value !== 'object')
+    return value
+
+  if (seen.has(value))
+    return '[circular]'
+
+  seen.add(value)
+
   if (Array.isArray(value))
-    return value.map(redactDeep)
+    return value.map(item => redactDeep(item, seen))
 
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, redactDeep(entry)]),
-    )
-  }
-
-  return value
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, redactDeep(entry, seen)]),
+  )
 }
 
 /**

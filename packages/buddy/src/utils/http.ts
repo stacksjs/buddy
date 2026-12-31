@@ -82,6 +82,14 @@ export function forgetRateLimits(): void {
   rateLimits.clear()
 }
 
+/** Drop expired windows so long-lived hosts never accumulate stale rate-limit keys. */
+function pruneExpiredRateLimits(now: number): void {
+  for (const [key, until] of rateLimits) {
+    if (until <= now)
+      rateLimits.delete(key)
+  }
+}
+
 /** Name what a request counts against: GitHub limits its search and GraphQL APIs apart, each per token. */
 function rateLimitKey(url: string, headers: HeadersInit | undefined): string {
   const { origin, pathname } = URL.canParse(url) ? new URL(url) : { origin: url, pathname: '' }
@@ -251,12 +259,14 @@ function sanitizeUrlForError(rawUrl: string): string {
     const parsed = new URL(rawUrl)
     parsed.username = ''
     parsed.password = ''
-    if (/hooks\.slack\.com$/i.test(parsed.hostname) || (/discord(?:app)?\.com$/i.test(parsed.hostname) && parsed.pathname.includes('/webhooks/'))) {
+    if (/hooks\.slack\.com$/i.test(parsed.hostname)
+      || (/discord(?:app)?\.com$/i.test(parsed.hostname) && parsed.pathname.includes('/webhooks/'))
+      || (/api\.telegram\.org$/i.test(parsed.hostname) && /^\/bot[^/]+/i.test(parsed.pathname))) {
       return `${parsed.origin}/[redacted]`
     }
     if (parsed.search) {
       for (const key of [...parsed.searchParams.keys()]) {
-        if (/token|key|secret|auth|sig|password/i.test(key))
+        if (/token|key|secret|auth|sig|password|jwt|session|bearer|^code$/i.test(key))
           parsed.searchParams.set(key, '[redacted]')
       }
     }
@@ -331,9 +341,11 @@ export async function fetchWithTimeout(url: string, options: HttpRequestOptions 
   let lastTimedOut = false
   let attempts = 0
 
+  const now = Date.now()
+  pruneExpiredRateLimits(now)
   const limitKey = rateLimitKey(url, init.headers)
   const limitedUntil = rateLimits.get(limitKey) ?? 0
-  if (limitedUntil > Date.now())
+  if (limitedUntil > now)
     throw new RateLimitedError(sanitizeUrlForError(url), method, 0, new Date(limitedUntil))
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {

@@ -41,7 +41,7 @@ import type {
 import { parseNativeSessionId } from './buddies-board'
 import { readRepositoryBody } from './repository-commit'
 
-const HEADERS = { 'cache-control': 'private, no-store', 'x-frame-options': 'DENY' }
+const HEADERS = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY' }
 
 export interface BuddiesHttpDeps {
   store: BuddiesBoardStore

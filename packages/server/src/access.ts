@@ -126,7 +126,7 @@ export function credentialFrom(request: Request): string | null {
   if (!cookie) return null
   for (const part of cookie.split(';')) {
     const [name, ...rest] = part.trim().split('=')
-    if (name !== 'harness_token') continue
+    if (name !== 'buddy_token' && name !== 'harness_token') continue
     try { return decodeURIComponent(rest.join('=')) || null }
     catch { return null }
   }
