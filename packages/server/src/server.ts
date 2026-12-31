@@ -397,18 +397,21 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
   const projectSetup = new ProjectSetup(databasePath)
   const mcpIntegrations = new McpIntegrationStores(databasePath)
   const operationStores = new OperationStores(databasePath, { buddies: options.buddies })
-  const buddiesHub = new BuddiesSseHub()
   const buddiesGitHubPollMs = options.buddies?.githubPollIntervalMs
     ?? (port !== 0 && process.env.BUDDY_DISABLE_GITHUB !== '1' ? 60_000 : 0)
   let buddiesGitHubTimer: ReturnType<typeof setInterval> | null = null
+  let buddiesGitHubSyncedAt = 0
+  // Only a board shows these, so GitHub is asked while one is open.
+  const syncBuddiesGitHub = () => {
+    if (buddiesGitHubPollMs <= 0 || buddiesHub.clientCount() === 0 || Date.now() - buddiesGitHubSyncedAt < buddiesGitHubPollMs / 2) return
+    buddiesGitHubSyncedAt = Date.now()
+    void operationStores.buddies.syncGitHubCommitsToday().then((snapshot) => {
+      if (snapshot && !closing)
+        buddiesHub.broadcast(profileId => operationStores.buddies.buildBoardState(engine.current, { profileId }))
+    }).catch(() => {})
+  }
+  const buddiesHub = new BuddiesSseHub(undefined, syncBuddiesGitHub)
   if (buddiesGitHubPollMs > 0) {
-    const syncBuddiesGitHub = () => {
-      void operationStores.buddies.syncGitHubCommitsToday().then((snapshot) => {
-        if (snapshot && !closing)
-          buddiesHub.broadcast(profileId => operationStores.buddies.buildBoardState(engine.current, { profileId }))
-      }).catch(() => {})
-    }
-    syncBuddiesGitHub()
     buddiesGitHubTimer = setInterval(syncBuddiesGitHub, buddiesGitHubPollMs)
     if (typeof buddiesGitHubTimer === 'object' && 'unref' in buddiesGitHubTimer)
       buddiesGitHubTimer.unref()

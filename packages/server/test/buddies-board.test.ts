@@ -822,3 +822,41 @@ describe('Buddies Board HTTP server, SSE stream, and 1-click native suggestion d
     })).toEqual({ name: 'Chris', email: 'chris@example.com' })
   })
 })
+
+it('asks GitHub for commits while a board is open, and not before', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'buddies-github-'))
+  const databasePath = join(dir, 'test.sqlite')
+  prepareDatabase(databasePath)
+  const asked: number[] = []
+  const answered = Promise.withResolvers<void>()
+  const host = await serve({
+    port: 0,
+    databasePath,
+    buddies: {
+      githubPollIntervalMs: 60_000,
+      syncGitHubCommits: async () => {
+        asked.push(Date.now())
+        answered.resolve()
+        return null
+      },
+    },
+  })
+  try {
+    const base = `http://127.0.0.1:${host.server.port}`
+    expect((await fetch(`${base}/health`)).status).toBe(200)
+    expect((await fetch(`${base}/api/buddies/board`)).status).toBe(200)
+    expect(asked).toHaveLength(0)
+
+    const controller = new AbortController()
+    const boards = await Promise.all([1, 2].map(() => fetch(`${base}/api/buddies/stream`, { signal: controller.signal })))
+    await answered.promise
+    expect(boards.map(({ status }) => status)).toEqual([200, 200])
+    // The second board shows what the first one asked for.
+    expect(asked).toHaveLength(1)
+    controller.abort()
+  }
+  finally {
+    host.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

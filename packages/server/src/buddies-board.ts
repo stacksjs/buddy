@@ -408,7 +408,7 @@ export function resolveBuddyGitHubLogin(explicit?: string): string {
     || EXPECTED_GIT_NAME
 }
 
-export function resolveBuddyGitHubToken(login = resolveBuddyGitHubLogin()): string | null {
+export async function resolveBuddyGitHubToken(login = resolveBuddyGitHubLogin()): Promise<string | null> {
   const envToken = process.env.BUDDY_GITHUB_TOKEN?.trim()
     || process.env.GH_TOKEN?.trim()
     || process.env.GITHUB_TOKEN?.trim()
@@ -422,15 +422,9 @@ export function resolveBuddyGitHubToken(login = resolveBuddyGitHubLogin()): stri
   ]
   for (const cmd of candidates) {
     try {
-      const proc = Bun.spawnSync(cmd, {
-        env,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      })
-      if (proc.exitCode === 0) {
-        const token = proc.stdout.toString().trim()
-        if (token) return token
-      }
+      const proc = Bun.spawn(cmd, { env, stdout: 'pipe', stderr: 'ignore' })
+      const token = (await new Response(proc.stdout).text()).trim()
+      if (await proc.exited === 0 && token) return token
     }
     catch {
       // gh CLI unavailable
@@ -507,7 +501,7 @@ export async function fetchBuddyGitHubCommitsToday(options: {
     return null
 
   const login = resolveBuddyGitHubLogin(options.login)
-  const token = options.token !== undefined ? options.token : resolveBuddyGitHubToken(login)
+  const token = options.token !== undefined ? options.token : await resolveBuddyGitHubToken(login)
   if (!token)
     return null
 
@@ -2332,7 +2326,8 @@ export class BuddiesSseHub {
   private nextId = 1
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null
 
-  constructor(private readonly keepaliveMs = 25_000) {}
+  /** `opened` runs each time somebody starts watching a board. */
+  constructor(private readonly keepaliveMs = 25_000, private readonly opened: () => void = () => {}) {}
 
   clientCount(): number {
     return this.clients.size
@@ -2420,6 +2415,7 @@ export class BuddiesSseHub {
           else
             signal.addEventListener('abort', () => hub.removeClient(clientId), { once: true })
         }
+        if (!closed) hub.opened()
       },
       cancel() {
         closed = true
