@@ -94,7 +94,7 @@ export function usageWorkspace(store: UsageLog, state: ProfileOptions, params: U
   const breakdown = params.get('breakdown') === 'period' ? 'period' : 'model'
   const timeZone = timeZoneOf(params.get('tz'))
   const from = workspaceReturn(params.get('from'))
-  const workspaceUrl = new URL(from, 'http://harness.local')
+  const workspaceUrl = new URL(from, 'http://buddy.local')
   const currentSession = state.sessions.get(Number(workspaceUrl.pathname.split('/')[2]))
   const requestedWorkspace = state.workspaces.get(currentSession?.workspaceId ?? Number(workspaceUrl.searchParams.get('workspace')))
   const requestedProfile = Number(params.get('profile'))

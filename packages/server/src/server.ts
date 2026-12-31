@@ -1846,8 +1846,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
    */
   function pairingReturn(value: unknown): string {
     if (typeof value !== 'string' || value.length > 96_000 || !value.startsWith('/') || value.startsWith('//')) return '/'
-    const link = new URL(value, 'http://harness.local')
-    if (link.origin !== 'http://harness.local' || (!['/new', '/new/'].includes(link.pathname) && !/^\/s\/[1-9]\d*\/?$/u.test(link.pathname))) return '/'
+    const link = new URL(value, 'http://buddy.local')
+    if (link.origin !== 'http://buddy.local' || (!['/new', '/new/'].includes(link.pathname) && !/^\/s\/[1-9]\d*\/?$/u.test(link.pathname))) return '/'
     const params = new URLSearchParams()
     for (const key of promptLinkKeys) {
       const item = link.searchParams.get(key)

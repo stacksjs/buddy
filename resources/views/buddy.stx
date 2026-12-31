@@ -2944,7 +2944,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     // SSR already validated the ID on this workspace route. Read it here so
     // rendering and caching the shell never depends on it.
     if (!freshDraft) return null
-    const route = new URL(useRoute().fullPath, 'http://harness.local')
+    const route = new URL(useRoute().fullPath, 'http://buddy.local')
     const from = initialSettingsSection && route.searchParams.get('from')
     const workspace = from ? new URL(from, route) : route
     return workspace.searchParams.get('draft')
@@ -9986,7 +9986,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     paintWindow(id)
     if (!sessionId && String(id) !== String(activeProfile)) {
       const address = `/?profile=${encodeURIComponent(id)}`
-      const { pathname } = new URL(useRoute().fullPath, 'http://harness.local')
+      const { pathname } = new URL(useRoute().fullPath, 'http://buddy.local')
       // Settings opened by their own address stay open, for the profile seen last.
       navigate(pathname.startsWith('/settings/') ? pathname + '?' + new URLSearchParams({ from: address }) : address)
       return

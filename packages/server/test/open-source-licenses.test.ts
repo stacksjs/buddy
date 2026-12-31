@@ -35,9 +35,9 @@ it('reads installed runtime versions and complete package notices without exposi
     const list = await licenseCatalogView(catalog, new URLSearchParams({ from, q: 'sample MIT' }))
     const link = list.entries.find(entry => entry.id === 'sample@2.0.0')!
     expect(link.surfaces).toBe('App and framework, Workspace client')
-    const selected = await licenseCatalogView(catalog, new URL(link.href, 'http://harness.local').searchParams)
+    const selected = await licenseCatalogView(catalog, new URL(link.href, 'http://buddy.local').searchParams)
     expect(selected.notices).toEqual([{ name: 'LICENSE.md', text }])
-    expect(new URL(selected.aboutHref, 'http://harness.local').searchParams.get('from')).toBe(from)
+    expect(new URL(selected.aboutHref, 'http://buddy.local').searchParams.get('from')).toBe(from)
     expect(selected.query).toBe('sample MIT')
     expect(selected.selected?.source).toBe('https://example.org/sample/repo')
     expect(JSON.stringify(selected)).not.toContain(root)

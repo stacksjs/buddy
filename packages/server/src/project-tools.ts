@@ -80,7 +80,7 @@ export function toolGroups(kind: 'project' | 'pull' | 'issue') {
 
 /** The page to go back to: the workspace, or the list the tools were opened from. */
 function toolsReturn(value: string | null): string {
-  const base = 'http://harness.local'
+  const base = 'http://buddy.local'
   if (value?.startsWith('/') && !value.startsWith('//') && URL.canParse(value, base)) {
     const url = new URL(value, base)
     if (url.origin === base && ['/pull-requests', '/issues', '/inbox'].includes(url.pathname)) return url.pathname + url.search

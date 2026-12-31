@@ -27,7 +27,7 @@ export function settingsSection(pathname: string): SettingsSection | null {
 
 export function workspaceReturn(value: string | null): string {
   if (!value?.startsWith('/') || value.startsWith('//')) return '/'
-  const base = 'http://harness.local'
+  const base = 'http://buddy.local'
   if (!URL.canParse(value, base)) return '/'
   const url = new URL(value, base)
   if (url.origin !== base || (url.pathname !== '/' && !/^\/s\/[1-9]\d*$/.test(url.pathname))) return '/'
