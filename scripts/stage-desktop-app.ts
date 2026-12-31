@@ -104,7 +104,7 @@ for (const suffix of ['', '-wal', '-shm']) rmSync(scratch + suffix, { force: tru
 for (const directory of readdirSync(join(root, 'packages'))) {
   const source = join(root, 'packages', directory)
   for (const dependency of Object.keys(manifestOf(source).dependencies ?? {})) {
-    if (!dependency.startsWith('@harness/')) collect(dependency, source)
+    if (!dependency.startsWith('@harness/') && dependency !== '@buddysh/buddy') collect(dependency, source)
   }
 }
 for (const name of ['@stacksjs/components', '@stacksjs/desktop', '@iconify-json/hugeicons', 'bun-plugin-stx']) collect(name, root)

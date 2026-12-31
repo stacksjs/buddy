@@ -8,8 +8,23 @@
   "include": [
     "types/**/*.d.ts",
     "storage/framework/types/**/*.d.ts",
-    "packages/*/test/**/*.ts",
+    "packages/ansi/test/**/*.ts",
+    "packages/client/test/**/*.ts",
+    "packages/contract/test/**/*.ts",
+    "packages/drivers/test/**/*.ts",
+    "packages/engine/test/**/*.ts",
+    "packages/server/test/**/*.ts",
     "tests/**/*.ts",
     "scripts/**/*.ts"
+  ],
+  "exclude": [
+    "cloud/**",
+    "dist/**",
+    "node_modules/**",
+    "pantry/**",
+    "resources/assets/**",
+    "packages/buddy/**",
+    "scripts/check-docs-claims.ts",
+    "scripts/deploy-docs.ts"
   ]
 }

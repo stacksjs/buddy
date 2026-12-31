@@ -11,6 +11,5 @@ import { appRoot } from '@harness/server/app-root'
 delete process.env.BUN_BE_BUN
 process.execPath = join(appRoot, '../bun')
 
-// The package has no export for its command, and a bundler needs the path spelled out.
-const { main } = await import('../../node_modules/@buddysh/buddy/dist/bin/entry.js') as { main: () => Promise<void> }
+const { main } = await import('@buddysh/buddy/cli')
 await main()

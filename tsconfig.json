@@ -43,6 +43,11 @@
     "config/**/*.ts",
     "resources/**/*.ts",
     "routes/**/*.ts",
-    "packages/*/src/**/*.ts"
+    "packages/ansi/src/**/*.ts",
+    "packages/client/src/**/*.ts",
+    "packages/contract/src/**/*.ts",
+    "packages/drivers/src/**/*.ts",
+    "packages/engine/src/**/*.ts",
+    "packages/server/src/**/*.ts"
   ]
 }

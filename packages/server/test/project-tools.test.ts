@@ -56,7 +56,7 @@ it('offers every action once, for the thing it works on', () => {
   const offered = (['project', 'pull', 'issue'] as const).flatMap(kind => toolGroups(kind).flatMap(group => group.actions.map(action => action.id)))
   expect(offered).toHaveLength(25)
   expect(new Set(offered).size).toBe(25)
-  expect(bundledBuddy()?.[1]).toEndWith('@buddysh/buddy/dist/bin/entry.js')
+  expect(bundledBuddy()?.[1]).toMatch(/(?:packages\/buddy\/bin\/entry\.ts|@buddysh\/buddy\/dist\/bin\/entry\.js)$/)
   expect(bundledBuddy(folder)).toBeUndefined()
 })
 

@@ -48,8 +48,13 @@ export function firstBuddyFolders(home = homedir()): string[] {
 
 /** The CLI this app ships with, started by the Bun that runs the app. */
 export function bundledBuddy(root = appRoot): string[] | undefined {
-  // The installed app has one bundled script for it; a checkout has the package.
-  const entry = ['packages/server/bundle/buddy.js', 'node_modules/@buddysh/buddy/dist/bin/entry.js']
+  // The installed app has one bundled script for it; a checkout runs the workspace package directly.
+  const entry = [
+    'packages/server/bundle/buddy.js',
+    'packages/buddy/bin/entry.ts',
+    'packages/buddy/dist/bin/entry.js',
+    'node_modules/@buddysh/buddy/dist/bin/entry.js',
+  ]
     .map(path => join(root, path)).find(path => existsSync(path))
   return entry ? [process.execPath, entry] : undefined
 }

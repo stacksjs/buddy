@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.122.0",
-    "@buddysh/buddy": "^0.13.1",
+    "@buddysh/buddy": "workspace:*",
     "@harness/ansi": "workspace:*",
     "@harness/contract": "workspace:*",
     "@harness/engine": "workspace:*",
