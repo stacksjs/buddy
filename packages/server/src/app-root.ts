@@ -1,6 +1,5 @@
 import { buddyEnv } from '@buddy/contract'
 import { join, resolve } from 'node:path'
-import process from 'node:process'
 
 /**
  * The folder that holds Buddy itself: its templates, config, and packages.
