@@ -4311,6 +4311,8 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
       }
 
       if (url.pathname === '/drivers') {
+        // Every installed agent answers for itself, which a busy computer can stretch past the default ten seconds.
+        srv?.timeout(request, 60)
         const workspaceId = Number(url.searchParams.get('workspace'))
         const workspace = engine.current.workspaces.get(workspaceId)
         const profile = engine.current.profiles.get(workspace?.profileId ?? Number(url.searchParams.get('profile')))
