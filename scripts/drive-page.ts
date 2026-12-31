@@ -4358,6 +4358,10 @@ for (const [width, height] of workspaceViewports) {
 await conversationQuery.press('Enter')
 await conversationFind.getByText('1/2', { exact: true }).waitFor()
 check('the first result is visible and clear of the find bar on a phone', await activeFindResultIsVisible())
+await page.setViewportSize({ width: 360, height: 700 })
+await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+check('a found result stays in view when the thread changes height', await activeFindResultIsVisible())
+await page.setViewportSize({ width: 360, height: 800 })
 await conversationQuery.fill('[not a regular expression')
 await conversationFind.getByText('0/0', { exact: true }).waitFor()
 check('unmatched literal punctuation disables navigation',
