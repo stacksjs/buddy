@@ -21,6 +21,7 @@ function trackChild(child: ReturnType<typeof Bun.spawn>): void {
     process.once('exit', () => {
       for (const proc of activeChildren) {
         stopGroup(proc.pid, 'SIGTERM')
+        stopGroup(proc.pid, 'SIGKILL')
       }
       activeChildren.clear()
     })
@@ -29,18 +30,27 @@ function trackChild(child: ReturnType<typeof Bun.spawn>): void {
 
 /** This process's environment as it is now, with the places tools are installed on its PATH. */
 export function commandEnvironment(): Record<string, string | undefined> {
+  const seen = new Set<string>()
+  const segments: string[] = []
+  const candidates = [
+    ...(process.env.PATH ? process.env.PATH.split(delimiter) : []),
+    join(homedir(), '.bun', 'bin'),
+    join(homedir(), '.local', 'bin'),
+    join(homedir(), '.local/share/pantry/global/bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+  ]
+  for (const segment of candidates) {
+    if (!segment || seen.has(segment)) continue
+    seen.add(segment)
+    segments.push(segment)
+  }
+
   return {
     ...process.env,
-    PATH: [
-      process.env.PATH,
-      join(homedir(), '.bun', 'bin'),
-      join(homedir(), '.local', 'bin'),
-      join(homedir(), '.local/share/pantry/global/bin'),
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      '/usr/bin',
-      '/bin',
-    ].filter(Boolean).join(delimiter),
+    PATH: segments.join(delimiter),
     GH_PROMPT_DISABLED: '1',
     GIT_TERMINAL_PROMPT: '0',
     NO_COLOR: '1',
@@ -55,6 +65,9 @@ export function commandEnvironment(): Record<string, string | undefined> {
  * @returns Its exit code and what it printed
  */
 export async function command(args: string[], options: { cwd?: string, env?: Record<string, string | undefined>, timeout?: number, input?: string, signal?: AbortSignal } = {}): Promise<{ code: number, output: string, error: string }> {
+  if (options.signal?.aborted) {
+    return { code: 124, output: '', error: 'Stopped before it finished.' }
+  }
   const timeout = options.timeout ?? 20_000
   const child = Bun.spawn(args, {
     cwd: options.cwd,
