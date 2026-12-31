@@ -41,7 +41,15 @@ const countText = derived(() => {
   if (list.pages > 1) return list.first + ' to ' + list.last + ' of ' + list.total
   return list.total + ' ' + noun + (list.total === 1 ? '' : 's')
 })
-const progress = derived(() => feed()?.loading || refreshing()
+const isEmpty = derived(() => Boolean(feed()) && !feed().loading && !feed().total && !inboxError())
+const hasFilters = derived(() => Boolean(search() || repository() || hideBots()) || status() !== 'open')
+const emptyHint = derived(() => {
+  if (hasFilters()) return 'Nothing matches these filters.'
+  const noun = kind() === 'pull' ? 'pull requests' : 'issues'
+  if (!feed()?.repositories) return 'Add a project with a GitHub remote to see its ' + noun + ' here.'
+  return others() ? 'No open ' + noun + ' in your projects.' : 'No open ' + noun + ' of yours. Turn on “Other people’s” to see everyone’s.'
+})
+const progress = derived(() => feed()?.loading || refreshing() || (!feed() && !inboxError())
   ? feed()?.repositories ? 'Checking GitHub: ' + feed().checked + ' of ' + feed().repositories + ' repositories' : 'Checking GitHub…'
   : '')
 const removable = derived(() => feed()?.projects.find(project => project.repository === repository())?.removable || '')
@@ -130,6 +138,13 @@ function toggleOthers(event) {
 }
 function toggleBots(event) {
   hideBots.set(event.target.checked)
+  changed()
+}
+function clearFilters() {
+  status.set('open')
+  repository.set('')
+  search.set('')
+  hideBots.set(false)
   changed()
 }
 function typeSearch(event) {
@@ -277,6 +292,11 @@ onUnmounted(() => {
           </ul>
         </details>
         <p role="status" data-inbox-count class="text-neutral-600 text-xs dark:text-neutral-300" :text="[countText(), progress()].filter(Boolean).join('. ')"></p>
+        <div :if="isEmpty()" data-inbox-empty>
+          <span class="i-hugeicons-inbox" aria-hidden="true"></span>
+          <p :text="emptyHint()"></p>
+          <button type="button" :if="hasFilters()" @click="clearFilters" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Clear filters</button>
+        </div>
         <ul ref="inboxList" :if="feed()?.items.length" data-inbox-list @scroll="rememberScroll">
           <li :for="item in feed()?.items || []" :key="item.repository + item.number">
             <button type="button" data-inbox-item @click="choose(item)" :aria-current="keyOf(item) === keyOf(selected()) ? 'true' : 'false'" class="grid gap-0.5 px-3 py-2 min-h-11 w-full text-left rounded-md">
@@ -293,7 +313,10 @@ onUnmounted(() => {
       </section>
 
       <section aria-label="Details" class="min-w-0" data-inbox-details>
-        <p :if="!selected()" class="text-neutral-600 text-sm dark:text-neutral-300">Choose an issue or pull request to read it.</p>
+        <div :if="!selected() && !isEmpty()" data-inbox-empty>
+          <span class="i-hugeicons-file-01" aria-hidden="true"></span>
+          <p>Choose an issue or pull request to read it.</p>
+        </div>
         <article :if="selected()" class="grid gap-4 min-w-0">
           <button type="button" data-inbox-close @click="choose(null)" class="justify-self-start px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Back to the list</button>
           <header class="grid gap-1">
@@ -331,7 +354,8 @@ onUnmounted(() => {
 <style>
 [data-inbox-page] {
   min-height: 100dvh;
-  padding: clamp(0px, calc((100vw - 600px) / 10), 32px) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  --inbox-gutter: clamp(0px, calc((100vw - 600px) / 10), 32px);
+  padding: var(--inbox-gutter) max(var(--inbox-gutter), env(safe-area-inset-right)) max(var(--inbox-gutter), env(safe-area-inset-bottom)) max(var(--inbox-gutter), env(safe-area-inset-left));
   background: #f1f2f4;
 }
 .dark [data-inbox-page] { background: #101114; }
@@ -339,7 +363,7 @@ onUnmounted(() => {
   --inbox-line: #202a3824;
   --inbox-selected: #e9edf2;
   width: min(100%, 80rem);
-  min-height: calc(100dvh - 3rem);
+  min-height: calc(100dvh - 2 * var(--inbox-gutter));
   background: #fff;
   border: 1px solid var(--inbox-line);
   border-radius: 14px;
@@ -392,6 +416,9 @@ onUnmounted(() => {
 }
 [data-inbox-list] { max-height: calc(100dvh - 20rem); min-height: 16rem; overflow-y: auto; }
 [data-inbox-close] { display: none; }
+[data-inbox-empty] { display: grid; justify-items: center; align-content: center; gap: 0.75rem; min-height: 16rem; padding: 1.5rem; text-align: center; font-size: 0.875rem; }
+[data-inbox-empty] > p { max-width: 24rem; opacity: 0.8; }
+[data-inbox-empty] > span { width: 1.75rem; height: 1.75rem; opacity: 0.5; }
 @media (max-width: 52rem) {
   [data-inbox-columns] { grid-template-columns: minmax(0, 1fr); }
   [data-inbox-columns][data-selected="true"] [data-inbox-work],

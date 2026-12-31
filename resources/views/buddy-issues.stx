@@ -241,9 +241,7 @@ function closeIssueFilters(event) {
           <label for="issue-search" class="sr-only">Search issues</label>
           <span class="i-hugeicons-search-01" aria-hidden="true"></span>
           <input id="issue-search" type="search" name="q" maxlength="160" value="{{ scope.search }}" placeholder="Search issues" enterkeyhint="search">
-          <button type="submit" data-issue-button aria-label="Search">
-            <span class="inline-block size-4 i-hugeicons-arrow-right-01" aria-hidden="true"></span>
-          </button>
+          <button type="submit" data-issue-button>Search</button>
         </div>
         <div data-issue-filter-toolbar>
           @if(newLinearIssueHref)

@@ -826,7 +826,6 @@ onUnmounted(() => {
           <div class="min-w-0">
             <div class="flex flex-wrap gap-2 items-center">
               <h1 class="m-0 font-semibold text-lg tracking-tight buddies-ink-primary">Buddies Board</h1>
-              <span class="px-2.5 py-0.5 font-medium text-xs whitespace-nowrap rounded-full buddies-chip">Orchestrator</span>
             </div>
             <p class="m-0 mt-0.5 text-xs buddies-ink-muted">Live focus lanes for Buddy threads and external buddies</p>
           </div>
@@ -842,7 +841,7 @@ onUnmounted(() => {
               class="shrink-0 h-2 w-2 rounded-full"
               :class="connected() ? 'buddies-dot-live' : 'buddies-dot-reconnecting'"
             ></span>
-            <span :text="connected() ? 'SSE Live' : 'Syncing'">SSE Live</span>
+            <span :text="connected() ? 'Live' : 'Reconnecting'">Live</span>
           </div>
 
           <div :if="initialProfiles.length > 1" class="flex items-center">
@@ -894,7 +893,7 @@ onUnmounted(() => {
           >
             <span class="text-sm i-hugeicons-git-commit" aria-hidden="true"></span>
             <span :text="commitsToday()">0</span>
-            <span :text="commitsToday() === 1 ? 'Commit today' : 'Commits today'">Commits today</span>
+            <span :text="commitsToday() === 1 ? 'commit today' : 'commits today'">commits today</span>
           </button>
 
           <button
@@ -905,7 +904,7 @@ onUnmounted(() => {
             @click="openWorkdayModal()"
           >
             <span class="text-sm i-hugeicons-check-list" aria-hidden="true"></span>
-            <span>Workday Progress</span>
+            <span>Workday</span>
             <span
               class="px-1.5 py-0.5 font-semibold tabular-nums text-xs rounded-full"
               :class="workdayItems().length > 0 ? 'buddies-chip-done' : 'buddies-chip-strong'"
@@ -1197,6 +1196,7 @@ onUnmounted(() => {
                 <span class="px-2.5 py-1 font-medium text-xs whitespace-nowrap rounded-full buddies-chip" :text="buddy.model"></span>
 
                 <span
+                  :if="buddy.source === 'external' && buddy.originLabel"
                   class="px-2.5 py-1 font-medium text-xs whitespace-nowrap rounded-full"
                   :class="buddy.origin === 'chris' ? 'buddies-chip-active' : 'buddies-chip'"
                   :text="buddy.originLabel"
@@ -1216,7 +1216,7 @@ onUnmounted(() => {
                   :title="buddy.authorOk ? 'Verified git author and committer identity' : (buddy.authorIssues || []).join('; ')"
                 >
                   <span :class="buddy.authorOk ? 'i-hugeicons-shield-01 text-xs' : 'i-hugeicons-alert-circle text-xs'" aria-hidden="true"></span>
-                  <span :text="buddy.authorOk ? (totals().githubLogin || 'Author verified') : 'WRONG AUTHOR'"></span>
+                  <span :text="buddy.authorOk ? 'Author verified' : 'Wrong author'"></span>
                 </span>
 
                 <span

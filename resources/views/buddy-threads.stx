@@ -84,9 +84,7 @@ function selectAll(event) {
           <label for="threads-search" class="sr-only">Search threads</label>
           <span class="i-hugeicons-search-01" aria-hidden="true"></span>
           <input id="threads-search" type="search" name="q" maxlength="160" value="{{ search }}" placeholder="Search threads" enterkeyhint="search">
-          <button type="submit" data-issue-button aria-label="Search">
-            <span class="inline-block size-4 i-hugeicons-arrow-right-01" aria-hidden="true"></span>
-          </button>
+          <button type="submit" data-issue-button>Search</button>
         </div>
         <div data-issue-filter-toolbar>
           @include('../partials/buddy-saved-views', { savedViewSurface: 'thread', savedViewLabel: 'Saved thread views' })
@@ -171,7 +169,7 @@ function selectAll(event) {
                         @endforeach
                       </span>
                     @endif
-                    <span data-threads-state @if(row.attention)data-attention@endif>{{ row.state }}</span>
+                    @if(row.state !== 'Active')<span data-threads-state @if(row.attention)data-attention@endif>{{ row.state }}</span>@endif
                   </li>
                 @endforeach
               </ul>
@@ -179,9 +177,17 @@ function selectAll(event) {
           @endforeach
         </form>
       @elseif(!threads)
-        <p data-issue-empty>This profile has no threads yet. Start one from the workspace.</p>
+        <div data-issue-empty>
+          <span class="i-hugeicons-bubble-chat" aria-hidden="true"></span>
+          <p>This profile has no threads yet.</p>
+          <a data-issue-button href="/">Start a thread</a>
+        </div>
       @else
-        <p data-issue-empty>No threads match. @if(filtered)<a href="{{ clearHref }}">Clear filters</a>@endif</p>
+        <div data-issue-empty>
+          <span class="i-hugeicons-search-01" aria-hidden="true"></span>
+          <p>No threads match.</p>
+          @if(filtered)<a data-issue-button href="{{ clearHref }}">Clear filters</a>@endif
+        </div>
       @endif
       @if(previousHref || nextHref)
         <nav data-issue-pages aria-label="Thread pages">

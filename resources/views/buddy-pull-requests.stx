@@ -1020,9 +1020,7 @@ function prFiltersKeydown(event) {
               @input="livePrSearch?.input($event)" @keydown="livePrSearch?.keydown($event)"
               @compositionstart="livePrSearch?.startComposition()" @compositionend="livePrSearch?.endComposition()">
           </label>
-          <button type="submit" data-pr-button data-pr-search-submit aria-label="Search" title="Search">
-            <span class="inline-block size-4 i-hugeicons-arrow-right-01" aria-hidden="true"></span>
-          </button>
+          <button type="submit" data-pr-button data-pr-search-submit>Search</button>
         </div>
         <span id="pr-search-syntax" class="sr-only">Use label:, author:, draft:, review:, or checks: to filter your search. Quote labels that contain spaces or commas.</span>
         <div data-pr-filter-toolbar>

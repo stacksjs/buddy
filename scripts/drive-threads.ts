@@ -77,7 +77,7 @@ try {
   assert.deepEqual(shown.sort(), [...titles].sort())
 
   const addTag = page.getByRole('button', { name: 'Add tag' })
-  assert.equal(await addTag.isDisabled(), true)
+  assert.equal(await addTag.count(), 0, 'actions wait for a selection')
   await page.getByRole('checkbox', { name: 'Select Fix sign-in' }).check()
   await page.getByRole('checkbox', { name: 'Select Update the landing page' }).check()
   await page.getByText('2 selected').waitFor()

@@ -170,7 +170,7 @@ if (limitUrl) void refreshLimits()
         <label class="grid gap-1 min-w-0 text-xs">
           Profile
           <span data-usage-select>
-            <select name="profile" class="max-w-52 min-w-0 rounded-md">
+            <select name="profile" @change="$event.target.form?.requestSubmit()" class="max-w-52 min-w-0 rounded-md">
               <option value="0">{{ view.metric === 'limits' ? 'Current profile' : 'All profiles' }}</option>
               @foreach(view.profiles as profile)
                 <option value="{{ profile.id }}" @if(profile.id === view.profile)selected@endif>{{ profile.name }}</option>
@@ -183,7 +183,7 @@ if (limitUrl) void refreshLimits()
           <label class="grid gap-1 min-w-0 text-xs">
             Provider
             <span data-usage-select>
-              <select name="provider" class="max-w-52 min-w-0 rounded-md">
+              <select name="provider" @change="$event.target.form?.requestSubmit()" class="max-w-52 min-w-0 rounded-md">
                 <option value="">All providers</option>
                 @foreach(view.providers as provider)
                   <option value="{{ provider.id }}" @if(provider.id === view.provider)selected@endif>{{ provider.name }}</option>
@@ -193,7 +193,7 @@ if (limitUrl) void refreshLimits()
             </span>
           </label>
         @endif
-        <button type="submit" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Apply</button>
+        <noscript><button type="submit" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Apply</button></noscript>
       </form>
 
       @if(view.metric === 'limits')
@@ -247,7 +247,7 @@ if (limitUrl) void refreshLimits()
             <div class="grid content-start gap-3 min-w-0">
               <div class="grid gap-1">
                 <h2 id="usage-summary" class="font-semibold text-sm">{{ view.totalLabel }}</h2>
-                <p class="font-semibold tabular-nums text-3xl" data-usage-total>{{ view.total }}</p>
+                <p class="font-semibold tabular-nums {{ view.metric === 'cost' && view.unpriced === view.turns ? 'text-lg' : 'text-3xl' }}" data-usage-total>{{ view.total }}</p>
                 @if(view.estimatedCost)
                   <p class="text-neutral-600 text-xs tabular-nums dark:text-neutral-300" data-usage-estimated-cost>Est. API value: {{ view.estimatedCost }}</p>
                 @endif
@@ -272,6 +272,7 @@ if (limitUrl) void refreshLimits()
                 <p class="text-neutral-600 text-xs dark:text-neutral-300">{{ view.unpriced }} of {{ view.turns }} usage records had no recorded cost.</p>
               @endif
             </div>
+            @if(view.metric !== 'cost' || view.unpriced < view.turns)
             <div class="min-w-0">
               <h3 class="mb-2 font-medium text-sm">{{ view.trendLabel }}</h3>
               <ol data-usage-chart aria-label="Usage by period">
@@ -285,6 +286,7 @@ if (limitUrl) void refreshLimits()
                 @endforeach
               </ol>
             </div>
+            @endif
           </section>
           <section aria-labelledby="usage-token-total" class="grid gap-3 mt-6">
             <h2 id="usage-token-total" class="font-semibold text-sm">Token totals</h2>

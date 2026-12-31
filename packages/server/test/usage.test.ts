@@ -18,7 +18,7 @@ describe('usage workspace', () => {
         type TEXT NOT NULL, payload TEXT, command_id TEXT, at INTEGER,
         created_at TEXT, updated_at TEXT, uuid TEXT
       );
-      CREATE TABLE command_receipts (id INTEGER PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, seqs TEXT, at INTEGER);
+      CREATE TABLE command_receipts (id INTEGER PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, seqs TEXT, at INTEGER, created_at TEXT, updated_at TEXT, uuid TEXT);
     `)
     const store = new SqliteStore(path)
     const now = Date.parse('2026-11-01T10:30:00Z')
@@ -59,7 +59,7 @@ describe('usage workspace', () => {
       expect(all).toMatchObject({ total: '$0.375', input: '295', output: '55', turns: 3, unpriced: 2 })
       expect(all.trend).toHaveLength(30)
       expect(all.models.map(({ provider, model, value }) => [provider, model, value])).toEqual([
-        ['Claude Code', 'fixture-a', '$0.375'], ['Codex', 'fixture-b', 'Unavailable'],
+        ['Claude Code', 'fixture-a', '$0.375'], ['Codex', 'fixture-b', 'Not recorded'],
       ])
       const hourly = usage('metric=tokens&period=1&profile=1&tz=America%2FLos_Angeles')
       expect(hourly).toMatchObject({ total: '300', input: '270', output: '30', turns: 2 })

@@ -223,7 +223,7 @@ export function usageWorkspace(store: UsageLog, state: ProfileOptions, params: U
   const percentage = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 1 })
   const inputShare = all.tokensIn + all.tokensOut ? all.tokensIn / (all.tokensIn + all.tokensOut) : 0
   const providerRows = [...providerTotals.entries()].sort((a, b) => metricValue(b[1]) - metricValue(a[1]))
-  const showMetric = (total: Totals) => metric === 'cost' && !total.priced ? 'Unavailable' : formatMetric(total)
+  const showMetric = (total: Totals) => metric === 'cost' && !total.priced ? 'Not recorded' : formatMetric(total)
   const trend = [...buckets.values()].map((bucket, index) => ({
     label: bucket.label,
     description: bucket.description + ', ' + formatMetric(bucket),
