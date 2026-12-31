@@ -1,0 +1,111 @@
+@if(lifecyclePending || selected.lifecycle?.actions.length || selected.lifecycle?.mergeAction)
+  <div id="pr-lifecycle" data-pr-lifecycle>
+    @if(lifecyclePending)
+      <form method="post" action="{{ lifecycleEndpoint }}">
+        <input type="hidden" name="action" value="{{ lifecyclePending.action }}">
+        <input type="hidden" name="base" value="{{ lifecyclePending.base }}">
+        <input type="hidden" name="baseBranch" value="{{ lifecyclePending.baseBranch }}">
+        <input type="hidden" name="head" value="{{ lifecyclePending.head }}">
+        <input type="hidden" name="viewer" value="{{ lifecyclePending.viewer }}">
+        <input type="hidden" name="revision" value="{{ lifecyclePending.revision }}">
+        <input type="hidden" name="intent" value="{{ lifecyclePending.token }}">
+        @if(lifecyclePending.sourceBranch)
+          <input type="hidden" name="sourceBranch" value="{{ lifecyclePending.sourceBranch }}">
+          <input type="hidden" name="sourceRepositoryId" value="{{ lifecyclePending.sourceRepositoryId }}">
+        @endif
+        @if(lifecyclePending.approvalRuns)
+          <input type="hidden" name="approvalRuns" value="{{ lifecyclePending.approvalRuns }}">
+          <input type="hidden" name="approvalRevision" value="{{ lifecyclePending.approvalRevision }}">
+        @endif
+        @if(lifecyclePending.method)
+          <input type="hidden" name="method" value="{{ lifecyclePending.method }}">
+        @endif
+        <button type="submit" data-pr-button>{{ lifecyclePending.approvalRuns ? 'Check GitHub and finish approval' : 'Check ' + forge + ' again' }}</button>
+      </form>
+    @else
+      @if(selected.lifecycle.mergeAction)
+        <button type="button" popovertarget="pr-merge-confirmation" data-pr-button data-pr-merge-trigger>{{ selected.lifecycle.mergeAction.label }}</button>
+      @endif
+      @if(selected.lifecycle.actions.length)
+        <button type="button" popovertarget="pr-lifecycle-menu" data-pr-button data-pr-lifecycle-trigger aria-label="Pull request actions">
+          Actions <span class="inline-block size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+        </button>
+        <div id="pr-lifecycle-menu" data-pr-lifecycle-menu data-pr-lifecycle-panel popover>
+          <form method="post" action="{{ lifecycleEndpoint }}" aria-label="Update pull request">
+            @include('./harness-pr-lifecycle-fields')
+            @foreach(selected.lifecycle.actions as item)
+              @if(item.action === 'close')
+                <button type="button" popovertarget="pr-close-confirmation" data-pr-lifecycle-action data-pr-close-trigger>{{ item.label }}</button>
+              @elseif(item.action === 'revert')
+                <button type="button" popovertarget="pr-revert-confirmation" data-pr-lifecycle-action data-pr-revert-trigger>{{ item.label }}</button>
+              @elseif(item.action === 'delete-branch')
+                <button type="button" commandfor="pr-delete-branch-dialog" command="show-modal" ref="deleteBranchTrigger" data-pr-lifecycle-action data-pr-delete-branch-trigger
+                  aria-haspopup="dialog" @click="openDeleteBranchDialog">{{ item.label }}</button>
+              @else
+                <button type="submit" name="action" value="{{ item.action }}" data-pr-lifecycle-action>{{ item.label }}</button>
+              @endif
+            @endforeach
+          </form>
+          @if(selected.lifecycle.branchToDelete)
+            <dialog id="pr-delete-branch-dialog" data-pr-delete-branch-dialog ref="deleteBranchDialog" aria-labelledby="pr-delete-branch-title"
+              aria-describedby="pr-delete-branch-description">
+              <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-delete-branch-title">
+                @include('./harness-pr-lifecycle-fields')
+                <input type="hidden" name="sourceBranch" value="{{ selected.lifecycle.branchToDelete.name }}">
+                <input type="hidden" name="sourceRepositoryId" value="{{ selected.lifecycle.branchToDelete.repositoryId }}">
+                <h3 id="pr-delete-branch-title">Delete remote branch?</h3>
+                <p id="pr-delete-branch-description">Remove <code>{{ selected.lifecycle.branchToDelete.name }}</code> from <strong>{{ selected.lifecycle.branchToDelete.repository }}</strong> on GitHub.</p>
+                <div data-pr-review-actions>
+                  <button type="submit" formmethod="dialog" data-pr-button autofocus>Cancel</button>
+                  <button type="submit" name="action" value="delete-branch" data-pr-button data-pr-delete-branch-confirm>Delete branch</button>
+                </div>
+              </form>
+            </dialog>
+          @endif
+        </div>
+      @endif
+      @if(selected.lifecycle.actions.some(item => item.action === 'close'))
+        <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-close-title" id="pr-close-confirmation" data-pr-close-confirmation data-pr-lifecycle-panel popover>
+          @include('./harness-pr-lifecycle-fields')
+          <p id="pr-close-title">Close this pull request on {{ forge }}?</p>
+          <div data-pr-review-actions>
+            <button type="button" popovertarget="pr-close-confirmation" popovertargetaction="hide" data-pr-button>Cancel</button>
+            <button type="submit" name="action" value="close" data-pr-button data-pr-close-confirm>Confirm close</button>
+          </div>
+        </form>
+      @endif
+      @if(selected.lifecycle.actions.some(item => item.action === 'revert'))
+        <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-revert-title" id="pr-revert-confirmation" data-pr-revert-confirmation data-pr-lifecycle-panel popover>
+          @include('./harness-pr-lifecycle-fields')
+          <p id="pr-revert-title"><strong>Open a revert pull request?</strong></p>
+          <p>GitHub will open a pull request against <code>{{ selected.baseRef }}</code> to reverse #{{ selected.number }}.</p>
+          <div data-pr-review-actions>
+            <button type="button" popovertarget="pr-revert-confirmation" popovertargetaction="hide" data-pr-button>Cancel</button>
+            <button type="submit" name="action" value="revert" data-pr-button data-pr-revert-confirm>Create revert PR</button>
+          </div>
+        </form>
+      @endif
+      @if(selected.lifecycle.mergeAction)
+        <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-merge-title" id="pr-merge-confirmation" data-pr-merge-confirmation data-pr-lifecycle-panel popover>
+          @include('./harness-pr-lifecycle-fields')
+          <p id="pr-merge-title"><strong>{{ selected.lifecycle.mergeAction.label }}</strong></p>
+          <p data-pr-merge-target>Base <code>{{ selected.baseRef }}</code><span>Head <code title="{{ selected.head }}">{{ headLabel }}</code></span></p>
+          @if(selected.lifecycle.mergeAction.chooseMethod)
+            <fieldset>
+              <legend>Merge method</legend>
+              @foreach(selected.lifecycle.methods as option)
+                <label><input type="radio" name="method" value="{{ option.value }}" @if(option.value === selected.lifecycle.methods[0].value) checked @endif required> {{ option.label }}</label>
+              @endforeach
+            </fieldset>
+          @endif
+          <div data-pr-review-actions>
+            <button type="button" popovertarget="pr-merge-confirmation" popovertargetaction="hide" data-pr-button>Cancel</button>
+            <button type="submit" name="action" value="{{ selected.lifecycle.mergeAction.action }}" data-pr-button data-pr-merge-confirm>Confirm</button>
+          </div>
+        </form>
+      @endif
+    @endif
+  </div>
+@elseif(lifecycleNotice || lifecycleError)
+  <span id="pr-lifecycle"></span>
+@endif

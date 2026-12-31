@@ -1,0 +1,73 @@
+{{-- Issue tracker accounts, and what each project shows. More than one account per tracker is adapted from T3 Code pull request #39179 (MIT). --}}
+<section :hidden="settingsSelection() !== 'trackers'" data-settings-pane>
+  <h3 data-workspace-focus-target data-settings-section="trackers" tabindex="-1">Issue trackers</h3>
+  <p class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">Connect Linear or Jira to see and edit its issues in Buddy. Issues from GitHub, GitLab, Azure DevOps, and Forgejo come from a project's own Git remotes.</p>
+  <p role="alert" hidden :hidden="!trackerError()" :text="trackerError()" class="mb-2 text-red-700 text-xs dark:text-red-300"></p>
+  <p role="status" hidden :hidden="!trackerStatus()" :text="trackerStatus()" class="mb-2 text-xs"></p>
+  <ul data-tracker-accounts aria-label="Connected accounts" class="grid gap-2 mb-3 list-none">
+    <template :for="account in trackers().accounts" :key="account.id">
+      <li class="flex gap-3 items-center p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+        <div class="flex-1 min-w-0">
+          <p class="break-words font-medium text-[13px]" :text="accountLabel(account)"></p>
+          <p class="break-words text-[12px] text-neutral-600 dark:text-neutral-300" :text="account.name + ' · ' + account.projects.length + (account.tracker === 'jira' ? ' project' : ' team') + (account.projects.length === 1 ? '' : 's')"></p>
+        </div>
+        <button type="button" class="harness-icon-button shrink-0" :aria-label="'Remove ' + accountLabel(account)" :disabled="trackerBusy()" @click="disconnectTracker(account)">
+          <span class="size-4 i-hugeicons-delete-02" aria-hidden="true"></span>
+        </button>
+      </li>
+    </template>
+  </ul>
+  <form data-tracker-connect :hidden="!canChangePermissions" @submit.prevent="connectTracker" class="grid gap-3 p-3 mb-4 border border-black/10 rounded-lg dark:border-white/15">
+    <h4 class="font-medium text-[13px]">Connect an account</h4>
+    <label class="grid gap-1 text-[13px]" for="tracker-kind">Tracker
+      <select id="tracker-kind" :value="trackerKind()" @change="trackerKind.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+        <option value="linear">Linear</option>
+        <option value="jira">Jira</option>
+      </select>
+    </label>
+    <label class="grid gap-1 text-[13px]" for="tracker-site" hidden :hidden="trackerKind() !== 'jira'">Site
+      <input id="tracker-site" type="text" :required="trackerKind() === 'jira'" maxlength="253" placeholder="yourteam.atlassian.net" autocapitalize="off" autocomplete="off" spellcheck="false" :value="trackerSite()" @input="trackerSite.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+    </label>
+    <label class="grid gap-1 text-[13px]" for="tracker-email" hidden :hidden="trackerKind() !== 'jira'">Atlassian account email
+      <input id="tracker-email" type="email" :required="trackerKind() === 'jira'" maxlength="254" autocomplete="off" spellcheck="false" :value="trackerEmail()" @input="trackerEmail.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+    </label>
+    <label class="grid gap-1 text-[13px]" for="tracker-token"><span :text="trackerKind() === 'jira' ? 'Jira API token' : 'Linear API key'">Linear API key</span>
+      <input id="tracker-token" type="password" required maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="tracker-token-help" :value="trackerToken()" @input="trackerToken.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+    </label>
+    <p id="tracker-token-help" class="text-xs text-neutral-600 dark:text-neutral-300"><span :text="trackerKind() === 'jira' ? 'Create one without scopes at id.atlassian.com under Security, API tokens.' : 'Create one in Linear under Settings, Security and access.'">Create one in Linear under Settings, Security and access.</span> Buddy keeps it in a private file on this computer. Connect the same account again to replace its key or refresh its list.</p>
+    <button type="submit" :disabled="trackerBusy() || !trackerToken().trim()" class="justify-self-start px-3 min-h-11 text-[13px] font-medium border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Connect</button>
+  </form>
+  <div hidden :hidden="!trackers().accounts.length && !shownTeams().length">
+    <h4 class="mb-2 font-medium text-[13px]">Shown in {{ profileSettingsName }}</h4>
+    <p hidden :hidden="trackers().projects.length > 0" class="mb-3 text-[13px]">Add a project to this profile first.</p>
+    <ul data-tracker-teams aria-label="Teams and projects shown" class="grid gap-2 mb-3 list-none">
+      <template :for="row in shownTeams()" :key="row.key">
+        <li class="flex gap-3 items-center p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+          <div class="flex-1 min-w-0">
+            <p class="break-words font-medium text-[13px]" :text="row.project.name"></p>
+            <p class="break-words text-[12px] text-neutral-600 dark:text-neutral-300" :text="row.label"></p>
+          </div>
+          <button type="button" class="harness-icon-button shrink-0" :aria-label="'Stop showing ' + row.team + ' in ' + row.project.name" :disabled="trackerBusy()" @click="removeTeam(row)">
+            <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+          </button>
+        </li>
+      </template>
+    </ul>
+    <form data-tracker-add-team hidden :hidden="!trackers().projects.length || !teamChoices().length" @submit.prevent="addTeam" class="grid gap-3 p-3 border border-black/10 rounded-lg dark:border-white/15">
+      <label class="grid gap-1 text-[13px]" for="tracker-project">Project
+        <select id="tracker-project" required :value="trackerProject()" @change="trackerProject.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+          <option value="">Choose a project</option>
+          <template :for="project in trackers().projects" :key="project.id"><option :value="String(project.id)" :text="project.name"></option></template>
+        </select>
+      </label>
+      <label class="grid gap-1 text-[13px]" for="tracker-team">Team or Jira project
+        <select id="tracker-team" required :value="trackerTeam()" @change="trackerTeam.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+          <option value="">Choose what to show</option>
+          <template :for="team in teamChoices()" :key="team.value"><option :value="team.value" :text="team.label"></option></template>
+        </select>
+      </label>
+      <button type="submit" :disabled="trackerBusy() || !trackerProject() || !trackerTeam()" class="justify-self-start px-3 min-h-11 text-[13px] font-medium border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Show issues</button>
+    </form>
+  </div>
+  <p :hidden="canChangePermissions" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Connect issue trackers on the Buddy host.</p>
+</section>

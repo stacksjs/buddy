@@ -1,0 +1,11 @@
+<p role="status" class="sr-only" :text="threadNoticeVisible() ? threadNotice().label + '. ' + threadNotice().title : ''"></p>
+<aside data-thread-attention hidden :hidden="!threadNoticeVisible()" aria-label="Thread notification">
+  <div class="min-w-0">
+    <p class="m-0 font-medium" :text="threadNotice()?.label || ''"></p>
+    <p class="m-0 text-neutral-600 dark:text-neutral-300" data-thread-attention-title :text="threadNotice()?.title || ''"></p>
+  </div>
+  <a class="shrink-0" :href="threadNotice() ? '/s/' + threadNotice().sessionId : null">Open thread</a>
+  <button type="button" @click="dismissThreadNotice" aria-label="Dismiss thread notification" class="harness-icon-button">
+    <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+  </button>
+</aside>

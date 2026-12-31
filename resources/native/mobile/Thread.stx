@@ -1,0 +1,296 @@
+<script client>
+import type { ClientCommand } from '@harness/contract'
+import type { CompanionThreadDetail, CompanionTurn, Connection } from '../harness-client'
+import type { AnswerDraft, ThreadRow } from '../thread-rows'
+import { activeHost, applyThreadEvent, command, follow, host, openHost, readTurnsBefore } from '../harness-client'
+import { createThreadRows, questionAnswers, toggleAnswer } from '../thread-rows'
+
+const entry = activeHost()
+const threadId = Number(host().route.params.id)
+const draftName = `harness-draft-${threadId}`
+const thread = state<CompanionThreadDetail | null>(null)
+const turns = state<CompanionTurn[]>([])
+const earlier = state(false)
+const opened = state<ReadonlySet<number>>(new Set())
+const connection = state<Connection>('connecting')
+const problem = state('')
+const message = state(host().snapshots.get<string>(draftName) ?? '')
+const sending = state(false)
+const answering = state('')
+const answers = state<Record<string, AnswerDraft>>({})
+const feedback = state<Record<number, string>>({})
+const loadingEarlier = state(false)
+const target = state<{ id: string, key: number, animated: boolean } | null>(null)
+
+const threadRows = createThreadRows()
+const rows = derived<ThreadRow[]>(() => threadRows(thread(), turns(), earlier(), opened()))
+let atEnd = true
+let profileId: number | null = null
+let stop: (() => void) | undefined
+let ended = false
+
+function toEnd(animated = true): void {
+  target.set({ id: 'end', key: (target()?.key ?? 0) + 1, animated })
+}
+
+function listen(): void {
+  stop?.()
+  if (!entry || ended) return
+  stop = follow(entry, `profile=${profileId}&thread=${threadId}`, (event) => {
+    if (event.type === 'gone' && event.threadId === threadId) {
+      thread.set(null)
+      problem.set('This thread is no longer on your computer.')
+      return
+    }
+    if (event.type !== 'thread' && event.type !== 'text') return
+    const next = applyThreadEvent(turns(), event)
+    // Something was missed. A new stream starts with everything.
+    if (!next) return listen()
+    const first = thread() === null
+    turns.set(next)
+    if (event.type === 'thread') {
+      thread.set(event.thread)
+      if (event.reset) earlier.set(event.earlier && next[0]?.id === event.turns[0]?.id ? true : event.earlier && earlier())
+      host().navigation.setOptions({ title: event.thread.title, rightButtons: menu(event.thread) })
+      problem.set('')
+    }
+    if (first || atEnd) toEnd(!first)
+  }, (next) => {
+    connection.set(next)
+    if (next === 'refused') problem.set('Your computer did not open this thread. It may be gone, or this phone was removed.')
+  })
+}
+
+async function send(value: ClientCommand): Promise<boolean> {
+  if (!entry) return false
+  try {
+    await command(entry, value)
+    problem.set('')
+    return true
+  }
+  catch (error) {
+    problem.set((error as Error).message)
+    void host().haptics.notification('error')
+    return false
+  }
+}
+
+async function submit(): Promise<void> {
+  const text = message().trim()
+  const now = thread()
+  if (!text || !now || sending()) return
+  sending.set(true)
+  message.set('')
+  atEnd = true
+  const type = now.working || now.queue.length ? 'session.queue.add' : 'session.turn.start'
+  const done = await send({ type, sessionId: threadId, text })
+  // Keep what was typed since, too.
+  if (!done) message.set([text, message()].filter(Boolean).join('\n'))
+  sending.set(false)
+  void host().snapshots.set(draftName, message() || null)
+}
+
+function type(text: string): void {
+  message.set(text)
+  void host().snapshots.set(draftName, text || null)
+}
+
+async function answer(key: string, value: ClientCommand): Promise<void> {
+  if (answering()) return
+  answering.set(key)
+  void host().haptics.selection()
+  await send(value)
+  answering.set('')
+}
+
+function approve(row: Extract<ThreadRow, { kind: 'approval' }>, choice: { decision: string, scope: string, choiceId?: string }): void {
+  const words = feedback()[row.approval.id]?.trim()
+  void answer(row.key, {
+    type: 'session.approval.respond', sessionId: threadId, approvalId: row.approval.id,
+    decision: choice.decision, scope: choice.scope, ...(choice.choiceId && { choiceId: choice.choiceId }),
+    ...(words && row.approval.feedback && choice.decision === 'denied' && choice.scope === 'once' && { feedback: words }),
+  } as ClientCommand)
+}
+
+function reply(row: Extract<ThreadRow, { kind: 'question' }>): void {
+  const result = questionAnswers(row.request, answers()[row.request.requestId] ?? {})
+  if ('missing' in result) return problem.set(result.missing)
+  void answer(row.key, { type: 'session.input.respond', sessionId: threadId, requestId: row.request.requestId, answers: result.answers })
+}
+
+function skip(row: Extract<ThreadRow, { kind: 'question' }>): void {
+  void answer(row.key, { type: 'session.input.respond', sessionId: threadId, requestId: row.request.requestId, answers: null })
+}
+
+const picked = (requestId: string, questionId: string): string[] => answers()[requestId]?.[questionId] ?? []
+function pick(requestId: string, question: { id: string, kind: string, maxSelections?: number }, value: string): void {
+  answers.set({ ...answers(), [requestId]: toggleAnswer(answers()[requestId] ?? {}, question, value) })
+}
+/** Typed words replace a single choice, and join the options of several. */
+function write(requestId: string, question: { id: string, kind: string, options: Array<{ value: string }> }, text: string): void {
+  const chosen = question.kind === 'multiple' ? picked(requestId, question.id).filter(value => question.options.some(option => option.value === value)) : []
+  answers.set({ ...answers(), [requestId]: { ...answers()[requestId], [question.id]: [...chosen, ...(text ? [text] : [])] } })
+}
+const written = (requestId: string, question: { id: string, options: Array<{ value: string }>, textEntry?: { initialValue?: string } }): string =>
+  answers()[requestId]?.[question.id] === undefined ? question.textEntry?.initialValue ?? '' : picked(requestId, question.id).find(value => !question.options.some(option => option.value === value)) ?? ''
+
+async function showEarlier(): Promise<void> {
+  const first = turns()[0]
+  if (!entry || !first || loadingEarlier()) return
+  loadingEarlier.set(true)
+  try {
+    const page = await readTurnsBefore(entry, threadId, first.id)
+    if (turns()[0]?.id === first.id) {
+      turns.set([...page.turns, ...turns()])
+      earlier.set(page.earlier)
+    }
+  }
+  catch (error) { problem.set((error as Error).message) }
+  finally { loadingEarlier.set(false) }
+}
+
+function toggleTools(turnId: number): void {
+  const next = new Set(opened())
+  if (!next.delete(turnId)) next.add(turnId)
+  opened.set(next)
+}
+
+function menu(now: CompanionThreadDetail) {
+  const organize = (action: string) => () => void send({ type: 'session.organize', sessionId: threadId, action } as ClientCommand)
+  const items = now.shelf === 'archived'
+    ? [{ id: 'restore', title: 'Restore', symbol: 'tray.and.arrow.up', onPress: organize('restore') }]
+    : [
+        now.shelf === 'pinned' ? { id: 'unpin', title: 'Unpin', symbol: 'pin.slash', onPress: organize('unpin') } : { id: 'pin', title: 'Pin', symbol: 'pin', onPress: organize('pin') },
+        now.shelf === 'settled' ? { id: 'reopen', title: 'Move back to threads', symbol: 'tray', onPress: organize('unsettle') } : { id: 'settle', title: 'Settle', symbol: 'checkmark.circle', onPress: organize('settle') },
+        { id: 'archive', title: 'Archive', symbol: 'archivebox', onPress: async () => { if (await send({ type: 'session.organize', sessionId: threadId, action: 'archive' })) host().navigation.back() } },
+      ]
+  return [{ id: 'more', symbol: 'ellipsis.circle', accessibilityLabel: 'Thread actions', menu: items }]
+}
+
+function scrolled(event: { contentOffset: { y: number }, contentSize: { height: number }, layoutMeasurement: { height: number } }): void {
+  atEnd = event.contentSize.height - event.contentOffset.y - event.layoutMeasurement.height < 80
+}
+
+async function open(): Promise<void> {
+  if (!entry) return
+  try {
+    profileId = (await openHost(entry)).profileId
+    if (!ended) listen()
+  }
+  catch (error) {
+    problem.set((error as Error).message)
+    connection.set('refused')
+  }
+}
+
+onMount(() => {
+  host().navigation.setOptions({ title: 'Thread', tabBarHidden: true })
+  void open()
+  return () => {
+    ended = true
+    stop?.()
+  }
+})
+</script>
+
+<KeyboardAvoidingView class="flex-1 bg-stone-50 dark:bg-[#121316]">
+  <FlatList testID="thread" class="flex-1" keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled" :scrollTarget="target()" @scroll="scrolled($event.nativeEvent ?? $event)">
+    <View listRole="item" :for="row in rows()" :key="row.key" :testID="row.kind === 'end' ? 'end' : row.key" class="px-4">
+      <View :if="row.kind === 'prompt'" class="self-end mb-2 mt-5 px-4 py-2.5 max-w-[85%] bg-neutral-200 dark:bg-neutral-800 rounded-2xl">
+        <Text class="text-base text-neutral-900 dark:text-white" selectable :text="row.text" />
+      </View>
+      <Text :else-if="row.kind === 'text'" class="py-1.5 leading-6 text-base text-neutral-900 dark:text-neutral-100" selectable :text="row.text" :spans="row.spans" />
+      <Text :else-if="row.kind === 'heading'" class="pb-1 pt-4 font-semibold text-lg text-neutral-900 dark:text-white" accessibilityRole="header" selectable :text="row.text" :spans="row.spans" />
+      <View :else-if="row.kind === 'item'" class="flex-row gap-2 py-0.5" :style="{ paddingLeft: (row.depth ?? 0) * 18 }">
+        <Text class="min-w-4 leading-6 text-base text-neutral-500 dark:text-neutral-400" :text="row.marker" />
+        <Text class="flex-1 leading-6 text-base text-neutral-900 dark:text-neutral-100" selectable :text="row.text" :spans="row.spans" />
+      </View>
+      <Text :else-if="row.kind === 'quote'" class="pl-4 py-1.5 italic leading-6 text-base text-neutral-600 dark:text-neutral-300" selectable :text="row.text" :spans="row.spans" />
+      <View :else-if="row.kind === 'code'" class="my-2 bg-neutral-200/70 dark:bg-neutral-800 rounded-xl">
+        <View class="flex-row items-center justify-between pl-4 pr-2 min-h-11">
+          <Text class="text-neutral-500 text-sm dark:text-neutral-400" :text="row.language || 'Code'" />
+          <Pressable class="justify-center px-2 min-h-11" accessibilityRole="button" accessibilityLabel="Copy code" @click="host().clipboard.write(row.text).then(() => host().haptics.notification('success'))">
+            <Text class="font-medium text-neutral-700 text-sm dark:text-neutral-200">Copy</Text>
+          </Pressable>
+        </View>
+        <ScrollView horizontal class="pb-3 px-4">
+          <Text class="font-mono text-neutral-900 text-sm dark:text-neutral-100" selectable :text="row.text" />
+        </ScrollView>
+      </View>
+      <View :else-if="row.kind === 'rule'" class="my-4 h-px bg-neutral-300 dark:bg-neutral-700" />
+      <View :else-if="row.kind === 'tools'" class="py-1">
+        <Pressable class="justify-center min-h-11" accessibilityRole="button" :accessibilityLabel="row.text" :accessibilityHint="row.open ? 'Hides the steps' : 'Shows the steps'" @click="toggleTools(row.turnId)">
+          <Text class="font-medium text-neutral-500 text-sm dark:text-neutral-400" numberOfLines="1" :text="row.text + (row.open ? '  Hide' : '  Show')" />
+        </Pressable>
+        <View :for="tool in row.tools" :key="tool.id" class="pb-2">
+          <Text class="font-medium text-neutral-700 text-sm dark:text-neutral-200" :text="tool.name + (tool.ok === false ? ' (failed)' : tool.ok === null ? ' (running)' : '')" />
+          <Text :if="tool.detail" class="font-mono text-neutral-500 text-xs dark:text-neutral-400" numberOfLines="4" selectable :text="tool.detail" />
+        </View>
+      </View>
+      <View :else-if="row.kind === 'approval'" class="gap-3 my-3 p-4 bg-amber-100 dark:bg-amber-950 rounded-2xl">
+        <Text class="font-semibold text-amber-950 text-base dark:text-amber-50" accessibilityRole="header" :text="row.approval.prompt ?? 'Allow ' + row.approval.tool + '?'" />
+        <Text :if="row.approval.detail" class="font-mono text-amber-950 text-sm dark:text-amber-100" selectable :text="row.approval.detail" />
+        <TextInput :if="row.approval.feedback" multiline class="px-3 py-2.5 min-h-11 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-900 rounded-xl" placeholder="Tell the agent what to do instead" accessibilityLabel="Tell the agent what to do instead" :value="feedback()[row.approval.id] ?? ''" @input="feedback.set({ ...feedback(), [row.approval.id]: $event.text })" />
+        <Pressable :for="choice in row.approval.choices" :key="choice.label" class="items-center justify-center px-4 min-h-12 rounded-full" :class="choice.decision === 'allowed' ? 'bg-neutral-900 dark:bg-white' : 'border border-amber-900/40 dark:border-amber-100/40'" accessibilityRole="button" :disabled="!!answering()" @click="approve(row, choice)">
+          <Text class="font-semibold text-base text-center" :class="choice.decision === 'allowed' ? 'text-white dark:text-neutral-900' : 'text-amber-950 dark:text-amber-50'" :text="choice.label" />
+          <Text :if="choice.detail" class="pb-1 text-center text-xs" :class="choice.decision === 'allowed' ? 'text-white dark:text-neutral-900' : 'text-amber-950 dark:text-amber-50'" numberOfLines="2" :text="choice.detail" />
+        </Pressable>
+      </View>
+      <View :else-if="row.kind === 'question'" class="gap-4 my-3 p-4 bg-sky-100 dark:bg-sky-950 rounded-2xl">
+        <View :for="question in row.request.questions" :key="question.id" class="gap-2">
+          <Text class="font-semibold text-base text-sky-950 dark:text-sky-50" accessibilityRole="header" :text="question.question" />
+          <Pressable :for="option in question.options" :key="option.value" class="flex-row gap-3 items-center px-4 py-2 min-h-12 bg-white dark:bg-neutral-900 rounded-xl" :accessibilityRole="question.kind === 'multiple' ? 'checkbox' : 'radio'" :accessibilityState="{ checked: picked(row.request.requestId, question.id).includes(option.value) }" :accessibilityLabel="[option.label, option.description].filter(Boolean).join(', ')" @click="pick(row.request.requestId, question, option.value)">
+            <View class="flex-1">
+              <Text class="text-base text-neutral-900 dark:text-white" :text="option.label" />
+              <Text :if="option.description" class="text-neutral-500 text-sm dark:text-neutral-400" :text="option.description" />
+            </View>
+            <Icon :if="picked(row.request.requestId, question.id).includes(option.value)" symbol="checkmark" class="text-sky-700 dark:text-sky-300" />
+          </Pressable>
+          <TextInput :if="!question.options.length || question.allowOther" class="px-4 py-2.5 min-h-12 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-900 rounded-xl" :multiline="!question.sensitive && question.kind !== 'number' && question.kind !== 'integer'" :secureTextEntry="question.sensitive === true" :keyboardType="question.kind === 'number' || question.kind === 'integer' ? 'numbers-and-punctuation' : 'default'" :placeholder="question.textEntry?.placeholder ?? (question.options.length ? 'Something else' : 'Your answer')" :accessibilityLabel="question.question" :value="written(row.request.requestId, question)" @input="write(row.request.requestId, question, $event.text)" />
+        </View>
+        <Pressable class="items-center justify-center min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" :disabled="!!answering()" @click="reply(row)">
+          <Text class="font-semibold text-base text-white dark:text-neutral-900">Answer</Text>
+        </Pressable>
+        <Pressable class="items-center justify-center min-h-11" accessibilityRole="button" :disabled="!!answering()" @click="skip(row)">
+          <Text class="text-base text-sky-950 dark:text-sky-100">Skip</Text>
+        </Pressable>
+      </View>
+      <View :else-if="row.kind === 'queued'" class="flex-row gap-2 items-center self-end my-1 pl-4 max-w-[85%] border border-neutral-300 rounded-2xl dark:border-neutral-700">
+        <View class="flex-1 py-2">
+          <Text class="text-neutral-500 text-xs dark:text-neutral-400" :text="thread()?.queueHeld ? 'On hold' : 'Next'" />
+          <Text class="text-base text-neutral-600 dark:text-neutral-300" numberOfLines="3" :text="row.text" />
+        </View>
+        <Pressable class="items-center justify-center h-11 w-11" accessibilityRole="button" accessibilityLabel="Remove this message" @click="send({ type: 'session.queue.remove', sessionId: threadId, id: row.id })">
+          <Icon symbol="xmark" class="text-neutral-500 dark:text-neutral-400" />
+        </Pressable>
+      </View>
+      <View :else-if="row.kind === 'working'" class="flex-row gap-2 items-center py-3">
+        <ActivityIndicator size="small" />
+        <Text class="text-neutral-500 text-sm dark:text-neutral-400">Working</Text>
+      </View>
+      <Pressable :else-if="row.kind === 'earlier'" class="items-center justify-center min-h-11" accessibilityRole="button" :disabled="loadingEarlier()" @click="showEarlier()">
+        <Text class="font-medium text-neutral-600 text-sm dark:text-neutral-300" :text="loadingEarlier() ? 'Loading' : row.text" />
+      </Pressable>
+      <Text :else-if="row.kind === 'note'" class="py-2 text-neutral-500 text-sm dark:text-neutral-400" selectable :text="row.text" />
+      <View :else class="h-4" />
+    </View>
+    <View listRole="empty" class="items-center pt-16">
+      <ActivityIndicator :if="!problem()" />
+    </View>
+  </FlatList>
+
+  <View class="pb-2 pt-2 px-3 border-neutral-200 border-t dark:border-neutral-800">
+    <Text :if="problem()" testID="problem" class="pb-2 px-2 text-red-700 text-sm dark:text-red-300" accessibilityRole="alert" :text="problem()" />
+    <Text :else-if="thread() && connection() === 'connecting'" class="pb-2 px-2 text-neutral-500 text-sm dark:text-neutral-400">Reconnecting</Text>
+    <Text :if="thread()?.readOnly" class="px-2 py-3 text-neutral-600 text-sm dark:text-neutral-300" :text="thread()?.readOnly" />
+    <View :else class="flex-row gap-2 items-end">
+      <TextInput testID="composer" multiline class="flex-1 px-4 py-2.5 max-h-36 min-h-11 text-base text-neutral-900 dark:text-white bg-white dark:bg-neutral-800 rounded-3xl" :placeholder="thread()?.working ? 'Add a message for next' : 'Message'" accessibilityLabel="Message" :value="message()" @input="type($event.text)" />
+      <Pressable :if="thread()?.working && !message().trim()" testID="stop" class="items-center justify-center h-11 w-11 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" accessibilityLabel="Stop the agent" @click="send({ type: 'session.turn.interrupt', sessionId: threadId })">
+        <Icon symbol="stop.fill" class="text-white dark:text-neutral-900" />
+      </Pressable>
+      <Pressable :else testID="send" class="items-center justify-center h-11 w-11 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" accessibilityLabel="Send" :disabled="!message().trim() || sending() || !thread()" :style="{ opacity: !message().trim() || sending() || !thread() ? 0.4 : 1 }" @click="submit()">
+        <Icon symbol="arrow.up" class="text-white dark:text-neutral-900" />
+      </Pressable>
+    </View>
+  </View>
+</KeyboardAvoidingView>

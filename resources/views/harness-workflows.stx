@@ -1,0 +1,1066 @@
+<script server>
+export const attentionCodecUrl = $props.attentionCodecUrl || ''
+export const mode = $props.mode
+export const profile = $props.profile
+export const profiles = $props.profiles
+export const workflowChoices = $props.workflowChoices
+export const workflow = $props.workflow
+export const skipped = $props.skipped
+export const definitions = $props.definitions
+export const definitionSource = $props.definitionSource
+export const problems = $props.problems
+export const workspaceHref = $props.workspaceHref
+export const listHref = $props.listHref
+export const definitionsHref = $props.definitionsHref
+export const startHref = $props.startHref
+export const tasksHref = $props.tasksHref
+export const showRunsLink = $props.showRunsLink
+export const tasks = $props.tasks || []
+export const taskModes = $props.taskModes || []
+export const taskWeekdays = $props.taskWeekdays || []
+export const taskProjects = $props.taskProjects || []
+export const taskForm = $props.taskForm
+export const taskHeading = $props.taskHeading
+export const taskSubmit = $props.taskSubmit
+export const taskZone = $props.taskZone
+export const pollHref = $props.pollHref
+export const action = $props.action
+export const startDraft = $props.draft
+export const pageMessage = $props.message
+export const initialThreadTabs = $props.threadTabs || []
+export const initialThread = $props.activeThread || 0
+export const initialView = {
+  rows: $props.rows, tabs: $props.tabs, detail: $props.detail,
+  pending: $props.pending, emptyText: $props.emptyText,
+  showDetail: $props.showDetail, missingRun: $props.missingRun,
+  skippedToggle: $props.skippedToggle,
+}
+export const refreshHref = $props.showDetail && $props.detail
+  ? listHref + '&run=' + $props.detail.runId
+  : listHref
+</script>
+
+<script client>
+const workflowView = state(@json(initialView))
+const workflowRefreshPending = state(false)
+const workflowConnection = state('')
+const workflowSelectedChild = state('')
+const workflowChildPreview = derived(() => {
+  const children = (workflowView().detail?.steps || []).filter(step => step.child)
+  return children.find(step => step.name === workflowSelectedChild())
+    || children.find(step => step.child.question || step.child.status === 'paused')
+    || children.at(-1)
+})
+const cancelRunDialog = useRef('cancelRunDialog')
+const workflowRoot = useRef('workflowRoot')
+const workflowPollAddress = @json(pollHref)
+const workflowCanPoll = @json(mode === 'runs')
+let workflowDocument = new AbortController()
+const workflowThreadTabs = state(@json(initialThreadTabs))
+const workflowThreadId = state(@json(initialThread))
+const workflowThread = derived(() => workflowThreadTabs().find(tab => tab.id === workflowThreadId()) || null)
+const workflowThreadFrame = useRef('workflowThreadFrame')
+const workflowThreadLoaded = state(false)
+let workflowThreadTrigger = null
+
+function rememberWorkflowThreads() {
+  const view = workflowRoot.current?.ownerDocument.defaultView
+  if (!view) return
+  const address = new URL(view.location.href)
+  const run = workflowView().detail?.runId
+  if (run) address.searchParams.set('run', run)
+  address.searchParams.delete('transcript')
+  for (const tab of workflowThreadTabs()) address.searchParams.append('transcript', String(tab.id))
+  if (workflowThreadId()) address.searchParams.set('tab', String(workflowThreadId()))
+  else address.searchParams.delete('tab')
+  view.history.replaceState(view.history.state, '', address)
+}
+
+function selectWorkflowThread(id) {
+  if (workflowThreadId() !== id) workflowThreadLoaded.set(false)
+  workflowThreadId.set(id)
+  rememberWorkflowThreads()
+  if (id) void nextTick(() => workflowRoot.current?.querySelector('[data-workflow-thread-tab="' + id + '"]')?.focus())
+}
+
+function openWorkflowThread(agent, event) {
+  if (workflowThreadId() === agent.id) { closeWorkflowThread(agent.id); return }
+  workflowThreadTrigger = event.currentTarget
+  if (!workflowView().showDetail) workflowView.update(view => ({ ...view, showDetail: true }))
+  const tabs = workflowThreadTabs()
+  workflowThreadTabs.set(tabs.some(tab => tab.id === agent.id)
+    ? tabs.map(tab => tab.id === agent.id ? agent : tab) : [...tabs, agent])
+  selectWorkflowThread(agent.id)
+}
+
+function closeWorkflowThreads() {
+  const closed = workflowThreadId()
+  workflowThreadTabs.set([])
+  selectWorkflowThread(0)
+  useTimeout(() => {
+    const trigger = workflowThreadTrigger?.isConnected ? workflowThreadTrigger
+      : workflowRoot.current?.querySelector('[data-workflow-agent-thread="' + closed + '"]')
+    const focus = trigger || workflowRoot.current?.querySelector('[data-workflow-row][aria-current="page"]')
+    focus?.focus()
+  }, 0)
+}
+
+function closeWorkflowThread(id) {
+  const tabs = workflowThreadTabs()
+  if (tabs.length === 1) { closeWorkflowThreads(); return }
+  const at = tabs.findIndex(tab => tab.id === id)
+  const remaining = tabs.filter(tab => tab.id !== id)
+  workflowThreadTabs.set(remaining)
+  selectWorkflowThread(id === workflowThreadId() ? remaining[Math.min(at, remaining.length - 1)].id : workflowThreadId())
+}
+
+function workflowTabKeys(event) {
+  const tabs = workflowThreadTabs()
+  const at = tabs.findIndex(tab => tab.id === workflowThreadId())
+  if (event.key === 'Delete') {
+    event.preventDefault()
+    closeWorkflowThread(workflowThreadId())
+    return
+  }
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : event.key === 'ArrowRight' ? (at + 1) % tabs.length
+    : event.key === 'ArrowLeft' ? (at + tabs.length - 1) % tabs.length : -1
+  if (next < 0) return
+  event.preventDefault()
+  selectWorkflowThread(tabs[next].id)
+}
+
+function workflowPaneEscape(event) {
+  if (!workflowThread() || event.defaultPrevented || event.key !== 'Escape' || cancelRunDialog.current?.open) return
+  event.preventDefault()
+  closeWorkflowThreads()
+}
+
+useEventListener('message', (event) => {
+  const frame = workflowThreadFrame.current
+  if (frame && event.source === frame.contentWindow && event.origin === frame.ownerDocument.location.origin
+    && event.data === 'harness-workflow-close-transcript') closeWorkflowThreads()
+})
+
+
+async function readWorkflowView(lifetime = workflowDocument) {
+  if (lifetime.signal.aborted || workflowRefreshPending()) return
+  workflowRefreshPending.set(true)
+  try {
+    const location = workflowRoot.current?.ownerDocument.location
+    const run = location && new URL(location.href).searchParams.get('run')
+    const address = new URL(workflowPollAddress, location?.origin)
+    if (run) address.searchParams.set('run', run)
+    const response = await fetch(address.pathname + address.search, {
+      mode: 'same-origin',
+      cache: 'no-store',
+      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(7000)]),
+    })
+    if (!response.ok) throw new Error('Could not refresh workflow runs.')
+    const data = await response.json()
+    if (lifetime.signal.aborted) return
+    const current = workflowView()
+    const next = {
+      rows: data.rows, tabs: data.tabs, detail: data.detail, pending: data.pending, emptyText: data.emptyText,
+      showDetail: data.showDetail, missingRun: data.missingRun,
+      skippedToggle: data.skippedToggle,
+    }
+    if (JSON.stringify(next) !== JSON.stringify(current)) workflowView.set(next)
+    workflowConnection.set('')
+  }
+  catch {
+    if (!lifetime.signal.aborted) workflowConnection.set('Could not refresh run status. Your last loaded view is still here.')
+  }
+  finally {
+    if (lifetime === workflowDocument) workflowRefreshPending.set(false)
+  }
+}
+
+async function tickWorkflowView(lifetime) {
+  if (lifetime.signal.aborted || !workflowRoot.current?.isConnected) return
+  await readWorkflowView(lifetime)
+  if (!lifetime.signal.aborted && workflowRoot.current?.isConnected)
+    useTimeout(() => tickWorkflowView(lifetime), workflowView().pending ? 1500 : 5000)
+}
+
+function refreshWorkflowView(event) {
+  event.preventDefault()
+  void readWorkflowView()
+}
+
+function leaveWorkflowView(event) {
+  if (!workflowCanPoll || event.defaultPrevented) return
+  if (event.type === 'click') {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = event.target?.closest?.('a[href]')
+    if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download') || link.getAttribute('href')?.startsWith('#')) return
+  }
+  workflowDocument.abort()
+}
+
+function openCancelRun(event) {
+  event.currentTarget.focus()
+  cancelRunDialog.current?.showModal()
+}
+function closeCancelRun() { cancelRunDialog.current?.close() }
+
+if (workflowCanPoll) {
+  const lifetime = workflowDocument
+  useTimeout(() => tickWorkflowView(lifetime), workflowView().pending ? 1000 : 5000)
+  useEventListener('pagehide', () => workflowDocument.abort())
+  useEventListener('pageshow', (event) => {
+    if (!event.persisted) return
+    workflowDocument = new AbortController()
+    workflowRefreshPending.set(false)
+    void tickWorkflowView(workflowDocument)
+  })
+}
+</script>
+
+<main data-harness-shell data-workflows-workspace ref="workflowRoot" @click="leaveWorkflowView" @submit="leaveWorkflowView" @keydown="workflowPaneEscape" class="text-neutral-900 dark:text-neutral-100">
+  <header data-workflows-header>
+    <a href="{{ workspaceHref }}" data-workflows-back>
+      <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>Workspace
+    </a>
+    <h1>Workflows</h1>
+    <div data-workflows-toolbar class="flex gap-2 items-center">
+      @if(mode === 'runs')
+        <a href="{{ refreshHref }}" data-workflow-button @click="refreshWorkflowView" aria-label="Refresh runs" title="Refresh runs" :aria-busy="workflowRefreshPending()">
+          <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
+        </a>
+      @endif
+      @if(showRunsLink)
+        <a href="{{ listHref }}" data-workflow-button>Runs</a>
+      @endif
+      @if(mode !== 'definitions')
+        <a href="{{ definitionsHref }}" data-workflow-button>Definitions</a>
+      @endif
+      @if(mode !== 'tasks')
+        <a href="{{ tasksHref }}" data-workflow-button data-workflow-tasks-link>Tasks</a>
+      @endif
+      @if(mode !== 'start' && definitions.length)
+        <a href="{{ startHref }}" data-workflow-button data-workflow-primary>Start run</a>
+      @endif
+    </div>
+  </header>
+  @if(attentionCodecUrl)@include('../partials/harness-route-attention')@endif
+
+  @if(pageMessage)
+    <p data-workflow-notice role="status">{{ pageMessage }}</p>
+  @endif
+  @if(mode === 'runs')
+    <p :if="workflowConnection()" :text="workflowConnection()" data-workflow-notice role="status"></p>
+  @endif
+
+  @if(mode === 'definitions')
+    <section data-workflow-single aria-labelledby="workflow-definitions-heading">
+      <div class="flex flex-wrap gap-2 items-center justify-between mb-5">
+        <div>
+          <h2 id="workflow-definitions-heading">Definitions</h2>
+          <p>Workflows loaded from the host.</p>
+        </div>
+        <form action="{{ action }}" method="post" data-workflow-reload-form>
+          <input type="hidden" name="action" value="reload">
+          <button type="submit" data-workflow-button data-workflow-reload>Reload definitions</button>
+        </form>
+      </div>
+      @if(definitions.length)
+        <ul data-workflow-definitions>
+          @foreach(definitions as definition)
+            <li>
+              <div class="flex flex-wrap gap-2 items-center justify-between">
+                <span class="font-semibold">{{ definition.name }}</span>
+                <span class="text-sm">Version {{ definition.version }}</span>
+              </div>
+              <div class="flex flex-wrap gap-2 items-center justify-between">
+                <span data-workflow-definition-file class="text-sm"><code>{{ definition.file }}</code> on the host</span>
+                <a href="{{ definition.sourceHref }}" data-workflow-button data-workflow-definition-source-link
+                  aria-label="{{ definition.sourceAria }}">{{ definition.sourceLabel }}</a>
+              </div>
+              @if(definition.sourceOpen)
+                @if(definitionSource.message)
+                  <p role="alert" data-workflow-error data-workflow-definition-source-error>{{ definitionSource.message }}</p>
+                @else
+                  <p data-workflow-definition-revision class="text-sm">Loaded revision <code>{{ definitionSource.revision }}</code>. <span data-workflow-definition-source-state="{{ definitionSource.state }}">{{ definitionSource.note }}</span></p>
+                  @if(definitionSource.editable)
+                    <form action="{{ action }}" method="post" data-workflow-definition-form class="flex flex-col gap-2">
+                      <input type="hidden" name="action" value="definition">
+                      <input type="hidden" name="workflow" value="{{ definition.name }}">
+                      <input type="hidden" name="baseline" value="{{ definitionSource.baseline }}">
+                      <label class="text-sm" for="source-{{ definition.name }}">Source of {{ definitionSource.file }}</label>
+                      <textarea id="source-{{ definition.name }}" name="source" rows="16" spellcheck="false"
+                        data-workflow-definition-source class="overflow-auto p-3 max-h-80 max-w-full font-mono text-xs">{{ definitionSource.source }}</textarea>
+                      <div class="flex gap-2 items-center">
+                        <button type="submit" data-workflow-button data-workflow-definition-save
+                          aria-label="Save the source of {{ definition.name }}">Save source</button>
+                      </div>
+                    </form>
+                  @else
+                    <pre data-workflow-definition-source class="overflow-auto p-3 max-h-80 max-w-full text-xs"><code>{{ definitionSource.source }}</code></pre>
+                    <p data-workflow-definition-source-readonly class="text-sm">This file is too long to edit here. Change it on the host.</p>
+                  @endif
+                @endif
+              @endif
+              @if(definition.triggers.length)
+                <ul data-workflow-schedules aria-label="Schedules">
+                  @foreach(definition.triggers as trigger)
+                    <li data-workflow-schedule>
+                      <strong data-workflow-schedule-id>{{ trigger.id }}</strong>
+                      <span>{{ trigger.cadence }}</span>
+                      @if(trigger.state)
+                        <span data-workflow-schedule-state>{{ trigger.state }}</span>
+                      @elseif(trigger.nextAt)
+                        <span>Next run <time datetime="{{ trigger.nextAt }}">{{ trigger.next }}</time></span>
+                      @else
+                        <span>Waiting for the host</span>
+                      @endif
+                      @if(trigger.pausable)
+                        <form action="{{ action }}" method="post" data-workflow-schedule-form>
+                          <input type="hidden" name="action" value="schedule">
+                          <input type="hidden" name="workflow" value="{{ definition.name }}">
+                          <input type="hidden" name="schedule" value="{{ trigger.id }}">
+                          <input type="hidden" name="paused" value="{{ trigger.pauseValue }}">
+                          <button type="submit" data-workflow-button data-workflow-schedule-pause aria-label="{{ trigger.pauseLabel }} {{ trigger.id }} of {{ definition.name }}">{{ trigger.pauseLabel }}</button>
+                        </form>
+                      @endif
+                    </li>
+                  @endforeach
+                </ul>
+              @endif
+              @if(definition.trackerTriggers.length)
+                <ul data-workflow-trackers aria-label="Tracker triggers">
+                  @foreach(definition.trackerTriggers as tracker)
+                    <li>
+                      <strong>{{ tracker.id }}</strong>
+                      <span>{{ tracker.kind }}</span>
+                      <span>{{ tracker.status }}</span>
+                    </li>
+                  @endforeach
+                </ul>
+              @endif
+            </li>
+          @endforeach
+        </ul>
+      @else
+        <p>No definitions loaded. Set <code>HARNESS_WORKFLOWS</code> on the host and restart it.</p>
+      @endif
+      @if(problems.length)
+        <h3>Definition problems</h3>
+        <ul data-workflow-problems>
+          @foreach(problems as problem)
+            <li><strong>{{ problem.file }}</strong><p>{{ problem.message }}</p></li>
+          @endforeach
+        </ul>
+      @endif
+    </section>
+  @elseif(mode === 'tasks')
+    <section data-workflow-single aria-labelledby="workflow-tasks-heading">
+      <div class="mb-5">
+        <h2 id="workflow-tasks-heading">Scheduled tasks</h2>
+        <p>Prompts this host runs on its own. A time of day is read against the host's clock, <span data-workflow-task-zone>{{ taskZone }}</span>.</p>
+      </div>
+      @if(tasks.length)
+        <ul data-workflow-tasks>
+          @foreach(tasks as task)
+            <li data-workflow-task data-workflow-task-id="{{ task.id }}">
+              <div class="flex flex-wrap gap-2 items-center justify-between">
+                <span class="font-semibold" data-workflow-task-title>{{ task.title }}</span>
+                <span class="text-sm" data-workflow-task-cadence>{{ task.cadence }}</span>
+              </div>
+              <p data-workflow-task-prompt class="text-sm">{{ task.prompt }}</p>
+              <div class="flex flex-wrap gap-3 items-center text-sm">
+                @if(task.state)
+                  <span data-workflow-task-state>{{ task.state }}</span>
+                @elseif(task.nextAt)
+                  <span>Next run <time datetime="{{ task.nextAt }}" data-workflow-task-next>{{ task.next }}</time></span>
+                @endif
+                @if(task.webhookPath)
+                  <span>Webhook <code data-workflow-task-webhook>{{ task.webhookPath }}</code></span>
+                @endif
+                @if(task.lastFiredAt)
+                  <span>Last run <time datetime="{{ task.lastFiredAt }}" data-workflow-task-last>{{ task.lastFired }}</time></span>
+                @endif
+                @if(task.threadHref)
+                  <a href="{{ task.threadHref }}" data-workflow-task-thread>Open the thread it started</a>
+                @endif
+              </div>
+              @if(task.problem)
+                <p data-workflow-task-problem class="text-red-700 text-sm dark:text-red-300">{{ task.problem }} <time datetime="{{ task.problemAt }}">{{ task.problemTime }}</time></p>
+              @endif
+              <div class="flex flex-wrap gap-2 items-center">
+                <a href="{{ task.editHref }}" data-workflow-button data-workflow-task-edit aria-label="{{ task.editAria }}">{{ task.editLabel }}</a>
+                <form action="{{ action }}" method="post" data-workflow-task-enable-form>
+                  <input type="hidden" name="action" value="task-enable">
+                  <input type="hidden" name="task" value="{{ task.id }}">
+                  <input type="hidden" name="enabled" value="{{ task.enableValue }}">
+                  <button type="submit" data-workflow-button data-workflow-task-enable
+                    aria-label="{{ task.enableLabel }} {{ task.title }}">{{ task.enableLabel }}</button>
+                </form>
+                <form action="{{ action }}" method="post" data-workflow-task-remove-form>
+                  <input type="hidden" name="action" value="task-remove">
+                  <input type="hidden" name="task" value="{{ task.id }}">
+                  <button type="submit" data-workflow-button data-workflow-task-remove
+                    aria-label="Remove {{ task.title }}">Remove</button>
+                </form>
+              </div>
+            </li>
+          @endforeach
+        </ul>
+      @else
+        <p data-workflow-tasks-empty>No scheduled tasks yet. The form below saves the first one.</p>
+      @endif
+
+      <form action="{{ action }}" method="post" data-workflow-task-form class="flex flex-col gap-3 mt-6">
+        <h3 data-workflow-task-form-heading>{{ taskHeading }}</h3>
+        @if(taskForm.message)
+          <p role="alert" data-workflow-error data-workflow-task-error>{{ taskForm.message }}</p>
+        @endif
+        <input type="hidden" name="action" value="task">
+        <input type="hidden" name="task" value="{{ taskForm.id }}">
+        <label class="text-sm" for="task-title">Title</label>
+        <input id="task-title" name="title" value="{{ taskForm.title }}" maxlength="256" required data-workflow-task-title-input>
+        <label class="text-sm" for="task-prompt">Prompt</label>
+        <textarea id="task-prompt" name="prompt" rows="6" required spellcheck="false"
+          data-workflow-task-prompt-input class="p-3 max-w-full text-sm">{{ taskForm.prompt }}</textarea>
+        @if(taskProjects.length > 1)
+          <label class="text-sm" for="task-project">Project</label>
+          <select id="task-project" name="project" required data-workflow-task-project>
+            <option value="">Choose a project</option>
+            @foreach(taskProjects as project)
+              <option value="{{ project.id }}" title="{{ project.path }}" @if(project.current)selected@endif>{{ project.name }}</option>
+            @endforeach
+          </select>
+        @endif
+        <label class="text-sm" for="task-mode">When it runs</label>
+        <select id="task-mode" name="mode" data-workflow-task-mode>
+          @foreach(taskModes as item)
+            <option value="{{ item.value }}" @if(item.current)selected@endif>{{ item.label }}</option>
+          @endforeach
+        </select>
+        <fieldset data-workflow-task-fields class="flex flex-col gap-3">
+          <legend class="text-sm">Only the fields the chosen time needs are read</legend>
+          <label class="text-sm" for="task-time">Time of day</label>
+          <input id="task-time" type="time" name="timeOfDay" value="{{ taskForm.timeOfDay }}" data-workflow-task-time>
+          <div class="flex flex-wrap gap-3 items-center" data-workflow-task-weekdays>
+            @foreach(taskWeekdays as day)
+              <label class="flex gap-1 items-center text-sm">
+                <input type="checkbox" name="weekdays" value="{{ day.value }}" @if(day.checked)checked@endif>{{ day.label }}
+              </label>
+            @endforeach
+          </div>
+          <label class="text-sm" for="task-run-at">Date and time, for a single run</label>
+          <input id="task-run-at" type="datetime-local" name="runAt" value="{{ taskForm.runAt }}" data-workflow-task-run-at>
+          <label class="text-sm" for="task-every">Minutes between runs</label>
+          <input id="task-every" type="number" name="everyMinutes" min="1" step="1" value="{{ taskForm.everyMinutes }}" data-workflow-task-every>
+          <label class="text-sm" for="task-model">Model override (optional)</label>
+          <input id="task-model" name="model" value="{{ taskForm.model }}" maxlength="200" placeholder="Workspace default" data-workflow-task-model>
+          <label class="text-sm" for="task-worktree">Checkout strategy</label>
+          <select id="task-worktree" name="worktree" data-workflow-task-worktree>
+            @foreach(taskWorktrees as item)
+              <option value="{{ item.value }}" @if(item.current)selected@endif>{{ item.label }}</option>
+            @endforeach
+          </select>
+          <label class="text-sm" for="task-thread">Continue existing thread ID (optional)</label>
+          <input id="task-thread" type="number" name="threadId" min="1" step="1" value="{{ taskForm.threadId }}" data-workflow-task-thread-id>
+          <label class="text-sm" for="task-webhook-secret">Webhook HMAC secret (optional)</label>
+          <input id="task-webhook-secret" type="password" name="webhookSecret" value="" autocomplete="off" placeholder="Leave blank to keep existing" data-workflow-task-webhook-secret>
+          <label class="text-sm" for="task-delivery-filter">Webhook event or header=value filter (optional)</label>
+          <input id="task-delivery-filter" name="deliveryFilter" value="{{ taskForm.deliveryFilter }}" maxlength="256" placeholder="e.g. push or x-github-event=issues" data-workflow-task-delivery-filter>
+          <label class="text-sm" for="task-coalesce-key">Webhook coalesce header (optional)</label>
+          <input id="task-coalesce-key" name="coalesceKey" value="{{ taskForm.coalesceKey }}" maxlength="128" placeholder="e.g. x-deploy-id" data-workflow-task-coalesce-key>
+        </fieldset>
+        <label class="flex gap-2 items-center text-sm">
+          <input type="checkbox" name="enabled" value="1" @if(taskForm.enabled)checked@endif data-workflow-task-enabled>Run it on its schedule
+        </label>
+        <div class="flex flex-wrap gap-2 items-center">
+          <button type="submit" data-workflow-button data-workflow-primary data-workflow-task-save>{{ taskSubmit }}</button>
+          @if(taskForm.id)
+            <a href="{{ tasksHref }}" data-workflow-button data-workflow-task-new>New task instead</a>
+          @endif
+        </div>
+      </form>
+    </section>
+  @elseif(mode === 'start')
+    <section data-workflow-single aria-labelledby="workflow-start-heading">
+      <h2 id="workflow-start-heading">Start a run</h2>
+      @if(definitions.length)
+        <form action="{{ action }}" method="post" data-workflow-start-form>
+          <input type="hidden" name="action" value="start">
+          @if(startDraft.message)
+            <p role="alert" data-workflow-error>{{ startDraft.message }}</p>
+          @endif
+          <label for="workflow-name">Workflow</label>
+          <select id="workflow-name" name="workflow" required>
+            @foreach(definitions as definition)
+              <option value="{{ definition.name }}" @if(startDraft.workflow === definition.name) selected @endif>{{ definition.name }}</option>
+            @endforeach
+          </select>
+          <label for="workflow-key">Start key</label>
+          <input id="workflow-key" name="key" value="{{ startDraft.key }}" maxlength="200" required aria-describedby="workflow-key-hint">
+          <small id="workflow-key-hint">Reuse a key to reopen its existing run.</small>
+          <label for="workflow-payload">Input (JSON)</label>
+          <textarea id="workflow-payload" name="payload" rows="6" spellcheck="false">{{ startDraft.payload }}</textarea>
+          <div class="flex flex-wrap gap-2 mt-4">
+            <button type="submit" data-workflow-button data-workflow-primary>Start run</button>
+            <a href="{{ listHref }}" data-workflow-button>Back to runs</a>
+          </div>
+        </form>
+      @else
+        <p>Load a workflow definition on the host to start a run.</p>
+      @endif
+    </section>
+  @else
+    @if(problems.length)
+      <p data-workflow-notice role="status">A workflow definition needs attention. <a href="{{ definitionsHref }}">View definitions</a></p>
+    @endif
+    <div data-workflow-columns :data-thread-pane="workflowThread() ? 'open' : null" data-show-detail="{{ initialView.showDetail }}" :data-show-detail="workflowView().showDetail ? 'true' : 'false'">
+      <section data-workflow-list aria-label="Workflow runs">
+        <div data-workflow-filters>
+          <nav aria-label="Run status" data-workflow-tabs>
+            <template :for="tab in workflowView().tabs" :key="tab.key">
+              <a :href="tab.href" :aria-current="tab.current ? 'page' : null" data-workflow-tab>
+                <span :text="tab.label"></span><span data-workflow-count :text="tab.count"></span>
+              </a>
+            </template>
+          </nav>
+          @if(profiles.length > 1 || workflowChoices.length > 1)
+            <form action="/workflows" method="get" data-workflow-filter-form>
+              <input type="hidden" name="view" value="workspace">
+              <input type="hidden" name="filter" :value="workflowView().tabs.find(tab => tab.current)?.key || 'all'">
+              @if(skipped)
+                <input type="hidden" name="skipped" value="1">
+              @endif
+              @if(profiles.length > 1)
+                <label for="workflow-profile">Profile</label>
+                <select id="workflow-profile" name="profile" @change="$event.currentTarget.form?.requestSubmit()">
+                  @foreach(profiles as option)
+                    <option value="{{ option.id }}" @if(option.id === profile) selected @endif>{{ option.name }}</option>
+                  @endforeach
+                </select>
+              @else
+                <input type="hidden" name="profile" value="{{ profile }}">
+              @endif
+              @if(workflowChoices.length > 1)
+                <label for="workflow-filter">Workflow</label>
+                <select id="workflow-filter" name="workflow" @change="$event.currentTarget.form?.requestSubmit()">
+                  <option value="">All workflows</option>
+                  @foreach(workflowChoices as choice)
+                    <option value="{{ choice }}" @if(choice === workflow) selected @endif>{{ choice }}</option>
+                  @endforeach
+                </select>
+              @endif
+              <noscript><button type="submit" data-workflow-button>Apply filters</button></noscript>
+            </form>
+          @endif
+        </div>
+        <p :if="!workflowView().rows.length" :text="workflowView().emptyText" data-workflow-list-empty></p>
+        <ul data-workflow-rows>
+          <template :for="row in workflowView().rows" :key="row.key">
+            <li>
+              <a :href="row.href" :aria-current="row.current ? 'page' : null" data-workflow-row>
+                <span data-workflow-row-top>
+                  <span :text="row.workflow"></span>
+                  <span data-workflow-status :data-status="row.status" :text="row.word"></span>
+                </span>
+                <strong :text="row.title"></strong>
+                <time :datetime="row.updatedAt" :text="row.updated"></time>
+              </a>
+            </li>
+          </template>
+        </ul>
+        <a :if="workflowView().skippedToggle && workflowView().tabs.some(tab => tab.key === 'all' && tab.current)"
+          :href="workflowView().skippedToggle?.href" :text="workflowView().skippedToggle?.label" data-workflow-skipped></a>
+      </section>
+
+      <section data-workflow-detail aria-label="Run detail">
+        <a href="{{ listHref }}" data-workflow-mobile-back>
+          <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>Back to runs
+        </a>
+        <template :if="workflowView().detail">
+          <article data-workflow-feed :data-workflow-preview="workflowView().detail?.recovery ? 'recovery' : workflowChildPreview() ? 'child' : null">
+            <div data-workflow-run-header>
+              <div class="min-w-0">
+                <p data-workflow-name :text="workflowView().detail?.workflow"></p>
+                <h2 :text="workflowView().detail?.title" data-workflow-run-title></h2>
+                <div data-workflow-run-meta>
+                  <span data-workflow-status :data-status="workflowView().detail?.status" :text="workflowView().detail?.word"></span>
+                  <time :datetime="workflowView().detail?.startedAt" :text="workflowView().detail?.started"></time>
+                </div>
+                <a :if="workflowView().detail?.parentHref" :href="workflowView().detail?.parentHref" data-workflow-reference data-workflow-parent>
+                  <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>Parent run
+                </a>
+                <p data-workflow-scheduled :if="workflowView().detail?.schedule">
+                  Schedule <strong :text="workflowView().detail?.schedule?.id"></strong>
+                  <span>Due <time :datetime="workflowView().detail?.schedule?.scheduledAt" :text="workflowView().detail?.scheduled"></time></span>
+                </p>
+                <p data-workflow-webhook :if="workflowView().detail?.webhook">
+                  Webhook <strong :text="workflowView().detail?.webhook?.name"></strong>
+                </p>
+                <div :if="workflowView().detail?.trackerSource" data-workflow-tracker-source>
+                  <a :href="workflowView().detail?.trackerSource?.href" data-workflow-reference>
+                    <span :text="workflowView().detail?.trackerSource?.text"></span>
+                  </a>
+                  <span :text="workflowView().detail?.trackerSource?.title"></span>
+                </div>
+              </div>
+              <div data-workflow-run-actions>
+                <button :if="workflowView().detail?.canCancel" type="button" data-workflow-button @click="openCancelRun">Cancel run</button>
+              </div>
+            </div>
+            <p :if="workflowView().detail?.detail" :text="workflowView().detail?.detail" role="status" data-workflow-run-message></p>
+            <div :if="workflowView().detail?.references.length" data-workflow-references aria-label="Issues">
+              <template :for="reference in (workflowView().detail?.references || [])" :key="reference.step + reference.url">
+                <a :href="reference.issueHref" data-workflow-reference>
+                  <span class="inline-block size-4 i-hugeicons-task-01" aria-hidden="true"></span>
+                  <span :text="'Issue ' + reference.displayKey"></span>
+                </a>
+              </template>
+            </div>
+            <section :if="workflowView().detail?.questions.length" data-workflow-questions aria-label="Questions">
+              <template :for="question in (workflowView().detail?.questions || [])" :key="question.name">
+                <form action="{{ action }}" method="post" data-workflow-question :aria-label="question.request.title">
+                  <input type="hidden" name="action" value="answer">
+                  <input type="hidden" name="id" :value="question.runId">
+                  <input type="hidden" name="wait" :value="question.name">
+                  <input type="hidden" name="key" :value="question.key">
+                  <h3 :text="question.request.title"></h3>
+                  <p :if="question.text" :text="question.text" data-workflow-question-text></p>
+                  <pre :if="question.data" :text="question.data" tabindex="0" aria-label="Question details"></pre>
+                  <p :if="question.expires" data-workflow-deadline>
+                    Answer by <time :datetime="question.deadline" :text="question.expires"></time>
+                  </p>
+                  <div data-workflow-question-choices>
+                    <template :for="choice in question.choices" :key="choice.label">
+                      <button type="submit" name="choice" :value="choice.label" data-workflow-button :data-workflow-primary="choice.first ? '' : null" :text="choice.label"></button>
+                    </template>
+                  </div>
+                  <details>
+                    <summary>Add a reason</summary>
+                    <label>
+                      Reason <textarea name="reason" maxlength="2000" rows="2"></textarea>
+                    </label>
+                  </details>
+                </form>
+              </template>
+            </section>
+            <h3>Steps</h3>
+            <p :if="!workflowView().detail?.steps.length" data-workflow-step-empty>Waiting for the first step.</p>
+            <div data-workflow-step-layout>
+            <ol data-workflow-steps>
+              <template :for="entry in (workflowView().detail?.steps || [])" :key="entry.name">
+                <li data-workflow-step>
+                  <span aria-hidden="true" data-workflow-step-dot :data-status="entry.status"></span>
+                  <button :if="entry.child" type="button" data-workflow-child-pick
+                    :aria-pressed="entry.name === workflowChildPreview()?.name"
+                    @click="workflowSelectedChild.set(entry.name)">
+                    <strong :text="entry.child?.title"></strong>
+                    <span :text="entry.child?.question || entry.child?.word"></span>
+                  </button>
+                  <div :if="entry.child" data-workflow-step-card data-workflow-child-card data-workflow-child-inline>
+                    <div data-workflow-child-head>
+                      <div class="min-w-0">
+                        <span data-workflow-name :text="entry.child?.workflow"></span>
+                        <strong :text="entry.child?.title"></strong>
+                        <span data-workflow-status :data-status="entry.child?.status" :text="entry.child?.word"></span>
+                        <span :if="entry.child?.question" data-workflow-child-question :text="entry.child?.question"></span>
+                      </div>
+                      <a :href="entry.child?.href" :aria-label="'Open run ' + entry.child?.title" data-workflow-button>Open run</a>
+                    </div>
+                    <details :if="entry.result">
+                      <summary>Outcome</summary>
+                      <div data-workflow-step-body>
+                        <pre :text="entry.result" tabindex="0" aria-label="Child workflow outcome"></pre>
+                      </div>
+                    </details>
+                  </div>
+                  <div :if="!entry.child" data-workflow-step-item>
+                  <details data-workflow-step-card>
+                    <summary>
+                      <span :text="entry.label"></span>
+                      <span data-workflow-status :data-status="entry.handledFailure ? 'handled' : entry.status" :text="entry.word"></span>
+                      <span :if="entry.retryAt" data-workflow-retry-time>
+                        Retry at <time :datetime="entry.retryAt" :text="entry.retryLabel"></time>
+                      </span>
+                      <span :if="entry.wakeAt" data-workflow-wake-time>
+                        Wakes at <time :datetime="entry.wakeAt" :text="entry.wakeLabel"></time>
+                      </span>
+                    </summary>
+                    <div data-workflow-step-body>
+                      <p :text="entry.attempts + (entry.attempts === 1 ? ' attempt' : ' attempts')"></p>
+                      <p :if="entry.detail && !(entry.kind === 'cleanup' && entry.status === 'failed')" :text="entry.detail"></p>
+                      <div :if="entry.references.length" data-workflow-references aria-label="Step issues">
+                        <template :for="reference in entry.references" :key="reference.url">
+                          <a :href="reference.issueHref" data-workflow-reference>
+                            <span class="inline-block size-4 i-hugeicons-task-01" aria-hidden="true"></span>
+                            <span :text="'Issue ' + reference.displayKey"></span>
+                          </a>
+                        </template>
+                      </div>
+                      <pre :if="entry.result && !entry.handledFailure" :text="entry.result" tabindex="0" aria-label="Saved step result"></pre>
+                    </div>
+                  </details>
+                  <button :if="entry.agent" type="button" :data-workflow-agent-thread="entry.agent?.id"
+                    :aria-label="(entry.status === 'running' ? 'Watch live for ' : 'Transcript for ') + entry.label"
+                    :aria-pressed="workflowThreadId() === entry.agent?.id"
+                    :text="entry.status === 'running' ? 'Watch live' : 'Transcript'"
+                    @click="openWorkflowThread(entry.agent, $event)" data-workflow-button data-workflow-agent-link></button>
+                  </div>
+                </li>
+              </template>
+            </ol>
+            <aside :if="workflowChildPreview() && !workflowView().detail?.recovery" data-workflow-child-preview aria-label="Selected child run">
+              <div data-workflow-step-card data-workflow-child-card>
+                <div data-workflow-child-head>
+                  <div class="min-w-0">
+                    <span data-workflow-name :text="workflowChildPreview()?.child?.workflow"></span>
+                    <strong :text="workflowChildPreview()?.child?.title"></strong>
+                    <span data-workflow-status :data-status="workflowChildPreview()?.child?.status" :text="workflowChildPreview()?.child?.word"></span>
+                    <span :if="workflowChildPreview()?.child?.question" data-workflow-child-question :text="workflowChildPreview()?.child?.question"></span>
+                  </div>
+                  <a :href="workflowChildPreview()?.child?.href" :aria-label="'Open run ' + workflowChildPreview()?.child?.title" data-workflow-button>Open run</a>
+                </div>
+                <details :if="workflowChildPreview()?.result">
+                  <summary>Outcome</summary>
+                  <div data-workflow-step-body>
+                    <pre :text="workflowChildPreview()?.result" tabindex="0" aria-label="Child workflow outcome"></pre>
+                  </div>
+                </details>
+              </div>
+            </aside>
+            <section :if="workflowView().detail?.recovery" data-workflow-recovery-panel :aria-label="workflowView().detail?.recovery?.label">
+              <div class="flex flex-wrap gap-2 items-center justify-between">
+                <h3 :text="workflowView().detail?.recovery?.title"></h3>
+                <form :if="workflowView().detail?.recovery?.action" action="{{ action }}" method="post">
+                  <input type="hidden" name="action" value="resume">
+                  <input type="hidden" name="id" :value="workflowView().detail?.runId">
+                  <button type="submit" data-workflow-button data-workflow-primary :text="workflowView().detail?.recovery?.action"></button>
+                </form>
+              </div>
+              <p :if="workflowView().detail?.recovery?.detail" :text="workflowView().detail?.recovery?.detail"></p>
+              <p :if="workflowView().detail?.recovery?.time" data-workflow-resume-schedule>
+                Automatic retry at <time :datetime="workflowView().detail?.recovery?.time" :text="workflowView().detail?.recovery?.formattedTime"></time>
+              </p>
+              <p :if="workflowView().detail?.recovery?.hint" data-workflow-resume-schedule :text="workflowView().detail?.recovery?.hint"></p>
+            </section>
+            </div>
+            <section :if="workflowView().detail?.result" data-workflow-output>
+              <h3>Result</h3>
+              <pre :text="workflowView().detail?.result" tabindex="0" aria-label="Workflow result"></pre>
+            </section>
+          </article>
+        </template>
+        <p :if="!workflowView().detail && workflowView().missingRun" data-workflow-detail-empty>This run is unavailable in the selected profile.</p>
+        <p :if="!workflowView().detail && !workflowView().missingRun" data-workflow-detail-empty>Select a run to see its steps.</p>
+      </section>
+      <aside :if="workflowThread()" data-workflow-thread-panel aria-label="Workflow transcripts">
+        <div data-workflow-thread-toolbar>
+          <div data-workflow-thread-tabs role="tablist" aria-label="Open transcripts" @keydown="workflowTabKeys">
+            <template :for="tab in workflowThreadTabs()" :key="tab.id">
+              <div data-workflow-thread-tab-group :data-current="workflowThreadId() === tab.id ? 'true' : 'false'">
+                <button type="button" role="tab" :data-workflow-thread-tab="tab.id" :id="'workflow-thread-tab-' + tab.id"
+                  :aria-selected="workflowThreadId() === tab.id" :tabindex="workflowThreadId() === tab.id ? 0 : -1"
+                  aria-controls="workflow-thread-content" :title="tab.label"
+                  @click="selectWorkflowThread(tab.id)">
+                  <span class="inline-block shrink-0 size-4 i-hugeicons-ai-chat-02" aria-hidden="true"></span>
+                  <span :text="tab.label"></span>
+                </button>
+                <button type="button" data-workflow-thread-icon :aria-label="'Close transcript for ' + tab.label"
+                  @click="closeWorkflowThread(tab.id)">
+                  <span class="inline-block size-3 i-hugeicons-cancel-01" aria-hidden="true"></span>
+                </button>
+              </div>
+            </template>
+          </div>
+          <a :href="workflowThread()?.href" data-workflow-thread-icon aria-label="Open as a full thread" title="Open as a full thread">
+            <span class="inline-block size-4 i-hugeicons-arrow-up-right-01" aria-hidden="true"></span>
+          </a>
+          <button type="button" data-workflow-thread-icon @click="closeWorkflowThreads"
+            aria-label="Close transcript pane" title="Close transcript pane">
+            <span class="inline-block size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div id="workflow-thread-content" role="tabpanel" :aria-labelledby="'workflow-thread-tab-' + workflowThreadId()">
+          <p :if="!workflowThreadLoaded()" data-workflow-thread-loading role="status">Loading transcript</p>
+          <iframe ref="workflowThreadFrame" :src="workflowThread()?.source"
+            :title="'Transcript for ' + (workflowThread()?.label || 'workflow agent')" @load="workflowThreadLoaded.set(true)"></iframe>
+        </div>
+      </aside>
+    </div>
+    <dialog ref="cancelRunDialog" data-workflow-dialog aria-labelledby="workflow-cancel-heading">
+      <h2 id="workflow-cancel-heading">Cancel this run?</h2>
+      <p>Completed steps stay in its history. A cancelled run cannot be resumed.</p>
+      <p :if="workflowView().detail?.steps.some(step => step.child && ['running', 'waiting', 'paused'].includes(step.child.status))">Active child runs will also be cancelled.</p>
+      <form action="{{ action }}" method="post" class="flex flex-wrap gap-2 mt-5">
+        <input type="hidden" name="action" value="cancel">
+        <input type="hidden" name="id" :value="workflowView().detail?.runId">
+        <button type="button" data-workflow-button autofocus @click="closeCancelRun">Keep running</button>
+        <button type="submit" data-workflow-button data-workflow-destructive>Cancel run</button>
+      </form>
+    </dialog>
+  @endif
+</main>
+
+<style>
+[data-workflows-workspace] {
+  --flow-bg: #f8fafc;
+  --flow-pane: #fff;
+  --flow-hover: #f0f4f9;
+  --flow-selected: #e5edf9;
+  --flow-ink: #182234;
+  --flow-muted: #526074;
+  --flow-border: #d9e1ea;
+  --flow-accent: #284f8c;
+  --flow-accent-bg: #deeafd;
+  --flow-green: #166044;
+  --flow-amber: #815016;
+  --flow-red: #8e2929;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--flow-bg);
+  color: var(--flow-ink);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+}
+.dark [data-workflows-workspace] {
+  --flow-bg: #121418;
+  --flow-pane: #191c22;
+  --flow-hover: #21262f;
+  --flow-selected: #263247;
+  --flow-ink: #eff3fa;
+  --flow-muted: #b0bbcd;
+  --flow-border: #323946;
+  --flow-accent: #b1caf9;
+  --flow-accent-bg: #243858;
+  --flow-green: #91dcbb;
+  --flow-amber: #f4ce8a;
+  --flow-red: #f0a9a9;
+}
+[data-workflows-header] {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 48px;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--flow-border);
+}
+[data-workflows-header] h1 { font-size: 14px; font-weight: 680; margin: 0; }
+[data-workflows-toolbar] { margin-inline-start: auto; }
+[data-workflows-back], [data-workflow-mobile-back] { display: inline-flex; align-items: center; gap: 5px; color: var(--flow-accent); text-decoration: none; }
+[data-workflow-button], [data-workflow-tab] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  border: 1px solid var(--flow-border);
+  border-radius: 7px;
+  padding: 5px 10px;
+  background: var(--flow-pane);
+  color: var(--flow-ink);
+  text-decoration: none;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+[data-workflows-workspace] :is(a, button, input, select, textarea, summary, pre):focus-visible {
+  outline: 2px solid var(--flow-accent);
+  outline-offset: 2px;
+}
+[data-workflow-button]:hover, [data-workflow-tab]:hover { background: var(--flow-hover); }
+[data-workflow-button][data-workflow-primary] { color: var(--flow-accent); background: var(--flow-accent-bg); border-color: var(--flow-accent); }
+[data-workflow-button][data-workflow-destructive] { color: var(--flow-red); }
+[data-workflow-notice] { margin: 0; padding: 7px 16px; color: var(--flow-muted); border-bottom: 1px solid var(--flow-border); }
+[data-workflow-notice] a { color: var(--flow-accent); text-decoration: underline; }
+[data-workflow-columns] { display: grid; grid-template-columns: clamp(275px, 31vw, 23rem) minmax(0, 1fr); flex: 1; min-height: 0; }
+[data-workflow-thread-panel] { display: flex; min-height: 0; min-width: 0; flex-direction: column; background: var(--flow-pane); }
+[data-workflow-thread-toolbar] { display: flex; align-items: center; gap: 3px; padding: 4px 5px; flex: 0 0 auto; border-block-end: 1px solid var(--flow-border); }
+[data-workflow-thread-tabs] { display: flex; gap: 3px; flex: 1; min-width: 0; overflow-x: auto; padding: 3px; }
+[data-workflow-thread-tab-group] { display: flex; align-items: center; min-width: 0; max-width: min(14rem, 85%); flex: 0 0 auto; border-radius: 6px; color: var(--flow-muted); }
+[data-workflow-thread-tab-group][data-current=true] { background: var(--flow-selected); color: var(--flow-ink); }
+[data-workflow-thread-tab-group] [role=tab] { display: flex; align-items: center; min-width: 0; flex: 1; padding: 0 4px 0 8px; min-height: 32px; gap: 5px; text-align: start; }
+[data-workflow-thread-tab-group] [role=tab] span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-workflow-thread-icon] { display: inline-grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; border-radius: 6px; }
+[data-workflow-thread-icon]:hover, [data-workflow-thread-tab-group]:hover { background: var(--flow-hover); }
+[data-workflow-agent-link][aria-pressed=true] { background: var(--flow-selected); border-color: var(--flow-accent); }
+#workflow-thread-content { position: relative; flex: 1; min-height: 0; }
+#workflow-thread-content iframe { width: 100%; height: 100%; border: 0; display: block; }
+[data-workflow-thread-loading] { position: absolute; inset: 12px auto auto 12px; color: var(--flow-muted); pointer-events: none; }
+@media (min-width: 768px) {
+  [data-workflow-thread-panel] { border-inline-start: 1px solid var(--flow-border); }
+}
+@media (min-width: 1280px) {
+  [data-workflow-columns][data-thread-pane=open] { grid-template-columns: clamp(210px, 19vw, 19rem) minmax(0, 1fr) minmax(340px, 40%); }
+}
+@media (768px <= width < 1280px) {
+  [data-workflow-columns][data-thread-pane=open] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  [data-workflow-columns][data-thread-pane=open] [data-workflow-list] { display: none; }
+}
+@media (width < 768px) {
+  [data-workflows-workspace]:has([data-thread-pane=open]) > :is([data-workflows-header], [data-workflow-notice]) { display: none; }
+  [data-workflow-columns][data-thread-pane=open] { grid-template-columns: minmax(0, 1fr); }
+  [data-workflow-columns][data-thread-pane=open] :is([data-workflow-list], [data-workflow-detail]) { display: none; }
+  [data-workflow-thread-icon], [data-workflow-thread-tab-group] [role=tab] { min-height: 44px; }
+  [data-workflow-thread-icon] { min-width: 44px; }
+}
+[data-workflow-list] { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-end: 1px solid var(--flow-border); }
+[data-workflow-filters] { padding: 10px 10px 6px; }
+[data-workflow-tabs] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+[data-workflow-tab] { background: transparent; padding-inline: 4px; }
+[data-workflow-tab][aria-current=page] { background: var(--flow-accent-bg); color: var(--flow-accent); }
+[data-workflow-count] { color: var(--flow-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+[data-workflow-filter-form] { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 8px; align-items: center; margin-block-start: 8px; }
+[data-workflow-filter-form] label { color: var(--flow-muted); }
+[data-workflow-rows] { list-style: none; margin: 0; padding: 3px 8px 12px; overflow: auto; }
+[data-workflow-row] {
+  display: grid;
+  gap: 3px;
+  padding: 9px;
+  margin-bottom: 2px;
+  border-radius: 7px;
+  color: var(--flow-ink);
+  text-decoration: none;
+}
+[data-workflow-row]:hover { background: var(--flow-hover); }
+[data-workflow-row][aria-current=page] { background: var(--flow-selected); }
+[data-workflow-row-top], [data-workflow-run-meta] { display: flex; gap: 8px; align-items: center; min-width: 0; }
+[data-workflow-row-top] > :first-child { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-workflow-row] strong { min-width: 0; line-height: 1.35; overflow-wrap: anywhere; font-size: 14px; font-weight: 650; }
+[data-workflow-row-top], [data-workflow-row] time, [data-workflow-run-meta] time, [data-workflow-name] { color: var(--flow-muted); font-size: 12px; }
+[data-workflow-status] { flex-shrink: 0; color: var(--flow-muted); font-size: 12px; font-weight: 650; }
+[data-workflow-status][data-status=running] { color: var(--flow-accent); }
+[data-workflow-status][data-status=completed] { color: var(--flow-green); }
+[data-workflow-status][data-status=handled], [data-workflow-status][data-status=waiting], [data-workflow-status][data-status=paused], [data-workflow-status][data-status=failed] { color: var(--flow-amber); }
+[data-workflow-list-empty], [data-workflow-detail-empty], [data-workflow-step-empty] { color: var(--flow-muted); margin: 18px; }
+[data-workflow-detail] { min-height: 0; min-width: 0; overflow: auto; background: var(--flow-pane); }
+[data-workflow-feed], [data-workflow-single] { max-width: 780px; padding: 22px 26px; margin-inline: auto; }
+[data-workflow-single] { width: 100%; overflow: auto; }
+[data-workflow-run-header] { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+[data-workflow-run-actions] { display: flex; flex-wrap: wrap; gap: 6px; }
+[data-workflow-name] { margin: 0 0 4px; overflow-wrap: anywhere; }
+[data-workflow-run-header] h2, [data-workflow-single] h2, [data-workflow-dialog] h2 {
+  margin: 0 0 8px;
+  font-size: clamp(19px, 1.7vw, 25px);
+  line-height: 1.2;
+  font-weight: 690;
+  overflow-wrap: anywhere;
+}
+[data-workflow-run-message] { padding: 8px 10px; background: var(--flow-hover); border-radius: 7px; }
+[data-workflow-references] { display: flex; flex-wrap: wrap; gap: 5px; margin-block: 14px 8px; }
+[data-workflow-reference] { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--flow-border); border-radius: 7px; color: var(--flow-accent); text-decoration: none; }
+[data-workflow-reference]:hover { background: var(--flow-hover); }
+[data-workflow-parent] { margin-block-start: 9px; }
+[data-workflow-skipped] { display: flex; align-items: center; min-height: 44px; margin-inline: 10px; padding-inline: 8px; color: var(--flow-accent); }
+[data-workflow-feed] h3, [data-workflow-single] h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 670; }
+[data-workflow-steps] { list-style: none; padding: 0; margin: 0; }
+[data-workflow-step] { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 7px; padding-bottom: 7px; align-items: start; }
+[data-workflow-step-dot] { width: 7px; height: 7px; border-radius: 50%; margin-top: 16px; background: var(--flow-border); }
+[data-workflow-step-dot][data-status=running] { background: var(--flow-accent); }
+[data-workflow-step-dot][data-status=completed] { background: var(--flow-green); }
+[data-workflow-step-dot][data-status=failed] { background: var(--flow-amber); }
+[data-workflow-step-card], [data-workflow-feed] pre { border: 1px solid var(--flow-border); border-radius: 7px; }
+[data-workflow-step-item] { min-width: 0; }
+[data-workflow-agent-link] { margin-block-start: 5px; }
+[data-workflow-step-card] summary { cursor: pointer; padding: 8px 10px; overflow-wrap: anywhere; }
+[data-workflow-step-card] summary [data-workflow-status] { margin-inline-start: 9px; }
+[data-workflow-retry-time], [data-workflow-wake-time] { display: inline-block; margin-inline-start: 9px; color: var(--flow-muted); font-size: 12px; }
+[data-workflow-child-head] { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; }
+[data-workflow-child-head] strong { display: block; overflow-wrap: anywhere; line-height: 1.4; }
+[data-workflow-child-question] { display: block; color: var(--flow-muted); overflow-wrap: anywhere; }
+[data-workflow-child-head] a { flex-shrink: 0; }
+[data-workflow-child-card] details { border-block-start: 1px solid var(--flow-border); }
+[data-workflow-child-pick], [data-workflow-child-preview] { display: none; }
+[data-workflow-recovery-panel] { min-width: 0; border: 1px solid var(--flow-border); border-inline-start: 3px solid var(--flow-amber); border-radius: 7px; margin-block-start: 6px; padding: 9px 12px; }
+[data-workflow-recovery-panel] h3 { margin: 0; }
+[data-workflow-recovery-panel] p { margin: 5px 0 0; overflow-wrap: anywhere; }
+[data-workflow-resume-schedule] { color: var(--flow-muted); font-size: 12px; }
+@media (min-width: 1024px) {
+  [data-workflow-feed][data-workflow-preview] { max-width: 1120px; }
+  [data-workflow-preview] [data-workflow-step-layout] { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; align-items: start; }
+  [data-workflow-preview=child] [data-workflow-child-inline] { display: none; }
+  [data-workflow-child-preview] { display: block; min-width: 0; padding-inline-start: 16px; border-inline-start: 1px solid var(--flow-border); }
+  [data-workflow-preview=child] [data-workflow-child-pick] {
+    display: grid; gap: 3px; width: 100%; min-width: 0; padding: 7px 10px; overflow-wrap: anywhere;
+    border: 1px solid var(--flow-border); border-radius: 7px; color: var(--flow-ink); text-align: start;
+  }
+  [data-workflow-child-pick] span { color: var(--flow-muted); }
+  [data-workflow-child-pick][aria-pressed=true] { background: var(--flow-selected); border-color: var(--flow-accent); }
+  [data-workflow-child-pick]:hover { background: var(--flow-hover); }
+  [data-workflow-recovery-panel] { margin-block-start: 0; }
+}
+[data-workflow-step-body] { padding: 0 10px 9px; color: var(--flow-muted); overflow-wrap: anywhere; }
+[data-workflow-feed] pre { overflow: auto; max-height: 20rem; margin-block: 7px 0; padding: 9px; background: var(--flow-bg); color: var(--flow-ink); }
+[data-workflow-output] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-workflow-questions] { display: grid; gap: 8px; margin-block: 14px; }
+[data-workflow-question] { display: grid; gap: 8px; border: 1px solid var(--flow-border); border-inline-start: 3px solid var(--flow-amber); border-radius: 7px; padding: 10px 12px; min-width: 0; }
+[data-workflow-question] h3, [data-workflow-question] p { margin: 0; overflow-wrap: anywhere; }
+[data-workflow-question-text] { white-space: pre-wrap; }
+[data-workflow-question] summary { display: inline-flex; align-items: center; min-height: 30px; color: var(--flow-accent); cursor: pointer; padding-block: 4px; }
+[data-workflow-question] label { display: grid; gap: 4px; margin-top: 4px; }
+[data-workflow-deadline] { color: var(--flow-muted); }
+[data-workflow-question-choices] { display: flex; flex-wrap: wrap; gap: 6px; }
+[data-workflow-question-choices] button { white-space: normal; overflow-wrap: anywhere; min-width: 44px; max-width: 100%; }
+[data-workflow-start-form] { display: grid; gap: 7px; max-width: 37rem; }
+[data-workflow-start-form] label { margin-top: 8px; font-weight: 650; }
+[data-workflow-start-form] small, [data-workflow-single] p { color: var(--flow-muted); }
+[data-workflow-question] textarea, [data-workflow-start-form] :is(select, input, textarea), [data-workflow-filter-form] select {
+  width: 100%;
+  padding: 6px 8px;
+  min-height: 34px;
+  background: var(--flow-pane);
+  color: var(--flow-ink);
+  border: 1px solid var(--flow-border);
+  border-radius: 7px;
+  font: inherit;
+}
+[data-workflow-start-form] select, [data-workflow-filter-form] select {
+  appearance: none;
+  padding-inline-end: 24px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--flow-muted) 50%),
+    linear-gradient(135deg, var(--flow-muted) 50%, transparent 50%);
+  background-size: 5px 5px;
+  background-position: right 14px center, right 9px center;
+  background-repeat: no-repeat;
+}
+[data-workflow-start-form] textarea { font-family: ui-monospace, monospace; resize: vertical; }
+[data-workflow-start-form] [data-workflow-error] { color: var(--flow-red); }
+[data-workflow-definitions], [data-workflow-problems] { list-style: none; margin: 0; padding: 0; }
+[data-workflow-definitions] > li, [data-workflow-problems] > li { padding: 10px 0; border-bottom: 1px solid var(--flow-border); }
+[data-workflow-schedules], [data-workflow-trackers] { list-style: none; margin-top: 8px; padding: 0; }
+[data-workflow-schedules] > li, [data-workflow-trackers] > li { display: flex; flex-wrap: wrap; column-gap: 12px; row-gap: 2px; padding: 3px 0; }
+[data-workflow-schedules] strong, [data-workflow-trackers] strong, [data-workflow-scheduled] strong, [data-workflow-webhook] strong { color: var(--flow-ink); overflow-wrap: anywhere; }
+[data-workflow-schedules], [data-workflow-trackers], [data-workflow-scheduled], [data-workflow-webhook], [data-workflow-tracker-source] { color: var(--flow-muted); font-size: 13px; }
+[data-workflow-scheduled], [data-workflow-webhook], [data-workflow-tracker-source] { display: flex; gap: 5px 8px; flex-wrap: wrap; margin: 5px 0 0; }
+[data-workflow-tracker-source] { align-items: center; overflow-wrap: anywhere; }
+[data-workflow-dialog] {
+  max-width: min(27rem, calc(100vw - 24px));
+  padding: 18px;
+  background: var(--flow-pane);
+  color: var(--flow-ink);
+  border: 1px solid var(--flow-border);
+  border-radius: 10px;
+}
+[data-workflow-dialog]::backdrop { background: #121722a6; }
+[data-workflow-mobile-back] { display: none; }
+
+@media (max-width: 720px) {
+  [data-workflows-header] { gap: 5px; padding: 5px 6px; }
+  [data-workflows-toolbar] { gap: 4px; }
+  [data-workflows-back] { font-size: 0; min-width: 44px; min-height: 44px; justify-content: center; }
+  [data-workflows-back] span { width: 20px; height: 20px; }
+  [data-workflow-button], [data-workflow-tab], [data-workflow-reference] { min-height: 44px; }
+  [data-workflow-button][aria-label] { min-width: 44px; }
+  [data-workflow-question] summary { min-height: 44px; }
+  [data-workflow-step-card] summary { min-height: 44px; padding-block: 11px; }
+  [data-workflow-columns] { grid-template-columns: minmax(0, 1fr); }
+  [data-workflow-columns][data-show-detail=false] [data-workflow-detail],
+  [data-workflow-columns][data-show-detail=true] [data-workflow-list] { display: none; }
+  [data-workflow-list] { border-inline-end: 0; }
+  [data-workflow-mobile-back] { display: inline-flex; min-height: 44px; margin-inline-start: 12px; }
+  [data-workflow-feed], [data-workflow-single] { padding: 14px 12px; }
+  [data-workflow-run-header] { flex-direction: column; }
+  [data-workflow-question] textarea, [data-workflow-start-form] :is(select, input, textarea), [data-workflow-filter-form] select { min-height: 44px; font-size: 16px; }
+}
+</style>

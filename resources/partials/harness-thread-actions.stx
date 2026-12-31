@@ -1,0 +1,167 @@
+<dialog id="harness-thread-actions" ref="threadActionsDialogBox" aria-labelledby="harness-thread-actions-title" @cancel="closeThreadActions" @click.self="closeThreadActions()" @scroll="positionThreadSnooze" class="m-0 p-0 overflow-auto text-neutral-900 bg-white border border-black/15 rounded-lg shadow-xl dark:text-neutral-100 dark:bg-neutral-900 dark:border-white/15">
+  <div class="p-1">
+    <h2 id="harness-thread-actions-title" class="sr-only">Thread actions</h2>
+    <div data-thread-actions-identity>
+      <div class="min-w-0">
+        <p dir="auto" data-thread-actions-name class="font-semibold" :text="currentThreadTitle()">{{ sessionTitle }}</p>
+        @if(workspaceName)
+          <p dir="auto" class="text-neutral-600 dark:text-neutral-400">{{ workspaceName }}</p>
+        @endif
+      </div>
+      <button type="button" @click="closeThreadActions()" aria-label="Close thread actions" class="harness-icon-button">
+        <span class="inline-block size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+      </button>
+    </div>
+    <p role="alert" class="px-2 py-1 text-sm text-red-700 dark:text-red-300" :hidden="!threadActionError()" :text="threadActionError()"></p>
+    <button type="button" data-thread-action @click="findFromThreadActions" :aria-keyshortcuts="shortcutKeys('transcript.find')">
+      <span class="i-hugeicons-search-list-02" aria-hidden="true"></span>Find in thread
+    </button>
+    <button type="button" data-thread-action @click="copyThreadLink" :aria-keyshortcuts="shortcutKeys('thread.copyReference')">
+      <span class="i-hugeicons-link-01" aria-hidden="true"></span>Copy thread link
+    </button>
+    @if(canManageDevices)
+      <button type="button" data-thread-action :aria-expanded="threadActionForm() === 'share'" aria-controls="thread-share" @click="openThreadActionForm('share')">
+        <span class="i-hugeicons-share-08" aria-hidden="true"></span>Share a read-only link
+      </button>
+      <div id="thread-share" data-thread-share role="group" aria-label="Share a read-only link" hidden :hidden="threadActionForm() !== 'share'" class="grid gap-2 p-2 text-sm">
+        <p class="text-neutral-600 text-xs dark:text-neutral-300">Anyone with the link can read every message in this thread, including new ones. They cannot reply or open anything else.</p>
+        <div class="flex gap-2 items-center">
+          <select ref="shareHoursBox" aria-label="How long the link works" class="flex-1 px-2 min-h-9 min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20">
+            <option value="1">For 1 hour</option>
+            <option value="24" selected>For 1 day</option>
+            <option value="168">For 7 days</option>
+          </select>
+          <button type="button" @click="shareThread" :disabled="shareBusy()" class="px-2 min-h-9 text-sm hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-md dark:border-white/20 disabled:opacity-50">Create link</button>
+        </div>
+        <p role="status" class="text-neutral-600 text-xs dark:text-neutral-300" :hidden="!shareStatus()" :text="shareStatus()"></p>
+        <template :for="link in sharedLinks()" :key="link.id">
+          <div class="flex gap-2 items-center justify-between">
+            <span class="min-w-0 text-xs" :text="sharedLinkLabel(link)"></span>
+            <button type="button" @click="stopSharing(link)" :disabled="shareBusy()" :aria-label="'Turn off link. ' + sharedLinkLabel(link)" class="px-2 whitespace-nowrap min-h-9 text-sm hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-md dark:border-white/20 disabled:opacity-50">Turn off</button>
+          </div>
+        </template>
+      </div>
+    @endif
+    @if(threadWindow)
+      <button type="button" data-thread-action @click="returnThreadToMain" :aria-keyshortcuts="shortcutKeys('thread.window') || null">
+        <span class="i-hugeicons-arrow-shrink-02" aria-hidden="true"></span>Return to the main window
+      </button>
+    @else
+      <button type="button" data-thread-action hidden :hidden="!threadWindowReady() || !desktopSidebar() || Boolean(threadNavigation().archivedAt)" @click="openThreadInWindow" :aria-keyshortcuts="shortcutKeys('thread.window') || null">
+        <span class="i-hugeicons-arrow-expand-02" aria-hidden="true"></span>Open in its own window
+      </button>
+    @endif
+    <a data-thread-action download href="/s/{{ activeSession.id }}/export" @click="closeThreadActions()">
+      <span class="i-hugeicons-download-01" aria-hidden="true"></span>Export as Markdown
+    </a>
+    <button type="button" data-thread-action :hidden="!threadNavigation().archivedAt" @click="organizeThread('restore')" :disabled="threadActionBusy()">
+      <span class="i-hugeicons-archive-02" aria-hidden="true"></span>Restore thread
+    </button>
+    <div :hidden="Boolean(threadNavigation().archivedAt)">
+      <button type="button" data-thread-action @click="openThreadArrangement" aria-haspopup="dialog" aria-controls="harness-thread-arrangement">
+        <span class="i-hugeicons-menu-02" aria-hidden="true"></span>Arrange threads
+      </button>
+      <button type="button" data-thread-action :hidden="threadNavigation().pinnedOrder != null || Boolean(threadNavigation().settledAt || threadNavigation().snoozedUntil)" @click="organizeThread('pin')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-pin" aria-hidden="true"></span>Pin thread
+      </button>
+      <button type="button" data-thread-action :hidden="threadNavigation().pinnedOrder == null" @click="organizeThread('unpin')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-pin-off" aria-hidden="true"></span>Unpin thread
+      </button>
+      <button type="button" data-thread-action :hidden="threadNavigation().pinnedOrder == null || Boolean(threadNavigation().snoozedUntil)" @click="organizeThread('move-pin', { direction: 'up' })" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-arrow-up-01" aria-hidden="true"></span>Move up
+      </button>
+      <button type="button" data-thread-action :hidden="threadNavigation().pinnedOrder == null || Boolean(threadNavigation().snoozedUntil)" @click="organizeThread('move-pin', { direction: 'down' })" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-arrow-down-01" aria-hidden="true"></span>Move down
+      </button>
+      <button type="button" data-thread-action :hidden="Boolean(threadNavigation().settledAt)" @click="organizeThread('settle')" :disabled="threadActionBusy() || uiBusy()">
+        <span class="i-hugeicons-checkmark-circle-02" aria-hidden="true"></span>Settle thread
+      </button>
+      <button type="button" data-thread-action :hidden="!threadNavigation().settledAt" @click="organizeThread('unsettle')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-undo-02" aria-hidden="true"></span>Un-settle thread
+      </button>
+      <button type="button" data-thread-action :aria-expanded="threadActionForm() === 'auto-settle'" aria-controls="thread-auto-settle" @click="openThreadActionForm('auto-settle')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-timer-02" aria-hidden="true"></span>Auto-settle behavior
+      </button>
+      <div id="thread-auto-settle" role="group" aria-label="Auto-settle behavior" :hidden="threadActionForm() !== 'auto-settle'" class="ps-4">
+        <button type="button" data-thread-action :aria-pressed="threadNavigation().autoSettle !== 'never'" @click="organizeThread('auto-settle', { mode: 'follow-settings' })" :disabled="threadActionBusy()">
+          <span class="i-hugeicons-checkmark-circle-02" :style="{ visibility: threadNavigation().autoSettle !== 'never' ? 'visible' : 'hidden' }" aria-hidden="true"></span>Follow settings
+        </button>
+        <button type="button" data-thread-action :aria-pressed="threadNavigation().autoSettle === 'never'" @click="organizeThread('auto-settle', { mode: 'never' })" :disabled="threadActionBusy()">
+          <span class="i-hugeicons-checkmark-circle-02" :style="{ visibility: threadNavigation().autoSettle === 'never' ? 'visible' : 'hidden' }" aria-hidden="true"></span>Never
+        </button>
+      </div>
+      <button type="button" data-thread-action :hidden="!threadNavigation().snoozedUntil" @click="organizeThread('wake')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-alarm-clock" aria-hidden="true"></span>Wake thread
+      </button>
+      <button type="button" ref="threadSnoozeTriggerBox" data-thread-action :hidden="Boolean(threadNavigation().snoozedUntil)" :aria-expanded="threadActionForm() === 'snooze' || threadActionForm() === 'custom-snooze'" aria-controls="thread-snooze-form" @click="openThreadActionForm('snooze')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-clock-01" aria-hidden="true"></span>Snooze
+        <span data-snooze-arrow class="i-hugeicons-arrow-right-01" aria-hidden="true"></span>
+      </button>
+      <div id="thread-snooze-form" ref="threadSnoozePanelBox" :hidden="threadActionForm() !== 'snooze' && threadActionForm() !== 'custom-snooze'">
+        <div :hidden="threadActionForm() !== 'snooze'">
+          <template :for="choice in threadSnoozePresets()" :key="choice.id">
+            <button type="button" data-thread-action @click="snoozeFromPreset(choice)" :disabled="threadActionBusy()">
+              <span data-snooze-label :text="choice.label"></span>
+              <span data-snooze-detail :text="choice.detail"></span>
+            </button>
+          </template>
+          <button type="button" data-thread-action @click="snoozeUntilWoken" :disabled="threadActionBusy()">Until I wake it</button>
+          <button type="button" data-thread-action @click="openThreadActionForm('custom-snooze')">Custom wake time</button>
+        </div>
+        <form :hidden="threadActionForm() !== 'custom-snooze'" @submit.prevent="snoozeThread()" class="grid gap-2 p-2">
+          <label for="thread-wake-mode" class="text-xs font-medium">Wake after</label>
+          <select id="thread-wake-mode" :value="threadSnoozeMode()" @change="threadSnoozeMode.set($event.target.value)" class="px-2 py-1 min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20">
+            <option value="date">Date and time</option>
+            <option value="minutes">Minutes</option>
+            <option value="hours">Hours</option>
+            <option value="days">Days</option>
+          </select>
+          <input type="datetime-local" ref="threadWakeTimeBox" aria-label="Wake date and time" :hidden="threadSnoozeMode() !== 'date'" :disabled="threadSnoozeMode() !== 'date'" class="px-2 py-1 min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20" />
+          <input type="number" min="1" step="1" ref="threadWakeDurationBox" aria-label="Wake duration" :hidden="threadSnoozeMode() === 'date'" :disabled="threadSnoozeMode() === 'date'" class="px-2 py-1 min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20" />
+          <button type="submit" :disabled="threadActionBusy()" class="px-2 py-1 text-sm border border-black/15 rounded-md dark:border-white/20">Set wake time</button>
+          <button type="button" data-thread-action @click="editSnoozeSettings">Edit snooze options</button>
+          <button type="button" data-thread-action @click="openThreadActionForm('snooze')">Back to wake choices</button>
+        </form>
+      </div>
+      <button type="button" data-thread-action :aria-expanded="threadActionForm() === 'rename'" aria-controls="thread-rename-form" @click="openThreadActionForm('rename')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-pencil-edit-02" aria-hidden="true"></span>Rename thread
+      </button>
+      <form id="thread-rename-form" :hidden="threadActionForm() !== 'rename'" @submit.prevent="renameThread()" class="grid gap-2 p-2">
+        <label for="thread-title-edit" class="text-xs font-medium">Title</label>
+        <input id="thread-title-edit" name="title" ref="threadTitleEditBox" :value="threadTitleDraft()" @input="threadTitleDraft.set($event.target.value)" maxlength="120" required class="px-2 py-1 min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20" />
+        <button type="submit" :disabled="threadActionBusy()" class="px-2 py-1 text-sm border border-black/15 rounded-md dark:border-white/20">Rename</button>
+      </form>
+      @if(canChangePermissions)
+        <button type="button" data-thread-action data-thread-capabilities-trigger :aria-expanded="threadActionForm() === 'mcp'" aria-controls="thread-mcp-servers" @click="openThreadActionForm('mcp')">
+          <span class="i-hugeicons-plug-socket" aria-hidden="true"></span>MCP servers
+        </button>
+        <div id="thread-mcp-servers" data-thread-capabilities-panel role="group" aria-label="MCP servers for this thread" hidden :hidden="threadActionForm() !== 'mcp'" class="grid gap-1 p-2 text-sm">
+          <template :for="server in threadMcpServers()" :key="server.name">
+            <label class="flex gap-2 items-center min-h-9 min-w-0 cursor-pointer">
+              <input type="checkbox" class="shrink-0 size-4 accent-neutral-900 dark:accent-neutral-100" :checked="server.enabled" @change="setThreadMcpServer(server, $event.currentTarget)">
+              <span class="truncate" :text="server.name"></span>
+            </label>
+          </template>
+          <p role="status" class="text-neutral-600 text-xs dark:text-neutral-300" :hidden="!threadMcpStatus()" :text="threadMcpStatus()"></p>
+        </div>
+        <button type="button" data-thread-action data-thread-capabilities-trigger :hidden="!canHideSkills()" :aria-expanded="threadActionForm() === 'skills'" aria-controls="thread-skills" @click="openThreadActionForm('skills')">
+          <span class="i-hugeicons-magic-wand-01" aria-hidden="true"></span>Skills
+        </button>
+        <div id="thread-skills" data-thread-capabilities-panel role="group" aria-label="Skills for this thread" hidden :hidden="threadActionForm() !== 'skills'" class="grid overflow-auto gap-1 p-2 max-h-64 text-sm">
+          <template :for="skill in threadSkills()" :key="skill.name">
+            <label class="flex gap-2 items-center min-h-9 min-w-0 cursor-pointer" :title="skill.description || ''">
+              <input type="checkbox" class="shrink-0 size-4 accent-neutral-900 dark:accent-neutral-100" :checked="skill.enabled" @change="setThreadSkill(skill.name, $event.currentTarget)">
+              <span class="truncate" :text="skill.name"></span>
+            </label>
+          </template>
+          <p role="status" class="text-neutral-600 text-xs dark:text-neutral-300" :hidden="!threadSkillStatus()" :text="threadSkillStatus()"></p>
+        </div>
+      @endif
+      <div data-thread-actions-divider class="mt-1 pt-1 border-t border-black/10 dark:border-white/15">
+        <button type="button" data-thread-action @click="organizeThread('archive')" :disabled="threadActionBusy() || uiBusy()">
+          <span class="i-hugeicons-archive-01" aria-hidden="true"></span>Archive thread
+        </button>
+      </div>
+    </div>
+  </div>
+</dialog>

@@ -1,0 +1,37 @@
+@import('../UI/Table')
+
+<script client>
+import type { BillingTransaction } from '../../../../functions/billing/dashboard'
+
+const transactions = useReactiveProp('transactions', [] as BillingTransaction[])
+
+const COLUMNS = [
+  { key: 'name', label: 'Transaction', sortable: true, emptyText: 'Unnamed transaction', subtitleKey: 'description', class: 'font-medium text-gray-900 max-w-lg dark:text-white' },
+  {
+    key: 'typeLabel',
+    label: 'Type',
+    type: 'badge' as const,
+    sortable: true,
+  },
+  { key: 'amountLabel', label: 'Amount', class: 'whitespace-nowrap', searchable: false },
+  { key: 'providerId', label: 'Provider reference', emptyText: 'Not reported', class: 'font-mono text-xs' },
+]
+
+const rows = derived(() => transactions().map(transaction => ({
+  ...transaction,
+  typeLabel: (transaction.type || 'unknown').replace(/\b\w/g, letter => letter.toUpperCase()),
+  amountLabel: transaction.amount === null ? 'Not reported' : `${new Intl.NumberFormat().format(transaction.amount)} minor units`,
+})))
+</script>
+
+<SettingsGroup header="Transaction history">
+
+  <Table
+    :columns="COLUMNS"
+    :data="rows()"
+    paginated
+    :page-size="25"
+    empty-title="No transactions recorded"
+    empty-description="Successful persisted billing transactions will appear here."
+  />
+</SettingsGroup>

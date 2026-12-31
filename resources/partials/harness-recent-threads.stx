@@ -1,0 +1,13 @@
+<p role="status" class="sr-only" :text="recentThreadSpoken()"></p>
+<div data-recent-threads hidden :hidden="!recentThreadsView()?.shown" @pointerdown.prevent="recentThreads?.cancel()">
+  <div role="listbox" aria-labelledby="recent-threads-heading" @pointerdown.stop.prevent="" class="text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-900 border border-black/10 rounded-[12px] dark:border-white/15 shadow-xl">
+    <p id="recent-threads-heading" class="px-3 py-1 text-[12px] text-neutral-600 dark:text-neutral-300">Recent threads</p>
+    <div ref="recentThreadsListBox" data-recent-threads-list>
+      <div :for="(thread, index) in recentThreadsView()?.threads || []" :key="thread.id" data-recent-thread role="option" :aria-selected="index === recentThreadsView()?.highlight ? 'true' : 'false'" @click="recentThreads?.choose(index)" @contextmenu.prevent="recentThreads?.choose(index)" class="flex gap-2 items-center justify-between px-3 py-2 rounded-[6px] cursor-default">
+        <span class="min-w-0 font-medium text-[13px] truncate" :text="thread.title"></span>
+        <span class="shrink-0 max-w-[40%] text-[11px] text-neutral-600 truncate dark:text-neutral-300" :text="thread.id === sessionId ? 'Current' : thread.section"></span>
+      </div>
+    </div>
+    <p class="px-3 py-1 text-[11px] text-neutral-600 dark:text-neutral-300">Release Ctrl to open. Press Esc to cancel.</p>
+  </div>
+</div>

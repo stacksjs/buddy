@@ -1,0 +1,27 @@
+@foreach(activityRows as item)
+  @if(item.kind === 'comment')
+    <article id="issue-comment-{{ item.id }}" data-issue-activity-id="comment:{{ item.id }}" data-issue-activity-at="{{ item.at || 0 }}" tabindex="-1">
+      <header>
+        <strong>{{ item.author || textForge + ' user' }}</strong>@if(item.internal) <small data-issue-internal>Internal note</small>@endif
+        @if(item.url)
+          <a href="{{ item.url }}" target="_blank" rel="noreferrer" aria-label="View comment {{ item.id }} on {{ textForge }}">{{ item.dateLabel || 'View on ' + textForge }}</a>
+        @elseif(item.dateLabel)
+          <span>{{ item.dateLabel }}</span>
+        @endif
+      </header>
+      <div data-issue-markdown="{{ item.id }}" class="transcript-markdown"></div>
+      @if(item.reactions)
+        @include('../partials/harness-issue-reactions', { bar: item.reactions, barLabel: 'Comment ' + item.id + ' reactions' })
+      @endif
+    </article>
+  @else
+    <div data-issue-event data-issue-activity-id="event:{{ item.id }}" data-issue-activity-at="{{ item.at || 0 }}">
+      @if(item.author)<strong>{{ item.author }}</strong>@endif
+      <span>{{ item.label }}</span>
+      @if(item.href)
+        <a href="{{ item.href }}" @if(item.external)target="_blank" rel="noreferrer"@endif>{{ item.linkLabel }}</a>
+      @endif
+      <span>{{ item.dateLabel }}</span>
+    </div>
+  @endif
+@endforeach

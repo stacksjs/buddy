@@ -1,0 +1,9 @@
+<details data-subagent-activity :data-subagent-task="agent.taskId" :data-parent-tool-call="agent.parentCallId" class="mb-2 text-[12px] border border-black/10 rounded-lg dark:border-white/15">
+  <summary class="px-3 py-3 break-words leading-5 cursor-pointer">
+    <span class="font-medium" :text="agent.title || 'Subagent'"></span>
+    <span class="ms-1 text-neutral-600 dark:text-neutral-400" :text="subagentStatus(agent.status)"></span>
+  </summary>
+  <p :hidden="!agent.summary" class="mb-2 px-3 break-words whitespace-pre-wrap" :text="agent.summary"></p>
+  <p :hidden="!agent.reply" data-subagent-reply class="mb-2 px-3 break-words whitespace-pre-wrap" :text="agent.reply"></p>
+  <a :href="agent.href" class="inline-flex items-center mx-1 px-2 min-h-11 font-medium underline underline-offset-4 hover:bg-black/5 rounded-md dark:hover:bg-white/10">Open subagent transcript</a>
+</details>

@@ -1,0 +1,46 @@
+<div data-approval :data-approval-request="request.approvalId"
+  class="relative p-3 bg-amber-500/5 border border-amber-500/30 border-s-2 rounded-lg">
+  <div :hidden="Boolean(request.connector)">
+    <div class="mb-2">
+      <p class="font-semibold text-[13px]">Approval needed</p>
+      <p data-approval-tool :text="request.toolName" class="break-words text-[13px] text-neutral-700 dark:text-neutral-300"></p>
+    </div>
+    <pre data-approval-detail :hidden="!request.detail"
+      role="group" tabindex="0" :aria-label="request.detail ? 'Requested action. ' + request.detail : null"
+      class="overflow-y-auto mb-2 px-2.5 py-2 max-h-32 leading-relaxed text-[12px] whitespace-pre-wrap bg-white/70 dark:bg-black/20 border border-black/10 rounded-md dark:border-white/15 [overflow-wrap:anywhere]"
+      :text="request.detail"></pre>
+    <div class="flex flex-wrap gap-2" :hidden="Boolean(request.choices)">
+      <button type="button" data-approve :data-approval-id="request.approvalId" @mousedown="keepComposerKeyboard" @click="respondToApproval($event, 'allowed')" :disabled="approvalBusy(request.approvalId)" class="px-3 min-h-11 min-w-20 font-medium text-[13px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-md disabled:opacity-50">Allow</button>
+      <button type="button" data-deny :data-approval-id="request.approvalId" @mousedown="keepComposerKeyboard" @click="respondToApproval($event, 'denied')" :disabled="approvalBusy(request.approvalId)" class="px-3 min-h-11 min-w-20 font-medium text-[13px] border border-black/15 rounded-md dark:border-white/20 disabled:opacity-50">Deny</button>
+    </div>
+    <div class="flex flex-wrap gap-2 items-center" :hidden="!request.choices">
+      <template :for="choice in approvalChoices(request, false)" :key="request.approvalId + ':' + choice.id">
+        <button type="button" :data-approval-id="request.approvalId" :disabled="approvalBusy(request.approvalId)"
+          @mousedown="keepComposerKeyboard" @click="respondToApproval($event, choice.decision, choice.scope, choice.id)"
+          class="px-3 min-h-11 min-w-20 font-medium text-[13px] border border-black/15 rounded-md dark:border-white/20 disabled:opacity-50"
+          :class="choice.decision === 'allowed' ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900' : ''"
+          :text="choice.label"></button>
+      </template>
+      <details data-tool-approval-options :hidden="approvalChoices(request, true).length === 0"
+        @keydown="handleApprovalOptions($event, request.approvalId)" @focusout="blurApprovalOptions($event)" @toggle="revealApprovalOptions($event)">
+        <summary aria-label="More approval options" :aria-disabled="approvalBusy(request.approvalId)" @mousedown="keepComposerKeyboard" @click="guardApprovalOptions($event, request.approvalId)"
+          class="flex items-center justify-center size-11 list-none border border-black/15 rounded-md dark:border-white/20 cursor-pointer">
+          <span class="size-4 i-hugeicons-more-horizontal" aria-hidden="true"></span>
+        </summary>
+        <div data-tool-approval-option-list class="flex absolute bottom-full overflow-y-auto start-0 z-10 flex-col gap-1 mb-2 p-1 max-h-48 max-w-full w-64 bg-white dark:bg-neutral-900 border border-black/15 rounded-lg dark:border-white/20 shadow-md">
+          <template :for="choice in approvalChoices(request, true)" :key="request.approvalId + ':' + choice.id">
+            <button type="button" :data-approval-id="request.approvalId" :disabled="approvalBusy(request.approvalId)"
+              @mousedown="keepComposerKeyboard" @click="respondToApproval($event, choice.decision, choice.scope, choice.id)"
+              class="px-3 min-h-11 text-[13px] text-start focus-visible:bg-neutral-100 hover:bg-neutral-100 dark:focus-visible:bg-white/10 dark:hover:bg-white/10 rounded-md"
+              :aria-label="choice.label" :aria-description="choice.detail || null">
+              <span class="block" :text="choice.label"></span>
+              <code :hidden="!choice.detail" :text="choice.detail || ''"
+                class="block overflow-y-auto max-h-24 text-[11px] text-neutral-600 whitespace-pre-wrap dark:text-neutral-300 [overflow-wrap:anywhere]"></code>
+            </button>
+          </template>
+        </div>
+      </details>
+    </div>
+  </div>
+  @include('../partials/harness-connector-consent')
+</div>

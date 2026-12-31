@@ -1,0 +1,8 @@
+<template :for="(citation, index) in turn.citations || []" :key="index">
+  <details data-sent-citation class="mb-3 ms-auto px-2 py-1 max-w-[90%] w-fit text-xs bg-neutral-100 dark:bg-neutral-800 border border-black/10 rounded-lg dark:border-white/15">
+    <summary class="px-1 py-2 font-medium cursor-pointer">Assistant quote</summary>
+    <blockquote class="overflow-auto px-2 py-1 max-h-56 break-words whitespace-pre-wrap border-neutral-400 border-s-2 dark:border-neutral-500" tabindex="0" :text="citation.text"></blockquote>
+    <p data-citation-comment hidden :hidden="!citation.comment" class="pt-2 px-2 break-words whitespace-pre-wrap" :text="citation.comment || ''"></p>
+    <a :href="citationSource(citation)" class="inline-block px-2 py-2 underline underline-offset-2">View source response</a>
+  </details>
+</template>

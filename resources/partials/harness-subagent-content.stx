@@ -1,0 +1,42 @@
+<header data-subagent-heading class="pb-4 pt-3 border-b border-black/10 dark:border-white/15">
+  <h1 data-subagent-part="title" class="m-0 font-semibold text-xl [overflow-wrap:anywhere]">{!! childContent.titleHtml !!}</h1>
+  <p data-subagent-part="status" data-subagent-status class="mb-0 mt-1 text-neutral-600 text-xs dark:text-neutral-300">{{ childContent.status }}</p>
+  @if(childContent.summaryHtml)
+    <p data-subagent-part="summary" class="mb-0 mt-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{!! childContent.summaryHtml !!}</p>
+  @endif
+  @if(childContent.stopError)
+    <p data-subagent-part="stop-error" role="alert" class="mt-3 text-red-700 text-sm dark:text-red-300">{{ childContent.stopError }}</p>
+  @endif
+  @if(childContent.stopPending)
+    <p data-subagent-part="stop-pending" role="status" class="mt-3 text-neutral-600 text-sm dark:text-neutral-300">Stop requested. Waiting for Claude.</p>
+  @elseif(childContent.stopHref)
+    <form data-subagent-part="stop-form" method="post" action="{{ childContent.stopHref }}" class="mt-3">
+      <button type="submit" class="inline-flex items-center px-3 min-h-11 text-sm hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20">Stop subagent</button>
+    </form>
+  @endif
+</header>
+
+<section data-subagent-activity aria-label="Subagent activity" class="mt-5">
+  @if(childContent.activity.length)
+    @foreach(childContent.activity as entry)
+      <article data-subagent-entry="{{ entry.turnId }}" class="mb-4 py-3 border-b border-black/10 dark:border-white/15">
+        @if(entry.tools.length)
+          <ul data-subagent-item="tools" aria-label="Tool activity" class="m-0 mb-3 p-0 list-none">
+            @foreach(entry.tools as tool)
+              <li class="flex flex-wrap gap-2 items-baseline mb-1 text-[12px] [overflow-wrap:anywhere]">
+                <span class="font-mono">{!! tool.nameHtml !!}</span>
+                @if(tool.detailHtml)<code data-tool-detail>{!! tool.detailHtml !!}</code>@endif
+                <span class="text-neutral-600 dark:text-neutral-300">{{ tool.status }}</span>
+              </li>
+            @endforeach
+          </ul>
+        @endif
+        @foreach(entry.replies as reply)
+          <div class="mb-2 transcript-markdown" data-subagent-item="{{ reply.id }}" data-subagent-answer="{{ reply.id }}"></div>
+        @endforeach
+      </article>
+    @endforeach
+  @else
+    <p data-subagent-entry="empty" class="mt-5 text-neutral-600 text-sm dark:text-neutral-300">No subagent reply has been recorded.</p>
+  @endif
+</section>

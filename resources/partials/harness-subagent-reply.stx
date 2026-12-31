@@ -1,0 +1,4 @@
+<details data-subagent-reply :data-parent-tool-call="reply.parentCallId" class="mb-2 text-[12px] border border-black/10 rounded-lg dark:border-white/15">
+  <summary class="px-3 py-3 font-medium leading-5 cursor-pointer">Subagent reply</summary>
+  <p class="mb-2 px-3 break-words whitespace-pre-wrap" :text="reply.text"></p>
+</details>

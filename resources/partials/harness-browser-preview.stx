@@ -1,0 +1,253 @@
+<section data-workspace-focus tabindex="-1" id="harness-browser-preview" data-browser-pane :data-floating="browserPreviewFloating() ? 'true' : 'false'" :style="browserPreviewFloatStyle()" ref="browserPreviewPaneBox" aria-labelledby="browser-preview-title" hidden :hidden="!browserPreviewOpen()">
+  <h2 id="browser-preview-title" class="sr-only" :text="browserPreviewFloating() ? 'Floating browser preview' : 'Browser'">Browser</h2>
+  <header hidden :hidden="!browserPreviewFloating()" data-preview-floating-controls class="flex gap-1 items-center px-2 py-1">
+    <button type="button" ref="previewFloatHandleBox" data-preview-float-handle class="harness-icon-button" aria-label="Move floating preview. Use arrow keys to move." title="Move preview" @pointerdown="beginPreviewFloatDrag" @pointermove="movePreviewFloatDrag" @pointerup="endPreviewFloatDrag" @pointercancel="cancelPreviewFloatDrag" @lostpointercapture="cancelPreviewFloatDrag" @keydown="movePreviewFloatByKey">
+      <span class="size-4 i-hugeicons-move-01" aria-hidden="true"></span>
+    </button>
+    <span class="flex-1 min-w-0 truncate text-xs" :text="hostPreviewSelected() ? previewServerAddress({ url: hostPreviewAddress() }) : activePreviewTab() ? previewTabLabel(activePreviewTab()) : 'Browser'"></span>
+    <button type="button" data-preview-window-trigger class="harness-icon-button" hidden :hidden="!previewWindowMode() || !shownPreviewUrl() || (previewPictureInPicture() && !previewWindowOpen())" :disabled="previewWindowPending()" :aria-pressed="previewWindowOpen()" :aria-label="previewWindowLabel()" :title="previewWindowLabel()" @click="togglePreviewWindow">
+      <span class="size-4 i-hugeicons-link-square-02" aria-hidden="true"></span>
+    </button>
+    <button type="button" class="px-2 min-h-9 text-xs" @click="dockBrowserPreview()">Open in panel</button>
+    <button type="button" class="harness-icon-button" aria-label="Close floating preview" title="Close preview" @click="closeBrowserPreview()">
+      <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+    </button>
+  </header>
+  <header hidden :hidden="browserPreviewFloating()" :data-preview-tools="previewStillCaptureAvailable() || previewElementPickerAvailable() ? 'true' : 'false'" class="flex gap-1 items-center px-2 py-1">
+    <div data-preview-tabs role="group" aria-label="Browser tabs">
+      <template :for="tab in browserPreviewTabs()" :key="tab.id">
+        <div data-preview-tab :data-active="activePreviewTab()?.id === tab.id">
+          <button type="button" :aria-current="activePreviewTab()?.id === tab.id ? 'page' : null" :data-preview-select="tab.id" :title="previewTabLabel(tab)" @click="selectPreviewTab(tab.id)" class="min-w-0 truncate" :text="previewTabLabel(tab)"></button>
+          <button type="button" class="harness-icon-button" :aria-label="'Close tab: ' + previewTabLabel(tab)" @click="closePreviewTab(tab.id)" title="Close tab">
+            <span class="size-3 i-hugeicons-cancel-01" aria-hidden="true"></span>
+          </button>
+        </div>
+      </template>
+    </div>
+    <button type="button" class="harness-icon-button" aria-label="New browser tab" title="New tab" :disabled="!browserPreviewTools() || browserPreviewTabs().length >= browserPreviewTools().MAX_PREVIEW_TABS" @click="addPreviewTab">
+      <span class="size-4 i-hugeicons-add-01" aria-hidden="true"></span>
+    </button>
+    <button type="button" hidden :hidden="!previewStillCaptureAvailable()" :disabled="!previewStillCaptureReady()" @click="capturePreviewAction($event)" class="px-2 min-h-9 text-xs" aria-label="Attach preview capture" :title="previewRecordingAvailable() ? 'Attach preview capture · Shift-click to record' : 'Attach preview capture'">Capture</button>
+    <button type="button" hidden :hidden="!previewStillCaptureAvailable()" :disabled="!previewStillCaptureReady()" @click="attachBrowserPreview('crop', $event)" class="px-2 min-h-9 text-xs" aria-label="Crop preview capture" title="Crop preview capture">Crop</button>
+    <button type="button" hidden :hidden="!previewStillCaptureAvailable()" :disabled="!previewStillCaptureReady()" @click="attachBrowserPreview('annotate', $event)" class="harness-icon-button" aria-label="Annotate preview" title="Annotate preview">
+      <span class="size-4 i-hugeicons-pencil-edit-02" aria-hidden="true"></span>
+    </button>
+    <button type="button" ref="previewElementButtonBox" hidden :hidden="!hostPreviewSelected() && (!previewElementPickerAvailable() || !previewStillCaptureAvailable())" :disabled="!(previewElementPicking() || previewStillCaptureReady())" :aria-pressed="previewElementPicking()" @click="togglePreviewElementPicker" class="harness-icon-button" aria-label="Pick preview element" title="Pick preview element">
+      <span class="size-4 i-hugeicons-cursor-01" aria-hidden="true"></span>
+    </button>
+    <button type="button" data-preview-record-button hidden :hidden="!previewRecordingAvailable() && previewRecordingPhase() === 'idle'" :data-recording="previewRecordingPhase() === 'recording'" :disabled="previewRecordingPhase() === 'saving' || (previewRecordingPhase() === 'idle' && !previewStillCaptureReady())" @click="togglePreviewRecording" class="harness-icon-button" :aria-label="previewRecordingPhase() === 'idle' ? 'Record preview' : 'Stop preview recording'" :title="previewRecordingPhase() === 'idle' ? 'Record preview' : 'Stop preview recording'">
+      <span class="size-4" :class="previewRecordingPhase() === 'idle' ? 'i-hugeicons-record' : 'i-hugeicons-stop'" aria-hidden="true"></span>
+    </button>
+    <button type="button" hidden :hidden="!hostPreviewSelected() && (!browserPreviewEmbedded() || !activePreviewUrl())" :disabled="hostPreviewSelected() && (hostPreviewPhase() !== 'live' || hostPreviewResizing())" :aria-pressed="Boolean(previewViewport())" @click="togglePreviewViewport" class="harness-icon-button" aria-label="Device preview" title="Device preview">
+      <span class="size-4 i-hugeicons-smart-phone-01" aria-hidden="true"></span>
+    </button>
+    <button type="button" hidden :hidden="!desktopPreviewPorts()" :aria-expanded="desktopForwardPanel()" aria-controls="desktop-preview-forwards" aria-label="Forwarded ports" title="Forwarded ports" class="harness-icon-button" @click="desktopForwardPreference.set(!desktopForwardPanel())">
+      <span class="size-4 i-hugeicons-link-02" aria-hidden="true"></span>
+    </button>
+    <button type="button" ref="previewFloatToggleBox" class="harness-icon-button" hidden :hidden="!wideWorkspace() || (!hostPreviewSelected() && !browserPreviewEmbedded()) || !shownPreviewUrl()" aria-label="Float browser preview" title="Float browser preview" @click="floatBrowserPreview">
+      <span class="size-4 i-hugeicons-panel-top" aria-hidden="true"></span>
+    </button>
+    <button type="button" data-preview-window-trigger class="harness-icon-button" hidden :hidden="!previewWindowMode() || !shownPreviewUrl() || (previewPictureInPicture() && !previewWindowOpen())" :disabled="previewWindowPending()" :aria-pressed="previewWindowOpen()" :aria-label="previewWindowLabel()" :title="previewWindowLabel()" @click="togglePreviewWindow">
+      <span class="size-4 i-hugeicons-link-square-02" aria-hidden="true"></span>
+    </button>
+    <button type="button" class="harness-icon-button" aria-label="Close browser pane" title="Close browser" @click="closeBrowserPreview()">
+      <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+    </button>
+  </header>
+  <form data-preview-address class="flex gap-1 items-center px-2 py-1" hidden :hidden="browserPreviewFloating()" @submit.prevent="openPreviewAddress">
+    <button type="button" class="harness-icon-button" aria-label="Browser back" title="Back" :disabled="hostPreviewSelected() ? !hostPreviewNavigation()?.back || hostPreviewNavigating() : !activePreviewTab()?.index" @click="hostPreviewSelected() ? changeHostPreviewPage({ type: 'history', direction: 'back' }) : stepPreviewHistory(-1)">
+      <span class="size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+    </button>
+    <button type="button" class="harness-icon-button" aria-label="Browser forward" title="Forward" :disabled="hostPreviewSelected() ? !hostPreviewNavigation()?.forward || hostPreviewNavigating() : !activePreviewTab() || activePreviewTab().index >= activePreviewTab().history.length - 1" @click="hostPreviewSelected() ? changeHostPreviewPage({ type: 'history', direction: 'forward' }) : stepPreviewHistory(1)">
+      <span class="size-4 i-hugeicons-arrow-right-01" aria-hidden="true"></span>
+    </button>
+    <button type="button" ref="browserPreviewReloadBox" class="harness-icon-button" aria-label="Reload preview" title="Reload" :disabled="hostPreviewSelected() ? hostPreviewPhase() !== 'live' || hostPreviewNavigating() : !activePreviewUrl() || !browserPreviewEmbedded()" @click="reloadBrowserPreview">
+      <span class="size-4 i-hugeicons-refresh" aria-hidden="true"></span>
+    </button>
+    <input type="text" inputmode="url" ref="browserPreviewAddressBox" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Preview address" placeholder="Enter a URL" :disabled="!activePreviewTab()" :readonly="hostPreviewSelected() && hostPreviewPhase() !== 'live'" :value="hostPreviewSelected() ? hostPreviewDraft() : previewAddressDraft()" @input="hostPreviewSelected() ? hostPreviewDraft.set($event.currentTarget.value) : previewAddressDraft.set($event.currentTarget.value)" @keydown="guardPreviewComposition" class="flex-1 px-2 min-w-0 rounded-md">
+    <button type="submit" class="harness-icon-button" aria-label="Open preview address" title="Go" :disabled="hostPreviewSelected() ? hostPreviewPhase() !== 'live' || hostPreviewNavigating() || !hostPreviewDraft().trim() : !browserPreviewTools() || !previewAddressDraft().trim()">
+      <span class="size-4 i-hugeicons-arrow-right-02" aria-hidden="true"></span>
+    </button>
+    <a class="harness-icon-button" aria-label="Open preview in browser" title="Open externally" hidden :hidden="!activePreviewUrl() || !browserPreviewEmbedded()" :href="activePreviewUrl() || null" target="_blank" rel="noopener noreferrer">
+      <span class="size-4 i-hugeicons-link-square-02" aria-hidden="true"></span>
+    </a>
+  </form>
+  <section id="desktop-preview-forwards" aria-labelledby="desktop-preview-forward-title" hidden :hidden="browserPreviewFloating() || !desktopForwardPanel()" class="overflow-auto px-3 py-2 max-h-56">
+    <h3 id="desktop-preview-forward-title" class="mb-2 font-medium text-xs">Forwarded ports</h3>
+    <p class="text-xs" hidden :hidden="desktopPreviewPorts()?.ports.length" :text="desktopPreviewPorts()?.status === 'unavailable' ? 'Preview discovery is unavailable.' : 'No running dev server in this thread.'"></p>
+    <ul class="grid gap-1">
+      <template :for="entry in desktopPreviewPorts()?.ports || []" :key="entry.port">
+        <li class="flex flex-wrap gap-2 items-center py-1">
+          <span class="flex-1 min-w-24 text-xs" :text="entry.label + ' · ' + entry.port"></span>
+          <button type="button" data-forward-start class="px-2 min-h-9 text-xs" hidden :hidden="Boolean(entry.url)" :disabled="Boolean(desktopForwardPending())" :aria-label="'Forward port ' + entry.port" @click="changeDesktopPreviewForward(entry.port, 'POST', $event)">Forward</button>
+          <button type="button" data-forward-open class="px-2 min-h-9 text-xs" hidden :hidden="!entry.url || desktopForwardOpensExternally()" @click="showForwardedPreview(entry.url)">Open</button>
+          <a data-forward-open class="inline-flex items-center px-2 min-h-9 text-xs" hidden :hidden="!entry.url || !desktopForwardOpensExternally()" :href="entry.url || null" rel="noreferrer">Open in browser</a>
+          <button type="button" class="px-2 min-h-9 text-xs" hidden :hidden="!entry.url" @click="copyForwardedPreview(entry.url, $event)">Copy link</button>
+          <button type="button" class="px-2 min-h-9 text-xs" hidden :hidden="!entry.url" :disabled="Boolean(desktopForwardPending())" @click="changeDesktopPreviewForward(entry.port, 'DELETE', $event)">Stop</button>
+        </li>
+      </template>
+    </ul>
+    <p role="status" class="text-xs" hidden :hidden="!desktopForwardMessage()" :text="desktopForwardMessage()"></p>
+  </section>
+  <div data-preview-device-controls role="group" aria-label="Preview dimensions" hidden :hidden="browserPreviewFloating() || !previewViewport() || (!hostPreviewSelected() && (!activePreviewUrl() || !browserPreviewEmbedded()))">
+    <select ref="previewViewportPresetBox" aria-label="Device preset" :disabled="hostPreviewResizing()" @change="selectPreviewViewport">
+      <option value="custom" :selected="!previewViewport()?.preset">Custom</option>
+      <template :for="device in previewDevicePresets()" :key="device.id">
+        <option :value="device.id" :selected="previewViewport()?.preset === device.id" :text="device.name"></option>
+      </template>
+    </select>
+    <div data-preview-dimension-fields role="group" aria-label="Dimensions in CSS pixels">
+      <input type="number" inputmode="numeric" min="240" max="3840" step="1" aria-label="Preview width" :disabled="hostPreviewResizing()" :value="effectivePreviewViewport()?.width || ''" @change="changePreviewViewportDimension('width', $event)">
+      <span aria-hidden="true">×</span>
+      <input type="number" inputmode="numeric" min="240" max="3840" step="1" aria-label="Preview height" :disabled="hostPreviewResizing()" :value="effectivePreviewViewport()?.height || ''" @change="changePreviewViewportDimension('height', $event)">
+    </div>
+    <button type="button" :disabled="hostPreviewResizing()" @click="rotatePreviewViewport" class="harness-icon-button" aria-label="Rotate preview" title="Rotate preview">
+      <span class="size-4 i-hugeicons-rotate-clockwise" aria-hidden="true"></span>
+    </button>
+    <button type="button" :disabled="hostPreviewResizing()" @click="togglePreviewViewportRatio" :aria-pressed="Boolean(previewViewport()?.aspectRatio)" class="harness-icon-button" aria-label="Lock preview aspect ratio" title="Lock preview aspect ratio">
+      <span class="size-4 i-hugeicons-link-02" aria-hidden="true"></span>
+    </button>
+  </div>
+  <p role="alert" hidden :hidden="!previewSizeError()" :text="previewSizeError()" class="px-3 py-2 text-red-700 text-xs dark:text-red-300"></p>
+  <p id="preview-pick-instructions" class="px-3 py-2 text-xs" hidden :hidden="!previewElementPicking() && !previewElementResolving()">Choose a point in the preview. Use arrow keys to move the target, Enter to select, or Escape to cancel.</p>
+  <p role="alert" data-preview-error class="px-3 py-2 text-red-700 text-xs dark:text-red-300" hidden :hidden="!previewError()" :text="previewError()"></p>
+  <div data-preview-pip-actions class="flex flex-wrap gap-2 items-center px-3 py-2 text-xs" hidden :hidden="!previewPictureInPicture() || previewWindowOpen()">
+    <button type="button" ref="previewPictureInPictureButtonBox" class="px-2 min-h-8 rounded-md border border-current" :disabled="previewWindowPending()" @click="togglePreviewWindow">Open picture-in-picture</button>
+    <button type="button" class="px-2 min-h-8" @click="previewWindow?.abort()" :text="hostPreviewSelected() ? 'Cancel' : 'Stop sharing'">Stop sharing</button>
+  </div>
+  <div data-host-preview-controls class="gap-2 items-center px-3 py-1 text-xs" hidden :hidden="!hostPreviewSelected() && (browserPreviewFloating() || !hostPreviewEnabled() || (previewDiscoveryAllowed && !hostPreviewOffered()))">
+    <button type="button" ref="hostPreviewStartBox" class="px-2 min-h-9 rounded-md border border-current" hidden :hidden="hostPreviewSelected() || !hostPreviewOffered()" @click="startHostPreview()">Render on host</button>
+    <span role="status" class="flex-1 leading-tight" hidden :hidden="!hostPreviewSelected() || hostPreviewPhase() === 'failed'" :text="hostPreviewPhase() === 'starting' ? 'Starting host preview…' : hostPreviewPhase() === 'reconnecting' ? 'Reconnecting to host preview…' : hostPreviewResizing() ? 'Resizing host preview…' : hostPreviewInteractive() ? 'Host preview · interactive' : 'Host preview · read-only'"></span>
+    <button type="button" ref="hostPreviewInteractBox" class="shrink-0 px-2 min-h-9 border border-current rounded-md" hidden :hidden="hostPreviewPhase() !== 'live'" :disabled="hostPreviewResizing() || hostPreviewNavigating()" :aria-pressed="hostPreviewInteractive()" @click="toggleHostPreviewControl" :text="hostPreviewInteractive() ? 'Stop input' : 'Interact'">Interact</button>
+    <button type="button" ref="hostPreviewDirectBox" class="px-2 min-h-9 shrink-0" hidden :hidden="!hostPreviewSelected()" @click="stopHostPreview(true)" :text="hostPreviewReturnLabel()">Direct preview</button>
+    <label data-preview-profile class="flex gap-2 items-center min-w-0" hidden :hidden="previewProfiles().length < 2">
+      <span>Profile</span>
+      <select aria-label="Browser profile" :title="previewProfileNote()" :value="previewProfile()" :disabled="hostPreviewPhase() === 'starting'" @change="choosePreviewProfile($event.currentTarget.value)" class="px-2 min-h-9 min-w-0 max-w-40 bg-transparent border border-current rounded-md">
+        <template :for="profile in previewProfiles()" :key="profile.id"><option :value="profile.id" :selected="profile.id === previewProfile()" :text="profile.name"></option></template>
+      </select>
+    </label>
+  </div>
+  <form data-host-preview-input class="gap-2 items-center px-3 py-1 text-xs" hidden :hidden="!hostPreviewInteractive()" @submit.prevent="submitHostPreviewText">
+    <p id="host-preview-input-help" class="sr-only">Use the pointer and keyboard in the preview. Escape stops input.</p>
+    <input type="text" maxlength="2048" x-model="hostPreviewText" aria-label="Text for the host preview" placeholder="Type into the focused field" class="flex-1 px-2 min-h-9 min-w-0 bg-transparent border border-current rounded-md">
+    <button type="submit" class="shrink-0 px-2 min-h-9" :disabled="!hostPreviewText()">Send text</button>
+  </form>
+  <p role="alert" class="px-3 py-1 text-xs" hidden :hidden="!hostPreviewInputError()" :text="hostPreviewInputError()"></p>
+  <div class="px-3 pb-2 text-xs" hidden :hidden="hostPreviewPhase() !== 'failed'">
+    <p role="alert" :text="hostPreviewError()"></p>
+    <button type="button" class="min-h-9 px-2 rounded-md border border-current" @click="startHostPreview()">Retry host preview</button>
+  </div>
+  <p role="status" data-preview-recording class="px-3 py-2 text-xs" hidden :hidden="previewRecordingPhase() === 'idle'" :text="previewRecordingPhase() === 'saving' ? 'Saving recording…' : 'Recording preview · ' + browserPreviewTools()?.PREVIEW_RECORDING_SECONDS + '-second limit'"></p>
+  <p role="status" class="px-3 py-2 text-xs" hidden :hidden="!browserPreviewCaptureStatus()" :text="browserPreviewCaptureStatus()"></p>
+  <div ref="previewDocumentsBox" data-preview-documents :data-device="Boolean(previewViewport()) && (!hostPreviewSelected() || !browserPreviewFloating())" class="relative flex-1 min-h-0 min-w-0">
+    <canvas data-host-preview-frame ref="hostPreviewCanvasBox" :data-device="Boolean(previewViewport()) && !browserPreviewFloating()" :style="previewViewport() && !browserPreviewFloating() ? previewHandleStyle() : null" :data-interactive="hostPreviewInteractive() ? 'true' : 'false'" :role="hostPreviewInteractive() ? 'application' : 'img'" :tabindex="hostPreviewInteractive() ? 0 : -1" :aria-describedby="hostPreviewInteractive() ? 'host-preview-input-help' : null" aria-label="Live page rendered on the host" hidden :hidden="!hostPreviewSelected()" @click="clickHostPreview" @wheel="scrollHostPreview" @keydown="hostPreviewKeydown" @pointerdown="beginHostPreviewTouch" @pointerup="endHostPreviewTouch" @pointercancel="cancelHostPreviewTouch"></canvas>
+    <div data-preview-empty class="grid absolute inset-0 gap-1 place-content-center px-4 text-center" :hidden="Boolean(shownPreviewUrl() || desktopForwardPanel() || previewServerRows().length || previewRecentRows().length)">
+      <p class="font-medium text-sm">New tab</p>
+      <p class="text-neutral-600 text-xs dark:text-neutral-400">Enter a website or local development server address.</p>
+      <p :hidden="previewServers()?.status !== 'unavailable'" class="text-neutral-600 text-xs dark:text-neutral-400">Automatic server discovery is unavailable.</p>
+    </div>
+    <div class="absolute inset-0 overflow-auto p-3" hidden :hidden="shownPreviewUrl() || (!previewRecentRows().length && !previewServerRows().length)">
+      <section aria-labelledby="preview-recents-title" class="mb-4" hidden :hidden="!previewRecentRows().length">
+        <h3 id="preview-recents-title" class="mb-2 font-medium text-xs">Recently used</h3>
+        <ul class="grid gap-1.5" aria-label="Recent preview addresses">
+          <template :for="url in previewRecentRows()" :key="url">
+            <li data-preview-recent class="flex gap-1 items-center rounded-md">
+              <button type="button" @click="openListedPreview(url)" :title="url" class="flex flex-1 gap-2 items-center px-2 min-h-11 min-w-0 text-start text-xs rounded-md">
+                <span class="shrink-0 size-4 i-hugeicons-clock-01" aria-hidden="true"></span>
+                <span class="truncate" :text="url"></span>
+              </button>
+              <button type="button" @click="removePreviewRecent(url, $event)" :aria-label="'Remove recent address ' + url" title="Remove recent address" class="shrink-0 harness-icon-button">
+                <span class="size-3 i-hugeicons-cancel-01" aria-hidden="true"></span>
+              </button>
+            </li>
+          </template>
+        </ul>
+      </section>
+      <section data-preview-servers aria-labelledby="preview-servers-title" hidden :hidden="!previewServerRows().length">
+        <h3 id="preview-servers-title" class="mb-2 font-medium text-xs" :text="previewServerListTitle()">Local servers</h3>
+        <ul class="grid gap-1.5" aria-labelledby="preview-servers-title">
+          <template :for="server in previewServerRows()" :key="server.url">
+            <li>
+              <button type="button" data-preview-server :data-preview-server="server.url" @click="openListedPreviewServer(server.url)" class="flex gap-2 items-center p-2 w-full text-start rounded-md">
+                <span class="shrink-0 size-4 i-hugeicons-globe-02" aria-hidden="true"></span>
+                <span class="grid min-w-0">
+                  <span :text="server.label" class="font-medium text-xs truncate"></span>
+                  <span :text="previewServerAddress(server)" class="text-neutral-600 text-xs truncate dark:text-neutral-400"></span>
+                </span>
+              </button>
+            </li>
+          </template>
+        </ul>
+      </section>
+    </div>
+    <template :if="browserPreviewEmbedded()">
+      <template :for="tab in browserPreviewTabs()" :key="tab.id">
+        <template :if="tab.history[tab.index]">
+          <iframe class="isolate" :data-preview-frame="tab.id" :title="'Preview of ' + previewTabLabel(tab)" :data-device="Boolean(tab.viewport)" :style="previewFrameStyle(tab)" :src="tab.history[tab.index]" :hidden="hostPreviewSelected() || activePreviewTab()?.id !== tab.id" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+        </template>
+      </template>
+    </template>
+    <template :if="previewResizeAvailable() && Boolean(previewHandleStyle())">
+      <div data-preview-resize-handles :style="previewHandleStyle()" role="group" aria-label="Preview resize handles">
+        <template :for="handle in previewResizeHandles" :key="handle.direction">
+          <button type="button" :data-preview-resize="handle.direction" :aria-disabled="hostPreviewResizing()" :aria-label="handle.label + '. Use arrow keys to resize.'" @pointerdown="startPreviewResize(handle.direction, $event)" @pointermove="movePreviewResize" @pointerup="finishPreviewResize" @pointercancel="cancelPreviewResize" @lostpointercapture="cancelPreviewResize" @keydown="resizePreviewWithKeys(handle.direction, $event)"></button>
+        </template>
+      </div>
+    </template>
+    <template :if="previewElementPicking()">
+      <button type="button" ref="previewElementOverlayBox" data-preview-element-overlay :data-device="!hostPreviewSelected() && Boolean(previewViewport())" :style="previewElementOverlayStyle()" aria-label="Choose preview element" aria-describedby="preview-pick-instructions" @pointermove="movePreviewElementCursor" @keydown="previewElementKeydown" @click="pickPreviewElement">
+        <span aria-hidden="true" :style="'left:' + previewElementCursor().x * 100 + '%;top:' + previewElementCursor().y * 100 + '%'"></span>
+      </button>
+    </template>
+    <template :if="activePreviewUrl() && !browserPreviewEmbedded() && !hostPreviewSelected()">
+      <div class="grid absolute inset-0 place-content-center px-4">
+        <a ref="browserPreviewExternalBox" :href="activePreviewUrl()" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center px-3 h-11 text-sm border border-current rounded-md">Open in browser</a>
+      </div>
+    </template>
+  </div>
+  <dialog ref="browserPreviewCropDialogBox" aria-labelledby="preview-crop-title" @close="finishBrowserPreviewCrop" class="m-auto w-[min(92vw,50rem)] max-h-[90vh] overflow-hidden bg-white text-neutral-900 rounded-xl border border-black/15 shadow-xl backdrop:bg-black/40 dark:bg-neutral-900 dark:text-neutral-100 dark:border-white/20">
+    <form data-preview-editor @submit.prevent="attachCroppedBrowserPreview">
+      <div data-preview-editor-scroll class="grid gap-3 p-4">
+        <div>
+          <h2 id="preview-crop-title" class="font-semibold text-sm" :text="previewAnnotationMode() ? 'Annotate preview' : 'Crop preview capture'">Crop preview capture</h2>
+          <p class="mt-1 text-xs text-neutral-600 dark:text-neutral-400" :text="previewAnnotationMode() ? 'Mark the screenshot or add a note for the draft.' : 'Drag over the image or enter the area in pixels.'">Drag over the image or enter the area in pixels.</p>
+        </div>
+        <p class="text-xs" hidden :hidden="!previewSelectedElement()" :text="previewSelectedElement() ? 'Selected ' + previewSelectedElement().label : ''"></p>
+        <div data-preview-annotation-tools role="group" aria-label="Annotation tools" hidden :hidden="!previewAnnotationMode()">
+          <button type="button" :aria-pressed="previewAnnotationMode() === 'draw'" :disabled="browserPreviewCropBusy()" @click="setPreviewAnnotationMode('draw')">Draw</button>
+          <button type="button" :aria-pressed="previewAnnotationMode() === 'region'" :disabled="browserPreviewCropBusy()" @click="setPreviewAnnotationMode('region')">Highlight area</button>
+          <button type="button" :disabled="!previewAnnotationStrokes().length || browserPreviewCropBusy()" @click="previewAnnotationStrokes.set(previewAnnotationStrokes().slice(0, -1))">Undo stroke</button>
+          <button type="button" :disabled="(!previewAnnotationStrokes().length && !previewAnnotationRegion()) || browserPreviewCropBusy()" @click="clearPreviewAnnotationMarks">Clear marks</button>
+        </div>
+        <div data-preview-crop-surface class="relative mx-auto w-fit max-w-full overflow-hidden rounded-md touch-none select-none" @pointerdown="startPreviewCropDrag" @pointermove="movePreviewCropDrag" @pointerup="finishPreviewCropDrag" @pointercancel="cancelPreviewCropDrag" @lostpointercapture="cancelPreviewCropDrag">
+          <img ref="browserPreviewCropImageBox" :src="browserPreviewCrop()?.url || null" @load="initializeBrowserPreviewCrop" @error="browserPreviewCropError.set('Could not load the captured image.')" alt="Preview image to crop" :alt="previewAnnotationMode() ? 'Preview image to annotate' : 'Preview image to crop'" draggable="false" class="block max-w-full max-h-[46vh]">
+          <div hidden :hidden="!browserPreviewCrop()?.rect || Boolean(previewAnnotationMode())" :style="previewCropSelectionStyle()" aria-hidden="true" class="absolute border-2 border-white shadow-[0_0_0_100vmax_rgba(0,0,0,.52)] pointer-events-none"></div>
+          <template :if="Boolean(previewAnnotationMode())">
+            <div data-preview-annotation-region hidden :hidden="!previewAnnotationRegion()" :style="previewCropSelectionStyle()" aria-hidden="true"></div>
+            <svg data-preview-ink aria-hidden="true" viewBox="0 0 1000 1000" preserveAspectRatio="none" fill="none" stroke-linejoin="round" stroke-linecap="round">
+              <path data-saved-path :d="previewAnnotationSavedPath()" :stroke="browserPreviewTools()?.PREVIEW_INK_OUTLINE" stroke-width="6" vector-effect="non-scaling-stroke"></path>
+              <path data-saved-path :d="previewAnnotationSavedPath()" :stroke="browserPreviewTools()?.PREVIEW_INK_COLOR" stroke-width="3" vector-effect="non-scaling-stroke"></path>
+              <path :d="previewAnnotationDraftPath()" :stroke="browserPreviewTools()?.PREVIEW_INK_OUTLINE" stroke-width="6" vector-effect="non-scaling-stroke"></path>
+              <path :d="previewAnnotationDraftPath()" :stroke="browserPreviewTools()?.PREVIEW_INK_COLOR" stroke-width="3" vector-effect="non-scaling-stroke"></path>
+            </svg>
+          </template>
+        </div>
+        <div data-preview-selection-fields :hidden="previewAnnotationMode() === 'draw'" class="grid grid-cols-2 gap-2 sm:grid-cols-4" :aria-label="previewAnnotationMode() ? 'Highlight dimensions' : 'Crop dimensions'" role="group">
+          <label class="grid gap-1 text-xs">Left<input type="number" min="0" step="1" :value="browserPreviewCrop()?.rect?.x || 0" :disabled="!browserPreviewCrop()?.rect || browserPreviewCropBusy()" @change="updatePreviewCropField('x', $event)" class="px-2 w-full min-w-0 min-h-11 border border-black/15 bg-white text-neutral-900 rounded-md sm:min-h-9 dark:bg-neutral-800 dark:text-neutral-100 dark:border-white/20"></label>
+          <label class="grid gap-1 text-xs">Top<input type="number" min="0" step="1" :value="browserPreviewCrop()?.rect?.y || 0" :disabled="!browserPreviewCrop()?.rect || browserPreviewCropBusy()" @change="updatePreviewCropField('y', $event)" class="px-2 w-full min-w-0 min-h-11 border border-black/15 bg-white text-neutral-900 rounded-md sm:min-h-9 dark:bg-neutral-800 dark:text-neutral-100 dark:border-white/20"></label>
+          <label class="grid gap-1 text-xs">Width<input type="number" min="1" step="1" :value="browserPreviewCrop()?.rect?.width || 1" :disabled="!browserPreviewCrop()?.rect || browserPreviewCropBusy()" @change="updatePreviewCropField('width', $event)" class="px-2 w-full min-w-0 min-h-11 border border-black/15 bg-white text-neutral-900 rounded-md sm:min-h-9 dark:bg-neutral-800 dark:text-neutral-100 dark:border-white/20"></label>
+          <label class="grid gap-1 text-xs">Height<input type="number" min="1" step="1" :value="browserPreviewCrop()?.rect?.height || 1" :disabled="!browserPreviewCrop()?.rect || browserPreviewCropBusy()" @change="updatePreviewCropField('height', $event)" class="px-2 w-full min-w-0 min-h-11 border border-black/15 bg-white text-neutral-900 rounded-md sm:min-h-9 dark:bg-neutral-800 dark:text-neutral-100 dark:border-white/20"></label>
+        </div>
+        <label data-preview-annotation-note hidden :hidden="!previewAnnotationMode()">
+          <span>Note for the draft <span class="text-neutral-500 dark:text-neutral-400">(optional)</span></span>
+          <textarea rows="2" maxlength="4000" :value="previewAnnotationNote()" :disabled="browserPreviewCropBusy()" @input="previewAnnotationNote.set($event.currentTarget.value)"></textarea>
+        </label>
+        <p role="alert" hidden :hidden="!browserPreviewCropError()" :text="browserPreviewCropError()" class="text-xs text-red-700 dark:text-red-300"></p>
+      </div>
+      <div data-preview-editor-actions class="flex flex-wrap justify-end gap-2 px-4 py-3">
+        <button type="button" @click="browserPreviewCropDialog.current?.close()" class="px-3 min-h-11 text-xs rounded-md sm:min-h-9">Cancel</button>
+        <button type="submit" :disabled="!browserPreviewCrop()?.rect || browserPreviewCropBusy() || Boolean(browserPreviewCropError()) || (Boolean(previewAnnotationMode()) && !previewAnnotationReady())" class="px-3 min-h-11 text-xs bg-neutral-900 text-white rounded-md disabled:opacity-50 sm:min-h-9 dark:bg-white dark:text-neutral-900" :text="previewAnnotationMode() ? 'Attach annotation' : 'Attach crop'">Attach crop</button>
+      </div>
+    </form>
+  </dialog>
+</section>

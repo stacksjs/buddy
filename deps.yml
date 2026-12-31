@@ -1,0 +1,7 @@
+dependencies:
+  # Pantry provisions the local toolchain (`pantry install`).
+  # Buddy targets the Home runtime (`home`) and Pantry package manager, with
+  # Bun 1.3.14 kept pinned here as a fallback runtime on hosts without Home yet.
+  bun: 1.3.14
+  git: ^2.47.0
+  sqlite: ^3.47.2

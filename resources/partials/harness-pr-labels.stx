@@ -1,0 +1,89 @@
+<section id="pr-labels" data-pr-label-section aria-labelledby="pr-label-title">
+  <div data-pr-label-heading>
+    <h3 id="pr-label-title">Labels</h3>
+    @if(selected.canEditLabels && !labelEditor && !labelDraft)
+      <a href="{{ labelsHref }}" data-pr-button>Change labels</a>
+    @endif
+  </div>
+  @if(selected.labels.length)
+    <ul data-pr-labels>
+      @foreach(selected.labels as label)
+        <li>
+          @if(label.color)
+            <span aria-hidden="true" style="background-color: {{ label.color }}"></span>
+          @endif
+          {{ label.name }}
+        </li>
+      @endforeach
+    </ul>
+  @else
+    <p>No labels.</p>
+  @endif
+  @if(labelError || labelsNotice)
+    <p role="status" data-pr-label-message>{{ labelError || labelsNotice }}</p>
+  @endif
+  @if(labelDraft)
+    <form method="post" action="{{ labelsEndpoint }}" aria-label="Recover label changes">
+      <input type="hidden" name="head" value="{{ labelDraft.head }}">
+      <input type="hidden" name="viewer" value="{{ labelDraft.viewer }}">
+      <input type="hidden" name="scope" value="{{ labelDraft.scope }}">
+      <input type="hidden" name="revision" value="{{ labelDraft.revision }}">
+      <input type="hidden" name="intent" value="{{ labelDraft.intent }}">
+      @foreach(labelDraft.checked as id)
+        <input type="hidden" name="label" value="{{ id }}">
+      @endforeach
+      <button type="submit" data-pr-button>Check GitHub and finish labels</button>
+    </form>
+  @elseif(labelEditor)
+    <form method="post" action="{{ labelsEndpoint }}" aria-labelledby="pr-label-editor-title" data-pr-label-editor>
+      <h4 id="pr-label-editor-title">Change labels</h4>
+      <input type="hidden" name="head" value="{{ labelEditor.head }}">
+      <input type="hidden" name="viewer" value="{{ labelEditor.viewer }}">
+      <input type="hidden" name="scope" value="{{ labelEditor.scope }}">
+      <input type="hidden" name="revision" value="{{ labelEditor.revision }}">
+      <input type="hidden" name="intent" value="{{ labelEditor.intent }}">
+      <div data-pr-label-search>
+        <label>
+          <span class="sr-only">Search labels</span>
+          <input type="search" name="query" value="{{ labelEditor.search }}" placeholder="Search labels" maxlength="120" autofocus @input="labelSearch.set($event.target.value)">
+        </label>
+        @if(labelEditor.more || labelEditor.search || labelEditor.matches < 0)
+          <button type="submit" name="operation" value="search" data-pr-button>Search GitHub</button>
+        @else
+          <button type="submit" hidden disabled></button>
+        @endif
+      </div>
+      @if(labelEditor.more)
+        <p>More labels are available on GitHub. Refine your search.</p>
+      @elseif(labelEditor.matches === 0 && labelEditor.search)
+        <p>No labels matched your GitHub search.</p>
+      @elseif(!labelOptions.length && !labelError)
+        <p>This repository has no labels.</p>
+      @endif
+      @if(labelOptions.length)
+        <p hidden :hidden="matchingLabelIds().size !== 0">No labels match your search.</p>
+        <fieldset data-pr-label-options>
+          <legend class="sr-only">Repository labels</legend>
+          @foreach(labelOptions as label)
+            <label data-pr-label-option :hidden="!matchingLabelIds().has('{{ label.key }}')">
+              <input type="checkbox" name="label" value="{{ label.key }}" @if(label.checked) checked @endif>
+              <span>
+                <strong>{{ label.name }}</strong>
+                @if(label.archived)<span data-pr-label-archive>Archived</span>@endif
+                @if(label.description)<span data-pr-label-description>{{ label.description }}</span>@endif
+              </span>
+            </label>
+          @endforeach
+        </fieldset>
+      @endif
+      <div data-pr-review-actions>
+        <a href="{{ summaryHref }}#pr-labels" data-pr-button>Cancel</a>
+        @if(labelOptions.length)
+          <button type="submit" name="operation" value="save" data-pr-button data-pr-label-save>Save labels</button>
+        @endif
+      </div>
+    </form>
+  @elseif(selected.labelEditorUnavailable)
+    <p role="status">Could not read the repository labels from GitHub.</p>
+  @endif
+</section>

@@ -1,0 +1,20 @@
+{
+  "name": "stacks-api",
+  "type": "module",
+  "version": "0.70.304",
+  "scripts": {
+    "build": "bun build.ts",
+    "dev": "bun --hot run dev.ts",
+    "prod": "bun --hot run dist/dev.js"
+  },
+  "dependencies": {
+    "@stacksjs/logging": "^0.75.755",
+    "@stacksjs/queue": "^0.75.755",
+    "@stacksjs/router": "^0.75.755",
+    "@stacksjs/storage": "^0.75.755",
+    "@stacksjs/utils": "^0.75.755"
+  },
+  "workspaces": [
+    "../core/*"
+  ]
+}

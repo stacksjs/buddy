@@ -1,0 +1,22 @@
+<ul data-composer-terminal-excerpts hidden :hidden="!composerTerminalExcerpts().length" aria-label="Terminal excerpts">
+  <template :for="excerpt in composerTerminalExcerpts()" :key="excerpt.id">
+    <li data-draft-terminal-excerpt>
+      <button type="button" data-preview-terminal-excerpt :aria-label="'Preview ' + excerptLabel(excerpt)" @click="previewTerminalExcerpt(excerpt, $event)">
+        <span class="shrink-0 size-4 i-hugeicons-command-line" aria-hidden="true"></span>
+        <span :text="excerptLabel(excerpt)"></span>
+      </button>
+      <button type="button" class="harness-icon-button" :disabled="startPending()" :aria-label="'Remove ' + excerptLabel(excerpt)" @click="removeTerminalExcerpt(excerpt.id)">
+        <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+      </button>
+    </li>
+  </template>
+</ul>
+<dialog data-terminal-excerpt-preview ref="terminalExcerptDialog" aria-labelledby="terminal-excerpt-title" @close="finishTerminalExcerptPreview">
+  <div data-terminal-excerpt-heading>
+    <h2 id="terminal-excerpt-title" :text="previewedTerminalExcerpt() ? excerptLabel(previewedTerminalExcerpt()) : 'Terminal excerpt'"></h2>
+    <button type="button" class="harness-icon-button" aria-label="Close terminal excerpt" @click="closeTerminalExcerptPreview">
+      <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+    </button>
+  </div>
+  <pre tabindex="0" autofocus aria-label="Captured terminal output" :text="previewedTerminalExcerpt()?.text || ''"></pre>
+</dialog>

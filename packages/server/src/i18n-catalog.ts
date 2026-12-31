@@ -1,0 +1,211 @@
+/**
+ * Full 8-locale workspace UI string catalog (T3 Code v0.1.18 #41463).
+ *
+ * Covers navigation, composer, triage, usage, settings, and feedback labels
+ * with deterministic fallback to English and `{param}` interpolation.
+ */
+
+import { resolveLocale, type HarnessLocale } from './settings-i18n'
+
+export const UI_STRING_KEYS = [
+  'nav.newThread',
+  'nav.searchThreads',
+  'nav.settings',
+  'nav.usage',
+  'nav.triage',
+  'composer.placeholder',
+  'composer.send',
+  'composer.stop',
+  'composer.attachFolder',
+  'composer.addSecret',
+  'composer.readAloud',
+  'triage.needsAttention',
+  'triage.awaitingApproval',
+  'triage.awaitingInput',
+  'triage.failedTurn',
+  'usage.wrapped',
+  'usage.estimatedValue',
+  'feedback.title',
+  'feedback.submit',
+  'host.healthWarning',
+] as const
+
+export type UiStringKey = typeof UI_STRING_KEYS[number]
+export type UiStringCatalog = Record<UiStringKey, string>
+
+const CATALOGS: Record<HarnessLocale, UiStringCatalog> = {
+  'en': {
+    'nav.newThread': 'New thread',
+    'nav.searchThreads': 'Search threads',
+    'nav.settings': 'Settings',
+    'nav.usage': 'Usage',
+    'nav.triage': 'Triage',
+    'composer.placeholder': 'Ask an agent to build, review, or fix...',
+    'composer.send': 'Send',
+    'composer.stop': 'Stop',
+    'composer.attachFolder': 'Attach folder',
+    'composer.addSecret': 'Add secret',
+    'composer.readAloud': 'Read aloud',
+    'triage.needsAttention': 'Needs attention',
+    'triage.awaitingApproval': 'Awaiting approval',
+    'triage.awaitingInput': 'Question waiting',
+    'triage.failedTurn': 'Failed turn',
+    'usage.wrapped': 'Wrapped',
+    'usage.estimatedValue': 'Est. API value: {value}',
+    'feedback.title': 'Send feedback',
+    'feedback.submit': 'Submit',
+    'host.healthWarning': 'Host load warning: {summary}',
+  },
+  'es': {
+    'nav.newThread': 'Nuevo hilo',
+    'nav.searchThreads': 'Buscar hilos',
+    'nav.settings': 'Configuracion',
+    'nav.usage': 'Uso',
+    'nav.triage': 'Triaje',
+    'composer.placeholder': 'Pide a un agente crear, revisar o corregir...',
+    'composer.send': 'Enviar',
+    'composer.stop': 'Detener',
+    'composer.attachFolder': 'Adjuntar carpeta',
+    'composer.addSecret': 'Agregar secreto',
+    'composer.readAloud': 'Leer en voz alta',
+    'triage.needsAttention': 'Requiere atencion',
+    'triage.awaitingApproval': 'Esperando aprobacion',
+    'triage.awaitingInput': 'Pregunta pendiente',
+    'triage.failedTurn': 'Turno fallido',
+    'usage.wrapped': 'Resumen',
+    'usage.estimatedValue': 'Valor API est.: {value}',
+    'feedback.title': 'Enviar comentarios',
+    'feedback.submit': 'Enviar',
+    'host.healthWarning': 'Alerta del equipo: {summary}',
+  },
+  'fr': {
+    'nav.newThread': 'Nouveau fil',
+    'nav.searchThreads': 'Rechercher des fils',
+    'nav.settings': 'Parametres',
+    'nav.usage': 'Utilisation',
+    'nav.triage': 'Triage',
+    'composer.placeholder': 'Demandez a un agent de creer, relire ou corriger...',
+    'composer.send': 'Envoyer',
+    'composer.stop': 'Arreter',
+    'composer.attachFolder': 'Joindre un dossier',
+    'composer.addSecret': 'Ajouter un secret',
+    'composer.readAloud': 'Lire a voix haute',
+    'triage.needsAttention': 'Attention requise',
+    'triage.awaitingApproval': 'En attente d approb.',
+    'triage.awaitingInput': 'Question en attente',
+    'triage.failedTurn': 'Tour echoue',
+    'usage.wrapped': 'Bilan',
+    'usage.estimatedValue': 'Valeur API est.: {value}',
+    'feedback.title': 'Envoyer un retour',
+    'feedback.submit': 'Envoyer',
+    'host.healthWarning': 'Alerte systeme: {summary}',
+  },
+  'de': {
+    'nav.newThread': 'Neuer Thread',
+    'nav.searchThreads': 'Threads suchen',
+    'nav.settings': 'Einstellungen',
+    'nav.usage': 'Nutzung',
+    'nav.triage': 'Triage',
+    'composer.placeholder': 'Agent bitten zu bauen, zu prufen oder zu beheben...',
+    'composer.send': 'Senden',
+    'composer.stop': 'Stopp',
+    'composer.attachFolder': 'Ordner anhangen',
+    'composer.addSecret': 'Geheimnis hinzufugen',
+    'composer.readAloud': 'Vorlesen',
+    'triage.needsAttention': 'Aufmerksamkeit notig',
+    'triage.awaitingApproval': 'Wartet auf Freigabe',
+    'triage.awaitingInput': 'Frage offen',
+    'triage.failedTurn': 'Fehlgeschlagen',
+    'usage.wrapped': 'Ruckblick',
+    'usage.estimatedValue': 'Geschatzter API-Wert: {value}',
+    'feedback.title': 'Feedback senden',
+    'feedback.submit': 'Absenden',
+    'host.healthWarning': 'Systemwarnung: {summary}',
+  },
+  'ja': {
+    'nav.newThread': '新規スレッド',
+    'nav.searchThreads': 'スレッドを検索',
+    'nav.settings': '設定',
+    'nav.usage': '使用状況',
+    'nav.triage': 'トリアージ',
+    'composer.placeholder': 'エージェントに実装・レビュー・修正を依頼...',
+    'composer.send': '送信',
+    'composer.stop': '停止',
+    'composer.attachFolder': 'フォルダを添付',
+    'composer.addSecret': 'シークレットを追加',
+    'composer.readAloud': '読み上げ',
+    'triage.needsAttention': '対応が必要',
+    'triage.awaitingApproval': '承認待ち',
+    'triage.awaitingInput': '質問待ち',
+    'triage.failedTurn': '失敗したターン',
+    'usage.wrapped': 'まとめ',
+    'usage.estimatedValue': '推定APIコスト: {value}',
+    'feedback.title': 'フィードバックを送信',
+    'feedback.submit': '送信',
+    'host.healthWarning': 'ホスト負荷警告: {summary}',
+  },
+  'ko': {
+    'nav.newThread': '새 스레드',
+    'nav.searchThreads': '스레드 검색',
+    'nav.settings': '설정',
+    'nav.usage': '사용량',
+    'nav.triage': '트리아지',
+    'composer.placeholder': '에이전트에게 구현, 리뷰, 수정을 요청하세요...',
+    'composer.send': '보내기',
+    'composer.stop': '중지',
+    'composer.attachFolder': '폴더 첨부',
+    'composer.addSecret': '시크릿 추가',
+    'composer.readAloud': '소리 내어 읽기',
+    'triage.needsAttention': '확인 필요',
+    'triage.awaitingApproval': '승인 대기',
+    'triage.awaitingInput': '질문 대기',
+    'triage.failedTurn': '실패한 턴',
+    'usage.wrapped': '요약',
+    'usage.estimatedValue': '예상 API 비용: {value}',
+    'feedback.title': '피드백 보내기',
+    'feedback.submit': '제출',
+    'host.healthWarning': '호스트 부하 경고: {summary}',
+  },
+  'zh-CN': {
+    'nav.newThread': '新建会话',
+    'nav.searchThreads': '搜索会话',
+    'nav.settings': '设置',
+    'nav.usage': '用量',
+    'nav.triage': '待办分拣',
+    'composer.placeholder': '让代理构建、审查或修复代码...',
+    'composer.send': '发送',
+    'composer.stop': '停止',
+    'composer.attachFolder': '附加文件夹',
+    'composer.addSecret': '添加密钥',
+    'composer.readAloud': '朗读回复',
+    'triage.needsAttention': '需要关注',
+    'triage.awaitingApproval': '等待审批',
+    'triage.awaitingInput': '等待回答',
+    'triage.failedTurn': '执行失败',
+    'usage.wrapped': '活动总结',
+    'usage.estimatedValue': '预估 API 价值: {value}',
+    'feedback.title': '发送反馈',
+    'feedback.submit': '提交',
+    'host.healthWarning': '主机负载告警: {summary}',
+  },
+}
+
+export function uiCatalogFor(requestedLocale?: string | null): { locale: HarnessLocale, strings: UiStringCatalog } {
+  const locale = resolveLocale(requestedLocale)
+  return { locale, strings: { ...CATALOGS[locale] } }
+}
+
+export function translateUi(
+  requestedLocale: string | null | undefined,
+  key: UiStringKey,
+  params?: Record<string, string | number>,
+): string {
+  const locale = resolveLocale(requestedLocale)
+  let template = CATALOGS[locale][key] ?? CATALOGS.en[key] ?? key
+  if (params) {
+    for (const [name, value] of Object.entries(params)) {
+      template = template.replaceAll(`{${name}}`, String(value))
+    }
+  }
+  return template
+}

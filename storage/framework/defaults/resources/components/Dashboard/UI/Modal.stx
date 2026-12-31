@@ -1,0 +1,255 @@
+<script server>
+interface ModalProps {
+  isOpen?: boolean
+  title?: string
+  description?: string
+  ariaLabel?: string
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full'
+  position?: 'center' | 'top'
+  panelClassName?: string
+  contentClassName?: string
+  showCloseButton?: boolean
+  closable?: boolean
+  role?: 'dialog' | 'alertdialog'
+}
+
+const {
+  isOpen = false,
+  title = '',
+  description = '',
+  ariaLabel = '',
+  size = 'md',
+  position = 'center',
+  panelClassName = '',
+  contentClassName = 'p-6',
+  showCloseButton = true,
+  closable = true,
+  role = 'dialog',
+} = defineProps<ModalProps>()
+
+const sizeClasses = {
+  sm: 'max-w-sm',
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
+  full: 'max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)]'
+}
+
+const positionClasses = {
+  center: 'items-center justify-center p-4',
+  top: 'items-start justify-center px-4 pb-4 pt-[15vh]',
+}
+</script>
+<script client>
+import { useScrollLock } from '@stacksjs/composables'
+const open = useReactiveProp('isOpen', false)
+const liveClosable = useReactiveProp('closable', true)
+const liveTitle = useReactiveProp('title', '')
+const liveDescription = useReactiveProp('description', '')
+const liveAriaLabel = useReactiveProp('ariaLabel', '')
+const liveRole = useReactiveProp('role', 'dialog')
+const liveShowCloseButton = useReactiveProp('showCloseButton', true)
+const dialog = useRef<HTMLDialogElement>('dashboardModalDialog')
+const activeElement = useActiveElement()
+const scrollLocked = useScrollLock()
+const emit = defineEmits(['close'])
+let restoreFocus: HTMLElement | null = null
+
+type ModalCloseReason = 'backdrop' | 'button' | 'escape'
+
+function closeModal(reason: ModalCloseReason): void {
+  if (!liveClosable()) return
+  emit('close', reason)
+}
+
+function handleCancel(event: Event): void {
+  event.preventDefault()
+  closeModal('escape')
+}
+
+function handleBackdropClick(event: MouseEvent): void {
+  if (event.target === event.currentTarget)
+    closeModal('backdrop')
+}
+
+effect(() => {
+  const isOpen = open()
+  scrollLocked.value = isOpen
+
+  if (isOpen) {
+    const focused = peek(() => activeElement.value)
+    if (focused instanceof HTMLElement)
+      restoreFocus = focused
+    void nextTick(() => {
+      const element = dialog.current
+      if (!element) return
+      if (!element.open)
+        element.showModal()
+      const autofocusTarget = element.querySelector<HTMLElement>('[autofocus]:not([disabled])')
+      if (autofocusTarget)
+        autofocusTarget.focus()
+      else {
+        const currentFocus = peek(() => activeElement.value)
+        if (!(currentFocus instanceof HTMLElement && element.contains(currentFocus)))
+          element.focus()
+      }
+    })
+    return
+  }
+
+  // Closed at once, so the page behind is no longer inert when focus goes
+  // back below. The copy that fades out in its place shows all the same; see
+  // .dashboard-modal-leave-active.
+  if (dialog.current?.open)
+    dialog.current.close()
+  const target = restoreFocus
+  restoreFocus = null
+  if (target)
+    void nextTick(() => target.focus())
+})
+</script>
+  <dialog
+    :if="open()"
+    ref="dashboardModalDialog"
+    :role="liveRole()"
+    aria-modal="true"
+    :aria-label="liveAriaLabel() || liveTitle() || 'Dialog'"
+    data-stx-if-transition="dashboard-modal"
+    class="fixed inset-0 overflow-y-auto z-[55] m-0 p-0 h-dvh max-h-none max-w-none dashboard-modal-dialog dashboard-modal-layer"
+    @cancel="handleCancel"
+  >
+    <!-- Modal container -->
+    <div class="flex min-h-full {{ positionClasses[position] }}" @click="handleBackdropClick">
+      <div
+        data-dashboard-overlay="modal"
+        class="relative w-full rounded-xl bg-white dark:bg-neutral-900 shadow-2xl {{ sizeClasses[size] }} {{ panelClassName }}"
+      >
+        <!-- Header -->
+        <div :if="liveTitle() || (liveClosable() && liveShowCloseButton())" class="flex gap-4 items-start justify-between p-6 border-b border-neutral-200 dark:border-neutral-700">
+          <div class="flex gap-3 items-start min-w-0">
+            <slot name="header-leading" />
+            <div class="min-w-0">
+                <h3 :if="liveTitle()" class="font-semibold text-lg text-neutral-900 dark:text-white">
+                  {{ liveTitle() }}
+                </h3>
+                <p :if="liveDescription()" class="mt-1 text-neutral-500 text-sm dark:text-neutral-400">
+                  {{ liveDescription() }}
+                </p>
+            </div>
+          </div>
+
+          <div class="flex flex-shrink-0 gap-2 items-center">
+            <slot name="header-trailing" />
+            <Button
+              :if="liveClosable() && liveShowCloseButton()"
+              variant="ghost"
+              size="sm"
+              iconOnly
+              ariaLabel="Close modal"
+              @click="closeModal('button')"
+            >
+              <div class="h-5 w-5 i-hugeicons-cancel-01"></div>
+            </Button>
+          </div>
+        </div>
+
+        <!-- Body -->
+        @if($slots.default)
+          <div class="{{ contentClassName }}">
+            <slot />
+          </div>
+        @endif
+
+        @if($slots.footer)
+          <div class="flex items-center justify-end px-6 py-4 border-neutral-200 border-t dark:border-neutral-700">
+            <slot name="footer" />
+          </div>
+        @endif
+      </div>
+    </div>
+  </dialog>
+
+<style>
+/*
+ * The dim and blur behind the panel are the dialog's own background, not its
+ * ::backdrop. The dialog fills the window, so it covers the same area, and
+ * the copy that fades out on close (a plain open dialog, not a modal one) has
+ * no ::backdrop: a dim drawn there would vanish the moment closing began.
+ *
+ * The width is set here too. A <dialog> is as wide as its content unless
+ * told otherwise, and the dashboard layout's `html .dashboard-modal-layer`
+ * is only there inside the dashboard: in an application's own view the
+ * dialog and its dim were a strip at the left edge (stacksjs/stacks#3522).
+ * Inside the dashboard the layout's rule outweighs this one.
+ */
+.dashboard-modal-dialog {
+  width: 100%;
+  background: rgb(0 0 0 / 50%);
+  backdrop-filter: blur(4px);
+}
+.dashboard-modal-dialog::backdrop {
+  background: transparent;
+}
+
+/*
+ * Opening fades the dim in and lifts the panel into place. The dialog is
+ * added to the page as it opens, so an animation (which runs when an element
+ * first appears) does this without any script.
+ */
+.dashboard-modal-dialog[open] {
+  animation: dashboard-modal-backdrop-in 180ms ease-out;
+}
+.dashboard-modal-dialog[open] [data-dashboard-overlay="modal"] {
+  animation: dashboard-modal-panel-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes dashboard-modal-backdrop-in {
+  from { opacity: 0; }
+}
+@keyframes dashboard-modal-panel-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.96); }
+}
+
+/*
+ * Closing runs the same in reverse on a still copy of the dialog
+ * (data-stx-if-transition above), which stx removes when it ends. The copy
+ * may be taken after the dialog closed, and a closed dialog is not drawn, so
+ * the copy is drawn here for as long as it leaves.
+ *
+ * The rules on the dialog itself name two of its classes. The layout's
+ * `html .dashboard-modal-layer` sets the dialog's transition (to animate its
+ * left edge), and with one class this rule weighed less: the panel eased
+ * down while the dim and everything in it vanished in one frame.
+ */
+.dashboard-modal-dialog.dashboard-modal-leave-active {
+  display: block;
+  transition: opacity 160ms ease-in;
+}
+.dashboard-modal-leave-active [data-dashboard-overlay="modal"] {
+  transition: opacity 160ms ease-in, transform 160ms ease-in;
+}
+.dashboard-modal-dialog.dashboard-modal-leave-to {
+  opacity: 0;
+}
+.dashboard-modal-leave-to [data-dashboard-overlay="modal"] {
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+}
+
+/*
+ * Asked for less motion, the panel does not move: opening is immediate and
+ * closing is a short fade, so a closed dialog does not linger.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-modal-dialog[open],
+  .dashboard-modal-dialog[open] [data-dashboard-overlay="modal"] {
+    animation: none;
+  }
+  .dashboard-modal-dialog.dashboard-modal-leave-active,
+  .dashboard-modal-leave-active [data-dashboard-overlay="modal"] {
+    transition: opacity 100ms linear;
+  }
+  .dashboard-modal-leave-to [data-dashboard-overlay="modal"] {
+    transform: none;
+  }
+}
+</style>

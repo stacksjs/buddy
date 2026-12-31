@@ -1,0 +1,32 @@
+<script server>
+const view = $props
+</script>
+
+<main data-harness-shell data-shared-thread class="min-h-dvh text-neutral-900 dark:text-neutral-100">
+  <div class="mx-auto pb-10 pt-6 px-4 sm:px-7 max-w-3xl">
+    @if(view.thread)
+      <header class="pb-4 border-b border-black/10 dark:border-white/15">
+        <h1 data-shared-title dir="auto" class="m-0 font-semibold text-xl [overflow-wrap:anywhere]">Shared thread</h1>
+        <p class="mb-0 mt-1 text-neutral-600 text-sm dark:text-neutral-300">{{ view.thread.agent }}. Shared from Buddy, for reading only.</p>
+      </header>
+      @foreach(view.thread.turns as turn)
+        <article class="mt-6">
+          @if(turn.prompt)
+            <h2 class="sr-only">Message</h2>
+            <p data-shared-prompt="{{ turn.id }}" dir="auto" class="mb-4 ml-auto px-4 py-3 w-fit max-w-[85%] text-sm whitespace-pre-wrap [overflow-wrap:anywhere] bg-black/5 dark:bg-white/10 rounded-xl"></p>
+          @endif
+          @if(turn.response)
+            <h2 class="sr-only">Reply</h2>
+            <div data-shared-response="{{ turn.id }}" class="transcript-markdown text-sm"></div>
+          @endif
+        </article>
+      @endforeach
+      @if(view.thread.working)
+        <p role="status" class="mt-6 text-neutral-600 text-sm dark:text-neutral-300">The agent is still working. This page updates by itself.</p>
+      @endif
+    @else
+      <h1 class="m-0 font-semibold text-xl">This link does not open anything</h1>
+      <p class="mb-0 mt-2 text-neutral-600 text-sm dark:text-neutral-300">It may have expired or been turned off. Ask the person who sent it for a new one.</p>
+    @endif
+  </div>
+</main>

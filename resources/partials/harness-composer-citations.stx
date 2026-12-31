@@ -1,0 +1,16 @@
+<ul data-composer-citations hidden :hidden="!composerCitations().length" aria-label="Assistant quotes" class="flex flex-wrap gap-1 min-w-0">
+  <template :for="(citation, index) in composerCitations()" :key="index">
+    <li class="flex items-center max-w-full min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+      <button type="button" data-preview-assistant-citation @click="openAssistantCitation(index, $event.currentTarget)" aria-haspopup="dialog"
+        :aria-label="'View assistant quote: ' + citationLabel(citation)" :disabled="startPending()"
+        class="flex gap-1.5 items-center px-2 max-w-[min(24rem,68vw)] min-h-11 min-w-0 text-neutral-700 text-start text-xs dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10 rounded-s-lg">
+        <span class="shrink-0 size-4 i-hugeicons-quote-down" aria-hidden="true"></span>
+        <span class="truncate" :text="citationLabel(citation)"></span>
+      </button>
+      <button type="button" data-remove-assistant-citation @click="removeAssistantCitation(index)" :disabled="startPending()"
+        aria-label="Remove assistant quote" class="grid place-items-center shrink-0 size-11 text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10 rounded-e-lg">
+        <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+      </button>
+    </li>
+  </template>
+</ul>

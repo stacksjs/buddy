@@ -1,0 +1,39 @@
+<dialog ref="workspaceQuickOpenDialogBox" data-workspace-quick-open aria-label="Quick open file" @click="workspaceQuickOpenBackdrop($event)" @cancel.prevent="closeWorkspaceQuickOpen()" @close="finishWorkspaceQuickOpenClose()">
+  <div data-workspace-quick-open-shell>
+    <div data-workspace-quick-open-bar>
+      <span class="shrink-0 size-4 opacity-60 i-hugeicons-search-01" aria-hidden="true"></span>
+      <input
+        type="search"
+        ref="workspaceQuickOpenInputBox"
+        aria-label="Quick open file"
+        placeholder="Open file by name..."
+        :value="workspaceQuickOpenQuery()"
+        @input="searchWorkspaceQuickOpen($event)"
+        @keydown="workspaceQuickOpenKeydown($event)"
+      >
+      <kbd data-workspace-quick-open-kbd>Esc</kbd>
+    </div>
+    <p role="status" class="px-3 py-2 text-xs opacity-70" hidden :hidden="!workspaceQuickOpenBusy()">Searching files...</p>
+    <p class="px-3 py-2 text-xs opacity-70" hidden :hidden="workspaceQuickOpenBusy() || workspaceQuickOpenItems().length" :text="workspaceQuickOpenQuery().trim() ? 'No matching files in this workspace.' : 'Type to jump to any file in this workspace.'"></p>
+    <ul data-workspace-quick-open-list role="listbox" aria-label="Matching files" hidden :hidden="!workspaceQuickOpenItems().length">
+      <template :for="item in workspaceQuickOpenItems()" :key="item.path">
+        <li>
+          <button
+            type="button"
+            role="option"
+            data-workspace-quick-open-item
+            :data-active="item.active ? 'true' : null"
+            :aria-selected="item.active ? 'true' : 'false'"
+            :data-file-path="item.path"
+            @click="pickWorkspaceQuickOpen(item.path)"
+          >
+            <span class="shrink-0 size-4 opacity-70 i-hugeicons-file-02" aria-hidden="true"></span>
+            <span class="font-medium truncate" :text="item.name"></span>
+            <span class="ml-auto text-[11px] truncate opacity-60" :text="item.dir"></span>
+            <span data-workspace-tab-dirty hidden :hidden="!item.dirty" aria-label="Unsaved changes"></span>
+          </button>
+        </li>
+      </template>
+    </ul>
+  </div>
+</dialog>

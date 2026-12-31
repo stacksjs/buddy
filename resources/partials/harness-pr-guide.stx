@@ -1,0 +1,75 @@
+<p>An agent reads this pull request in a temporary checkout and writes a tour of it: what to read first, and where your judgment is needed.</p>
+@if(guideFailure)<p role="alert" data-pr-guide-failure>{{ guideFailure }}</p>@endif
+@if(guideRunning)
+  <p ref="guideProgress" role="status" data-pr-guide-running><span class="inline-block size-4 i-hugeicons-loading-03 motion-safe:animate-spin" aria-hidden="true"></span>Writing the guide. This can take a few minutes, and you can leave this page.</p>
+@else
+  @if(guideStale)<p role="status" data-pr-guide-stale>This guide was written for commit {{ reviewGuide.guide.head.slice(0, 7) }}. The pull request has changed since.</p>@endif
+  @if(!reviewGuide?.agents.length)
+    <p>Install Claude Code or Codex on this host to write a guide.</p>
+  @else
+    <details data-pr-guide-write @if(!guideStops.length || guideStale || guideFailure) open@endif>
+      <summary>{{ guideStops.length ? 'Write a new guide' : 'Write a guide' }}</summary>
+      <form method="post" action="{{ guideAction }}">
+        <input type="hidden" name="head" value="{{ selected.head }}">
+        <label>Agent
+          <select name="agent">
+            @foreach(reviewGuide.agents as agent)<option value="{{ agent.value }}">{{ agent.label }}</option>@endforeach
+          </select>
+        </label>
+        <label>What should it focus on? (optional)
+          <textarea name="instructions" rows="2" maxlength="4000"></textarea>
+        </label>
+        <p>This uses your account with the agent. It can read the checkout, but not change it.</p>
+        <button type="submit" data-pr-button>Write guide</button>
+      </form>
+    </details>
+  @endif
+@endif
+@if(guideStops.length)
+  <p data-pr-guide-byline>{{ guideByline }}</p>
+  <nav aria-label="Guide stops" data-pr-guide-outline>
+    <ol>
+      @foreach(guideStops as stop)
+        <li><a href="#{{ stop.anchor }}">{{ stop.title }}</a>@if(stop.attention)<span data-pr-guide-kind="{{ stop.attention.kind }}">{{ stop.attention.label }}</span>@endif</li>
+      @endforeach
+    </ol>
+  </nav>
+  @foreach(guideStops as stop)
+    <section id="{{ stop.anchor }}" aria-labelledby="{{ stop.anchor }}-title" data-pr-guide-stop tabindex="-1">
+      <h3 id="{{ stop.anchor }}-title">{{ stop.index + 1 }}. {{ stop.title }}</h3>
+      @if(stop.summary)<div data-pr-markdown="guide-{{ stop.index }}" data-transcript-markdown></div>@endif
+      @if(stop.attention)<p data-pr-guide-attention><strong>{{ stop.attention.label }}:</strong> {{ stop.attention.note }}</p>@endif
+      @foreach(stop.excerpts as excerpt)
+        <figure data-pr-guide-excerpt>
+          <figcaption><code>{{ excerpt.path }}</code>@if(excerpt.caption)<span>{{ excerpt.caption }}</span>@endif</figcaption>
+          <div data-pr-patch role="group" aria-label="Changed lines in {{ excerpt.path }}">
+            @foreach(excerpt.lines as line)
+              <div data-pr-line-row data-kind="{{ line.kind }}">
+                <span data-pr-guide-number>{{ line.before || '' }}</span>
+                <span data-pr-guide-number>{{ line.after || '' }}</span>
+                <code data-pr-line-text>{{ line.text }}@if(guideMarkers(stop, excerpt, line))<b data-pr-guide-marker aria-label="Note {{ guideMarkers(stop, excerpt, line) }}">{{ guideMarkers(stop, excerpt, line) }}</b>@endif</code>
+              </div>
+            @endforeach
+          </div>
+        </figure>
+      @endforeach
+      @if(stop.notes.length)
+        <ul data-pr-guide-notes aria-label="Notes">
+          @foreach(stop.notes as note)
+            <li><b data-pr-guide-marker aria-hidden="true">{{ note.marker }}</b><div><strong>{{ note.title }}</strong>@if(note.body)<div data-pr-markdown="{{ note.body }}" data-transcript-markdown></div>@endif</div></li>
+          @endforeach
+        </ul>
+      @endif
+      @if(stop.questions.length)
+        <h4>Worth asking</h4>
+        <ul data-pr-guide-questions>@foreach(stop.questions as question)<li>{{ question }}</li>@endforeach</ul>
+      @endif
+      @if(stop.files.length)
+        <details data-pr-guide-files>
+          <summary>{{ stop.files.length === 1 ? '1 more file' : stop.files.length + ' more files' }}</summary>
+          <ul>@foreach(stop.files as file)<li><code>{{ file.path }}</code>@if(file.note)<span>{{ file.note }}</span>@endif</li>@endforeach</ul>
+        </details>
+      @endif
+    </section>
+  @endforeach
+@endif

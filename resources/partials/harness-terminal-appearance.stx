@@ -1,0 +1,45 @@
+<fieldset data-terminal-font-settings class="mt-5 p-0 min-w-0 border-0">
+  <legend class="font-semibold text-[13px]">Terminal</legend>
+  <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem] mt-2">
+    <pre data-terminal-font-preview class="sm:col-span-2" :style="terminalTypographyStyle()" aria-label="Terminal preview"><span class="terminal-preview-prompt" aria-hidden="true">❯</span> pwd
+/workspace/project
+<span class="terminal-preview-prompt" aria-hidden="true">❯</span></pre>
+    <div>
+      <label for="terminal-font-family" class="block pb-1 text-[13px]">Terminal font family</label>
+      <input id="terminal-font-family" data-terminal-font-control type="text" placeholder="System monospace" maxlength="200" list="terminal-font-suggestions"
+        autocomplete="off" autocapitalize="off" spellcheck="false" x-model="terminalFontDraft"
+        :aria-invalid="terminalFontError() ? 'true' : 'false'" aria-describedby="terminal-font-error"
+        @input="terminalFontError.set('')" @change="saveTerminalFontFamily" @keydown="submitTerminalFontFamily"
+        class="px-3 min-h-11 w-full text-base placeholder:text-neutral-600 dark:placeholder:text-neutral-300 border border-black/10 rounded-[6px] dark:border-white/15" />
+      <datalist id="terminal-font-suggestions">
+        <option value="Menlo"></option>
+        <option value="Monaco"></option>
+        <option value="Consolas"></option>
+        <option value="Courier New"></option>
+        <option value="DejaVu Sans Mono"></option>
+      </datalist>
+      <p id="terminal-font-error" role="status" :hidden="!terminalFontError()" :text="terminalFontError()" class="mt-1 text-[12px] text-red-700 dark:text-red-300"></p>
+    </div>
+    <div class="hidden sm:block">
+      <label for="terminal-font-size-choice" class="block pb-1 text-[13px]">Terminal font size</label>
+      <select id="terminal-font-size-choice" data-terminal-font-control :value="String(terminalFontSize())" @change="setTerminalFontSize"
+        class="px-2 min-h-11 w-full text-[13px] border border-black/10 rounded-[6px] dark:border-white/15">
+        @foreach([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as size)
+          <option value="{{ size }}" @if(size === 12)selected@endif>{{ size }} px</option>
+        @endforeach
+      </select>
+    </div>
+    <div class="sm:hidden">
+      <div class="flex gap-3 items-center justify-between text-[13px]">
+        <label for="terminal-font-size">Terminal font size</label>
+        <output for="terminal-font-size" aria-hidden="true" :text="terminalFontSize() + ' px'">12 px</output>
+      </div>
+      <input id="terminal-font-size" type="range" min="8" max="20" step="1" value="12" :value="terminalFontSize()"
+        :aria-valuetext="terminalFontSize() + ' pixels'" @input="setTerminalFontSize" class="min-h-11 w-full accent-neutral-900 dark:accent-neutral-100" />
+    </div>
+    <div class="sm:col-span-2">
+      <button type="button" :disabled="terminalFontSize() === 12 && !terminalFontFamily() && !terminalFontDraft()"
+        @click="resetTerminalTypography" class="px-3 min-h-11 text-[13px] border border-black/10 rounded-[6px] dark:border-white/15 disabled:opacity-50">Reset terminal font</button>
+    </div>
+  </div>
+</fieldset>

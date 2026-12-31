@@ -1,0 +1,29 @@
+{{--
+  Signing in to an agent. The CLI's own login runs on the host in this
+  terminal, so it works from Settings with no project or thread open.
+--}}
+<dialog data-agent-login-dialog ref="agentLoginDialogBox" aria-labelledby="agent-login-title" @close="finishAgentLogin" class="overflow-hidden m-auto p-0 max-h-[90dvh] max-w-full w-full sm:max-w-[44rem] text-neutral-900 dark:text-neutral-100 bg-white backdrop:bg-black/45 dark:bg-neutral-900 border border-black/15 sm:rounded-2xl dark:border-white/20 shadow-xl">
+  <div class="flex gap-3 items-center justify-between px-4 py-3">
+    <h2 id="agent-login-title" class="font-semibold text-sm" :text="'Sign in to ' + agentLoginName()">Sign in</h2>
+    <button type="button" @click="closeAgentLogin" aria-label="Close sign-in" class="harness-icon-button">
+      <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+    </button>
+  </div>
+  <div ref="agentLoginSurface" class="terminal-panel" data-agent-login-terminal>
+    <div data-terminal-output>
+      <div data-terminal-pane>
+        <div role="group" data-terminal-host="agent-login" aria-label="Sign-in terminal" tabindex="0" class="terminal-host"
+          :data-cursor-paused="agentLoginPhase() === 'running' ? 'false' : 'true'"
+          @keydown="agentLoginKeydown" @paste="agentLoginPaste" @scroll="agentLoginScrolled" @focusout="agentLoginSelection">
+          <span data-term-metric aria-hidden="true" class="term-metric">0123456789</span>
+          <div data-terminal-grid><div data-terminal-screen></div><span data-terminal-cursor aria-hidden="true" hidden></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="flex flex-wrap gap-2 items-center justify-between px-4 py-3">
+    <p role="status" data-agent-login-status class="flex-1 min-w-0 text-[12px] text-neutral-600 dark:text-neutral-300" :text="agentLoginStatus()"></p>
+    <button type="button" hidden :hidden="agentLoginPhase() !== 'failed'" @click="retryAgentLogin" class="px-3 h-8 text-[12px] border border-black/10 rounded-[6px] dark:border-white/15">Try again</button>
+    <button type="button" hidden :hidden="agentLoginPhase() !== 'finished'" @click="closeAgentLogin" class="px-3 h-8 text-[12px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-[6px]">Done</button>
+  </div>
+</dialog>

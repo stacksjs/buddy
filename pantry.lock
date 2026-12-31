@@ -1,13 +1,226 @@
 {
-  "version": "1.0",
-  "packages": {
-    "bun.sh@1.4.4": {
-      "name": "bun.sh",
-      "version": "1.4.4",
-      "resolved": "registry:bun.sh@1.4.4",
-      "artifacts": {
-        "darwin-arm64": "sha256:77539d41f8c0a164619674b7c09040d2d80b415b512d938d349c4da1ba09a1b1"
+  "version": "1.0.0",
+  "lockfileVersion": 2,
+  "workspaces": {
+    "": {
+      "name": "harness",
+      "dependencies": {
+        "@harness/ansi": "workspace:*",
+        "@stacksjs/components": "^0.2.986",
+        "@stacksjs/stx": "^0.2.986",
+        "bun-plugin-stx": "^0.2.986",
+        "stacks": "^0.75.755",
+        "ts-qr-codes": "0.1.9"
+      },
+      "devDependencies": {
+        "better-dx": "^0.2.17",
+        "craft-native": "0.0.555",
+        "pickier": "0.1.50",
+        "playwright-core": "^1.62.1"
+      },
+      "system": {
+        "bun.sh": "1.3.14",
+        "git-scm.org": "^2.47.0",
+        "sqlite.org": "^3.47.2"
       }
+    },
+    "packages/ansi": {
+      "name": "@harness/ansi",
+      "version": "0.0.0",
+      "dependencies": {
+        "get-east-asian-width": "^1.7.0",
+        "unicode-segmenter": "^0.17.3"
+      }
+    },
+    "packages/client": {
+      "name": "@harness/client",
+      "version": "0.0.0",
+      "dependencies": {
+        "@harness/contract": "workspace:*",
+        "@harness/engine": "workspace:*"
+      }
+    },
+    "packages/contract": {
+      "name": "@harness/contract",
+      "version": "0.0.0"
+    },
+    "packages/drivers": {
+      "name": "@harness/drivers",
+      "version": "0.0.0",
+      "dependencies": {
+        "@anthropic-ai/claude-agent-sdk": "^0.2.141",
+        "@harness/contract": "workspace:*",
+        "@modelcontextprotocol/sdk": "^1.32.2",
+        "jose": "^6.2.8",
+        "proper-lockfile": "^4.1.2",
+        "zod": "^4.6.7"
+      },
+      "devDependencies": {
+        "@types/proper-lockfile": "^4.1.4"
+      }
+    },
+    "packages/engine": {
+      "name": "@harness/engine",
+      "version": "0.0.0",
+      "dependencies": {
+        "@harness/contract": "workspace:*"
+      }
+    },
+    "packages/server": {
+      "name": "@harness/server",
+      "version": "0.0.0",
+      "dependencies": {
+        "@harness/ansi": "workspace:*",
+        "@harness/contract": "workspace:*",
+        "@harness/engine": "workspace:*",
+        "@stacksjs/stx": "^0.2.961",
+        "ajv": "^8.20.0",
+        "ajv-formats": "^3.0.1",
+        "highlight.js": "^11.12.0",
+        "localtunnels": "0.2.12",
+        "markdown-it": "^15.0.3",
+        "playwright-core": "^1.62.1",
+        "ts-qr-codes": "0.1.9"
+      }
+    },
+    "storage/framework": {
+      "name": "stacks-framework",
+      "version": "0.70.304"
+    },
+    "storage/framework/libs/functions": {
+      "name": "hello-world-fx",
+      "version": "0.70.304",
+      "devDependencies": {
+        "stacks": "^0.75.755"
+      }
+    }
+  },
+  "packages": {
+    "bun.sh@1.3.14": {
+      "name": "bun.sh",
+      "version": "1.3.14",
+      "source": "pantry",
+      "resolved": "registry:bun.sh@1.3.14"
+    },
+    "curl.se/ca-certs@2026.3.19": {
+      "name": "curl.se/ca-certs",
+      "version": "2026.3.19",
+      "source": "pantry",
+      "resolved": "registry:curl.se/ca-certs@2026.3.19"
+    },
+    "curl.se@8.23.0.3": {
+      "name": "curl.se",
+      "version": "8.23.0.3",
+      "source": "pantry",
+      "resolved": "registry:curl.se@8.23.0.3"
+    },
+    "facebook.com/zstd@1.5.7.2": {
+      "name": "facebook.com/zstd",
+      "version": "1.5.7.2",
+      "source": "pantry",
+      "resolved": "registry:facebook.com/zstd@1.5.7.2"
+    },
+    "git-scm.org@2.53.0": {
+      "name": "git-scm.org",
+      "version": "2.53.0",
+      "source": "pantry",
+      "resolved": "registry:git-scm.org@2.53.0"
+    },
+    "github.com/google/brotli@1.2.0.1": {
+      "name": "github.com/google/brotli",
+      "version": "1.2.0.1",
+      "source": "pantry",
+      "resolved": "registry:github.com/google/brotli@1.2.0.1"
+    },
+    "gnome.org/libxml2@2.13.9": {
+      "name": "gnome.org/libxml2",
+      "version": "2.13.9",
+      "source": "pantry",
+      "resolved": "registry:gnome.org/libxml2@2.13.9"
+    },
+    "gnu.org/gettext@0.21.1": {
+      "name": "gnu.org/gettext",
+      "version": "0.21.1",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/gettext@0.21.1"
+    },
+    "gnu.org/libiconv@1.19.0.2": {
+      "name": "gnu.org/libiconv",
+      "version": "1.19.0.2",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/libiconv@1.19.0.2"
+    },
+    "gnu.org/libidn2@2.3.8.2": {
+      "name": "gnu.org/libidn2",
+      "version": "2.3.8.2",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/libidn2@2.3.8.2"
+    },
+    "gnu.org/libunistring@1.4.2.2": {
+      "name": "gnu.org/libunistring",
+      "version": "1.4.2.2",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/libunistring@1.4.2.2"
+    },
+    "gnu.org/readline@8.3.0": {
+      "name": "gnu.org/readline",
+      "version": "8.3.0",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/readline@8.3.0"
+    },
+    "invisible-island.net/ncurses@6.6.0": {
+      "name": "invisible-island.net/ncurses",
+      "version": "6.6.0",
+      "source": "pantry",
+      "resolved": "registry:invisible-island.net/ncurses@6.6.0"
+    },
+    "libexpat.github.io@2.7.5": {
+      "name": "libexpat.github.io",
+      "version": "2.7.5",
+      "source": "pantry",
+      "resolved": "registry:libexpat.github.io@2.7.5"
+    },
+    "lz4.org@1.11.1": {
+      "name": "lz4.org",
+      "version": "1.11.1",
+      "source": "pantry",
+      "resolved": "registry:lz4.org@1.11.1"
+    },
+    "nghttp2.org@1.68.1": {
+      "name": "nghttp2.org",
+      "version": "1.68.1",
+      "source": "pantry",
+      "resolved": "registry:nghttp2.org@1.68.1"
+    },
+    "openssl.org@3.6.1": {
+      "name": "openssl.org",
+      "version": "3.6.1",
+      "source": "pantry",
+      "resolved": "registry:openssl.org@3.6.1"
+    },
+    "perl.org@5.42.1": {
+      "name": "perl.org",
+      "version": "5.42.1",
+      "source": "pantry",
+      "resolved": "registry:perl.org@5.42.1"
+    },
+    "sqlite.org@3.53.4": {
+      "name": "sqlite.org",
+      "version": "3.53.4",
+      "source": "pantry",
+      "resolved": "registry:sqlite.org@3.53.4"
+    },
+    "tukaani.org/xz@5.8.2.1": {
+      "name": "tukaani.org/xz",
+      "version": "5.8.2.1",
+      "source": "pantry",
+      "resolved": "registry:tukaani.org/xz@5.8.2.1"
+    },
+    "zlib.net@1.3.2": {
+      "name": "zlib.net",
+      "version": "1.3.2",
+      "source": "pantry",
+      "resolved": "registry:zlib.net@1.3.2"
     }
   }
 }

@@ -1,0 +1,214 @@
+@import('../UI/Button', '../UI/Table')
+
+<script client>
+interface QuarantinedItem {
+  id: string
+  originalDisk: string
+  originalPath: string | null
+  originalName: string | null
+  storageKey: string | null
+  size: number
+  sha256: string
+  signature: string | null
+  verdict: string
+  driver: string
+  surface: string | null
+  uploader: string | null
+  quarantinedAt: string
+}
+
+const SURFACE_OPTIONS = [
+  { value: 'all', label: 'All surfaces' },
+  { value: 'storage', label: 'Storage' },
+  { value: 'forms', label: 'Forms' },
+  { value: 'email', label: 'Email' },
+  { value: 'ai', label: 'AI' },
+  { value: 'fileManager', label: 'File Manager' },
+  { value: 'validation', label: 'Validation' },
+]
+
+const VERDICT_OPTIONS = [
+  { value: 'all', label: 'All verdicts' },
+  { value: 'infected', label: 'Infected' },
+  { value: 'suspicious', label: 'Suspicious' },
+  { value: 'error', label: 'Scan Error' },
+]
+
+const VERDICT_CLASSES: Record<string, string> = {
+  infected: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
+  suspicious: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
+  error: 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300',
+}
+
+const COLUMNS = [
+  { key: 'displayName', label: 'File', subtitleKey: 'locationLabel', sortable: true },
+  { key: 'verdict', label: 'Verdict / Signature', type: 'badge' as const, subtitleKey: 'signatureLabel', badgeClasses: VERDICT_CLASSES, sortable: true },
+  { key: 'surfaceLabel', label: 'Surface', sortable: true },
+  { key: 'sizeLabel', label: 'Size', sortable: true },
+  { key: 'sha256Short', label: 'SHA-256', sortable: false },
+]
+
+const ROW_ACTIONS = [
+  { action: 'restore', label: 'Restore', icon: 'i-hugeicons-undo-02' },
+  // The table gives delete its standard icon and colour.
+  { action: 'delete', label: 'Delete' },
+]
+
+const items = state<QuarantinedItem[]>([])
+const loading = state(true)
+const errorMessage = state('')
+const noticeMessage = state('')
+const surfaceFilter = state('all')
+const verdictFilter = state('all')
+const searchQuery = state('')
+const retentionDays = state(30)
+const busyId = state('')
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+const tableRows = derived(() => items().map(item => ({
+  ...item,
+  displayName: item.originalName || item.originalPath || item.id,
+  locationLabel: `${item.originalDisk}:${item.originalPath || '-'}`,
+  signatureLabel: item.signature || '-',
+  surfaceLabel: item.surface || '-',
+  sizeLabel: formatBytes(item.size),
+  sha256Short: `${item.sha256.slice(0, 16)}...`,
+})))
+
+async function loadQuarantine(): Promise<void> {
+  loading.set(true)
+  errorMessage.set('')
+  try {
+    const params = new URLSearchParams()
+    if (surfaceFilter() !== 'all') params.set('surface', surfaceFilter())
+    if (verdictFilter() !== 'all') params.set('verdict', verdictFilter())
+    if (searchQuery().trim()) params.set('search', searchQuery().trim())
+    const qs = params.toString()
+    const res = await fetch(`/api/dashboard/security/quarantine${qs ? `?${qs}` : ''}`)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const data = await res.json() as { items?: QuarantinedItem[], retentionDays?: number }
+    items.set(Array.isArray(data.items) ? data.items : [])
+    if (typeof data.retentionDays === 'number') retentionDays.set(data.retentionDays)
+  }
+  catch (err) {
+    errorMessage.set(err instanceof Error ? err.message : 'Unable to load quarantined files.')
+  }
+  finally {
+    loading.set(false)
+  }
+}
+
+async function restoreItem(id: string, force = false): Promise<void> {
+  busyId.set(id)
+  errorMessage.set('')
+  noticeMessage.set('')
+  try {
+    const res = await fetch(`/api/dashboard/security/quarantine/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ force }),
+    })
+    const payload = await res.json() as { error?: string, path?: string }
+    if (!res.ok) {
+      errorMessage.set(payload.error || 'Restore refused.')
+      return
+    }
+    noticeMessage.set(`Restored ${payload.path || id}.`)
+    await loadQuarantine()
+  }
+  catch (err) {
+    errorMessage.set(err instanceof Error ? err.message : 'Restore failed.')
+  }
+  finally {
+    busyId.set('')
+  }
+}
+
+async function deleteItem(id: string): Promise<void> {
+  busyId.set(id)
+  errorMessage.set('')
+  noticeMessage.set('')
+  try {
+    const res = await fetch(`/api/dashboard/security/quarantine/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+    if (!res.ok) {
+      const payload = await res.json() as { error?: string }
+      errorMessage.set(payload.error || 'Delete failed.')
+      return
+    }
+    noticeMessage.set(`Deleted quarantined file ${id}.`)
+    await loadQuarantine()
+  }
+  catch (err) {
+    errorMessage.set(err instanceof Error ? err.message : 'Delete failed.')
+  }
+  finally {
+    busyId.set('')
+  }
+}
+
+// A dropdown filters at once; the search box waits for Apply.
+function applyFilters(): void {
+  void loadQuarantine()
+}
+
+function handleRowAction(payload: { action: string, row: QuarantinedItem }): void {
+  if (payload.action === 'restore')
+    void restoreItem(payload.row.id, false)
+  else if (payload.action === 'delete')
+    void deleteItem(payload.row.id)
+}
+
+onMount(() => {
+  void loadQuarantine()
+})
+</script>
+
+<section data-quarantine-dashboard class="flex flex-col gap-6 p-6">
+  <header class="flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h1 class="font-bold text-2xl text-neutral-900 tracking-tight dark:text-white">Malware Quarantine</h1>
+      <p class="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+        Refused uploads stored privately under SHA-256 with no original extension. Retention: {{ retentionDays() }} days.
+      </p>
+    </div>
+    <Button variant="secondary" :loading="loading()" @click="loadQuarantine()">Refresh</Button>
+  </header>
+
+  <div class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5">
+    <div class="sm:col-span-2"><SearchFilter v-model:searchValue="searchQuery" placeholder="Filename, SHA-256, signature..." ariaLabel="Search quarantined files" /></div>
+    <Select v-model:value="surfaceFilter" @change="applyFilters" ariaLabel="Upload surface" placeholder="" :options="SURFACE_OPTIONS" />
+    <Select v-model:value="verdictFilter" @change="applyFilters" ariaLabel="Scan verdict" placeholder="" :options="VERDICT_OPTIONS" />
+    <div><Button variant="secondary" @click="applyFilters()">Apply</Button></div>
+  </div>
+
+  <div :if="errorMessage()" role="alert" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+    {{ errorMessage() }}
+  </div>
+
+  <div :if="noticeMessage()" role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-300">
+    {{ noticeMessage() }}
+  </div>
+
+  <Table
+    :columns="COLUMNS"
+    :data="tableRows()"
+    :loading="loading()"
+    row-key="id"
+    :row-actions="ROW_ACTIONS"
+    action-label-key="displayName"
+    busy-key="id"
+    :busy-value="busyId()"
+    paginated
+    :page-size="25"
+    empty-title="No quarantined files"
+    empty-description="No quarantined files match the current filter."
+    @row-action="handleRowAction"
+  />
+</section>

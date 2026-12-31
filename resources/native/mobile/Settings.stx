@@ -1,0 +1,93 @@
+<script client>
+import type { CompanionHost, SavedHost } from '../harness-client'
+import { activeHost, chooseHost, chooseProfile, forgetHost, host, noticesOn, onHosts, openHost, savedHosts, setNotices } from '../harness-client'
+
+const hosts = state<SavedHost[]>(savedHosts().hosts)
+const current = state<SavedHost | null>(activeHost())
+const details = state<CompanionHost | null>(null)
+const profile = state<number | null>(null)
+const notices = state(noticesOn())
+const problem = state('')
+
+async function load(): Promise<void> {
+  const entry = activeHost()
+  hosts.set(savedHosts().hosts)
+  current.set(entry)
+  if (!entry) return details.set(null)
+  try {
+    const opened = await openHost(entry)
+    if (activeHost()?.id !== entry.id) return
+    details.set(opened.details)
+    profile.set(opened.profileId)
+    problem.set('')
+  }
+  catch (error) {
+    details.set(null)
+    problem.set((error as Error).message)
+  }
+}
+
+async function forget(entry: SavedHost): Promise<void> {
+  const sure = await host().dialog?.confirm({ title: `Remove ${entry.name}?`, message: 'This phone forgets it. To stop this phone from connecting at all, also remove it in Settings on that computer.', confirmLabel: 'Remove', destructive: true })
+  if (sure !== false) await forgetHost(entry.id)
+}
+
+async function switchNotices(on: boolean): Promise<void> {
+  notices.set(on)
+  await setNotices(on)
+  if (!on) return
+  try { await host().notifications.schedule({ title: 'Buddy', body: 'You will hear when a thread needs you.', delay: 1000 }) }
+  catch {
+    notices.set(false)
+    await setNotices(false)
+    problem.set('Allow notifications for Buddy in your phone\'s settings.')
+  }
+}
+
+onMount(() => {
+  host().navigation.setOptions({ title: 'Settings' })
+  void load()
+  return onHosts(() => void load())
+})
+</script>
+
+<View class="flex-1 bg-stone-50 dark:bg-[#121316]">
+  <ScrollView class="flex-1">
+    <View class="gap-7 pb-10 pt-4 px-5">
+      <Text :if="problem()" testID="problem" class="text-red-700 text-sm dark:text-red-300" accessibilityRole="alert" :text="problem()" />
+      <View>
+        <Text class="pb-1 font-semibold text-neutral-500 text-sm dark:text-neutral-400" accessibilityRole="header">Computers</Text>
+        <View :for="item in hosts()" :key="item.id" class="flex-row gap-2 items-center">
+          <Pressable class="flex-1 flex-row gap-3 items-center min-h-14" accessibilityRole="radio" :accessibilityState="{ checked: current()?.id === item.id }" :accessibilityLabel="item.name + ', ' + item.url" @click="chooseHost(item.id)">
+            <View class="flex-1">
+              <Text class="text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="item.name" />
+              <Text class="text-neutral-500 text-sm dark:text-neutral-400" numberOfLines="1" :text="item.url" />
+            </View>
+            <Icon :if="current()?.id === item.id" symbol="checkmark" class="text-neutral-900 dark:text-white" />
+          </Pressable>
+          <Pressable class="items-center justify-center h-11 w-11" accessibilityRole="button" :accessibilityLabel="'Remove ' + item.name" @click="forget(item)">
+            <Icon symbol="trash" class="text-neutral-500 dark:text-neutral-400" />
+          </Pressable>
+        </View>
+        <Pressable testID="add" class="justify-center min-h-12" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
+          <Text class="font-medium text-base text-neutral-900 dark:text-white">Pair a computer</Text>
+        </Pressable>
+      </View>
+      <View :if="(details()?.profiles.length ?? 0) > 1">
+        <Text class="pb-1 font-semibold text-neutral-500 text-sm dark:text-neutral-400" accessibilityRole="header">Profile</Text>
+        <Pressable :for="item in (details()?.profiles ?? [])" :key="item.id" class="flex-row items-center justify-between min-h-12" accessibilityRole="radio" :accessibilityState="{ checked: profile() === item.id }" :accessibilityLabel="item.name" @click="chooseProfile(current().id, item.id)">
+          <Text class="text-base text-neutral-900 dark:text-white" :text="item.name" />
+          <Icon :if="profile() === item.id" symbol="checkmark" class="text-neutral-900 dark:text-white" />
+        </Pressable>
+      </View>
+      <View :if="hosts().length">
+        <View class="flex-row gap-4 items-center justify-between min-h-12">
+          <Text class="flex-1 text-base text-neutral-900 dark:text-white">Notifications</Text>
+          <Switch testID="notices" accessibilityLabel="Notifications" :value="notices()" @change="switchNotices(!notices())" />
+        </View>
+        <Text class="text-neutral-500 text-sm dark:text-neutral-400">Your phone checks for news now and then while the app is closed, so these can come late.</Text>
+      </View>
+      <Text class="text-neutral-500 text-sm dark:text-neutral-400" :text="'Buddy ' + ((globalThis.__stxNativeBridge && globalThis.__stxNativeBridge.appVersion) || '')" />
+    </View>
+  </ScrollView>
+</View>

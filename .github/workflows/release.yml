@@ -1,179 +1,229 @@
-name: Releaser
+name: Release
 
+# A tag ships everything at once: the Mac installer, the phone app to TestFlight,
+# and a GitHub release whose notes are written from the commits. Pantry signs,
+# uploads and publishes. The release appears only once both apps are through.
+# Started by hand, it tries one app before the version is tagged: the phone app
+# goes to TestFlight, the Mac installer is only kept with the run.
 on:
   push:
     tags:
       - 'v*'
-  # For a tag whose run failed half way: choose the tag, not a branch.
   workflow_dispatch:
+    inputs:
+      app:
+        description: The app to try
+        type: choice
+        options:
+          - phone
+          - mac
+        default: phone
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  # What is published cannot be taken back, so everything CI checks is checked
-  # here too, with a token that can write nothing.
-  check:
-    runs-on: ubuntu-latest
+  macos:
+    name: Mac installer
+    if: github.event_name == 'push' || inputs.app == 'mac'
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Checkout Code
+        uses: actions/checkout@v6
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
-          fetch-depth: 0
-          persist-credentials: false
+          version: '0.11.239'
+          install: 'false'
 
-      - name: Install Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-
-      - name: Check that this is the release it says it is
-        run: bun scripts/check-release.ts
+      - name: Verify Release Version
+        if: github.event_name == 'push'
+        run: test "v$(bun -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
 
       - name: Install Dependencies
-        run: bun install --frozen-lockfile
+        run: bun --config=/dev/null install --frozen-lockfile --linker hoisted
 
-      - name: Lint
-        run: bun run lint
+      # Bun uses the Mac's own SQLite, which is older here than in CI.
+      - name: Test the Event Store on This SQLite
+        run: bun --config=/dev/null test packages/engine/test
 
-      - name: Typecheck
-        run: bun --bun run typecheck
+      # Without a Developer ID certificate this app is signed for no one: a Mac asks
+      # the person to allow it on first open. scripts/package-macos.ts names the
+      # variables that sign and notarize it.
+      - name: Build Mac App
+        run: bun --config=/dev/null scripts/package-macos.ts
 
-      - name: Check docs against source
-        run: bun run check:docs
+      - name: Install and Open It
+        run: bun --config=/dev/null scripts/check-macos-installer.ts
 
-      - name: Unit Test
-        run: bun test --timeout 300000
+      - name: Keep the Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            storage/framework/desktop-dmg/Buddy-*.dmg
+            storage/framework/desktop-dmg/update.json
+          if-no-files-found: error
+          retention-days: 7
 
-  npm:
-    needs: check
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: write
-      id-token: write
+  ios:
+    name: iPhone and iPad app (TestFlight)
+    if: github.event_name == 'push' || inputs.app == 'phone'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      BUNDLE_ID: sh.buddy.mobile
+      # Apple refuses a build number it has seen for a version. A rerun keeps its
+      # number, and Pantry then takes the build already uploaded.
+      STACKS_IOS_BUILD_NUMBER: ${{ github.run_number }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Checkout Code
+        uses: actions/checkout@v6
         with:
+          # What to Test is written from the commits since the previous tag.
           fetch-depth: 0
 
       - name: Setup Pantry
-        uses: pantry-pm/pantry/packages/action@ad9f04568fb68e43ce0b2cdaa4a7ef26eb818d67 # v0.11.26
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.239'
+          install: 'false'
+
+      - name: Verify Release Version
+        id: version
+        run: |
+          version=$(bun -p "require('./package.json').version")
+          # Without a pushed tag, one in this checkout alone marks where the notes end.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then test "v$version" = "$GITHUB_REF_NAME"; else git tag "v$version"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install Dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build SDK
-        run: bun run build
-
-      # Standalone binaries for the platforms the release advertises. Cross
-      # compilation downloads a runtime matching the compiler's version, so
-      # this needs a released Bun — which is what the pantry setup step above
-      # provides.
-      - name: Build release binaries
-        run: bun run build:binaries
-
-      - name: Verify standalone consumer behavior
-        run: bun run test:binaries
-
-      - name: Verify the pinned Stacks runtime is installable
-        timeout-minutes: 45
-        run: |
-          version=$(bun -e 'import { stacksRuntimeVersion } from "./src/stacks-cli"; console.log(stacksRuntimeVersion)')
-          for attempt in $(seq 1 90); do
-            if bun pm view "@stacksjs/buddy@$version" version >/dev/null 2>&1 &&
-              output=$(bun ./dist/bin/entry.js stacks --version 2>&1) &&
-              printf '%s\n' "$output" | grep -F "buddy/$version stacks/$version "; then
-              exit 0
-            fi
-            echo "Waiting for the Stacks $version runtime ($attempt/90)"
-            sleep 30
-          done
-          echo "::error::The published Stacks $version runtime could not be run."
-          exit 1
-
-      - name: Publish
-        run: pantry publish --npm --access public
+      # Names whatever is missing and stops, so nothing is built that cannot be sent.
+      - name: Read the Apple Keys from .env.production
+        id: keys
         env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DOTENV_PRIVATE_KEY_PRODUCTION: ${{ secrets.DOTENV_PRIVATE_KEY_PRODUCTION }}
+        run: bun scripts/release-keys.ts
 
-      # Pantry attaches the binaries and extracts this tag's section from
-      # CHANGELOG.md for the body. The previous action-releaser step passed no
-      # notes input at all, so every release back to v0.9.20 published empty,
-      # and its globs pointed at binaries nothing built.
-      #
-      # Needs >= v0.11: the v0.9 extractor matched the bare version with a word
-      # boundary, so `v0.10.1` in a compare link never matched — there is no
-      # boundary between `v` and `0`. `release-checksums` also only exists from
-      # the newer action.
-      - name: Create GitHub Release
-        uses: pantry-pm/pantry/packages/action@ad9f04568fb68e43ce0b2cdaa4a7ef26eb818d67 # v0.11.26
+      - name: Setup Signing
+        id: pantry
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
         with:
-          release: true
-          release-changelog: CHANGELOG.md
-          release-checksums: 'true'
-          release-files: |
-            ./bin/buddy-linux-x64.zip
-            ./bin/buddy-linux-arm64.zip
-            ./bin/buddy-windows-x64.zip
-            ./bin/buddy-darwin-x64.zip
-            ./bin/buddy-darwin-arm64.zip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          version: '0.11.239'
+          install: 'false'
+          apple-signing: 'true'
+          apple-signing-application-certificate: ${{ steps.keys.outputs.APPLE_IOS_CERTIFICATE_BASE64 }}
+          apple-signing-certificate-password: ${{ steps.keys.outputs.APPLE_IOS_CERTIFICATE_PASSWORD }}
+          apple-signing-provisioning-profile: ${{ steps.keys.outputs.APPLE_IOS_PROVISIONING_PROFILE_BASE64 }}
+          apple-signing-install-profile: 'true'
 
-      # Binaries are ~150 MB a version, so old ones are pruned — but not down to
-      # only the newest. The pantry recipe (packages/ts-pantry/src/recipes/buddy.sh.ts
-      # in pantry-pm/pantry) builds its package by downloading these assets, and
-      # its build farm works through several recent versions per run. Keeping
-      # only the newest meant every version but one 404'd at build time.
-      #
-      # KEEP_RELEASES is therefore a contract with that build farm, not just a
-      # storage preference: lowering it below pantry's max-versions breaks
-      # installs of anything but the very latest.
-      #
-      # Only names this workflow produces are pruned, so an asset somebody
-      # attached by hand is never touched. The buddy-bot-* names are the
-      # pre-rename spelling, left stranded on releases up to v0.10.5.
-      #
-      # Housekeeping, so it must not fail a release that already succeeded —
-      # the package is on npm and the release exists by this point.
-      - name: Prune binaries from older releases
-        continue-on-error: true
+      - name: Install XcodeGen
+        run: pantry install --user 'github.com/yonaskolb/XcodeGen@^2.46.0'
+
+      - name: Generate the Xcode Project
+        run: ./buddy build:ios
+
+      - name: Archive and Sign
+        id: archive
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CURRENT_TAG: ${{ github.ref_name }}
-          KEEP_RELEASES: '3'
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGN_ID: ${{ steps.pantry.outputs.apple-signing-identity }}
+          PROFILE_PATH: ${{ steps.pantry.outputs.apple-signing-provisioning-profile }}
         run: |
-          set -uo pipefail
-
-          PLATFORMS="linux-x64 linux-arm64 windows-x64 darwin-x64 darwin-arm64"
-          PRUNABLE="checksums.txt release-manifest.json"
-          for platform in $PLATFORMS; do
-            PRUNABLE="$PRUNABLE buddy-${platform}.zip buddy-bot-${platform}.zip"
+          set -euo pipefail
+          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/profile.plist"
+          read_profile() { /usr/libexec/PlistBuddy -c "Print :$1" "$RUNNER_TEMP/profile.plist"; }
+          profile_name=$(read_profile Name)
+          profile_uuid=$(read_profile UUID)
+          team=$(read_profile TeamIdentifier:0)
+          test "$(read_profile Entitlements:application-identifier)" = "$team.$BUNDLE_ID"
+          for directory in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$directory"
+            cp "$PROFILE_PATH" "$directory/$profile_uuid.mobileprovision"
           done
 
-          # Releases newest-first, minus the ones whose binaries stay.
-          KEPT=$(gh release list --limit 30 --json tagName --jq '.[].tagName' | head -n "$KEEP_RELEASES")
-          echo "Keeping binaries on: $(echo "$KEPT" | tr '\n' ' ')"
+          archive="$RUNNER_TEMP/Buddy.xcarchive"
+          xcodebuild archive -project storage/framework/mobile/ios/Buddy.xcodeproj -scheme Buddy \
+            -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
+            DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$SIGN_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$profile_name"
 
-          for tag in $(gh release list --limit 30 --json tagName --jq '.[].tagName'); do
-            [ "$tag" = "$CURRENT_TAG" ] && continue
-            if echo "$KEPT" | grep -qxF "$tag"; then
-              continue
-            fi
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert teamID -string "$team" "$options"
+          plutil -insert signingStyle -string manual "$options"
+          plutil -insert signingCertificate -string "$SIGN_ID" "$options"
+          /usr/libexec/PlistBuddy -c 'Add :provisioningProfiles dict' \
+            -c "Add :provisioningProfiles:$BUNDLE_ID string $profile_name" "$options"
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export"
 
-            for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
-              case " $PRUNABLE " in
-                *" $asset "*)
-                  echo "Pruning $asset from $tag"
-                  gh release delete-asset "$tag" "$asset" --yes || true
-                  ;;
-              esac
-            done
-          done
+          plist="$archive/Products/Applications/Buddy.app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = "$STACKS_IOS_BUILD_NUMBER"
+          echo "ipa=$(find "$RUNNER_TEMP/export" -name '*.ipa' | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Deliver to TestFlight
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.239'
+          install: 'false'
+          release-tag: v${{ steps.version.outputs.version }}
+          release-app-store: 'true'
+          release-app-store-platform: ios
+          release-app-store-package: ${{ steps.archive.outputs.ipa }}
+          release-app-store-bundle-id: ${{ env.BUNDLE_ID }}
+          release-app-store-version: ${{ steps.version.outputs.version }}
+          release-app-store-build-number: ${{ env.STACKS_IOS_BUILD_NUMBER }}
+          release-app-store-retry-existing: 'true'
+          release-app-store-testflight-group: Internal Testers
+          release-app-store-testers: ${{ vars.TESTFLIGHT_INTERNAL_TESTERS }}
+          release-app-store-whats-new: auto
+          release-app-store-whats-new-scopes: mobile, companion
+          release-app-store-api-key-id: ${{ steps.keys.outputs.APP_STORE_CONNECT_API_KEY_ID }}
+          release-app-store-issuer-id: ${{ steps.keys.outputs.APP_STORE_CONNECT_ISSUER_ID }}
+          release-app-store-private-key: ${{ steps.keys.outputs.APP_STORE_CONNECT_PRIVATE_KEY }}
+
+  publish:
+    name: GitHub release
+    needs: [macos, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v6
+        with:
+          # The notes are written from the commits since the previous tag.
+          fetch-depth: 0
+
+      - name: Get the Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: release-macos
+          path: release
+
+      - name: Publish the Release
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.239'
+          install: 'false'
+          release: 'true'
+          release-tag: ${{ github.ref_name }}
+          release-files: release/*
+          release-checksums: 'true'
+          release-changelog: auto
+          release-attach-changelog: section
+          release-token: ${{ secrets.GITHUB_TOKEN }}

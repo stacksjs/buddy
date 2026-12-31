@@ -1,0 +1,73 @@
+<dialog data-recent-project-review ref="recentProjectReviewBox" aria-labelledby="recent-project-review-title" @cancel.prevent="cancelRecentProjectReview" class="m-auto p-0 max-h-[calc(100dvh_-_32px)] w-[min(540px,calc(100%_-_32px))] text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-900 border border-black/10 rounded-[14px] dark:border-white/15 shadow-xl">
+  <div class="flex flex-col gap-4 p-5">
+    <h2 id="recent-project-review-title" class="font-semibold text-[17px]">Review recent projects</h2>
+    <div :if="!recentProjectBatch()" class="flex flex-col gap-3">
+      <p class="m-0 text-[13px] text-neutral-600 dark:text-neutral-300">Choose folders found in recent Claude Code, Codex, and Pi history.</p>
+      <p :if="projectHistoryState() === 'loading'" role="status" class="m-0 text-[13px]">Checking agent history…</p>
+      <div :if="projectHistoryState() === 'failed'" class="flex flex-wrap gap-2 items-center">
+        <p role="alert" class="m-0 text-[13px] text-red-700 dark:text-red-300">Could not read recent projects.</p>
+        <button type="button" @click="loadRecentProjects" class="px-2 min-h-11 text-[13px] underline underline-offset-4">Try again</button>
+      </div>
+      <p :if="projectHistoryState() === 'ready' && !recentProjectChoices().length" role="status" class="m-0 text-[13px]">No recent projects found.</p>
+      <div :if="projectHistoryState() === 'ready' && recentProjectChoices().length" class="flex flex-col gap-2">
+        <div class="flex flex-wrap gap-x-3 items-center">
+          <p role="status" :text="recentProjectSelection().length + ' of ' + recentProjectChoices().length + ' selected'" class="m-0 me-auto text-[13px] text-neutral-600 dark:text-neutral-300"></p>
+          <button type="button" @click="selectRecentProjects(true)" class="min-h-11 text-[13px] underline underline-offset-4">Select all</button>
+          <button type="button" @click="selectRecentProjects(false)" class="min-h-11 text-[13px] underline underline-offset-4">Select none</button>
+        </div>
+        <ul class="overflow-y-auto m-0 p-0 max-h-[min(320px,40dvh)] list-none border border-black/10 rounded-[8px] dark:border-white/15">
+          <li :for="group in recentProjectGroups()" :key="group.key">
+            <div :if="group.collapsible" class="flex items-center">
+              <button type="button" role="checkbox" :aria-label="'Select group ' + group.label" :aria-checked="recentGroupSelection(group)" @click="toggleRecentGroupSelection(group)" class="flex items-center justify-center shrink-0 h-11 w-11">
+                <span aria-hidden="true" class="flex items-center justify-center size-4 border border-black/30 rounded-[4px] dark:border-white/40">
+                  <span :if="recentGroupSelection(group) === 'mixed'" class="inline-block h-px w-2 bg-current"></span>
+                  <span :if="recentGroupSelection(group) === 'true'" class="inline-block size-3 i-hugeicons-tick-02"></span>
+                </span>
+              </button>
+              <button type="button" :aria-label="group.label" :aria-expanded="!collapsedRecentGroups().includes(group.key)" @click="toggleRecentProjectGroup(group.key)" class="flex gap-2 grow items-center pe-3 min-h-11 min-w-0 text-[12px] text-neutral-600 text-start dark:text-neutral-300">
+                <span aria-hidden="true" :class="collapsedRecentGroups().includes(group.key) ? 'i-hugeicons-arrow-right-01' : 'i-hugeicons-arrow-down-01'" class="inline-block shrink-0 size-3"></span>
+                <span :text="group.label" class="grow min-w-0 break-words font-medium"></span>
+                <span :if="group.threadLabel" :text="group.threadLabel" class="shrink-0"></span>
+              </button>
+            </div>
+            <p :if="group.label && !group.collapsible" :text="group.label" class="m-0 pt-2 px-3 break-words font-medium text-[12px] text-neutral-600 dark:text-neutral-300"></p>
+            <ul :hidden="collapsedRecentGroups().includes(group.key)" :aria-label="group.label || null" class="m-0 p-0 list-none">
+              <li :for="folder in group.folders" :key="folder.path">
+                <label class="flex gap-2 items-start px-3 py-2 min-h-11 w-full hover:bg-black/5 dark:hover:bg-white/10">
+                  <input type="checkbox" :checked="recentProjectSelection().includes(folder.path)" @change="toggleRecentProjectSelection(folder.path)" :aria-label="'Select ' + folder.name" :aria-description="folder.path + (folder.threadLabel ? '. ' + folder.threadLabel : '')" class="shrink-0 mt-[3px] accent-neutral-900 dark:accent-neutral-100">
+                  <span class="flex flex-col gap-0.5 grow min-w-0">
+                    <span class="flex gap-2 items-baseline justify-between">
+                      <span :text="folder.name" class="min-w-0 font-medium text-[13px] truncate"></span>
+                      <span :if="folder.threadLabel" :text="folder.threadLabel" class="shrink-0 text-[11px] text-neutral-600 dark:text-neutral-300"></span>
+                    </span>
+                    <span :text="folder.caption" :title="folder.path" class="font-mono text-[11px] text-neutral-600 truncate dark:text-neutral-300"></span>
+                  </span>
+                </label>
+              </li>
+            </ul>
+          </li>
+        </ul>
+        <p :if="projectHistoryIncomplete()" role="status" class="m-0 text-[12px] text-neutral-600 dark:text-neutral-300">Some history was skipped.</p>
+        <label class="flex gap-2 items-start mt-1 min-h-11 text-[13px]">
+          <input type="checkbox" :checked="recentProjectTrust()" @change="setRecentProjectTrust" class="mt-[3px] accent-neutral-900 dark:accent-neutral-100">
+          <span>Trust the selected folders and import their recent threads</span>
+        </label>
+      </div>
+    </div>
+    <div :if="recentProjectBatch()" class="flex flex-col gap-3">
+      <p role="status" :text="recentBatchStatus()" class="m-0 text-[13px] text-neutral-600 dark:text-neutral-300"></p>
+      <ul aria-label="Project results" class="flex overflow-y-auto flex-col m-0 p-0 max-h-[min(320px,48dvh)] list-none border border-black/10 rounded-[8px] dark:border-white/15">
+        <li :for="row in recentBatchRows()" :key="row.id" class="flex flex-col gap-1 px-3 py-2 border-b border-black/10 dark:border-white/10 last:border-b-0">
+          <span :text="row.name" :title="row.path" class="min-w-0 font-medium text-[13px] truncate"></span>
+          <span :text="row.error || row.note || (recentBatchActive() === row.id ? 'Working…' : 'Waiting')" class="text-[12px] text-neutral-600 dark:text-neutral-300"></span>
+          <button :if="row.workspaceId && !recentBatchActive()" type="button" @click="finishRecentProjects(row)" :aria-label="'Open ' + row.name" class="self-start min-h-11 text-[13px] underline underline-offset-4">Open project</button>
+        </li>
+      </ul>
+    </div>
+    <div class="flex flex-wrap gap-2 justify-end">
+      <button type="button" @click="cancelRecentProjectReview" :disabled="Boolean(recentBatchActive())" :text="recentProjectBatch() ? 'Close' : 'Cancel'" class="px-3 h-11 text-[13px] border border-black/15 rounded-[8px] dark:border-white/20">Cancel</button>
+      <button :if="!recentProjectBatch() && recentProjectChoices().length" type="button" @click="startRecentProjectBatch" :disabled="!recentProjectSelection().length" :text="recentProjectSelection().length === 1 ? 'Add 1 project' : 'Add ' + recentProjectSelection().length + ' projects'" class="px-3 h-11 text-[13px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-[8px] disabled:opacity-50">Add projects</button>
+      <button :if="recentProjectBatch() && !recentBatchActive() && recentBatchPending()" type="button" @click="runRecentProjectBatch" :text="recentBatchFailed() ? 'Retry unfinished projects' : 'Continue adding projects'" class="px-3 h-11 text-[13px] text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-[8px]">Continue adding projects</button>
+    </div>
+  </div>
+</dialog>

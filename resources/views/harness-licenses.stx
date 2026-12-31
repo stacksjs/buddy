@@ -1,0 +1,122 @@
+<script server>
+const view = $props
+export const initialQuery = view.query
+export const licenseSearchFields = view.entries.map(entry => [entry.name, entry.version, entry.license, entry.surfaces].join(' ').toLowerCase())
+</script>
+
+<script client>
+const licenseQuery = state(@json(initialQuery))
+const searchFields = @json(licenseSearchFields)
+const searchWords = derived(() => licenseQuery().toLowerCase().trim().split(/\s+/).filter(Boolean))
+const licenseMatches = index => searchWords().every(word => searchFields[index]?.includes(word))
+const resultCount = derived(() => searchFields.filter((_, index) => licenseMatches(index)).length)
+
+function preserveLicenseQuery(event) {
+  const link = event.currentTarget
+  const target = new URL(link.href)
+  const query = licenseQuery().trim()
+  if (query) target.searchParams.set('q', query)
+  else target.searchParams.delete('q')
+  link.href = target.href
+}
+</script>
+
+<main data-harness-shell data-license-catalog class="text-neutral-900 dark:text-neutral-100">
+  <div class="mx-auto pb-10 px-4 sm:px-7 max-w-3xl">
+    <nav aria-label="License navigation" class="flex items-center pt-4">
+      @if(view.selected || view.missing)
+        <a href="{{ view.listHref }}" class="inline-flex gap-2 items-center px-2 min-h-11 text-sm hover:bg-black/5 dark:hover:bg-white/10 rounded-lg">
+          <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+          Open source licenses
+        </a>
+      @else
+        <a href="{{ view.aboutHref }}" class="inline-flex gap-2 items-center px-2 min-h-11 text-sm hover:bg-black/5 dark:hover:bg-white/10 rounded-lg">
+          <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+          About
+        </a>
+      @endif
+    </nav>
+
+    @if(view.selected)
+      <header class="pb-3 pt-4 border-b border-black/10 dark:border-white/15">
+        <h1 class="m-0 font-semibold text-xl [overflow-wrap:anywhere]">{{ view.selected.name }}</h1>
+        <p class="mb-0 mt-2 text-neutral-600 text-sm dark:text-neutral-300 [overflow-wrap:anywhere]">
+          @if(view.selected.version)
+            <span class="font-mono">{{ view.selected.version }}</span>
+          @endif
+          @if(view.selected.license)
+            <span class="ms-2">{{ view.selected.license }}</span>
+          @endif
+        </p>
+        <p class="mb-0 mt-1 text-neutral-600 text-xs dark:text-neutral-300">{{ view.selected.surfaces }}</p>
+        @if(view.selected.attribution?.name)
+          <p class="mb-0 mt-2 text-xs">Icons by {{ view.selected.attribution.name }}</p>
+        @endif
+        @if(view.selected.source || view.selected.upstreamLicense)
+          <div class="flex flex-wrap gap-x-4 items-center mt-1">
+            @if(view.selected.source)
+              <a href="{{ view.selected.source }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-11 text-sm underline underline-offset-4">Project source</a>
+            @endif
+            @if(view.selected.upstreamLicense)
+              <a href="{{ view.selected.upstreamLicense }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center min-h-11 text-sm underline underline-offset-4">Upstream license</a>
+            @endif
+          </div>
+        @endif
+      </header>
+      @if(view.notices.length)
+        @foreach(view.notices as notice)
+          <section class="mt-5">
+            <h2 class="m-0 font-medium text-sm">{{ notice.name }}</h2>
+            <pre data-license-notice class="mt-2 leading-relaxed text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{{ notice.text }}</pre>
+          </section>
+        @endforeach
+      @else
+        <p class="mt-5 text-neutral-600 text-sm dark:text-neutral-300">This installation does not include a notice file for this package.</p>
+      @endif
+    @elseif(view.missing)
+      <h1 class="mt-4 font-semibold text-xl">License entry unavailable</h1>
+      <p class="text-neutral-600 text-sm dark:text-neutral-300">This package version is absent from the current installation.</p>
+    @else
+      <header class="pb-4 pt-4">
+        <h1 class="m-0 font-semibold text-xl">Open source licenses</h1>
+        <p class="mb-0 mt-2 text-neutral-600 text-sm dark:text-neutral-300">License and attribution notices for packages installed with Buddy.</p>
+      </header>
+      <form method="get" class="flex gap-2 items-center">
+        <input type="hidden" name="from" value="{{ view.from }}">
+        <input type="search" name="q" value="{{ view.query }}" maxlength="160" aria-label="Search licenses" placeholder="Search packages, versions, and licenses" x-model="licenseQuery" class="px-3 min-h-11 min-w-0 w-full text-sm bg-transparent border border-black/20 rounded-lg dark:border-white/25">
+      </form>
+      @if(view.entries.length)
+        <p class="my-3 text-neutral-600 text-xs dark:text-neutral-300" role="status" :text="resultCount() ? resultCount() + (resultCount() === 1 ? ' package' : ' packages') : 'No matching licenses'">{{ view.entries.length }} packages</p>
+        <ul class="m-0 p-0 list-none border-black/10 border-t divide-black/10 divide-y dark:border-white/15 dark:divide-white/10" aria-label="Installed packages">
+          @foreach(view.entries as index => entry)
+            <li :hidden="!licenseMatches({{ index }})">
+              <a href="{{ entry.href }}" @click="preserveLicenseQuery" class="flex gap-3 items-center px-2 py-2 min-h-12 hover:bg-black/5 dark:hover:bg-white/10">
+                <span class="flex-1 min-w-0">
+                  <span class="block font-medium text-sm [overflow-wrap:anywhere]">{{ entry.name }}</span>
+                  <span class="block mt-1 text-neutral-600 text-xs dark:text-neutral-300 [overflow-wrap:anywhere]">{{ entry.surfaces }}</span>
+                </span>
+                <span class="max-w-36 w-[28%] text-end">
+                  @if(entry.version)
+                    <span class="block font-mono text-xs [overflow-wrap:anywhere]">{{ entry.version }}</span>
+                  @endif
+                  @if(entry.license)
+                    <span class="block text-neutral-600 text-xs dark:text-neutral-300 [overflow-wrap:anywhere]">{{ entry.license }}</span>
+                  @endif
+                </span>
+                <span class="inline-block shrink-0 size-3 text-neutral-600 dark:text-neutral-300 i-hugeicons-arrow-right-01" aria-hidden="true"></span>
+              </a>
+            </li>
+          @endforeach
+        </ul>
+      @else
+        <p class="mt-5 text-neutral-600 text-sm dark:text-neutral-300">No dependency notices were found in this installation.</p>
+      @endif
+    @endif
+  </div>
+</main>
+
+<style>
+[data-license-catalog] {
+  min-height: 100dvh;
+}
+</style>

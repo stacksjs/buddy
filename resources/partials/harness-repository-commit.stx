@@ -1,0 +1,96 @@
+<dialog data-repository-commit-dialog ref="repositoryCommitDialogBox" aria-labelledby="harness-repository-commit-title"
+  @cancel.prevent="closeRepositoryCommit" @click.self="closeRepositoryCommit">
+  <form data-share-dialog-body @submit.prevent="submitRepositoryCommit()">
+    <h2 id="harness-repository-commit-title" :text="repositoryCommitTitle()">Commit staged changes</h2>
+    <p :hidden="!repositoryCommitPreview()?.branch" :text="'Branch ' + repositoryCommitPreview()?.branch" class="break-all"></p>
+    <p hidden :hidden="repositoryCommitStaged()" class="text-neutral-600 dark:text-neutral-300">This commits the current working contents of the selected files.</p>
+    <p role="status" :hidden="!repositoryCommitLoading()" :text="repositoryCommitStaged() ? 'Reading the staged changes…' : 'Reading the working-tree changes…'"></p>
+    <p role="alert" :hidden="!repositoryCommitError()" :text="repositoryCommitError()"></p>
+    <div hidden :hidden="!repositoryCommitPreview()?.publish" class="grid gap-1">
+      <p :hidden="!repositoryCommitPreview()?.publish?.current.remote"
+        :text="'Remote branch ' + repositoryCommitPreview()?.publish?.current.remote + '/' + repositoryCommitPreview()?.publish?.current.ref.slice(11)" class="break-all"></p>
+      <p :hidden="!repositoryCommitPreview()?.publish?.current.defaultTarget" class="text-amber-700 dark:text-amber-300">This is the remote’s default branch.</p>
+      <p :hidden="!repositoryCommitPreview()?.publish?.current.problem" :text="repositoryCommitPreview()?.publish?.current.problem"></p>
+      <p :hidden="repositoryCommitStacks() || !repositoryCommitPreview()?.publish?.feature?.remote || Boolean(repositoryCommitPreview()?.publish?.feature?.problem)"
+        :text="'New branch remote ' + repositoryCommitPreview()?.publish?.feature?.remote" class="break-all"></p>
+      <p :hidden="repositoryCommitStacks() || !repositoryCommitPreview()?.publish?.feature?.problem" :text="repositoryCommitPreview()?.publish?.feature?.problem"></p>
+    </div>
+    <p role="alert" hidden :hidden="!repositoryCommitPreview()?.pullRequest?.problem"
+      :text="repositoryCommitPreview()?.pullRequest?.problem"></p>
+    <dl hidden :hidden="!repositoryCommitPreview()?.pullRequest?.revision" class="grid gap-x-3 gap-y-1 grid-cols-[auto_minmax(0,1fr)]">
+      <dt>PR base</dt>
+      <dd class="break-all font-mono" :text="repositoryCommitPreview()?.pullRequest?.repository + ':' + repositoryCommitPreview()?.pullRequest?.baseRef"></dd>
+      <dt>GitHub account</dt>
+      <dd class="break-all" :text="repositoryCommitPreview()?.pullRequest?.actor"></dd>
+    </dl>
+    <p hidden :hidden="!repositoryCommitPreview()?.pullRequest?.existing"
+      :text="'Links existing pull request #' + repositoryCommitPreview()?.pullRequest?.existing?.number"></p>
+    <div :hidden="!repositoryCommitFileCount()" class="grid gap-1 min-w-0">
+      <div class="flex flex-wrap gap-2 items-center justify-between">
+        <div class="flex gap-2 items-center">
+          <input type="checkbox" ref="repositoryCommitAllFilesBox" :aria-label="repositoryCommitStaged() ? 'Include all staged files' : 'Include all changed files'" :hidden="!repositoryCommitEditing()"
+            :disabled="repositoryCommitBusy() || repositoryCommitLoading()" :checked="repositoryCommitIncludedCount() === repositoryCommitFileCount()"
+            @change="chooseAllRepositoryCommitFiles" class="shrink-0 size-4">
+          <p class="font-medium" aria-live="polite" :text="repositoryCommitIncludedCount() + ' of ' + repositoryCommitFileCount() + (repositoryCommitStaged() ? ' staged files included' : ' changed files included')"></p>
+        </div>
+        <button type="button" :aria-expanded="String(repositoryCommitEditing())" aria-controls="harness-repository-commit-files"
+          :disabled="repositoryCommitBusy() || repositoryCommitLoading()" @click="repositoryCommitEditing.update(editing => !editing)"
+          :text="repositoryCommitEditing() ? 'Done' : 'Edit files'" class="min-h-8 underline underline-offset-2">Edit files</button>
+      </div>
+      <ul id="harness-repository-commit-files" :aria-label="repositoryCommitStaged() ? 'Staged files' : 'Changed files'" class="overflow-y-auto max-h-[27dvh] list-none border border-[var(--workspace-line)] rounded-md">
+        <template :for="file in repositoryCommitVisibleFiles()" :key="file.key">
+          <li class="flex gap-2 items-center px-2 min-w-0">
+            <label class="flex flex-1 gap-2 items-center min-h-8 min-w-0" :class="repositoryCommitEditing() ? 'cursor-pointer' : ''">
+              <input type="checkbox" :hidden="!repositoryCommitEditing()" :aria-label="'Include ' + file.path"
+                :disabled="repositoryCommitBusy() || repositoryCommitLoading()" :checked="!repositoryCommitExcluded().has(file.index)"
+                @change="chooseRepositoryCommitFile(file.index, $event)" class="shrink-0 size-4">
+              <span class="min-w-0 break-all font-mono text-xs" :text="file.path"></span>
+            </label>
+            <span :hidden="!repositoryCommitExcluded().has(file.index)" class="shrink-0 text-neutral-600 text-xs dark:text-neutral-300">Excluded</span>
+            <span data-staged-file-totals :hidden="!file.stats || repositoryCommitExcluded().has(file.index)" class="flex gap-1 shrink-0 font-mono tabular-nums text-xs">
+              <span class="text-emerald-700 dark:text-emerald-300" :text="'+' + (file.stats?.insertions || 0)"></span>
+              <span class="text-red-700 dark:text-red-300" :text="'−' + (file.stats?.deletions || 0)"></span>
+            </span>
+          </li>
+        </template>
+      </ul>
+      <button type="button" :hidden="repositoryCommitFileCount() <= repositoryCommitLimit()"
+        @click="repositoryCommitLimit.update(limit => limit + 40)" class="min-h-8 text-start underline">Show more files</button>
+      <p data-staged-selected-totals :hidden="!repositoryCommitPreview()?.fileStats.length" class="flex gap-2 justify-end font-mono tabular-nums text-xs">
+        <span class="font-sans text-neutral-600 dark:text-neutral-300">Selected lines</span>
+        <span class="text-emerald-700 dark:text-emerald-300" :text="'+' + repositoryCommitTotals().insertions"></span>
+        <span class="text-red-700 dark:text-red-300" :text="'−' + repositoryCommitTotals().deletions"></span>
+      </p>
+    </div>
+    <label for="harness-repository-commit-message" class="font-medium"
+      :text="repositoryCommitPreview()?.generation ? 'Commit message (optional)' : 'Commit message'">Commit message</label>
+    <textarea id="harness-repository-commit-message" rows="3" maxlength="4096" autofocus
+      :placeholder="repositoryCommitPreview()?.generation ? 'Leave blank to generate from the included files' : ''"
+      :value="repositoryCommitMessage()" :disabled="repositoryCommitBusy()" @input="repositoryCommitMessage.set($event.target.value)"></textarea>
+    <fieldset hidden :hidden="!repositoryCommitPreview()?.pullRequest?.revision || Boolean(repositoryCommitPreview()?.pullRequest?.problem) || Boolean(repositoryCommitPreview()?.pullRequest?.existing)"
+      :disabled="repositoryCommitBusy()" class="grid gap-2 min-w-0">
+      <label for="harness-stacked-pr-title" class="font-medium">PR title <span class="font-normal opacity-70">(optional)</span></label>
+      <input id="harness-stacked-pr-title" class="px-2 min-h-9 w-full border border-black/15 rounded-md dark:border-white/20"
+        maxlength="256" :placeholder="repositoryCommitPreview()?.pullRequest?.generation ? 'Leave blank to generate' : 'Uses the commit subject'" :value="stackedPullRequestTitle()" @input="stackedPullRequestTitle.set($event.target.value)" />
+      <label for="harness-stacked-pr-description" class="font-medium">Description <span class="font-normal opacity-70">(optional)</span></label>
+      <textarea id="harness-stacked-pr-description" rows="2" maxlength="16000"
+        :value="stackedPullRequestBody()" @input="stackedPullRequestBody.set($event.target.value)"></textarea>
+      <label class="flex gap-2 items-center min-h-8">
+        <input type="checkbox" :checked="stackedPullRequestDraft()" @change="stackedPullRequestDraft.set($event.target.checked)" />
+        Open as draft
+      </label>
+    </fieldset>
+    <div data-share-dialog-actions class="flex-wrap">
+      <button type="button" @click="closeRepositoryCommit" :disabled="repositoryCommitBusy()">Cancel</button>
+      <button type="button" @click="loadRepositoryCommit" :hidden="!repositoryCommitError() || repositoryCommitGenerationFailed()" :disabled="repositoryCommitBusy() || repositoryCommitLoading()"
+        :text="repositoryCommitStaged() ? 'Refresh staged files' : 'Refresh changed files'">Refresh staged files</button>
+      <button type="button" hidden :hidden="!repositoryCommitPreview()?.pendingPublication || repositoryCommitPreview()?.pendingPublication?.pullRequest" :disabled="repositoryCommitBusy()"
+        @click="retryRepositoryPublication($event, true)">Retry push</button>
+      <button type="button" hidden :hidden="repositoryCommitStacks() || repositoryCommitStaged() || !repositoryCommitPreview()?.canCreateBranch"
+        @click="submitRepositoryCommit(true)" :disabled="!repositoryCommitFeatureAllowed()"
+        :text="repositoryCommitBusy() && repositoryCommitNewBranch() ? repositoryCommitPendingLabel() : (repositoryCommitPublishes() ? 'Commit &amp; push on new branch' : 'Commit on new branch')">Commit on new branch</button>
+      <button type="submit" data-share-primary :disabled="!repositoryCommitCurrentAllowed()"
+        :text="repositoryCommitBusy() && !repositoryCommitNewBranch() ? repositoryCommitPendingLabel() : (repositoryCommitStacks() ? 'Commit, push &amp; create PR' : (repositoryCommitPublishes() ? 'Commit &amp; push' : 'Commit'))">Commit</button>
+    </div>
+  </form>
+</dialog>

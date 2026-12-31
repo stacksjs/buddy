@@ -1,0 +1,7 @@
+<div data-terminal-find role="search" aria-label="Find in terminal" hidden :hidden="!terminalFindOpen()" @keydown="terminalFindKeydown">
+  <input ref="terminalFindInputBox" type="search" placeholder="Find in terminal" aria-label="Find in terminal" :value="terminalFindQuery()" @input="findTerminalText" @compositionend="findTerminalText" autocomplete="off" spellcheck="false" maxlength="200" />
+  <span role="status" class="shrink-0 px-1 min-w-[32px] tabular-nums text-center text-xs" :text="terminalFindStatus()"></span>
+  <button type="button" aria-label="Previous match" title="Previous match" @click="stepTerminalFind(-1)" :disabled="!terminalFindCount()" class="harness-icon-button"><span class="inline-block size-4 i-hugeicons-arrow-up-01" aria-hidden="true"></span></button>
+  <button type="button" aria-label="Next match" title="Next match" @click="stepTerminalFind(1)" :disabled="!terminalFindCount()" class="harness-icon-button"><span class="inline-block size-4 i-hugeicons-arrow-down-01" aria-hidden="true"></span></button>
+  <button type="button" aria-label="Close find" title="Close find" @click="closeTerminalFind()" class="harness-icon-button"><span class="inline-block size-4 i-hugeicons-cancel-01" aria-hidden="true"></span></button>
+</div>

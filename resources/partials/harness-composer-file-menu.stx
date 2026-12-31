@@ -1,0 +1,14 @@
+<div data-composer-file-menu ref="composerFilePopup" hidden :hidden="!composerFileMenu()">
+  <div id="composer-file-options" role="listbox" aria-label="Workspace files"
+    :aria-label="composerMenuLabel()"
+    :aria-busy="composerFileMenu()?.status === 'loading' ? 'true' : 'false'">
+    <template :for="(item, index) in composerFileMenu()?.items || []" :key="item.key">
+      <button type="button" role="option" tabindex="-1" :id="'composer-file-option-' + index" :aria-selected="index === composerFileMenu()?.selected ? 'true' : 'false'" :title="item.kind === 'file' ? item.label : item.label + ' (' + item.detail + ')'" @pointerdown="$event.preventDefault()" @click="pickComposerFile(item.key)" class="harness-composer-file-option">
+        <span class="size-4" :class="composerMenuIcons[item.kind]" aria-hidden="true"></span>
+        <span :text="item.label" class="font-medium truncate"></span>
+        <span class="text-neutral-600 text-xs truncate dark:text-neutral-400"><span :hidden="item.kind !== 'thread'">Thread</span><span :class="item.kind === 'thread' ? 'hidden sm:inline' : ''" :text="item.kind === 'thread' ? ' · ' + item.detail : item.detail"></span></span>
+      </button>
+    </template>
+  </div>
+  <p role="status" :hidden="Boolean(composerFileMenu()?.items.length)" :text="composerFileMenu()?.status === 'loading' ? 'Searching…' : composerFileMenu()?.status === 'error' ? 'Search is unavailable.' : 'No matching files or threads.'" class="px-2 py-1 text-neutral-600 text-xs dark:text-neutral-400"></p>
+</div>

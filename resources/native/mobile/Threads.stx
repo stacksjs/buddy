@@ -1,0 +1,133 @@
+<script client>
+import type { CompanionThread } from '../harness-client'
+import type { Connection, SavedHost } from '../harness-client'
+import { activeHost, follow, host, onHosts, openHost, readThreads, threadSections, threadStatus, timeAgo } from '../harness-client'
+
+const current = state<SavedHost | null>(activeHost())
+const threads = state<CompanionThread[]>([])
+const loaded = state(false)
+const connection = state<Connection>('connecting')
+const problem = state('')
+const search = state('')
+const refreshing = state(false)
+const now = state(Date.now())
+
+let stop: (() => void) | undefined
+let round = 0
+
+async function start(): Promise<void> {
+  stop?.()
+  stop = undefined
+  const mine = ++round
+  const entry = activeHost()
+  current.set(entry)
+  threads.set([])
+  loaded.set(false)
+  problem.set('')
+  host().navigation.setOptions({
+    title: entry?.name ?? 'Buddy',
+    rightButtons: entry ? [{ id: 'new', symbol: 'square.and.pencil', accessibilityLabel: 'New thread', onPress: () => host().navigation.open('/new', { presentation: 'cover' }) }] : [],
+  })
+  if (!entry) return
+  try {
+    const { profileId } = await openHost(entry)
+    if (mine !== round) return
+    if (profileId === null) {
+      problem.set('Add a project on your computer to start.')
+      loaded.set(true)
+      return
+    }
+    stop = follow(entry, `profile=${profileId}`, (event) => {
+      if (event.type !== 'threads') return
+      threads.set(event.threads)
+      now.set(Date.now())
+      loaded.set(true)
+      problem.set('')
+    }, (next) => {
+      connection.set(next)
+      if (next === 'refused') problem.set('Your computer no longer accepts this phone. Pair it again.')
+    })
+  }
+  catch (error) {
+    if (mine !== round) return
+    problem.set((error as Error).message)
+    loaded.set(true)
+  }
+}
+
+async function refresh(): Promise<void> {
+  const entry = current()
+  refreshing.set(true)
+  try {
+    if (!entry || !stop) return await start()
+    const { profileId } = await openHost(entry)
+    if (profileId !== null) threads.set(await readThreads(entry, profileId))
+    now.set(Date.now())
+    problem.set('')
+  }
+  catch (error) { problem.set((error as Error).message) }
+  finally { refreshing.set(false) }
+}
+
+interface Row { key: string, title?: string, thread?: CompanionThread }
+const rows = derived<Row[]>(() => threadSections(threads(), search()).flatMap(section => [
+  { key: `title-${section.title}`, title: section.title },
+  ...section.threads.map(thread => ({ key: `thread-${thread.id}`, thread })),
+]))
+const statusColor = (thread: CompanionThread): string => thread.needs === 'failed' ? '#dc2626' : thread.needs ? '#d97706' : '#16a34a'
+const summary = (thread: CompanionThread): string => [thread.project, thread.agent, timeAgo(thread.at, now())].filter(Boolean).join(' · ')
+
+onMount(() => {
+  void start()
+  const stopHosts = onHosts(() => {
+    const next = activeHost()
+    if (next?.id !== current()?.id || next?.profileId !== current()?.profileId || next?.name !== current()?.name) void start()
+  })
+  const clock = setInterval(() => now.set(Date.now()), 60_000)
+  return () => {
+    round++
+    stop?.()
+    stopHosts()
+    clearInterval(clock)
+  }
+})
+</script>
+
+<View class="flex-1 bg-stone-50 dark:bg-[#121316]">
+  <View :if="!current()" class="flex-1 items-center justify-center px-8" testID="welcome">
+    <Text class="font-semibold text-2xl text-center text-neutral-900 dark:text-white" accessibilityRole="header">Your agents, from your phone</Text>
+    <Text class="pt-3 text-base text-center text-neutral-600 dark:text-neutral-300">Pair with Buddy on your computer to read threads, answer questions, and approve work.</Text>
+    <Pressable testID="pair" class="items-center justify-center mt-7 px-8 min-h-12 bg-neutral-900 dark:bg-white rounded-full" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
+      <Text class="font-semibold text-base text-white dark:text-neutral-900">Pair a computer</Text>
+    </Pressable>
+  </View>
+  <FlatList :else testID="threads" class="flex-1" :refreshing="refreshing()" @refresh="refresh()" keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled">
+    <View listRole="header" class="pb-1 pt-2 px-4">
+      <TextInput testID="search" class="px-4 min-h-11 text-base text-neutral-900 dark:text-white bg-neutral-200/60 dark:bg-neutral-800 rounded-xl" placeholder="Search threads" accessibilityLabel="Search threads" autoCapitalize="none" :autoCorrect="false" clearButtonMode="while-editing" :value="search()" @input="search.set($event.text)" />
+      <View :if="problem()" class="mt-3 px-4 py-3 bg-amber-100 dark:bg-amber-950 rounded-xl" testID="problem">
+        <Text class="text-amber-950 text-sm dark:text-amber-100" :text="problem()" />
+        <Pressable :if="connection() === 'refused'" class="justify-center min-h-11" accessibilityRole="button" @click="host().navigation.open('/pair', { presentation: 'cover' })">
+          <Text class="font-semibold text-amber-950 text-sm dark:text-amber-100">Pair again</Text>
+        </Pressable>
+      </View>
+      <Text :else-if="loaded() && connection() === 'connecting'" class="pt-3 text-center text-neutral-500 text-sm dark:text-neutral-400">Reconnecting</Text>
+    </View>
+    <View listRole="item" :for="row in rows()" :key="row.key">
+      <Pressable :if="row.thread" class="flex-row gap-3 items-center px-4 py-3" accessibilityRole="button" :accessibilityLabel="[row.thread.title, threadStatus(row.thread), summary(row.thread)].filter(Boolean).join(', ')" @click="host().navigation.open('/threads/' + row.thread.id)">
+        <View class="flex-1">
+          <Text class="font-medium text-base text-neutral-900 dark:text-white" numberOfLines="1" :text="row.thread.title" />
+          <Text class="pt-0.5 text-neutral-500 text-sm dark:text-neutral-400" numberOfLines="1" :text="summary(row.thread)" />
+        </View>
+        <View :if="threadStatus(row.thread)" class="flex-row gap-1.5 items-center">
+          <View class="h-2 w-2 rounded-full" :style="{ backgroundColor: statusColor(row.thread) }" />
+          <Text class="text-neutral-600 text-sm dark:text-neutral-300" :text="threadStatus(row.thread)" />
+        </View>
+      </Pressable>
+      <Text :else class="pb-1 pt-5 px-4 font-semibold text-neutral-500 text-sm dark:text-neutral-400" accessibilityRole="header" :text="row.title" />
+    </View>
+    <View listRole="empty" class="items-center pt-16 px-8">
+      <ActivityIndicator :if="!loaded()" />
+      <Text :else-if="!problem()" class="text-base text-center text-neutral-500 dark:text-neutral-400" :text="search() ? 'No threads match.' : 'No threads yet. Start one with the button above.'" />
+    </View>
+  </FlatList>
+</View>

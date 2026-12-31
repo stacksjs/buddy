@@ -1,0 +1,113 @@
+{
+  "name": "harness",
+  "type": "module",
+  "version": "0.1.2",
+  "private": true,
+  "engines": {
+    "home": ">=0.1.1",
+    "pantry": ">=0.11.0",
+    "bun": "1.3.14"
+  },
+  "packageManager": "pantry@0.11.239",
+  "description": "Run your coding agents, review their work, and keep your dependencies current, from one app.",
+  "author": "Chris Breuer <chris@stacksjs.org>",
+  "contributors": [
+    "Chris Breuer <chris@stacksjs.org>"
+  ],
+  "license": "MIT",
+  "funding": "https://github.com/sponsors/chrisbbreuer",
+  "homepage": "https://buddy.sh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stacksjs/harness.git"
+  },
+  "bugs": {
+    "url": "https://github.com/stacksjs/harness/issues"
+  },
+  "scripts": {
+    "build:reset": "rm -rf node_modules && pantry install && ./buddy generate:types && ./buddy lint:fix",
+    "install:deps": "pantry install",
+    "install:home": "./scripts/install-home.sh",
+    "runtime:info": "./scripts/home-exec.sh --version && pantry --version",
+    "buddy": "./buddy",
+    "stacks": "./buddy",
+    "setup": "./bootstrap",
+    "fresh": "./buddy fresh",
+    "clean": "./buddy clean",
+    "upgrade": "./buddy upgrade",
+    "dev": "./buddy dev",
+    "development": "./buddy dev",
+    "build": "./buddy build",
+    "prod": "./buddy build",
+    "deploy": "./buddy deploy",
+    "lint": "./buddy lint",
+    "lint:fix": "./buddy lint:fix",
+    "format": "./buddy format",
+    "format:check": "./buddy format:check",
+    "serve": "./buddy serve",
+    "make": "./buddy make",
+    "make:component": "./buddy make:component",
+    "make:function": "./buddy make:function",
+    "make:database": "./buddy make:migration",
+    "make:migration": "./buddy make:migration",
+    "make:notification": "./buddy make:notification",
+    "make:factory": "./buddy make:factory",
+    "make:lang": "./buddy make:lang",
+    "make:stack": "./buddy make:stack",
+    "key:generate": "./buddy key:generate",
+    "commit": "./buddy commit",
+    "release": "./buddy release",
+    "release:patch": "./buddy release --bump patch",
+    "release:minor": "./buddy release --bump minor",
+    "release:major": "./buddy release --bump major",
+    "changelog": "./buddy changelog",
+    "generate": "./buddy generate",
+    "typecheck": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false && ./scripts/home-exec.sh tsc --noEmit -p tsconfig.tests.json --pretty false",
+    "typecheck:app": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",
+    "typecheck:clean": "./scripts/home-exec.sh x rimraf storage/framework/.cache/typescript",
+    "types:check": "./scripts/home-exec.sh tsc --noEmit -p tsconfig.json --pretty false",
+    "types:fix": "./buddy types:fix",
+    "test": "./buddy test",
+    "test:ui": "./buddy test:ui",
+    "test:coverage": "./buddy test:coverage",
+    "test:types": "./buddy test:types",
+    "docs:buddy": "./buddy docs:buddy",
+    "docs:buddy:check": "./buddy docs:buddy:check",
+    "docs:artifacts": "./buddy docs:artifacts",
+    "docs:artifacts:check": "./buddy docs:artifacts:check",
+    "docs:links": "./buddy docs:links",
+    "docs:links:check": "./buddy docs:links:check",
+    "deps:lockfile:check": "./scripts/home-exec.sh run .github/scripts/check-lockfile-version.ts",
+    "test:packages": "./scripts/home-exec.sh run .github/scripts/test-packages.ts",
+    "bud": "./buddy",
+    "stx": "./buddy"
+  },
+  "dependencies": {
+    "@harness/ansi": "workspace:*",
+    "@stacksjs/components": "^0.2.1102",
+    "@stacksjs/stx": "^0.2.1102",
+    "bun-plugin-stx": "^0.2.1102",
+    "stacks": "^0.76.20",
+    "ts-qr-codes": "0.1.9"
+  },
+  "workspaces": [
+    "packages/*",
+    "storage/framework",
+    "storage/framework/libs/*",
+    "storage/framework/views/*"
+  ],
+  "git-hooks": {
+    "pre-commit": {
+      "staged-lint": {
+        "*.{js,ts,stx,json,yaml,yml,md}": "./scripts/home-exec.sh x pickier lint --fix"
+      }
+    },
+    "commit-msg": "./scripts/home-exec.sh x gitlint --edit \"$1\""
+  },
+  "devDependencies": {
+    "better-dx": "^0.2.17",
+    "craft-native": "0.0.616",
+    "pickier": "^0.4.6",
+    "playwright-core": "^1.62.1"
+  }
+}

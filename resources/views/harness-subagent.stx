@@ -1,0 +1,78 @@
+<script server>
+const view = $props
+export const childCodecUrl = view.codecUrl || ''
+export const childLive = view.live || null
+defineClientPayload({ childCodecUrl, childLive })
+</script>
+
+<script client>
+  const announcement = state('')
+  const childRoot = useRef('childRoot')
+  const childConnection = state('')
+  let controls
+  let lifetime
+  let live
+
+  async function openChildTranscript() {
+    if (!childLive || !childCodecUrl || lifetime) return
+    const token = new AbortController()
+    lifetime = token
+    try {
+      controls ||= import(childCodecUrl)
+      const { watchSubagentTranscript } = await controls
+      if (token.signal.aborted || !childRoot.current) return
+      live = watchSubagentTranscript(childRoot.current, childLive, {
+        announce: message => announcement.set(message),
+        connection: message => childConnection.set(message),
+      })
+    }
+    catch {
+      if (!token.signal.aborted) childConnection.set('Could not load live updates.')
+    }
+  }
+
+  function closeChildTranscript() {
+    lifetime?.abort()
+    lifetime = undefined
+    live?.dispose()
+    live = undefined
+  }
+
+  function refreshChildTranscript(event) {
+    if (!live || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    if (live.refresh()) event.preventDefault()
+  }
+
+  onMount(openChildTranscript)
+  onUnmounted(closeChildTranscript)
+  useEventListener('pagehide', closeChildTranscript)
+  useEventListener('pageshow', (event) => {
+    if (event.persisted) void openChildTranscript()
+  })
+
+  async function handleTranscriptAction(event) {
+    if (!childCodecUrl || !event.target?.closest?.('[data-wrap-code], [data-copy-code], [data-copy-table]')) return
+    try {
+      controls ||= import(childCodecUrl)
+      const { useTranscriptControl } = await controls
+      const message = await useTranscriptControl(event.target)
+      if (message) announcement.set(message)
+    }
+    catch { announcement.set('Could not copy the selection.') }
+  }
+</script>
+
+<main data-harness-shell data-subagent-transcript ref="childRoot" @click="handleTranscriptAction" class="text-neutral-900 dark:text-neutral-100">
+  <p role="status" class="sr-only" :text="announcement()"></p>
+  <div class="mx-auto pb-10 px-4 sm:px-7 max-w-3xl">
+    <nav aria-label="Subagent navigation" class="flex gap-2 items-center justify-between pt-4">
+      <a href="{{ view.parentHref }}" class="inline-flex gap-2 items-center px-2 min-h-11 min-w-0 text-sm hover:bg-black/5 dark:hover:bg-white/10 rounded-lg">
+        <span class="inline-block shrink-0 size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+        <span class="truncate" title="{{ view.parentTitle }}">Parent thread</span>
+      </a>
+      <a href="{{ view.refreshHref }}" @click="refreshChildTranscript" class="inline-flex items-center px-2 min-h-11 text-sm hover:bg-black/5 dark:hover:bg-white/10 rounded-lg">Refresh</a>
+    </nav>
+    <p role="status" class="mt-2 text-neutral-600 text-sm dark:text-neutral-300" :hidden="!childConnection()" :text="childConnection()"></p>
+    @include('../partials/harness-subagent-content')
+  </div>
+</main>

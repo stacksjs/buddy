@@ -1,0 +1,499 @@
+<script server>
+export const view = $props
+export const initialLimitsUrl = view.metric === 'limits' ? view.limitsUrl : ''
+</script>
+
+<script client>
+const usageRoot = useRef('usageRoot')
+const limitUrl = @json(initialLimitsUrl)
+const usagePeriodValue = @json(view.period)
+const usageProfileValue = @json(view.profile)
+const limitState = state('loading')
+const limitAccounts = state([])
+const wrappedOpen = state(false)
+const wrappedLoading = state(false)
+const wrappedReport = state(null)
+const wrappedError = state('')
+const usageTimeZone = @json(view.timeZone)
+const historyError = state('')
+let limitRequest
+
+async function setHistorySource(event) {
+  const input = event.target
+  historyError.set('')
+  const saved = await fetch('/api/usage/consent', {
+    method: 'POST', mode: 'same-origin', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: input.value, scope: 'usage-history', granted: input.checked }),
+  }).then(response => response.ok).catch(() => false)
+  if (saved) return usageRoot.current?.ownerDocument.defaultView?.location.reload()
+  input.checked = !input.checked
+  historyError.set('Could not save this choice. Try again.')
+}
+
+async function toggleWrapped() {
+  const next = !wrappedOpen()
+  wrappedOpen.set(next)
+  if (!next || wrappedReport() || wrappedLoading()) return
+  wrappedError.set('')
+  wrappedLoading.set(true)
+  const periodMap = { 1: '7d', 7: '7d', 30: '30d', 90: '90d' }
+  const periodParam = periodMap[usagePeriodValue] || '30d'
+  const query = new URLSearchParams({ period: periodParam, tz: usageTimeZone })
+  if (usageProfileValue) query.set('profile', String(usageProfileValue))
+  const data = await fetch('/api/usage/wrapped?' + query.toString(), { mode: 'same-origin' })
+    .then(response => response.ok ? response.json() : null)
+    .catch(() => null)
+  wrappedLoading.set(false)
+  if (data?.wrapped) wrappedReport.set(data.wrapped)
+  else wrappedError.set('Could not build this summary. Close it and open it again to retry.')
+}
+
+function stopLimitRequest() {
+  limitRequest?.abort()
+  limitRequest = undefined
+}
+
+async function refreshLimits() {
+  if (!limitUrl || limitRequest) return
+  const request = new AbortController()
+  limitRequest = request
+  limitState.set('loading')
+  const data = await fetch(limitUrl, { signal: request.signal, mode: 'same-origin' })
+    .then(response => response.ok ? response.json() : null).catch(() => null)
+  if (limitRequest !== request) return
+  limitRequest = undefined
+  if (!data) {
+    limitState.set('failed')
+    return
+  }
+
+  const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const percentages = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
+  const defaults = data.drivers.filter(account => account.kind === 'codex')
+    .map(account => ({ ...account, id: 'default', name: 'Codex (default)' }))
+  const accounts = data.accounts.filter(account => account.kind === 'codex')
+  limitAccounts.set([...defaults, ...accounts].filter(account => account.usage?.windows?.length).map(account => ({
+    id: account.id,
+    name: account.name,
+    windows: account.usage.windows.map(limit => ({
+      ...limit,
+      remaining: 100 - limit.usedPercent,
+      percentText: percentages.format((100 - limit.usedPercent) / 100) + ' left',
+      resetText: limit.resetsAt ? dates.format(new Date(limit.resetsAt)) : '',
+    })),
+  })))
+  limitState.set([...defaults, ...accounts].some(account => account.usage?.status === 'failed') ? 'partial' : 'ready')
+}
+
+function usageShortcuts(event) {
+  if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey
+    || event.target?.closest?.('input, select, textarea, [contenteditable]')) return
+  let command
+  if (event.shiftKey && (event.ctrlKey || event.metaKey) && /^Digit[1-4]$/.test(event.code)) {
+    command = ['1', '7', '30', '90'][Number(event.code.slice(-1)) - 1]
+  }
+  else if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    command = { c: 'cost', t: 'tokens', l: 'limits', Escape: 'back' }[event.key]
+  }
+  if (!command) return
+  const target = usageRoot.current?.querySelector('[data-usage-command="' + command + '"]')
+  if (!target) return
+  event.preventDefault()
+  target.click()
+}
+
+useEventListener('keydown', usageShortcuts)
+useEventListener('pagehide', stopLimitRequest)
+useEventListener('pageshow', (event) => {
+  if (event.persisted && limitState() === 'loading') void refreshLimits()
+})
+onMount(() => usageRoot.current?.setAttribute('data-usage-keyboard', 'ready'))
+onUnmounted(stopLimitRequest)
+if (limitUrl) void refreshLimits()
+</script>
+
+<main data-harness-shell data-usage-page ref="usageRoot" class="text-neutral-900 dark:text-neutral-100">
+  <div data-usage-surface class="mx-auto min-h-0 w-full">
+    <header data-usage-header class="flex flex-wrap gap-2 items-center">
+      <a data-usage-command="back" href="{{ view.from }}" aria-label="Back to workspace" title="Back to workspace" class="flex items-center justify-center size-11 rounded-lg">
+        <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+      </a>
+      <h1 class="mr-auto font-semibold text-base">Usage</h1>
+      <nav aria-label="Usage metric" class="flex flex-wrap gap-1 p-1 border border-black/10 rounded-lg dark:border-white/15">
+        @foreach(view.metrics as metric)
+          <a href="{{ metric.href }}" data-usage-command="{{ metric.id }}" aria-current="{{ metric.id === view.metric ? 'page' : 'false' }}" class="flex items-center px-3 min-h-11 text-xs rounded-md">{{ metric.label }}</a>
+        @endforeach
+      </nav>
+      <button type="button" data-usage-wrapped-toggle @click="toggleWrapped" :aria-expanded="wrappedOpen() ? 'true' : 'false'" aria-label="Wrapped" title="Wrapped" class="flex gap-1.5 items-center justify-center px-3 min-h-11 text-xs border border-black/10 rounded-lg dark:border-white/15">
+        <span class="inline-block size-4 i-hugeicons-sparkles" aria-hidden="true"></span>
+        <span>Wrapped</span>
+      </button>
+      @if(view.metric === 'limits')
+        <button type="button" @click="refreshLimits" :aria-disabled="limitState() === 'loading' ? 'true' : null" aria-label="Refresh limits" title="Refresh limits" class="flex items-center justify-center size-11 rounded-lg">
+          <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
+        </button>
+      @else
+        <a href="{{ view.refreshHref }}" aria-label="Refresh usage" title="Refresh usage" class="flex items-center justify-center size-11 rounded-lg">
+          <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
+        </a>
+      @endif
+    </header>
+
+    <div data-usage-content>
+      <section data-usage-wrapped-panel :if="wrappedOpen()" aria-label="Buddy Wrapped summary" class="grid gap-3 mb-6 p-4 border border-black/10 rounded-xl dark:border-white/15">
+        <div class="flex gap-2 items-center justify-between">
+          <h2 class="font-semibold text-sm">Buddy Wrapped</h2>
+          <span class="text-neutral-600 text-xs dark:text-neutral-300" :if="wrappedReport()" :text="'Period: ' + wrappedReport().period"></span>
+        </div>
+        <p role="status" :if="wrappedLoading()" class="text-neutral-600 text-xs dark:text-neutral-300">Building activity summary...</p>
+        <p role="alert" :if="wrappedError()" :text="wrappedError()" class="text-red-700 text-xs dark:text-red-300"></p>
+        <div :if="!wrappedLoading() && wrappedReport()" class="grid gap-3">
+          <dl class="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Sessions</dt><dd class="font-semibold tabular-nums text-sm" :text="String(wrappedReport().sessions)"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Turns</dt><dd class="font-semibold tabular-nums text-sm" :text="String(wrappedReport().turns)"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Active days</dt><dd class="font-semibold tabular-nums text-sm" :text="String(wrappedReport().activeDays)"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Longest streak</dt><dd class="font-semibold tabular-nums text-sm" :text="wrappedReport().longestStreakDays + 'd'"></dd></div>
+            <div><dt class="text-neutral-600 dark:text-neutral-300">Est. value</dt><dd class="font-semibold tabular-nums text-sm" :text="wrappedReport().formattedEstimatedCost"></dd></div>
+          </dl>
+          <ul :if="wrappedReport().highlights && wrappedReport().highlights.length" class="grid gap-1 text-neutral-700 text-xs dark:text-neutral-300">
+            <li :for="highlight in wrappedReport().highlights" :key="highlight" :text="highlight"></li>
+          </ul>
+          <p :if="!wrappedReport().turns" class="text-neutral-600 text-xs dark:text-neutral-300">No recorded sessions in this window yet.</p>
+        </div>
+      </section>
+      <form action="/usage" method="GET" class="flex flex-wrap gap-2 items-end" aria-label="Usage filters">
+        <input type="hidden" name="metric" value="{{ view.metric }}">
+        <input type="hidden" name="from" value="{{ view.from }}">
+        <input type="hidden" name="tz" value="{{ view.timeZone }}">
+        <input type="hidden" name="period" value="{{ view.period }}">
+        <input type="hidden" name="breakdown" value="{{ view.breakdown }}">
+        <label class="grid gap-1 min-w-0 text-xs">
+          Profile
+          <span data-usage-select>
+            <select name="profile" class="max-w-52 min-w-0 rounded-md">
+              <option value="0">{{ view.metric === 'limits' ? 'Current profile' : 'All profiles' }}</option>
+              @foreach(view.profiles as profile)
+                <option value="{{ profile.id }}" @if(profile.id === view.profile)selected@endif>{{ profile.name }}</option>
+              @endforeach
+            </select>
+            <span class="size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+          </span>
+        </label>
+        @if(view.metric !== 'limits')
+          <label class="grid gap-1 min-w-0 text-xs">
+            Provider
+            <span data-usage-select>
+              <select name="provider" class="max-w-52 min-w-0 rounded-md">
+                <option value="">All providers</option>
+                @foreach(view.providers as provider)
+                  <option value="{{ provider.id }}" @if(provider.id === view.provider)selected@endif>{{ provider.name }}</option>
+                @endforeach
+              </select>
+              <span class="size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+            </span>
+          </label>
+        @endif
+        <button type="submit" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Apply</button>
+      </form>
+
+      @if(view.metric === 'limits')
+        <section class="grid gap-3 mt-6" aria-label="Provider limits">
+          <p role="status" :if="limitState() === 'loading'" class="text-neutral-600 text-sm dark:text-neutral-300">Checking provider limits…</p>
+          <p role="status" :if="limitState() === 'failed' || limitState() === 'partial'" class="text-red-700 text-sm dark:text-red-300">Some limits couldn’t be checked. Refresh to try again.</p>
+          <p :if="limitState() === 'ready' && !limitAccounts().length" class="text-neutral-600 text-sm dark:text-neutral-300">No account reports subscription limits for this profile.</p>
+          <article :for="account in limitAccounts()" :key="account.id" class="grid gap-3">
+            <h2 class="break-words font-semibold text-sm" :text="account.name"></h2>
+            <section :for="limit in account.windows" :key="limit.id" data-limit-card class="grid gap-2 p-4 border border-black/10 rounded-xl dark:border-white/15">
+              <div class="grid gap-0.5">
+                <h3 class="font-medium text-sm" :text="limit.label"></h3>
+                <span class="font-semibold tabular-nums text-xl" :text="limit.percentText"></span>
+              </div>
+              <div class="grid gap-1">
+                <meter min="0" max="100" :value="limit.remaining" :aria-label="account.name + ' ' + limit.label + ' remaining'" :aria-valuetext="limit.percentText" class="block h-3 w-full"></meter>
+                <p :if="limit.resetsAt" class="text-neutral-600 text-xs dark:text-neutral-300">Resets <time :datetime="limit.resetsAt" :text="limit.resetText"></time></p>
+              </div>
+            </section>
+          </article>
+        </section>
+      @else
+        <nav aria-label="Usage period" class="flex flex-wrap gap-1 mt-4">
+          @foreach(view.periods as period)
+            <a href="{{ period.href }}" data-usage-command="{{ period.value }}" aria-current="{{ period.value === view.period ? 'page' : 'false' }}" class="flex items-center px-3 min-h-11 text-xs rounded-md">{{ period.label }}</a>
+          @endforeach
+        </nav>
+        @if(view.activeModel)
+          <div class="flex flex-wrap gap-2 items-baseline mt-3 text-sm" data-usage-model-filter>
+            <strong class="break-words">{{ view.activeModel }}</strong>
+            <a class="underline underline-offset-2" href="{{ view.modelResetHref }}">Show all models</a>
+          </div>
+        @endif
+        @if(view.historyIncomplete)
+          <p role="status" class="mt-3 text-neutral-600 text-xs dark:text-neutral-300">Some provider history couldn’t be read. Totals include the available records.</p>
+        @endif
+        <fieldset data-usage-history class="mt-3 text-neutral-600 text-xs dark:text-neutral-300">
+          <legend>Also count sessions run outside Buddy. This reads each agent’s history files on this computer.</legend>
+          <div class="flex flex-wrap gap-x-5">
+            @foreach(view.historySources as source)
+              <label class="flex gap-2 items-center min-h-11">
+                <input type="checkbox" data-history-source="{{ source.id }}" value="{{ source.id }}" @change="setHistorySource" @if(source.enabled)checked@endif class="size-4 accent-neutral-900 dark:accent-neutral-100">
+                {{ source.name }}
+              </label>
+            @endforeach
+          </div>
+          <p role="alert" hidden :hidden="!historyError()" :text="historyError()" class="text-red-700 dark:text-red-300"></p>
+        </fieldset>
+        @if(view.turns)
+          <section aria-labelledby="usage-summary" data-usage-overview class="grid mt-5">
+            <div class="grid content-start gap-3 min-w-0">
+              <div class="grid gap-1">
+                <h2 id="usage-summary" class="font-semibold text-sm">{{ view.totalLabel }}</h2>
+                <p class="font-semibold tabular-nums text-3xl" data-usage-total>{{ view.total }}</p>
+                @if(view.estimatedCost)
+                  <p class="text-neutral-600 text-xs tabular-nums dark:text-neutral-300" data-usage-estimated-cost>Est. API value: {{ view.estimatedCost }}</p>
+                @endif
+                <p class="text-neutral-600 text-xs dark:text-neutral-300">{{ view.sessions }} {{ view.sessions === 1 ? 'session' : 'sessions' }}</p>
+              </div>
+              @if(view.nativeSessions)
+                <p class="text-neutral-600 text-xs dark:text-neutral-300">Includes native CLI history.</p>
+              @endif
+              <dl class="grid gap-2">
+                @foreach(view.providerRows as provider)
+                  <div class="flex gap-2 items-baseline justify-between text-sm">
+                    <dt class="min-w-0">
+                      <span class="inline-block size-2 rounded-full align-middle" data-usage-provider="{{ provider.id }}" aria-hidden="true"></span>
+                      <span>{{ provider.name }}</span>
+                      <span class="text-neutral-600 text-xs dark:text-neutral-300">{{ provider.sessions }} {{ provider.sessions === 1 ? 'session' : 'sessions' }}</span>
+                    </dt>
+                    <dd class="shrink-0 tabular-nums">{{ provider.value }}</dd>
+                  </div>
+                @endforeach
+              </dl>
+              @if(view.metric === 'cost' && view.unpriced)
+                <p class="text-neutral-600 text-xs dark:text-neutral-300">{{ view.unpriced }} of {{ view.turns }} usage records had no recorded cost.</p>
+              @endif
+            </div>
+            <div class="min-w-0">
+              <h3 class="mb-2 font-medium text-sm">{{ view.trendLabel }}</h3>
+              <ol data-usage-chart aria-label="Usage by period">
+                @foreach(view.trend as bucket)
+                  <li data-usage-bucket aria-label="{{ bucket.description }}" title="{{ bucket.description }}">
+                    @foreach(bucket.segments as segment)
+                      <span aria-hidden="true" data-usage-provider="{{ segment.id }}" style="--usage-height: {{ segment.height }}%"></span>
+                    @endforeach
+                    @if(bucket.showLabel)<small aria-hidden="true">{{ bucket.label }}</small>@endif
+                  </li>
+                @endforeach
+              </ol>
+            </div>
+          </section>
+          <section aria-labelledby="usage-token-total" class="grid gap-3 mt-6">
+            <h2 id="usage-token-total" class="font-semibold text-sm">Token totals</h2>
+            <dl class="flex flex-wrap gap-x-6 gap-y-1 text-xs">
+              <div><dt class="text-neutral-600 dark:text-neutral-300">{{ view.cacheRead || view.cacheWrite ? 'Other input tokens' : 'Input tokens' }}</dt><dd class="font-medium tabular-nums">{{ view.input }}</dd></div>
+              <div><dt class="text-neutral-600 dark:text-neutral-300">Output tokens</dt><dd class="font-medium tabular-nums">{{ view.output }}</dd></div>
+              @if(view.cacheRead)
+                <div><dt class="text-neutral-600 dark:text-neutral-300">Cache read tokens</dt><dd class="font-medium tabular-nums">{{ view.cacheRead }}</dd></div>
+              @endif
+              @if(view.cacheWrite)
+                <div><dt class="text-neutral-600 dark:text-neutral-300">Cache write tokens</dt><dd class="font-medium tabular-nums">{{ view.cacheWrite }}</dd></div>
+              @endif
+            </dl>
+            @if(view.inputWidth || view.outputWidth)
+              <div data-usage-mix role="img" aria-label="{{ view.tokenMix }}" title="{{ view.tokenMix }}">
+                <span style="--usage-width: {{ view.inputWidth }}%"></span>
+                <span style="--usage-width: {{ view.outputWidth }}%"></span>
+              </div>
+            @endif
+          </section>
+          <section aria-labelledby="usage-breakdown" class="mt-7">
+            <header class="flex flex-wrap gap-2 items-center justify-between">
+              <h2 id="usage-breakdown" class="font-semibold text-sm">Breakdown</h2>
+              <nav aria-label="Usage breakdown" class="flex gap-1">
+                @foreach(view.breakdownModes as mode)
+                  <a href="{{ mode.href }}" aria-current="{{ mode.id === view.breakdown ? 'page' : 'false' }}" class="flex items-center px-3 min-h-11 text-xs rounded-md">{{ mode.name }}</a>
+                @endforeach
+              </nav>
+            </header>
+            @if(view.breakdown === 'period')
+              <ul class="mt-2 border-black/10 border-t dark:border-white/15">
+                @foreach(view.periodRows as row)
+                  <li class="flex gap-3 items-baseline justify-between py-3 text-sm border-b border-black/10 dark:border-white/15">
+                    <span>{{ row.label }}</span><span class="shrink-0 tabular-nums text-right">{{ row.value }}</span>
+                  </li>
+                @endforeach
+              </ul>
+            @else
+            <ul class="mt-2 border-black/10 border-t dark:border-white/15">
+              @foreach(view.models as model)
+                <li class="flex gap-3 items-baseline justify-between py-3 text-sm border-b border-black/10 dark:border-white/15" data-usage-model>
+                  <div class="grid gap-0.5 min-w-0">
+                    @if(model.href && !view.activeModel)
+                      <a href="{{ model.href }}" class="break-words font-medium hover:underline">{{ model.model }}</a>
+                    @else
+                      <span class="break-words font-medium">{{ model.model }}</span>
+                    @endif
+                    <span class="text-neutral-600 text-xs dark:text-neutral-300">{{ model.provider }}</span>
+                  </div>
+                  <span class="shrink-0 tabular-nums text-right">{{ model.value }}</span>
+                </li>
+              @endforeach
+            </ul>
+            @endif
+          </section>
+        @else
+          <p class="mt-6 text-neutral-600 text-sm dark:text-neutral-300">No usage recorded in this period.</p>
+        @endif
+      @endif
+    </div>
+  </div>
+</main>
+
+<style>
+[data-usage-page] {
+  min-height: 100dvh;
+  padding: clamp(0px, calc((100vw - 600px) / 10), 32px) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #f1f2f4;
+}
+.dark [data-usage-page] { background: #101114; }
+[data-usage-surface] {
+  --usage-line: #202a3824;
+  --usage-selected: #e9edf2;
+  --usage-accent: #42668d;
+  --usage-output: #385057;
+  --usage-claude: #8e563f;
+  --usage-grok: #736f44;
+  --usage-opencode: #75658b;
+  --usage-copilot: #4d6f5a;
+  --usage-antigravity: #3b6ea5;
+  --usage-muse: #8c5286;
+  --usage-fx: #6e6e6e;
+  --usage-acp: #8a5a2f;
+  width: min(100%, 75rem);
+  min-height: calc(100dvh - 3rem);
+  background: #fff;
+  border: 1px solid var(--usage-line);
+  border-radius: 14px;
+}
+.dark [data-usage-surface] {
+  --usage-line: #dce7f526;
+  --usage-selected: #2b3440;
+  --usage-accent: #89add5;
+  --usage-output: #a3bfc1;
+  --usage-claude: #db9980;
+  --usage-grok: #bec28e;
+  --usage-opencode: #bba7cf;
+  --usage-copilot: #9fc7ae;
+  --usage-antigravity: #8cb8e8;
+  --usage-muse: #d29ece;
+  --usage-fx: #b5b5b5;
+  --usage-acp: #d9ab7d;
+  background: #181a1e;
+}
+[data-usage-header] {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding: 0.5rem clamp(0.5rem, 2.5vw, 1rem);
+  border-bottom: 1px solid var(--usage-line);
+  border-radius: 14px 14px 0 0;
+  background: inherit;
+}
+[data-usage-page] :is(a, button, select):focus-visible {
+  outline: 2px solid var(--usage-accent);
+  outline-offset: 2px;
+}
+[data-usage-select] { position: relative; display: block; }
+[data-usage-select] select {
+  appearance: none;
+  display: block;
+  height: 2.75rem;
+  padding-inline: 0.75rem 1.9rem;
+  text-overflow: ellipsis;
+  background: inherit;
+  border: 1px solid var(--usage-line);
+  color: inherit;
+}
+[data-usage-select] > span {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 0.75rem;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+[data-usage-page] [aria-current="page"],
+[data-usage-header] :is(a, button):hover { background: var(--usage-selected); }
+[data-usage-page] [aria-disabled="true"] { opacity: 0.6; }
+[data-usage-content] {
+  width: min(100%, 62rem);
+  margin-inline: auto;
+  padding: clamp(0.875rem, 3vw, 1.75rem);
+}
+[data-usage-overview] {
+  gap: clamp(1.25rem, 3vw, 2rem);
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 2fr);
+}
+[data-usage-provider] { background: var(--usage-accent); }
+[data-usage-provider="claude"] { background: var(--usage-claude); }
+[data-usage-provider="opencode"] { background: var(--usage-opencode); }
+[data-usage-provider="cursor"] { background: var(--usage-output); }
+[data-usage-provider="copilot"] { background: var(--usage-copilot); }
+[data-usage-provider="antigravity"] { background: var(--usage-antigravity); }
+[data-usage-provider="muse"] { background: var(--usage-muse); }
+[data-usage-provider="fx"] { background: var(--usage-fx); }
+[data-usage-provider="acp"] { background: var(--usage-acp); }
+[data-usage-provider="grok"] { background: var(--usage-grok); }
+[data-usage-mix] {
+  display: flex;
+  width: min(100%, 28rem);
+  height: 0.45rem;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--usage-selected);
+}
+[data-usage-mix] > span:first-child { background: var(--usage-accent); }
+[data-usage-mix] > span:last-child { background: var(--usage-output); }
+[data-usage-mix] > span { width: var(--usage-width); }
+[data-usage-chart] {
+  display: flex;
+  align-items: end;
+  gap: clamp(1px, 0.5vw, 6px);
+  height: 9rem;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  border-bottom: 1px solid var(--usage-line);
+  list-style: none;
+}
+[data-usage-bucket] {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column-reverse;
+  position: relative;
+  height: 100%;
+  min-width: 0;
+}
+[data-usage-bucket] > span { height: var(--usage-height); }
+[data-usage-bucket] > span:last-of-type { border-radius: 3px 3px 0 0; }
+[data-usage-bucket] > small {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  inset-inline-start: 0;
+  font-size: 10px;
+  white-space: nowrap;
+}
+[data-usage-bucket]:last-child > small { inset-inline: auto 0; }
+[data-limit-card] { grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr); align-items: center; }
+@media (max-width: 40rem) {
+  [data-usage-header] { padding-top: max(0.35rem, env(safe-area-inset-top)); }
+  [data-usage-surface] { min-height: 100dvh; border: 0; border-radius: 0; }
+  [data-usage-header] { border-radius: 0; }
+  [data-usage-header] nav a { padding-inline: 0.55rem; }
+  [data-usage-overview] { grid-template-columns: minmax(0, 1fr); }
+  [data-limit-card] { grid-template-columns: minmax(0, 1fr); }
+  [data-usage-bucket]:nth-child(even):not(:last-child) > small { display: none; }
+}
+@media (max-width: 22.5rem) {
+  [data-usage-header] { column-gap: 0.125rem; }
+  [data-usage-header] > :is(a, button) { width: 2.75rem; }
+  [data-usage-wrapped-toggle] > span:last-child { display: none; }
+}
+</style>

@@ -1,0 +1,72 @@
+<script client>
+const attentionAsset = @json(attentionCodecUrl)
+const routeNativeDesktop = useNativeDesktop()
+const routeNotificationPreference = useLocalStorage('harness.thread-notification-mode', 'off')
+const routeInAppNotices = useLocalStorage('harness.thread-in-app-notices', false)
+const routeSkipFinished = useLocalStorage('harness.thread-notifications-skip-finished', false)
+const routeNotificationMode = derived(() => {
+  const mode = routeNotificationPreference()
+  return ['notifications', 'sound', 'notifications-and-sound'].includes(mode) ? mode : 'off'
+})
+const routeAttentionActive = state(false)
+const threadNotice = state(null)
+const threadNoticeVisible = derived(() => Boolean(threadNotice() && routeInAppNotices()))
+let routeAttention
+let pendingAttention
+
+function dismissThreadNotice(event) {
+  threadNotice.set(null)
+  event.currentTarget?.closest('main')?.querySelector('header a')?.focus()
+}
+
+function disconnectRouteAttention() {
+  routeAttentionActive.set(false)
+  pendingAttention = undefined
+  routeAttention?.dispose()
+  routeAttention = undefined
+  threadNotice.set(null)
+}
+
+effect(() => {
+  const inApp = routeInAppNotices()
+  const enabled = routeNotificationMode() !== 'off' || inApp
+  if (!inApp) threadNotice.set(null)
+  if (!routeAttentionActive()) return
+  if (routeAttention) {
+    routeAttention.update()
+    return
+  }
+  if (!enabled || pendingAttention) return
+  const loading = import(attentionAsset)
+  pendingAttention = loading
+  void loading.then(({ createRouteThreadAttention }) => {
+    if (pendingAttention !== loading) return
+    pendingAttention = undefined
+    if (routeNotificationMode() === 'off' && !routeInAppNotices()) return
+    routeAttention = createRouteThreadAttention({
+      mode: routeNotificationMode,
+      inApp: routeInAppNotices,
+      skipFinished: routeSkipFinished,
+      show: notice => threadNotice.set(notice),
+      clear: id => { if (threadNotice()?.sessionId === id) threadNotice.set(null) },
+      open: id => navigate('/s/' + id),
+      desktop: routeNativeDesktop,
+    })
+    routeAttention.update()
+  }).catch(() => {
+    if (pendingAttention === loading) pendingAttention = undefined
+  })
+})
+
+routeNativeDesktop.onReady(() => routeAttention?.refreshDesktop())
+onMount(() => routeAttentionActive.set(true))
+onUnmounted(disconnectRouteAttention)
+useEventListener('pagehide', disconnectRouteAttention)
+useEventListener('pageshow', (event) => {
+  if (event.persisted) routeAttentionActive.set(true)
+})
+</script>
+
+<div data-route-attention-anchor>
+  @include('./harness-thread-notice')
+</div>

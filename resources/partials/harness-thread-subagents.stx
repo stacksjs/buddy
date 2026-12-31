@@ -1,0 +1,16 @@
+<section data-thread-subagents aria-labelledby="thread-subagents-title" hidden :hidden="!threadSubagents().length" class="mt-1 mx-2 pt-2 border-black/10 border-t dark:border-white/10">
+  <div class="flex gap-x-2 items-baseline justify-between text-xs">
+    <h2 id="thread-subagents-title" class="m-0 font-medium text-neutral-600 text-xs dark:text-neutral-300">Subagents</h2>
+    <span data-thread-subagents-active hidden :hidden="!activeSubagents()" class="font-medium tabular-nums" :text="activeSubagents() + ' running'"></span>
+  </div>
+  <ul class="overflow-y-auto m-0 mt-1 p-0 max-h-64 list-none">
+    <template :for="agent in threadSubagents()" :key="agent.key">
+      <li :data-thread-subagent="agent.taskId">
+        <a :href="agent.href" :title="agent.summary || agent.title" class="flex gap-2 items-center justify-between -mx-1 px-1 min-h-11 text-[13px] no-underline hover:bg-black/5 rounded-md dark:hover:bg-white/10">
+          <span class="min-w-0 truncate" :text="agent.title || 'Subagent'"></span>
+          <span class="shrink-0 text-neutral-600 text-xs dark:text-neutral-300" :text="subagentStatus(agent.status)"></span>
+        </a>
+      </li>
+    </template>
+  </ul>
+</section>

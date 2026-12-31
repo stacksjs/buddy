@@ -1,0 +1,90 @@
+<button type="button" ref="draftPickerTriggerBox" data-model-picker-trigger :data-comparing-models="String(comparingModels())" aria-label="{{ activeCodex ? 'Choose model for the next message' : 'Choose agent and model' }}" @if(initialSessionModel)aria-describedby="draft-model-label"@endif :aria-describedby="comparingModels() ? 'draft-model-comparison-description' : draftModel() ? 'draft-model-label' : null" :title="comparingModels() || draftModel() ? draftPickerLabel() : null" aria-haspopup="dialog" aria-controls="draft-model-picker" :aria-expanded="String(draftPickerOpen())" @click="openDraftPicker" class="flex gap-1.5 items-center px-2 h-8 max-w-full min-w-0 text-xs rounded-md">
+  <span class="inline-block shrink-0 size-4 i-hugeicons-ai-brain-01" aria-hidden="true"></span>
+  <span id="draft-model-label" data-model-picker-label class="truncate" :text="draftPickerLabel()">{!! initialModelPickerLabelHtml || 'Choose agent and model' !!}</span>
+  <span data-model-picker-count :text="draftModelChoices().length + ' models'" aria-hidden="true"></span>
+  <span class="inline-block shrink-0 size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+</button>
+<span id="draft-model-comparison-description" class="sr-only" :hidden="!comparingModels()" :text="draftPickerLabel()"></span>
+<dialog id="draft-model-picker" ref="draftPickerDialogBox" data-draft-model-dialog aria-label="Agent and model" @cancel.prevent="closeDraftPicker" @click.self="closeDraftPicker">
+  <div data-draft-model-layout>
+    <section ref="draftPickerAccountsBox" data-draft-model-accounts aria-label="Provider accounts">
+      <h2>Accounts</h2>
+      <button type="button" data-draft-model-account :aria-pressed="String(pickerAccount() === 'favorites')" @click="browsePickerAccount('favorites')">Favorites</button>
+      <template :for="account in composerProviders()" :key="account.value">
+        <button type="button" data-draft-model-account :aria-pressed="String(pickerAccount() === account.value)" :disabled="account.status !== 'ready'" :title="account.stateText || account.name" @click="browsePickerAccount(account.value)">
+          <span class="truncate" :text="account.name"></span>
+          <small :hidden="account.status === 'ready'" :text="account.stateText"></small>
+        </button>
+      </template>
+    </section>
+    <section data-draft-model-main aria-label="Models">
+      <input type="search" ref="draftPickerSearchBox" aria-label="Search models" role="combobox" aria-autocomplete="list" aria-haspopup="grid" aria-controls="draft-model-results" aria-expanded="true" :aria-activedescendant="pickerResults().length ? 'draft-model-result-' + pickerIndex() : undefined" :value="pickerQuery()" @input="updatePickerQuery" @keydown="pickerSearchKeydown" placeholder="Search models" autocomplete="off" />
+      <div id="draft-model-results" ref="draftPickerResultsBox" role="grid" aria-label="Models" :aria-multiselectable="!sessionId && draftWorktreeOptions()?.canStartWorktree ? 'true' : null">
+        <template :for="(result, index) in pickerResults()" :key="result.key">
+          <div role="row" data-draft-model-row :aria-selected="String(draftModelSelected(result))" @pointermove="pickerIndex.set(index)">
+            <div role="gridcell" :id="'draft-model-result-' + index">
+              <button type="button" data-draft-model-option tabindex="-1" :data-highlighted="String(index === pickerIndex())" :title="result.name" :aria-keyshortcuts="modelPickerShortcut(result, true) || null" @click="pickDraftModel(result, $event)">
+                <span class="truncate" :text="result.name"></span>
+                <small class="truncate" :hidden="!pickerQuery().trim() && pickerAccount() !== 'favorites'" :text="result.accountName"></small>
+                <span class="inline-block shrink-0 size-3 i-hugeicons-tick-02" :hidden="!draftModelSelected(result)" aria-hidden="true"></span>
+                <kbd data-model-jump aria-hidden="true" :hidden="!modelPickerShortcut(result)" :text="modelPickerShortcut(result)"></kbd>
+              </button>
+            </div>
+            <div role="gridcell" :hidden="!result.id || sessionId || !draftWorktreeOptions()?.canStartWorktree">
+              <button type="button" data-compare-model :aria-label="'Compare with ' + result.name" :aria-pressed="String(comparingModels() && draftModelSelected(result))" title="Compare models (Shift-click)" @click="toggleDraftModel(result)">
+                <span class="inline-block size-4 i-hugeicons-add-01" :hidden="comparingModels() && draftModelSelected(result)" aria-hidden="true"></span>
+                <span class="inline-block size-4 i-hugeicons-minus-sign" :hidden="!comparingModels() || !draftModelSelected(result)" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div role="gridcell" :hidden="!result.id">
+              <button type="button" data-draft-model-star :aria-label="'Favorite ' + result.name + ' on ' + result.accountName" :aria-pressed="String(pickerFavoriteKeys().has(result.key))" :disabled="favoritePending()" @click="toggleModelFavorite(result)">
+                <span class="inline-block shrink-0 size-4 i-f7-star" :hidden="pickerFavoriteKeys().has(result.key)" aria-hidden="true"></span>
+                <span class="inline-block shrink-0 size-4 i-f7-star-fill" :hidden="!pickerFavoriteKeys().has(result.key)" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+        </template>
+      </div>
+      <p role="alert" :hidden="!favoriteError()" :text="favoriteError()"></p>
+      <p role="status" :hidden="pickerResults().length > 0" :text="pickerStatus()"></p>
+      <button type="button" :hidden="providerCatalog() !== 'failed'" @click="annotateDriverPickers">Retry</button>
+      <button type="button" :hidden="!pickerKiroRefresh()" :disabled="refreshingKiroAgents()" @click="refreshKiroAgents" :text="refreshingKiroAgents() ? 'Refreshing…' : 'Refresh Kiro agents'"></button>
+    </section>
+    <section data-draft-model-options aria-label="Model options" :hidden="!pickerOptionModel() && !showPickerAgents()">
+      <h2 :text="selectedDraftModel()?.name"></h2>
+      <fieldset data-draft-kiro-agent :hidden="!showPickerAgents()">
+        <label for="draft-kiro-agent">Agent</label>
+        <div class="relative">
+          <select id="draft-kiro-agent" @change="draftAgent.set($event.currentTarget.value)">
+            <option value="" :hidden="Boolean(pickerAgentId())" :selected="!pickerAgentId()" disabled>Kiro default</option>
+            <option value="" :hidden="!pickerAgentUnavailable()" :selected="pickerAgentUnavailable()" disabled>Agent unavailable</option>
+            <template :for="agent in pickerAgents()" :key="agent.id">
+              <option :value="agent.id" :selected="agent.id === pickerAgentId()" :title="agent.description || null" :text="agent.label"></option>
+            </template>
+          </select>
+          <span class="absolute end-2 top-1/2 size-3 pointer-events-none -translate-y-1/2 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+        </div>
+      </fieldset>
+      <fieldset data-draft-model-reasoning :hidden="!pickerOptionModel()?.reasoningEfforts.length">
+        <legend>Reasoning</legend>
+        <div data-draft-model-reasoning-choices>
+          <button type="button" :aria-pressed="String(pickerUsesDefaultEffort())" @click="chooseDefaultEffort()" :text="pickerOptionModel()?.defaultReasoningEffort ? 'Default · ' + pickerEffortLabel(pickerOptionModel().defaultReasoningEffort) : 'Provider default'"></button>
+          <template :for="effort in pickerEfforts()" :key="effort">
+            <button type="button" :aria-pressed="String(draftEffort() === effort)" @click="draftEffort.set(effort)" :text="pickerEffortLabel(effort)"></button>
+          </template>
+        </div>
+      </fieldset>
+      <fieldset data-draft-model-speed :hidden="!pickerOptionModel()?.speedTiers.length">
+        <legend>Speed</legend>
+        <button type="button" :aria-pressed="String(draftSpeed() === '')" @click="draftSpeed.set('')">Provider default</button>
+        <template :for="tier in pickerOptionModel()?.speedTiers || []" :key="tier.id">
+          <button type="button" :aria-pressed="String(draftSpeed() === tier.id)" @click="draftSpeed.set(tier.id)" :text="tier.name"></button>
+        </template>
+      </fieldset>
+    </section>
+    <footer data-draft-model-footer>
+      <button type="button" :hidden="!canCompose" data-model-permissions @click="permissionsFromModelPicker">Permissions</button>
+      <button type="button" @click="closeDraftPicker">Done</button>
+    </footer>
+  </div>
+</dialog>

@@ -1,0 +1,44 @@
+{{-- Agents from other apps that may use this profile's threads. Nothing can until someone approves it. --}}
+@if(canChangePermissions && profileSettingsId)
+  <div data-outside-agents class="mt-8">
+    <h4 class="font-medium text-[13px]">Agents from other apps</h4>
+    <p class="mb-3 mt-1 text-neutral-600 text-xs dark:text-neutral-300">An agent you run outside Buddy can read the threads in one profile, and message them if you allow it. You approve each one in your browser. Reading includes everything written in that profile's threads.</p>
+    <p role="alert" hidden :hidden="!outsideAgentsError()" :text="outsideAgentsError()" class="mb-3 text-red-700 text-xs dark:text-red-300"></p>
+    <p role="status" hidden :hidden="!outsideAgentsStatus()" :text="outsideAgentsStatus()" class="mb-3 text-xs"></p>
+    <label for="outside-agent-address" class="font-medium text-[13px]">Add this MCP server to the agent</label>
+    <div class="flex flex-wrap gap-2 items-start mt-1">
+      <input id="outside-agent-address" ref="outsideAgentAddressBox" :value="outsideAgents().address" readonly aria-describedby="outside-agent-address-help" class="flex-1 px-3 min-h-11 min-w-0 text-xs bg-neutral-50 dark:bg-neutral-950 border border-black/15 rounded-md dark:border-white/20">
+      <button type="button" @click="copyOutsideAgentAddress" class="px-3 min-h-11 text-[12px] border border-black/15 rounded-lg dark:border-white/20">Copy address</button>
+    </div>
+    <p id="outside-agent-address-help" class="mb-4 mt-2 text-neutral-600 text-xs dark:text-neutral-300">Its sign-in opens a Buddy page where you choose a profile and what it may do.</p>
+    <ul data-outside-agent-list aria-label="Agents that can use this profile" hidden :hidden="!outsideAgents().agents.length" class="grid gap-2 mb-4 p-0 list-none">
+      <template :for="agent in outsideAgents().agents" :key="agent.id">
+        <li class="flex gap-3 items-center p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+          <div class="flex-1 min-w-0">
+            <p class="break-words font-medium text-[13px]" :text="agent.name"></p>
+            <p class="break-words text-[12px] text-neutral-600 dark:text-neutral-300" :text="outsideAgentUse(agent)"></p>
+          </div>
+          <button type="button" class="px-3 min-h-11 text-[12px] text-red-700 dark:text-red-300" :aria-label="'Revoke access for ' + agent.name" :disabled="outsideAgentsBusy()" @click="revokeOutsideAgent(agent)">Revoke</button>
+        </li>
+      </template>
+    </ul>
+    <form data-outside-agent-code hidden :hidden="!outsideAgents().reachable" @submit.prevent="createAgentCode" class="grid gap-2">
+      <label for="outside-agent-access" class="font-medium text-[13px]">Approve from another computer</label>
+      <select id="outside-agent-access" aria-describedby="outside-agent-access-help" :value="outsideAgentAccess()" @change="outsideAgentAccess.set($event.currentTarget.value)" class="px-3 min-h-11 min-w-0 text-[13px] bg-transparent border border-black/15 rounded-md dark:border-white/20">
+        @foreach(outsideAgentLevels as level)
+          <option value="{{ level.value }}">{{ level.label }}</option>
+        @endforeach
+      </select>
+      <p id="outside-agent-access-help" class="text-neutral-600 text-xs dark:text-neutral-300">The code lets one agent use {{ profileSettingsName }}. Read only cannot change anything. The other choices let it message, rename, and start threads, up to that permission mode.</p>
+      <label class="flex gap-2 items-start text-xs">
+        <input type="checkbox" :checked="outsideAgentWebhooks()" @change="outsideAgentWebhooks.set($event.currentTarget.checked)" class="shrink-0 mt-0.5 size-4">
+        <span>Also let it send news to a web address it chooses. Thread titles, project names, links, and what happened leave this computer. Messages in the threads do not.</span>
+      </label>
+      <div class="flex flex-wrap gap-3 items-center">
+        <button type="submit" :disabled="outsideAgentsBusy()" class="px-3 min-h-11 font-medium text-xs hover:bg-black/5 dark:hover:bg-white/10 border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Create code</button>
+        <code data-agent-code :text="outsideAgentCode()" class="text-[13px] tracking-widest"></code>
+      </div>
+      <p hidden :hidden="!outsideAgentCode()" class="text-neutral-600 text-xs dark:text-neutral-300">Enter it on the sign-in page. It works once and expires after five minutes.</p>
+    </form>
+  </div>
+@endif

@@ -1,0 +1,27 @@
+<dialog id="thread-permissions" ref="permissionDialogBox" data-permission-dialog aria-labelledby="thread-permissions-title" @cancel.prevent="closePermissionDialog" @click.self="closePermissionDialog" @close="finishPermissionDialog" class="overflow-auto mb-0 mt-auto mx-auto p-0 sm:m-auto max-h-[85dvh] max-w-full w-full sm:max-w-[28rem] text-neutral-900 dark:text-neutral-100 bg-white backdrop:bg-black/45 dark:bg-neutral-900 border border-black/15 rounded-t-2xl sm:rounded-2xl dark:border-white/20 shadow-xl">
+  <div class="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <div class="flex gap-3 items-center justify-between mb-3">
+      <h2 id="thread-permissions-title" class="font-semibold text-sm">Permissions</h2>
+      <button type="button" @click="closePermissionDialog" aria-label="Close permissions" autofocus class="harness-icon-button">
+        <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+      </button>
+    </div>
+    <p :hidden="canChangePermissions" class="mb-2 text-neutral-600 text-xs dark:text-neutral-300">Change permissions on the Buddy host.</p>
+    <p :hidden="!showPermissionBusyNotice()" class="mb-2 text-neutral-600 text-xs dark:text-neutral-300">Finish the current turn before changing permissions.</p>
+    <p :hidden="!permissionCeiling" :text="permissionCeilingLabel()" class="mb-2 text-neutral-600 text-xs dark:text-neutral-300"></p>
+    <ul aria-label="Permission modes" class="grid gap-1">
+      <li :for="option in permissionChoices()" :key="option.mode">
+        <button type="button" :data-permission-option="option.mode" :aria-pressed="String(currentPermissionMode() === option.mode)" :disabled="option.disabled" :aria-label="option.label" :aria-describedby="'permission-description-' + option.mode" @click="choosePermissionMode(option.mode)" class="grid gap-x-3 grid-cols-[minmax(0,1fr)_auto] items-start px-3 py-2 w-full text-start hover:bg-black/5 dark:hover:bg-white/10 border border-transparent rounded-lg aria-pressed:border-black/15 dark:aria-pressed:border-white/25 disabled:opacity-60">
+          <span class="font-medium text-sm" :text="option.label"></span>
+          <span class="size-4 i-hugeicons-tick-02" aria-hidden="true" :hidden="currentPermissionMode() !== option.mode"></span>
+          <span :id="'permission-description-' + option.mode" class="col-span-full text-neutral-600 text-xs dark:text-neutral-300">
+            <span :text="option.detail"></span>
+            <span class="block" :hidden="!option.note" :text="option.note"></span>
+          </span>
+        </button>
+      </li>
+    </ul>
+    <button type="button" :hidden="!showDraftPermissionReset()" @click="clearDraftPermissionMode" class="mt-2 px-3 min-h-9 text-xs border border-black/10 rounded-md dark:border-white/20">Use the default for this draft</button>
+    <p role="alert" :hidden="!permissionError()" :text="permissionError()" class="mt-2 text-red-700 text-xs dark:text-red-300"></p>
+  </div>
+</dialog>

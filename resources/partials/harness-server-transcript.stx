@@ -1,0 +1,397 @@
+@foreach(settledTurns as turn)
+  <article stx-hydrate="visible" class="mb-5" data-turn="{{ turn.id }}" id="turn-{{ turn.id }}">
+    @if(turn.providerSwitch)
+      <p data-provider-switch class="mb-3 px-2 text-center text-neutral-600 text-xs dark:text-neutral-300">
+        <span class="font-medium">{{ turn.providerSwitch.title }}</span>
+        @if(turn.providerSwitch.fromHtml)
+          <span class="mt-1 flex flex-wrap justify-center gap-x-1.5 gap-y-0.5 [overflow-wrap:anywhere]">
+            <span data-handoff-source class="min-w-0 max-w-full">{!! turn.providerSwitch.fromHtml !!}</span>
+            <span class="inline-flex min-w-0 max-w-full items-baseline gap-1.5">
+              <span aria-hidden="true" class="shrink-0">→</span><span class="sr-only"> to </span>
+              <span data-handoff-target class="min-w-0">{!! turn.providerSwitch.toHtml !!}</span>
+            </span>
+          </span>
+        @endif
+      </p>
+    @endif
+    @if(turn.restartedFromTurnId)<details data-restart-continuation class="mb-4 max-w-prose rounded-lg border border-black/10 text-xs text-neutral-600 dark:border-white/15 dark:text-neutral-300">
+      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Buddy continued after restart</summary>
+      <p class="whitespace-pre-wrap break-words px-3 pb-3">{{ turn.prompt }}</p>
+    </details>@endif
+    @if(turn.modelChangeHtml)<p data-model-change class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Switched to {!! turn.modelChangeHtml !!}</p>@endif
+    @if(turn.freshContext)<p data-fresh-context class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">New session</p>@endif
+    @if(turn.movedToWorktree)<p data-moved-to-worktree class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Moved to a new worktree</p>@endif
+    @if(turn.nativeContinuationHref)
+      <p data-native-continuation class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">
+        The agent continued after a <a href="{{ turn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.
+      </p>
+    @endif
+    @if(!turn.automaticCompaction && !turn.restartedFromTurnId && !turn.nativeContinuationHref)<div class="sr-only">You</div>@endif
+    @if(turn.automaticCompaction)<p data-automatic-compaction class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Buddy</p>@endif
+    @if(!turn.restartedFromTurnId && !turn.nativeContinuationHref)
+      <div data-user-prompt @if(!turn.prompt)hidden@endif @if(turn.originalPrompt)data-original-prompt="{{ turn.originalPrompt }}"@endif class="mb-4 ms-auto px-3 py-2 max-w-[90%] w-fit rounded-xl whitespace-pre-wrap break-words text-sm leading-5">@if(turn.promptHtml)<div class="transcript-markdown" data-linked-user-prompt>{!! turn.promptHtml !!}</div>@else{{ turn.prompt }}@endif</div>
+    @endif
+    @foreach((turn.citations || []) as citation)
+      <details data-sent-citation class="mb-3 ms-auto px-2 py-1 max-w-[90%] w-fit text-xs bg-neutral-100 dark:bg-neutral-800 border border-black/10 rounded-lg dark:border-white/15">
+        <summary class="px-1 py-2 font-medium cursor-pointer">Assistant quote</summary>
+        <blockquote class="overflow-auto px-2 py-1 max-h-56 break-words whitespace-pre-wrap border-neutral-400 border-s-2 dark:border-neutral-500" tabindex="0">{!! citation.text !!}</blockquote>
+        @if(citation.comment)
+          <p data-citation-comment class="pt-2 px-2 break-words whitespace-pre-wrap">{!! citation.comment !!}</p>
+        @endif
+        <a href="{{ citation.href }}" class="inline-block px-2 py-2 underline underline-offset-2">View source response</a>
+      </details>
+    @endforeach
+    @foreach(turn.terminalExcerpts as excerpt)
+      <details data-sent-terminal-excerpt>
+        <summary>{{ excerpt.label }}</summary>
+        <pre tabindex="0" aria-label="Captured terminal output">{{ excerpt.text }}</pre>
+      </details>
+    @endforeach
+    @if(turn.prompt && !turn.automaticCompaction && !turn.restartedFromTurnId)
+      @include('../partials/harness-prompt-link-buttons')
+    @endif
+    @if(turn.attachments.length)
+      <ul aria-label="Message attachments" class="flex flex-wrap gap-2 justify-end mb-4">
+        @foreach(turn.attachments as file)
+          <li class="max-w-full min-w-0">
+            @if(file.image)
+              <button type="button" data-preview-sent-image="{{ file.id }}" @click="openSentImage" class="flex gap-2 items-center p-1.5 max-w-full text-[12px] border border-black/15 rounded-lg dark:border-white/20">
+                <img src="/composer-attachments/{{ file.id }}?session={{ activeSession.id }}&amp;preview=1" loading="lazy" width="32" height="32" alt="" class="object-cover shrink-0 size-8 rounded">
+                <span class="sr-only">Preview </span><span data-attachment-name class="truncate">{{ file.nameHtml }}</span>
+              </button>
+            @else
+            <a data-sent-attachment href="/composer-attachments/{{ file.id }}?session={{ activeSession.id }}" download class="flex items-center gap-2 px-2 min-h-8 text-[12px] border border-black/15 rounded-lg dark:border-white/20">
+              <span class="shrink-0 size-4 i-hugeicons-attachment-01" aria-hidden="true"></span><span class="truncate">{{ file.nameHtml }}</span>
+            </a>
+            @endif
+          </li>
+        @endforeach
+      </ul>
+    @endif
+    @if(turn.hasNativeRewindCursor)
+    <div hidden :hidden="!canEditEarlierPrompt({{ turn.id }})" class="mb-3 flex justify-end">
+      <button type="button" data-edit-earlier-prompt @click="openRewindDialog({{ turn.id }}, $event)" :disabled="Boolean(conversationRewind()) || !sessionOnline()" class="flex gap-1.5 items-center px-2 min-h-8 text-neutral-600 text-xs hover:bg-black/5 rounded-md dark:text-neutral-300 dark:hover:bg-white/10">
+        <span class="size-4 i-hugeicons-pencil-edit-01" aria-hidden="true"></span>Edit from here
+      </button>
+    </div>
+    @endif
+    @foreach(turn.steered as message)
+      <div data-steered-message class="mb-3 ps-3 border-blue-500/40 border-s-2">
+        <div class="mb-1 font-medium text-[12px] text-neutral-600 dark:text-neutral-400">You followed up</div>
+        <div data-steering-text class="break-words text-[13px] whitespace-pre-wrap">{{ message.text }}</div>
+        @foreach(message.terminalExcerpts as excerpt)
+          <details data-sent-terminal-excerpt>
+        <summary>{{ excerpt.label }}</summary>
+        <pre tabindex="0" aria-label="Captured terminal output">{{ excerpt.text }}</pre>
+      </details>
+        @endforeach
+      </div>
+    @endforeach
+    {{--
+      What the agent ran, before what it said. These were in the log from
+      the start and rendered nowhere, so the transcript showed a reply
+      with no evidence behind it.
+    --}}
+    <div data-tools>
+    @foreach(turn.toolCalls as call)
+      <div class="flex gap-[6px] items-center mb-1 text-[12px]" data-tool-call="{{ call.callId }}" @if(call.parentCallId)data-parent-tool-call="{{ call.parentCallId }}"@endif data-tool-state="{{ call.state }}">
+        <span class="tool-dot" aria-hidden="true"></span>
+        @if(call.parentCallId)<span class="text-neutral-600 dark:text-neutral-400">Subagent</span>@endif
+        <span class="font-mono opacity-70">{{ call.name }}</span>
+        @if(call.detailHtml)<code data-tool-detail title="{!! call.detailTitle !!}">{!! call.detailHtml !!}</code>@endif
+        <span data-tool-failure class="text-neutral-600 dark:text-neutral-300">Failed</span>
+        <span data-tool-interrupted class="text-neutral-600 dark:text-neutral-300">Interrupted</span>
+      </div>
+    @endforeach
+    </div>
+    <template :for="app in mcpApps({{ turn.id }})" :key="app.id">
+      @include('../partials/harness-mcp-app')
+    </template>
+    <template :for="agent in subagentCards({{ turn.id }})" :key="subagentKey(agent)">
+      @include('../partials/harness-subagent-card')
+    </template>
+    <template :for="reply in unmatchedSubagentReplies({{ turn.id }})" :key="reply.parentCallId">
+      @include('../partials/harness-subagent-reply')
+    </template>
+    @foreach(turn.inputRequests as request)
+      <div data-question-activity class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-400">
+        @if(request.title)<span class="mr-1 break-words font-medium">{{ request.title }}</span>@endif
+        {{ request.outcome === 'answered' ? 'Question answered' : request.outcome === 'declined' ? 'Question declined' : 'Question interrupted' }}
+        @foreach(request.attachments as file)
+          <a class="block break-words underline" href="/s/{{ activeSession.id }}/question-attachments/{{ file.id }}" download>{!! file.nameHtml !!}</a>
+        @endforeach
+      </div>
+    @endforeach
+    @if(turn.response)<div class="mb-1 font-medium text-[12px] opacity-50">Agent</div>@endif
+    <div class="transcript-markdown" data-response data-ssr-response="{{ turn.id }}"></div>
+    @if(turn.approvals?.length)
+      @foreach(turn.approvals as item)
+        <div class="mb-3">
+          <p data-approval-outcome class="flex flex-wrap gap-x-2 items-baseline break-words text-neutral-600 text-xs dark:text-neutral-300">
+            <span class="font-medium">{{ item.toolName }}</span>
+            <span>{{ item.outcome || 'Request expired' }}</span>
+          </p>
+          @if(item.detail)
+            <code class="block mt-1 break-words text-neutral-600 text-[11px] whitespace-pre-wrap dark:text-neutral-300 [overflow-wrap:anywhere]">{{ item.detail }}</code>
+          @endif
+        </div>
+      @endforeach
+    @endif
+    @if(turn.status === 'interrupted')<p data-turn-interrupted class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Response interrupted</p>@endif
+    @if(turn.reviewRepositories.length)
+    <template :for="reviewTurn in [{{ turn.id }}]" :key="reviewTurn">
+      @includeWhen(activeSession, '../partials/harness-turn-file-summary')
+    </template>
+    <button type="button" data-open-turn-diff aria-controls="harness-changes" :data-turn-file-review="turnDiffs()[{{ turn.id }}]?.length ? String({{ turn.id }}) : ''"
+      :hidden="!canOpenTurnDiff({{ turn.id }})" :aria-expanded="diffOpen() && diffReviewMode() === 'turn' && diffTurn() === String({{ turn.id }}) ? 'true' : 'false'"
+      @click="openTurnDiff({{ turn.id }}, $event)" class="harness-response-action">
+      <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
+    </button>
+    @endif
+    @if(turn.response)
+      <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ turn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" class="harness-response-action">@include('../partials/harness-copy-response')</button>
+      <button type="button" data-read-aloud-trigger @click="toggleReadAloud({{ turn.id }})" hidden :hidden="!readAloudSupported()" :aria-pressed="readingReply() === replyAddress({{ turn.id }}) ? 'true' : 'false'" title="Read this reply aloud" class="harness-response-action"><span class="inline-block size-4" :class="readingReply() === replyAddress({{ turn.id }}) ? 'i-hugeicons-stop' : 'i-hugeicons-volume-high'" aria-hidden="true"></span><span :text="readingReply() === replyAddress({{ turn.id }}) ? 'Stop reading' : 'Read aloud'">Read aloud</span></button>
+    @endif
+    @if(turn.status === 'complete' && turn.response)
+      <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
+        @click="forkResponse({{ turn.id }})" :disabled="forkingResponseId() !== 0" @if(!turn.forkable || (initialFork && initialFork.state !== 'ready') || initialNavigation.archivedAt)hidden@endif :hidden="!canForkResponse({{ turn.id }})" class="harness-response-action"><span class="inline-block size-4 i-hugeicons-git-branch" aria-hidden="true"></span>
+          <span>Fork</span>
+      </button>
+    @endif
+    {{--
+      Undo this turn. Only offered where a snapshot exists: a workspace
+      that is not a repository has nothing to revert to, and a disabled
+      button that never explains itself is worse than no button.
+    --}}
+    @if(turn.checkpointId)
+      <button
+        type="button"
+        data-revert="{{ turn.checkpointId }}"
+        class="mt-2 px-2 py-[2px] text-[11px] border border-black/10 rounded-[6px] dark:border-white/15 opacity-60 hover:opacity-100"
+        :hidden="uiBusy()"
+        :disabled="Boolean(revertingId()) || !sessionOnline()"
+        :text="revertingId() === {{ turn.checkpointId }} ? 'Reverting…' : 'Revert this turn'"
+        @click="revertTurn({{ turn.id }})"
+      >Revert this turn</button>
+    @endif
+    @if(turn.contextCompacted)
+      <div data-context-compacted>
+        @if(turn.contextCompaction?.summary)
+          <details>
+            <summary>
+              <span>Context compacted</span>
+              <span data-compaction-counts>{{ turn.compactionCounts }}</span>
+              <span class="i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+            </summary>
+            <div data-compaction-summary>{!! turn.compactionSummaryHtml !!}</div>
+          </details>
+        @else
+          <p>Context compacted</p>
+        @endif
+      </div>
+    @endif
+  </article>
+  @if(initialFork && initialFork.sourceTurnId === turn.id)
+    @include('../partials/harness-fork-lineage')
+  @endif
+@endforeach
+
+@if(liveTurn)
+  <article class="mb-5" data-turn="{{ liveTurn.id }}" id="turn-{{ liveTurn.id }}" data-live
+    :data-response-pending="uiBusy() && runningTurnId() === {{ liveTurn.id }} ? 'true' : null">
+    @if(liveTurn.providerSwitch)
+      <p data-provider-switch class="mb-3 px-2 text-center text-neutral-600 text-xs dark:text-neutral-300">
+        <span class="font-medium">{{ liveTurn.providerSwitch.title }}</span>
+        @if(liveTurn.providerSwitch.fromHtml)
+          <span class="mt-1 flex flex-wrap justify-center gap-x-1.5 gap-y-0.5 [overflow-wrap:anywhere]">
+            <span data-handoff-source class="min-w-0 max-w-full">{!! liveTurn.providerSwitch.fromHtml !!}</span>
+            <span class="inline-flex min-w-0 max-w-full items-baseline gap-1.5">
+              <span aria-hidden="true" class="shrink-0">→</span><span class="sr-only"> to </span>
+              <span data-handoff-target class="min-w-0">{!! liveTurn.providerSwitch.toHtml !!}</span>
+            </span>
+          </span>
+        @endif
+      </p>
+    @endif
+    @if(liveTurn.restartedFromTurnId)<details data-restart-continuation class="mb-4 max-w-prose rounded-lg border border-black/10 text-xs text-neutral-600 dark:border-white/15 dark:text-neutral-300">
+      <summary class="min-h-11 cursor-pointer px-3 py-3 font-medium">Buddy continued after restart</summary>
+      <p class="whitespace-pre-wrap break-words px-3 pb-3">{{ liveTurn.prompt }}</p>
+    </details>@endif
+    @if(liveTurn.modelChangeHtml)<p data-model-change class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Switched to {!! liveTurn.modelChangeHtml !!}</p>@endif
+    @if(liveTurn.freshContext)<p data-fresh-context class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">New session</p>@endif
+    @if(liveTurn.movedToWorktree)<p data-moved-to-worktree class="mb-3 text-center text-neutral-600 text-xs dark:text-neutral-300">Moved to a new worktree</p>@endif
+    @if(liveTurn.nativeContinuationHref)
+      <p data-native-continuation class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">
+        The agent continued after a <a href="{{ liveTurn.nativeContinuationHref }}" class="underline underline-offset-2">subagent finished</a>.
+      </p>
+    @endif
+    @if(!liveTurn.automaticCompaction && !liveTurn.restartedFromTurnId && !liveTurn.nativeContinuationHref)<div class="sr-only">You</div>@endif
+    @if(liveTurn.automaticCompaction)<p data-automatic-compaction class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Buddy</p>@endif
+    @if(!liveTurn.restartedFromTurnId && !liveTurn.nativeContinuationHref)
+      <div data-user-prompt @if(!liveTurn.prompt)hidden@endif @if(liveTurn.originalPrompt)data-original-prompt="{{ liveTurn.originalPrompt }}"@endif class="mb-4 ms-auto px-3 py-2 max-w-[90%] w-fit rounded-xl whitespace-pre-wrap break-words text-sm leading-5">@if(liveTurn.promptHtml)<div class="transcript-markdown" data-linked-user-prompt>{!! liveTurn.promptHtml !!}</div>@else{{ liveTurn.prompt }}@endif</div>
+    @endif
+    @foreach((liveTurn.citations || []) as citation)
+      <details data-sent-citation class="mb-3 ms-auto px-2 py-1 max-w-[90%] w-fit text-xs bg-neutral-100 dark:bg-neutral-800 border border-black/10 rounded-lg dark:border-white/15">
+        <summary class="px-1 py-2 font-medium cursor-pointer">Assistant quote</summary>
+        <blockquote class="overflow-auto px-2 py-1 max-h-56 break-words whitespace-pre-wrap border-neutral-400 border-s-2 dark:border-neutral-500" tabindex="0">{!! citation.text !!}</blockquote>
+        @if(citation.comment)
+          <p data-citation-comment class="pt-2 px-2 break-words whitespace-pre-wrap">{!! citation.comment !!}</p>
+        @endif
+        <a href="{{ citation.href }}" class="inline-block px-2 py-2 underline underline-offset-2">View source response</a>
+      </details>
+    @endforeach
+    @foreach(liveTurn.terminalExcerpts as excerpt)
+      <details data-sent-terminal-excerpt>
+        <summary>{{ excerpt.label }}</summary>
+        <pre tabindex="0" aria-label="Captured terminal output">{{ excerpt.text }}</pre>
+      </details>
+    @endforeach
+    @if(liveTurn.prompt && !liveTurn.automaticCompaction && !liveTurn.restartedFromTurnId)
+      @include('../partials/harness-prompt-link-buttons')
+    @endif
+    @if(liveTurn.attachments.length)
+      <ul aria-label="Message attachments" class="flex flex-wrap gap-2 justify-end mb-4">
+        @foreach(liveTurn.attachments as file)
+          <li class="max-w-full min-w-0">
+            @if(file.image)
+              <button type="button" data-preview-sent-image="{{ file.id }}" @click="openSentImage" class="flex gap-2 items-center p-1.5 max-w-full text-[12px] border border-black/15 rounded-lg dark:border-white/20">
+                <img src="/composer-attachments/{{ file.id }}?session={{ activeSession.id }}&amp;preview=1" loading="lazy" width="32" height="32" alt="" class="object-cover shrink-0 size-8 rounded">
+                <span class="sr-only">Preview </span><span data-attachment-name class="truncate">{{ file.nameHtml }}</span>
+              </button>
+            @else
+            <a data-sent-attachment href="/composer-attachments/{{ file.id }}?session={{ activeSession.id }}" download class="flex items-center gap-2 px-2 min-h-8 text-[12px] border border-black/15 rounded-lg dark:border-white/20">
+              <span class="shrink-0 size-4 i-hugeicons-attachment-01" aria-hidden="true"></span><span class="truncate">{{ file.nameHtml }}</span>
+            </a>
+            @endif
+          </li>
+        @endforeach
+      </ul>
+    @endif
+    <div hidden :hidden="!canEditEarlierPrompt({{ liveTurn.id }})" class="mb-3 flex justify-end">
+      <button type="button" data-edit-earlier-prompt @click="openRewindDialog({{ liveTurn.id }}, $event)" :disabled="Boolean(conversationRewind()) || !sessionOnline()" class="flex gap-1.5 items-center px-2 min-h-8 text-neutral-600 text-xs hover:bg-black/5 rounded-md dark:text-neutral-300 dark:hover:bg-white/10">
+        <span class="size-4 i-hugeicons-pencil-edit-01" aria-hidden="true"></span>Edit from here
+      </button>
+    </div>
+    <div data-steering-history>
+      @foreach(liveTurn.steered as message)
+        <div data-steered-message class="mb-3 ps-3 border-blue-500/40 border-s-2">
+          <div class="mb-1 font-medium text-[12px] text-neutral-600 dark:text-neutral-400">You followed up</div>
+          <div data-steering-text class="break-words text-[13px] whitespace-pre-wrap">{{ message.text }}</div>
+          @foreach(message.terminalExcerpts as excerpt)
+            <details data-sent-terminal-excerpt>
+        <summary>{{ excerpt.label }}</summary>
+        <pre tabindex="0" aria-label="Captured terminal output">{{ excerpt.text }}</pre>
+      </details>
+          @endforeach
+        </div>
+      @endforeach
+    </div>
+    <div data-tools>
+    {{--
+      The static state is the SSR truth; the binding overlays what
+      finished after this page rendered. Tools finish out of order, so
+      every row reads the result map by its own id.
+    --}}
+    @foreach(liveTurn.toolCalls as call)
+      <div class="flex gap-[6px] items-center mb-1 text-[12px]" data-tool-call="{{ call.callId }}" @if(call.parentCallId)data-parent-tool-call="{{ call.parentCallId }}"@endif data-tool-state="{{ call.state }}" :data-tool-state="toolResult({{ liveTurn.id }}, {{ JSON.stringify(call.callId) }}, ssrInterrupted() && '{{ call.state }}' === 'running' ? 'interrupted' : '{{ call.state }}')">
+        <span class="tool-dot" aria-hidden="true"></span>
+        @if(call.parentCallId)<span class="text-neutral-600 dark:text-neutral-400">Subagent</span>@endif
+        <span class="font-mono opacity-70">{{ call.name }}</span>
+        @if(call.detailHtml)<code data-tool-detail title="{!! call.detailTitle !!}">{!! call.detailHtml !!}</code>@endif
+        <span data-tool-failure class="text-neutral-600 dark:text-neutral-300">Failed</span>
+        <span data-tool-interrupted class="text-neutral-600 dark:text-neutral-300">Interrupted</span>
+      </div>
+    @endforeach
+    {{-- Tools this turn starts after page load render here, after the server-drawn rows. --}}
+    <template :for="call in ssrTools" :key="call.callId">
+      <div class="flex gap-[6px] items-center mb-1 text-[12px]" :data-tool-call="call.callId" :data-parent-tool-call="call.parentCallId" :data-tool-state="toolResult({{ liveTurn.id }}, call.callId, ssrInterrupted() ? 'interrupted' : 'running')">
+        <span class="tool-dot" aria-hidden="true"></span>
+        <span :hidden="!call.parentCallId" class="text-neutral-600 dark:text-neutral-400">Subagent</span>
+        <span class="font-mono opacity-70" :text="call.name"></span>
+        <code data-tool-detail hidden :hidden="!call.detail" :title="call.detail" :text="call.detail"></code>
+        <span data-tool-failure class="text-neutral-600 dark:text-neutral-300">Failed</span>
+        <span data-tool-interrupted class="text-neutral-600 dark:text-neutral-300">Interrupted</span>
+      </div>
+    </template>
+    </div>
+    <template :for="app in mcpApps({{ liveTurn.id }})" :key="app.id">
+      @include('../partials/harness-mcp-app')
+    </template>
+    <template :for="agent in subagentCards({{ liveTurn.id }})" :key="subagentKey(agent)">
+      @include('../partials/harness-subagent-card')
+    </template>
+    <template :for="reply in unmatchedSubagentReplies({{ liveTurn.id }})" :key="reply.parentCallId">
+      @include('../partials/harness-subagent-reply')
+    </template>
+    <template :for="request in ssrInputActivity()" :key="request.requestId">
+      <div data-question-activity :data-question-request="request.requestId" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-400">
+        <span :hidden="!request.title" class="mr-1 break-words font-medium" :text="request.title"></span>
+        <span :text="questionActivityLabel(request.outcome)"></span>
+      </div>
+    </template>
+    <div data-agent-label @if(!liveTurn.response && sessionState !== 'running')hidden@endif
+      :hidden="!ssrHasResponse() && (runningTurnId() !== {{ liveTurn.id }} || uiState() !== 'running' || waitingForProjectSetup())"
+      class="mb-1 font-medium text-[12px] opacity-50">Agent</div>
+    <div data-thinking class="thinking-dots" @if(sessionState !== 'running' || initialHasResponse)hidden@endif :hidden="ssrHasResponse() || uiState() !== 'running' || runningTurnId() !== {{ liveTurn.id }} || waitingForProjectSetup()" aria-label="Waiting for the agent"><span></span><span></span><span></span></div>
+    <p data-zen-working class="mb-2 text-neutral-600 text-xs dark:text-neutral-300">Working…</p>
+    <div class="transcript-markdown" data-response data-live-response data-ssr-response="{{ liveTurn.id }}"></div>
+    @if(liveTurn.approvals?.length)
+      <noscript>
+        @foreach(liveTurn.approvals as item)
+          <p>{{ item.toolName }} · {{ item.outcome || 'Waiting for approval' }}</p>
+        @endforeach
+      </noscript>
+    @endif
+    <template :for="approval in approvalRows({{ liveTurn.id }})" :key="approval.approvalId">
+      @include('../partials/harness-approval-activity')
+    </template>
+    <p data-turn-interrupted @if(!initialInterrupted)hidden@endif :hidden="!ssrInterrupted()" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Response interrupted</p>
+    <template :for="reviewTurn in [{{ liveTurn.id }}]" :key="reviewTurn">
+      @includeWhen(activeSession, '../partials/harness-turn-file-summary')
+    </template>
+    <button type="button" data-open-turn-diff aria-controls="harness-changes" :data-turn-file-review="turnDiffs()[{{ liveTurn.id }}]?.length ? String({{ liveTurn.id }}) : ''"
+      @if(!liveTurn.reviewRepositories.length)hidden@endif :hidden="!canOpenTurnDiff({{ liveTurn.id }})" :aria-expanded="diffOpen() && diffReviewMode() === 'turn' && diffTurn() === String({{ liveTurn.id }}) ? 'true' : 'false'"
+      @click="openTurnDiff({{ liveTurn.id }}, $event)" class="harness-response-action">
+      <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
+    </button>
+    <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ liveTurn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!ssrHasResponse() || turnRunning({{ liveTurn.id }})" class="harness-response-action">@include('../partials/harness-copy-response')</button>
+    <button type="button" data-read-aloud-trigger @click="toggleReadAloud({{ liveTurn.id }})" hidden :hidden="!readAloudSupported() || !ssrHasResponse() || turnRunning({{ liveTurn.id }})" :aria-pressed="readingReply() === replyAddress({{ liveTurn.id }}) ? 'true' : 'false'" title="Read this reply aloud" class="harness-response-action"><span class="inline-block size-4" :class="readingReply() === replyAddress({{ liveTurn.id }}) ? 'i-hugeicons-stop' : 'i-hugeicons-volume-high'" aria-hidden="true"></span><span :text="readingReply() === replyAddress({{ liveTurn.id }}) ? 'Stop reading' : 'Read aloud'">Read aloud</span></button>
+      <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
+        @click="forkResponse({{ liveTurn.id }})" :disabled="forkingResponseId() !== 0"
+        @if(!liveTurn.forkable || (initialFork && initialFork.state !== 'ready') || initialNavigation.archivedAt)hidden@endif :hidden="!canForkResponse({{ liveTurn.id }})" class="harness-response-action"><span class="inline-block size-4 i-hugeicons-git-branch" aria-hidden="true"></span>
+          <span>Fork</span>
+      </button>
+    {{--
+      The newest turn is the one people most want to undo, and it was the
+      only one without the button because it is not in `settledTurns`.
+      Hidden while it is still running — the reducer refuses a revert
+      mid-turn anyway, since restoring files under a working agent leaves
+      it editing a tree that changed for reasons it cannot see.
+    --}}
+    @if(liveTurn.checkpointId)
+      <button
+        type="button"
+        data-revert="{{ liveTurn.checkpointId }}"
+        class="mt-2 px-2 py-[2px] text-[11px] border border-black/10 rounded-[6px] dark:border-white/15 opacity-60 hover:opacity-100"
+        :hidden="uiBusy()"
+        :disabled="Boolean(revertingId()) || !sessionOnline()"
+        :text="revertingId() === {{ liveTurn.checkpointId }} ? 'Reverting…' : 'Revert this turn'"
+        @click="revertTurn({{ liveTurn.id }})"
+      >Revert this turn</button>
+    @endif
+    <div data-context-compacted @if(!liveTurn.contextCompacted)hidden@endif :hidden="ssrCompactedTurn() !== {{ liveTurn.id }}">
+      <p @if(liveTurn.contextCompaction?.summary)hidden@endif :hidden="Boolean(ssrCompaction()?.summary)">Context compacted</p>
+      <details @if(!liveTurn.contextCompaction?.summary)hidden@endif :hidden="!ssrCompaction()?.summary">
+        <summary>
+          <span>Context compacted</span>
+          <span data-compaction-counts :text="compactionCounts(ssrCompaction())">{{ liveTurn.compactionCounts }}</span>
+          <span class="i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+        </summary>
+        <div data-compaction-summary :text="ssrCompaction()?.summary">{!! liveTurn.compactionSummaryHtml !!}</div>
+      </details>
+    </div>
+  </article>
+  @if(initialFork && initialFork.sourceTurnId === liveTurn.id)
+    @include('../partials/harness-fork-lineage')
+  @endif
+@endif

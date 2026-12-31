@@ -1,0 +1,46 @@
+export interface CommandConfig {
+  /** The command file name (without .ts extension) */
+  file: string
+  /** Whether the command is enabled */
+  enabled?: boolean
+  /** Command aliases */
+  aliases?: string[]
+}
+
+export type CommandRegistry = Record<string, string | CommandConfig>
+
+/**
+ * The application's command registry.
+ *
+ * Commands listed here will be auto-loaded by the CLI.
+ * You can use a simple string (file name) or a config object for more control.
+ *
+ * @example
+ * // Simple registration
+ * 'inspire': 'Inspire',
+ *
+ * // With config
+ * 'send-emails': {
+ *   file: 'SendEmails',
+ *   enabled: true,
+ *   aliases: ['emails', 'mail'],
+ * },
+ */
+export default {
+  'inspire': 'Inspire',
+  'profiles': 'Profiles',
+  'providers': 'Providers',
+  'serve': 'Serve',
+  'run': 'Run',
+  'desktop': 'Desktop',
+  'doctor': 'Doctor',
+  'mcp': 'Mcp',
+  'devices': 'Devices',
+  'forward': 'Forward',
+  'worktrees': 'Worktrees',
+  'workflows': 'Workflows',
+  'service': 'Service',
+  'usage': 'Usage',
+  'ops': 'Ops',
+  'buddies': 'Buddies',
+} satisfies CommandRegistry

@@ -1,0 +1,290 @@
+<section data-workspace-focus tabindex="-1" id="harness-changes" ref="changesPane" aria-labelledby="harness-changes-title" data-diff hidden :hidden="!diffOpen()" :data-diff-layout="diffLayout() === 'split' ? 'split' : 'stacked'" :data-diff-wrap="diffWrap()">
+  <header data-diff-header class="flex flex-wrap gap-1.5 items-center">
+    <h2 id="harness-changes-title" class="mr-auto font-semibold text-[13px]">Changes</h2>
+    <div data-diff-layout-controls role="group" aria-label="Diff layout">
+      <button type="button" @click="changeDiffLayout('stacked')" :aria-pressed="diffLayout() === 'split' ? 'false' : 'true'">Stacked</button>
+      <button type="button" @click="changeDiffLayout('split')" :aria-pressed="diffLayout() === 'split' ? 'true' : 'false'">Split</button>
+    </div>
+    <button type="button" data-diff-wrap-control @click="toggleDiffWrap" :aria-pressed="diffWrap() ? 'true' : 'false'" aria-label="Wrap diff lines" title="Wrap lines">Wrap</button>
+    <button type="button" @click="refreshWorkspaceDiff" aria-label="Refresh changes" title="Refresh changes" class="harness-icon-button">
+      <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
+    </button>
+    <button type="button" data-diff-tree-toggle hidden :hidden="!diffVisibleFiles().length" class="harness-icon-button"
+      :aria-expanded="diffTreeShown() ? 'true' : 'false'" :aria-label="diffTreeShown() ? 'Hide file tree' : 'Show file tree'"
+      :title="diffTreeShown() ? 'Hide file tree' : 'Show file tree'" aria-controls="harness-diff-file-tree"
+      @click="toggleDiffTree">
+      <span class="inline-block size-4 i-hugeicons-folder-01" aria-hidden="true"></span>
+    </button>
+    <button type="button" ref="diffCloseBox" @click="toggleDiff" aria-label="Close changes" title="Close changes" class="harness-icon-button">
+      <span class="inline-block size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
+    </button>
+  </header>
+  <div data-diff-comparison hidden :hidden="!diffReviewOptions()?.isRepository && !diffRepositories().length">
+    <label hidden :hidden="!diffRepositories().length">
+      <span>Repository</span>
+      <select aria-label="Git repository" :value="diffRepository()" @change="changeDiffRepository">
+        <template :if="diffProjectRoot()">
+          <option value="">Project root</option>
+        </template>
+        <template :for="repo in diffRepositories()" :key="repo.key">
+          <option :value="repo.key" :text="repo.label"></option>
+        </template>
+      </select>
+    </label>
+    <label hidden :hidden="!diffReviewOptions()?.isRepository">
+      <span>Compare</span>
+      <select aria-label="Git comparison" :value="diffReviewMode()" @change="changeDiffReviewMode">
+        <template :if="!diffRepository()">
+          <option value="session">Session changes</option>
+        </template>
+        <option value="uncommitted">Uncommitted</option>
+        <option value="branch">Branch changes</option>
+        <option value="commit">Commit</option>
+        <template :if="!diffRepository() || diffReviewOptions()?.turns.length || diffReviewMode() === 'turn'">
+          <option value="turn">Turn</option>
+        </template>
+      </select>
+    </label>
+    <label hidden :hidden="diffReviewMode() !== 'branch'">
+      <span>Base</span>
+      <select aria-label="Base branch" :value="diffBaseRef()" @change="changeDiffBase">
+        <option value="">Automatic</option>
+        <template :for="branch in diffReviewOptions()?.branches || []" :key="branch.ref">
+          <option :value="branch.ref" :text="branch.label"></option>
+        </template>
+      </select>
+    </label>
+    <label hidden :hidden="diffReviewMode() !== 'commit'">
+      <span>Commit</span>
+      <select aria-label="Branch commit" :value="diffCommit()" :disabled="!diffCommit() && !diffReviewOptions()?.commits.length" @change="changeDiffCommit">
+        <option value="">Latest commit</option>
+        <template :if="diffCommit() && !diffReviewOptions()?.commits.some(commit => commit.sha === diffCommit())">
+          <option :value="diffCommit()" :text="diffCommit().slice(0, 7)"></option>
+        </template>
+        <template :for="commit in diffReviewOptions()?.commits || []" :key="commit.sha">
+          <option :value="commit.sha" :text="commit.sha.slice(0, 7) + ' ' + commit.subject"></option>
+        </template>
+      </select>
+    </label>
+    <label hidden :hidden="diffReviewMode() !== 'turn'">
+      <span>Turn</span>
+      <select aria-label="Recorded turn" :value="diffTurn()" :disabled="!diffReviewOptions()?.turns.length" @change="changeDiffTurn">
+        <option value="">Latest recorded turn</option>
+        <template :for="turn in diffReviewOptions()?.turns.slice().reverse() || []" :key="turn.id">
+          <option :value="String(turn.id)" :selected="String(turn.id) === diffTurn()" :text="'Turn ' + turn.number"></option>
+        </template>
+      </select>
+    </label>
+    <div class="flex gap-1.5 items-center" role="group" aria-label="Diff filters">
+      <button type="button" data-diff-whitespace-control @click="toggleDiffWhitespace" :aria-pressed="diffIgnoreWhitespace() ? 'true' : 'false'" aria-label="Hide whitespace changes" :title="diffIgnoreWhitespace() ? 'Show whitespace changes' : 'Hide whitespace changes'">Whitespace</button>
+      <button type="button" data-diff-test-control hidden :hidden="!diffTestCount()" @click="toggleDiffTests"
+        :aria-pressed="hideDiffTests() ? 'true' : 'false'" aria-label="Hide test files"
+        :title="hideDiffTests() ? 'Show test files' : 'Hide test files'">Tests</button>
+    </div>
+  </div>
+  <details data-diff-repositories hidden :hidden="diffRepositoryStatuses().length < 2" class="px-3 min-w-0 text-xs">
+    <summary class="py-3 text-neutral-600 dark:text-neutral-300 cursor-pointer select-none"><span :text="diffRepositorySummary()"></span></summary>
+    <ul aria-label="Project repositories" class="overflow-y-auto m-0 pb-1.5 pl-0 max-h-56 list-none">
+      <template :for="repo in diffRepositoryStatuses()" :key="repo.key">
+        <li>
+          <button type="button" :aria-current="repo.key === diffRepository() ? 'true' : null" @click="openDiffRepository(repo.key)"
+            class="flex content-center flex-wrap gap-x-3 items-baseline px-2 py-2 min-h-11 w-full text-left hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md" :class="repo.key === diffRepository() ? 'bg-neutral-100 dark:bg-neutral-800' : ''">
+            <span class="max-w-full font-medium truncate" :text="repo.label" :title="repo.key || repo.label"></span>
+            <span class="max-w-full font-mono truncate" :hidden="!repo.status" :text="repositoryBranchText(repo.status)"></span>
+            <span class="ms-auto text-neutral-600 dark:text-neutral-300" :text="repositoryStatusText(repo.status)"></span>
+          </button>
+        </li>
+      </template>
+    </ul>
+  </details>
+  <section data-diff-git-status hidden :hidden="!diffGitStatus()" aria-label="Repository status"
+    class="flex flex-wrap gap-x-3 gap-y-1 items-baseline px-3 py-1.5 min-w-0 text-neutral-600 text-xs dark:text-neutral-300">
+    <span class="max-w-full font-mono truncate" :text="diffStatusBranch()" :title="diffStatusBranch()"></span>
+    <span :hidden="!diffStatusTracking()" :text="diffStatusTracking()"></span>
+    <span role="status" :text="diffStatusChanges()"></span>
+    @if(workspaceEditorAllowed)
+      <div data-repository-actions aria-label="Git actions" role="group" class="flex flex-wrap gap-x-3 ms-auto">
+        <button type="button" data-repository-working-commit-open aria-haspopup="dialog"
+          :hidden="!diffGitStatus()?.branch || Boolean(diffGitStatus()?.conflicted) || !(diffGitStatus()?.staged || diffGitStatus()?.unstaged || diffGitStatus()?.untracked)"
+          :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositoryCommit('working', $event)" class="min-h-10 font-medium underline underline-offset-2">Commit changes</button>
+        <button type="button" data-repository-commit-open aria-haspopup="dialog" :hidden="!diffGitStatus()?.staged || !diffGitStatus()?.branch || Boolean(diffGitStatus()?.conflicted)"
+          :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositoryCommit('staged', $event)" class="min-h-10 font-medium underline underline-offset-2">Commit staged</button>
+        <button type="button" aria-haspopup="dialog"
+          :hidden="!diffGitStatus()?.branch || !diffGitStatus()?.head || Boolean(diffGitStatus()?.conflicted) || !(diffGitStatus()?.staged || diffGitStatus()?.unstaged || diffGitStatus()?.untracked)"
+          :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositoryCommit('working', $event, '1')" class="min-h-10 font-medium underline underline-offset-2">Commit &amp; push</button>
+        <button type="button" aria-haspopup="dialog"
+          :hidden="diffGitStatus()?.pendingPullRequest || !diffGitStatus()?.branch || !diffGitStatus()?.head || Boolean(diffGitStatus()?.conflicted) || !(diffGitStatus()?.staged || diffGitStatus()?.unstaged || diffGitStatus()?.untracked)"
+          :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositoryCommit('working', $event, 'pr')" class="min-h-10 font-medium underline underline-offset-2">Commit, push &amp; PR</button>
+        <button type="button" aria-haspopup="dialog" :hidden="!diffGitStatus()?.upstream || !diffGitStatus()?.branch"
+          :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositorySync('pull', $event)" class="min-h-10 font-medium underline underline-offset-2">Pull</button>
+        <button type="button" aria-haspopup="dialog" :hidden="!diffGitStatus()?.branch || !diffGitStatus()?.head"
+          :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositorySync('push', $event)" class="min-h-10 font-medium underline underline-offset-2">Push</button>
+        <button type="button" data-repository-pull-request-open aria-haspopup="dialog" :hidden="!diffGitStatus()?.branch || !diffGitStatus()?.head"
+          :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositoryPullRequest($event)" class="min-h-10 font-medium underline underline-offset-2">Create pull request</button>
+      </div>
+    @endif
+  </section>
+  <div hidden :hidden="!repositoryCommitResult() && !repositoryPublicationReady() && !diffGitStatus()?.pendingPullRequest" class="flex flex-wrap gap-x-2 items-baseline px-3 py-1 text-xs">
+    <p role="status" data-repository-commit-result :hidden="!repositoryCommitResult()" :text="repositoryCommitResult()"></p>
+    <button type="button" aria-haspopup="dialog" hidden :hidden="!repositoryPublicationReady()"
+      @click="retryRepositoryPublication($event)" class="min-h-9 font-medium underline underline-offset-2">Retry push</button>
+    <button type="button" aria-haspopup="dialog" hidden :hidden="!diffGitStatus()?.pendingPullRequest"
+      :disabled="uiBusy() || Boolean(threadNavigation().archivedAt)" @click="openRepositoryPullRequest($event, diffGitStatus()?.pendingPullRequest)"
+      class="min-h-9 font-medium underline underline-offset-2">Continue pull request</button>
+  </div>
+  <p role="status" data-repository-sync-result hidden :hidden="!repositorySyncResult() || repositorySyncResult()?.repository !== diffRepository()"
+    :text="repositorySyncResult()?.message" class="px-3 py-1 text-xs"></p>
+  <div class="flex flex-wrap gap-x-2 items-baseline px-3 py-1 text-xs"
+    :hidden="!selectedRepositoryPullRequest() && repositoryPullRequestResult()?.repository !== diffRepository()">
+    <p role="status" :hidden="repositoryPullRequestResult()?.repository !== diffRepository()" :text="repositoryPullRequestResult()?.message"></p>
+    <a data-repository-pull-request-link target="_blank" rel="noopener noreferrer" class="content-center min-h-8 underline underline-offset-2"
+      :href="repositoryPullRequestResult()?.repository === diffRepository() ? repositoryPullRequestResult().url : pullRequestLink(selectedRepositoryPullRequest())"
+      :text="'GitHub #' + (repositoryPullRequestResult()?.repository === diffRepository() ? repositoryPullRequestResult().number : selectedRepositoryPullRequest()?.number)"></a>
+    @if(workspaceEditorAllowed)
+      <a class="content-center min-h-8 underline underline-offset-2" :hidden="!selectedRepositoryPullRequest()"
+        :href="reviewPullRequestHref(selectedRepositoryPullRequest())">Review PR</a>
+      <button type="button" data-pull-request-checks-toggle :hidden="!selectedRepositoryPullRequest()" aria-controls="harness-pull-request-checks"
+        :aria-expanded="repositoryChecksOpen() ? 'true' : 'false'" @click="toggleRepositoryChecks" class="min-h-9 font-medium underline underline-offset-2">Checks</button>
+      <span data-pull-request-checks-summary :hidden="!repositoryChecksSummary()" :text="repositoryChecksSummary()"></span>
+    @endif
+  </div>
+  <div data-diff-content :data-diff-tree-open="diffTreeShown()" :style="'--diff-tree-width:' + diffTreeWidth() + '%'">
+    <nav id="harness-diff-file-tree" data-diff-tree hidden :hidden="!diffTreeShown()" aria-label="Changed files">
+      <div data-diff-tree-header>
+        <span>Files</span>
+        <span data-diff-tree-count :text="diffVisibleFiles().length"></span>
+        <button type="button" hidden :hidden="!diffTreeFolders().length" class="harness-icon-button"
+          :aria-label="diffTreeHasCollapsed() ? 'Expand all folders' : 'Collapse all folders'"
+          :title="diffTreeHasCollapsed() ? 'Expand all folders' : 'Collapse all folders'" @click="toggleDiffTreeFolders">
+          <span class="inline-block size-4" :class="diffTreeHasCollapsed() ? 'i-hugeicons-arrow-expand-01' : 'i-hugeicons-arrow-shrink-01'" aria-hidden="true"></span>
+        </button>
+      </div>
+      <ul role="tree" aria-label="Changed files" @keydown="diffTools?.moveWorkspaceDiffTreeFocus($event)">
+        <template :for="row in diffTreeRows()" :key="row.kind + ':' + row.path">
+          <li role="none">
+            <button type="button" role="treeitem" data-diff-tree-node :data-diff-tree-kind="row.kind" :style="'--diff-tree-depth:' + row.depth"
+              :aria-expanded="row.kind === 'directory' ? String(!collapsedDiffDirectories().has(row.path)) : null"
+              :aria-level="String(row.depth + 1)"
+              :aria-posinset="String(row.position)" :aria-setsize="String(row.siblings)"
+              :aria-selected="row.kind === 'file' ? String(diffTreeSelection() === row.path) : null"
+              :tabindex="diffTreeTabStop() === row.kind + ':' + row.path ? '0' : '-1'"
+              @focus="diffTreeFocus.set(row.kind + ':' + row.path)"
+              :aria-label="row.path" :aria-description="row.file?.status || null" :title="row.path" @click="selectDiffTreeRow(row)">
+              <span class="shrink-0 size-3.5" :class="row.kind === 'file' ? 'i-hugeicons-file-01' : collapsedDiffDirectories().has(row.path) ? 'i-hugeicons-arrow-right-01' : 'i-hugeicons-arrow-down-01'" aria-hidden="true"></span>
+              <span data-diff-tree-name :text="row.name"></span>
+              <span data-diff-tree-status :hidden="row.kind !== 'file'" :text="row.file?.status || ''"></span>
+            </button>
+          </li>
+        </template>
+      </ul>
+    </nav>
+    <div data-diff-tree-resize hidden :hidden="!diffTreeShown()" role="separator" tabindex="0" aria-orientation="vertical"
+      aria-controls="harness-diff-file-tree" aria-label="Resize Changes files" aria-valuemin="25" aria-valuemax="55"
+      :aria-valuenow="String(Math.round(diffTreeWidth()))"
+      @pointerdown="startDiffTreeResize" @pointermove="moveDiffTreeResize" @pointerup="finishDiffTreeResize"
+      @pointercancel="finishDiffTreeResize" @lostpointercapture="finishDiffTreeResize" @keydown="resizeDiffTreeByKey"></div>
+    <div data-diff-body>
+      @includeWhen(workspaceEditorAllowed, '../partials/harness-pull-request-checks')
+      <div data-diff-overview>
+        <p data-diff-status role="status"><span :text="diffStatus()">Loading…</span><span hidden :hidden="!diffTotals()"> · <span data-diff-count="addition" :text="'+' + (diffTotals()?.insertions ?? 0)"></span> <span data-diff-count="deletion" :text="'−' + (diffTotals()?.deletions ?? 0)"></span></span></p>
+        <button type="button" hidden :hidden="!diffFiles().length" :aria-disabled="diffFileLimits().size ? 'false' : 'true'" @click="collapseDiffFiles">Collapse all</button>
+      </div>
+      <p data-diff-empty-patch role="status" hidden :hidden="!diffHiddenTestCount()"
+        :text="diffHiddenTestCount() + (diffHiddenTestCount() === 1 ? ' test file hidden' : ' test files hidden')"></p>
+      <p data-diff-empty-patch role="status" hidden :hidden="!diffReviewError()" :text="diffReviewError()"></p>
+      <div data-diff-patch>
+        <p data-diff-empty-patch hidden :hidden="!diffTruncated()">This patch was truncated because it is too large.</p>
+        <ul data-diff-files class="list-none">
+          <template :for="file in diffDisplayFiles()" :key="file.path">
+            <li :data-diff-file="file.path">
+              <div data-diff-file-heading>
+              <button type="button" data-diff-file-toggle :aria-expanded="file.open ? 'true' : 'false'" :title="file.path" @click="toggleDiffFile(file)">
+                <span class="shrink-0 size-4" :class="file.open ? 'i-hugeicons-arrow-down-01' : 'i-hugeicons-arrow-right-01'" aria-hidden="true"></span>
+                <span data-diff-file-kind :data-status="file.status" :text="file.status"></span>
+                <span class="min-w-0 font-mono truncate" :text="file.path"></span>
+                <span class="shrink-0 ml-auto font-mono text-[11px]" :hidden="file.status === 'untracked'"><span data-diff-count="addition" :text="'+' + file.insertions"></span> <span data-diff-count="deletion" :text="'−' + file.deletions"></span></span>
+              </button>
+              @if(workspaceEditorAllowed)
+                <button type="button" data-diff-file-editor :hidden="file.status === 'deleted'" class="harness-icon-button" :aria-label="'Open ' + file.path + ' in editor'" title="Open working file in editor" aria-haspopup="dialog" @click="chooseWorkspaceEditor($event, diffWorkingFile(file.path))">
+                  <span class="size-4 i-hugeicons-source-code" aria-hidden="true"></span>
+                </button>
+              @endif
+              </div>
+              <template :if="file.open">
+                <div data-diff-file-content>
+                  <p data-diff-empty-patch :hidden="file.rows.length > 0" :text="file.status === 'untracked' ? 'Untracked file' : 'No text patch available.'"></p>
+                  <p data-diff-empty-patch role="status" :hidden="!file.contextError" :text="file.contextError"></p>
+                  <button type="button" data-diff-more :hidden="!file.contextUnavailable" @click="loadDiffContext(file.path)">Load unchanged lines</button>
+                  <button type="button" data-diff-more :hidden="!file.contextError" @click="loadDiffContext(file.path, true)">Retry context</button>
+                  <button type="button" data-diff-more :hidden="!file.earlier" @click="diffLineReveal.set(null)">Show from beginning</button>
+                  <div data-diff-lines role="region" :aria-label="'Patch for ' + file.path" :data-diff-path="file.path" tabindex="0" :hidden="!file.rows.length" @keydown="navigateDiffLines">
+                    <div data-diff-grid>
+                      <div data-diff-side-headings hidden :hidden="diffLayout() !== 'split'"><span>Before</span><span>After</span></div>
+                      <template :for="row in file.rows" :key="row.key">
+                        <template :if="row.gap">
+                          <div data-diff-gap>
+                            <button type="button" :hidden="!row.gap?.above" aria-label="Show unchanged lines above" title="Show unchanged lines above" @click="expandDiffContext(file.path, row.gap, 'above', $event)">
+                              <span class="size-3.5 i-hugeicons-arrow-up-01" aria-hidden="true"></span>
+                            </button>
+                            <button type="button" :hidden="!row.gap?.below" aria-label="Show unchanged lines below" title="Show unchanged lines below" @click="expandDiffContext(file.path, row.gap, 'below', $event)">
+                              <span class="size-3.5 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+                            </button>
+                            <button type="button" :aria-label="'Show all ' + row.gap?.count + ' unchanged lines'" :text="row.gap?.count + (row.gap?.count === 1 ? ' unchanged line' : ' unchanged lines')" @click="expandDiffContext(file.path, row.gap, 'all', $event)"></button>
+                          </div>
+                        </template>
+                        <div data-diff-hunk :hidden="!row.header" :text="row.header || ''"></div>
+                        <div data-diff-row :hidden="Boolean(row.header || row.gap)">
+                          <template :for="(cell, side) in row.cells" :key="side">
+                            <div data-diff-cell :data-kind="cell?.kind || 'empty'">
+                              <button type="button" data-diff-line-number data-diff-side="before" tabindex="-1"
+                                :hidden="diffLayout() === 'split'" :disabled="cell?.before == null" :aria-hidden="cell?.before == null"
+                                :data-diff-number="cell?.before" :aria-label="'Before line ' + cell?.before"
+                                :aria-pressed="isDiffLineSelected(file.path, 'before', cell?.before) ? 'true' : 'false'"
+                                :text="cell?.before ?? ''" @click="selectDiffLine(file.path, 'before', cell.before, $event.shiftKey)"></button>
+                              <button type="button" data-diff-line-number :data-diff-side="diffGutterSide(side)" tabindex="-1"
+                                :disabled="cell?.[diffGutterSide(side)] == null" :aria-hidden="cell?.[diffGutterSide(side)] == null"
+                                :data-diff-number="cell?.[diffGutterSide(side)]" :aria-label="(diffGutterSide(side) === 'before' ? 'Before line ' : 'After line ') + cell?.[diffGutterSide(side)]"
+                                :aria-pressed="isDiffLineSelected(file.path, diffGutterSide(side), cell?.[diffGutterSide(side)]) ? 'true' : 'false'"
+                                :text="cell?.[diffGutterSide(side)] ?? ''" @click="selectDiffLine(file.path, diffGutterSide(side), cell[diffGutterSide(side)], $event.shiftKey)"></button>
+                              <span data-diff-mark aria-hidden="true" :text="cell?.kind === 'addition' ? '+' : cell?.kind === 'deletion' ? '−' : ''"></span>
+                              <div data-diff-line-content>
+                                <span class="sr-only" :text="diffLineLabel(cell, side)"></span>
+                                <code :text="cell?.text ?? ''"></code>
+                                <span data-diff-newline-note :hidden="!cell?.newlineNote" :text="cell?.newlineNote ?? ''"></span>
+                              </div>
+                            </div>
+                          </template>
+                        </div>
+                      </template>
+                    </div>
+                  </div>
+                  <button type="button" data-diff-more :hidden="!file.more" @click="showMoreDiffRows(file.path)">Show more lines</button>
+                </div>
+              </template>
+            </li>
+          </template>
+        </ul>
+        <details data-diff-raw hidden :hidden="!diffPatch() || Boolean(diffHiddenTestCount())">
+          <summary :text="diffIgnoreWhitespace() ? 'Filtered patch' : 'Raw patch'">Raw patch</summary>
+          <pre :text="diffPatch()"></pre>
+        </details>
+      </div>
+    </div>
+  </div>
+  <footer data-diff-line-actions hidden :hidden="!diffLineSelection() && !diffLineNotice()">
+    <div class="flex-1 min-w-0">
+      <p hidden :hidden="!diffLineSelection()" class="truncate" :title="diffLineSelection()?.path" :text="diffSelectionLabel()"></p>
+      <p role="status" hidden :hidden="!diffLineNotice()" :text="diffLineNotice()"></p>
+    </div>
+    <button type="button" :hidden="!diffLineSelection()" @click="copyDiffLineLink">Copy line link</button>
+    @if(workspaceEditorAllowed)
+      <button type="button" :hidden="!canOpenDiffLineInEditor()" @click="chooseDiffEditor($event)" aria-haspopup="dialog">Open line in editor</button>
+    @endif
+    <form data-diff-comment hidden :hidden="!diffLineSelection() || Boolean(threadNavigation().archivedAt)" @submit="commentOnDiffLines" class="flex gap-2 items-end basis-full">
+      <textarea rows="2" aria-label="Comment on the selected lines" placeholder="Comment on these lines" title="Shift-click another line number to select a range"
+        :value="diffComment()" @input="diffComment.set($event.target.value)" @keydown="submitDiffComment"
+        class="flex-1 min-w-0 px-2 py-1 bg-transparent border rounded-md resize-none"></textarea>
+      <button type="submit" :disabled="!diffComment().trim()">Add to message</button>
+    </form>
+  </footer>
+</section>

@@ -1,0 +1,31 @@
+<dialog id="harness-image-annotation" ref="imageAnnotationDialogBox" aria-labelledby="harness-image-annotation-title" @cancel.prevent="closeImageAnnotation" @close="releaseImageAnnotation" @keydown="imageAnnotationKeydown" class="m-auto p-0 w-full max-w-5xl max-h-[96dvh] overflow-auto text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-900 border border-black/10 rounded-xl dark:border-white/15">
+  <div class="grid gap-3 p-4">
+    <h2 id="harness-image-annotation-title" class="font-semibold text-sm truncate" :text="'Draw on ' + imageAnnotationName()">Draw on image</h2>
+    <div class="flex flex-wrap gap-2 items-center">
+      <div role="group" aria-label="Drawing tool" class="flex gap-1">
+        @foreach([{ id: 'draw', name: 'Draw', key: 'D', icon: 'i-hugeicons-pencil-edit-02' }, { id: 'arrow', name: 'Arrow', key: 'A', icon: 'i-hugeicons-arrow-up-right-01' }, { id: 'text', name: 'Text', key: 'T', icon: 'i-hugeicons-text' }, { id: 'erase', name: 'Erase', key: 'E', icon: 'i-hugeicons-eraser' }] as tool)
+          <button type="button" data-image-tool="{{ tool.id }}" title="{{ tool.name }} ({{ tool.key }})" aria-label="{{ tool.name }}" aria-keyshortcuts="{{ tool.key }}" :aria-pressed="imageAnnotationState()?.tool === '{{ tool.id }}' ? 'true' : 'false'" @click="imageAnnotation()?.setTool('{{ tool.id }}')" class="inline-flex gap-1.5 items-center px-2.5 min-h-11 text-xs hover:bg-black/5 dark:hover:bg-white/10 rounded-md sm:min-h-9 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15">
+            <span class="size-4 {{ tool.icon }}" aria-hidden="true"></span><span class="hidden sm:inline">{{ tool.name }}</span>
+          </button>
+        @endforeach
+      </div>
+      <div role="group" aria-label="Color" class="flex">
+        <template :for="color in imageAnnotationColors()" :key="color.value">
+          <button type="button" :aria-label="color.name" :title="color.name" :aria-pressed="imageAnnotationState()?.color === color.value ? 'true' : 'false'" @click="imageAnnotation()?.setColor(color.value)" class="grid size-11 place-items-center hover:bg-black/5 dark:hover:bg-white/10 rounded-md sm:size-9 aria-pressed:bg-black/10 dark:aria-pressed:bg-white/15">
+            <span :style="{ backgroundColor: color.value }" class="size-4 border border-neutral-500 rounded-full"></span>
+          </button>
+        </template>
+      </div>
+      <button type="button" :disabled="!imageAnnotationState()?.canUndo || imageAnnotationBusy()" @click="imageAnnotation()?.undo()" class="px-2.5 min-h-11 text-xs hover:bg-black/5 dark:hover:bg-white/10 rounded-md sm:min-h-9 disabled:opacity-50">Undo</button>
+    </div>
+    <div class="relative mx-auto w-fit max-w-full">
+      <canvas ref="imageAnnotationCanvasBox" data-image-annotation-canvas role="img" :aria-label="'Drawing on ' + imageAnnotationName()" @pointerdown="imageAnnotation()?.down($event)" @pointermove="imageAnnotation()?.move($event)" @pointerup="imageAnnotation()?.up($event)" @pointercancel="imageAnnotation()?.up($event)" class="block max-w-full max-h-[70dvh] rounded-md cursor-crosshair touch-none"></canvas>
+      <input ref="imageLabelBox" type="text" aria-label="Text label" placeholder="Type a label" maxlength="200" autocomplete="off" hidden :hidden="!imageAnnotationState()?.label" :style="imageLabelStyle()" @input="imageAnnotation()?.type($event.target.value)" class="absolute px-2 w-48 max-w-full min-h-9 text-sm bg-white dark:bg-neutral-900 border border-neutral-400 rounded-md">
+    </div>
+    <p role="alert" hidden :hidden="!imageAnnotationError()" :text="imageAnnotationError()" class="text-xs text-red-700 dark:text-red-300"></p>
+    <div class="flex gap-2 justify-end">
+      <button type="button" :disabled="imageAnnotationBusy()" @click="closeImageAnnotation" class="px-3 min-h-11 text-xs hover:bg-black/5 dark:hover:bg-white/10 rounded-md sm:min-h-9">Cancel</button>
+      <button type="button" :disabled="!imageAnnotationState()?.drawn || imageAnnotationBusy()" @click="saveImageAnnotation" class="px-3 min-h-11 font-medium text-white text-xs dark:text-neutral-900 bg-neutral-900 dark:bg-neutral-100 rounded-md sm:min-h-9 disabled:opacity-50">Use drawing</button>
+    </div>
+  </div>
+</dialog>

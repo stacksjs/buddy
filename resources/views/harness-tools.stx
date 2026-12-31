@@ -1,0 +1,464 @@
+<script server>
+export const view = $props
+export const target = { kind: view.kind, repository: view.repository, number: view.number, project: view.project }
+</script>
+
+<script client>
+const target = @json(target)
+const firstRun = @json(view.run)
+const toolsRoot = useRef('toolsRoot')
+const confirmDialog = useRef('confirmDialog')
+const projects = state([])
+const projectsLoaded = state(false)
+const project = state(target.project || '')
+const runs = state([])
+const runsLoaded = state(false)
+const picked = state(null)
+const pickedId = state(firstRun || '')
+const problem = state('')
+const pageError = state('')
+const starting = state(false)
+const stopping = state('')
+const pending = state(null)
+const shownFix = state(-1)
+const shownTests = state(-1)
+const workingFix = state(-1)
+const fixError = state(null)
+const committing = state(null)
+const copied = state(-1)
+let timer
+let loading = false
+let closed = false
+
+const currentProject = derived(() => projects().find(item => item.id === project()))
+const matching = derived(() => target.repository ? projects().filter(item => item.repository === target.repository) : projects())
+const busy = derived(() => {
+  const repository = target.repository || currentProject()?.repository
+  return runs().some(run => run.status === 'running' && run.repository === repository)
+})
+const canRun = derived(() => Boolean(currentProject()) && !busy() && !starting())
+const statusNames = { running: 'Running', complete: 'Finished', failed: 'Failed', cancelled: 'Stopped' }
+const statusIcons = {
+  running: 'i-hugeicons-loading-03', complete: 'i-hugeicons-checkmark-circle-02',
+  failed: 'i-hugeicons-alert-circle', cancelled: 'i-hugeicons-stop-circle',
+}
+
+function shownTime(value) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
+async function ask(path, body) {
+  const response = await fetch(path, body
+    ? { method: 'POST', mode: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+    : { mode: 'same-origin' })
+  const data = await response.json().catch(() => null)
+  if (!response.ok || !data) throw new Error(data?.message || 'Buddy could not finish this. Try again.')
+  return data
+}
+
+async function loadProjects(refresh) {
+  try {
+    const data = await ask('/api/tools/projects' + (refresh ? '?refresh=1' : ''))
+    projects.set(data.projects)
+    if (!matching().some(item => item.id === project())) project.set(matching()[0]?.id || '')
+    pageError.set('')
+  }
+  catch (error) { pageError.set(error.message) }
+  projectsLoaded.set(true)
+}
+
+async function loadRuns() {
+  if (loading) return
+  loading = true
+  const asked = pickedId()
+  try {
+    const data = await ask('/api/tools/runs' + (asked ? '?run=' + encodeURIComponent(asked) : ''))
+    runs.set(data.runs)
+    problem.set(data.problem)
+    if (asked === pickedId()) {
+      picked.set(data.picked)
+      pickedId.set(data.picked?.id || '')
+    }
+    runsLoaded.set(true)
+  }
+  catch (error) { problem.set(error.message) }
+  loading = false
+  schedule()
+}
+
+/** Look again soon while something is running, and otherwise not at all. */
+function schedule() {
+  clearTimeout(timer)
+  if (closed) return
+  const active = runs().some(run => run.status === 'running') || picked()?.fixes.some(fix => fix.check?.status === 'running')
+  if (active) timer = setTimeout(loadRuns, 1500)
+}
+
+function pickRun(id) {
+  if (id === pickedId() && picked()) return
+  pickedId.set(id)
+  picked.set(null)
+  shownFix.set(-1)
+  shownTests.set(-1)
+  committing.set(null)
+  fixError.set(null)
+  clearTimeout(timer)
+  void loadRuns()
+}
+
+function askTool(event) {
+  const { tool, writes, title, detail } = event.currentTarget.dataset
+  const checkout = currentProject()
+  if (!checkout || !canRun()) return
+  const request = {
+    action: tool, project: checkout.id, repository: checkout.repository,
+    ...(target.kind === 'project' ? {} : { kind: target.kind, number: target.number }),
+  }
+  if (writes !== 'true') return startTool(request)
+  pending.set({ request, title, detail, place: checkout.repository + (target.number ? ' #' + target.number : '') })
+  confirmDialog.current?.showModal()
+}
+
+function closeConfirm() {
+  confirmDialog.current?.close()
+  pending.set(null)
+}
+
+function confirmTool() {
+  const request = pending()?.request
+  closeConfirm()
+  if (request) return startTool({ ...request, confirmed: true })
+}
+
+async function startTool(request) {
+  pageError.set('')
+  starting.set(true)
+  try {
+    const { run } = await ask('/api/tools/runs', request)
+    pickRun(run.id)
+  }
+  catch (error) { pageError.set(error.message) }
+  starting.set(false)
+}
+
+async function stopRun() {
+  const id = picked()?.id
+  if (!id || stopping()) return
+  stopping.set(id)
+  try { await ask('/api/tools/runs/cancel', { runId: id }) }
+  catch (error) { pageError.set(error.message) }
+  await loadRuns()
+  stopping.set('')
+}
+
+async function workOnFix(index, action, message) {
+  if (workingFix() !== -1) return
+  workingFix.set(index)
+  fixError.set(null)
+  try {
+    await ask('/api/tools/fixes', { action, runId: picked().id, fixIndex: index, confirmed: true, message })
+    if (action === 'commit') committing.set(null)
+  }
+  catch (error) { fixError.set({ index, message: error.message }) }
+  workingFix.set(-1)
+  await loadRuns()
+}
+
+function editCommit(fix) {
+  committing.set({ index: fix.index, message: 'fix: apply review suggestion to ' + fix.path.slice(fix.path.lastIndexOf('/') + 1) })
+}
+
+function commitFix(event) {
+  event.preventDefault()
+  const form = committing()
+  if (form?.message.trim()) return workOnFix(form.index, 'commit', form.message)
+}
+
+async function copyWorktree(fix) {
+  try {
+    await toolsRoot.current.ownerDocument.defaultView.navigator.clipboard.writeText(fix.worktree)
+    copied.set(fix.index)
+  }
+  catch { fixError.set({ index: fix.index, message: 'Could not copy the path. Select it and copy it instead.' }) }
+}
+
+useEventListener('pagehide', () => { clearTimeout(timer) })
+useEventListener('pageshow', (event) => { if (event.persisted) void loadRuns() })
+onMount(() => {
+  void loadProjects(false)
+  void loadRuns()
+})
+onUnmounted(() => {
+  closed = true
+  clearTimeout(timer)
+})
+</script>
+
+<main data-harness-shell data-tools-page ref="toolsRoot" class="text-neutral-900 dark:text-neutral-100">
+  <div data-tools-surface class="mx-auto min-h-0 w-full">
+    <header data-tools-header class="flex flex-wrap gap-2 items-center">
+      <a href="{{ view.from }}" aria-label="Back" title="Back" class="flex items-center justify-center size-11 rounded-lg">
+        <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+      </a>
+      <h1 class="mr-auto min-w-0 break-words font-semibold text-base">{{ view.heading }}</h1>
+      @if(view.kind !== 'project')
+        <a href="{{ view.projectHref }}" class="flex items-center px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Project tools</a>
+      @endif
+    </header>
+
+    <p role="alert" hidden :hidden="!pageError()" :text="pageError()" data-tools-error class="px-4 py-3 text-red-700 text-sm dark:text-red-300"></p>
+
+    <div data-tools-columns>
+      <section aria-label="Tools" class="grid content-start gap-5 min-w-0">
+        <label class="grid gap-1 text-xs">Project
+          <span data-tools-select>
+            <select name="project" :value="project()" @change="project.set($event.target.value)" :disabled="!matching().length" class="text-sm rounded-md">
+              <option :for="item in matching()" :key="item.id" :value="item.id" :text="item.name + ' (' + item.repository + ')'"></option>
+            </select>
+            <span class="size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+          </span>
+        </label>
+        <p :if="currentProject()" :text="currentProject()?.path" class="break-all text-neutral-600 text-xs dark:text-neutral-300"></p>
+        <p role="status" :if="!projectsLoaded()" class="text-neutral-600 text-sm dark:text-neutral-300">Looking for projects…</p>
+        <div :if="projectsLoaded() && !matching().length" class="grid gap-2 justify-items-start text-sm" data-tools-empty>
+          <p class="text-neutral-600 dark:text-neutral-300">{{ view.emptyText }}</p>
+          <button type="button" @click="loadProjects(true)" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Look again</button>
+        </div>
+        @foreach(view.groups as group)
+          <section class="grid gap-1">
+            <h2 class="font-semibold text-sm">{{ group.title }}</h2>
+            <ul class="border-black/10 border-t dark:border-white/15">
+              @foreach(group.actions as tool)
+                <li class="flex gap-3 items-center justify-between py-2 border-b border-black/10 dark:border-white/15">
+                  <div class="grid gap-0.5 min-w-0">
+                    <span class="font-medium text-sm">{{ tool.title }}</span>
+                    <span id="tool-{{ tool.id }}" class="text-neutral-600 text-xs dark:text-neutral-300">{{ tool.detail }}</span>
+                  </div>
+                  <button type="button" data-tool="{{ tool.id }}" data-writes="{{ tool.writes }}" data-title="{{ tool.title }}" data-detail="{{ tool.detail }}" aria-label="Run: {{ tool.title }}" aria-describedby="tool-{{ tool.id }}" @click="askTool" :disabled="!canRun()" class="shrink-0 px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">{{ tool.writes ? 'Run…' : 'Run' }}</button>
+                </li>
+              @endforeach
+            </ul>
+          </section>
+        @endforeach
+        <p :if="busy()" role="status" class="text-neutral-600 text-xs dark:text-neutral-300">Buddy is working on this repository. The next tool can start when it finishes.</p>
+      </section>
+
+      <section aria-label="Runs" class="grid content-start gap-4 min-w-0">
+        <h2 class="font-semibold text-sm">Runs</h2>
+        <p role="alert" hidden :hidden="!problem()" :text="problem()" class="break-words text-red-700 text-sm dark:text-red-300"></p>
+        <p :if="runsLoaded() && !runs().length" class="text-neutral-600 text-sm dark:text-neutral-300">No runs yet. Start a tool to see its result here.</p>
+        <ul :if="runs().length" data-tools-runs>
+          <li :for="run in runs()" :key="run.id">
+            <button type="button" data-run :data-status="run.status" :aria-current="run.id === pickedId() ? 'true' : 'false'" @click="pickRun(run.id)" class="flex gap-2 items-center px-3 min-h-11 w-full text-left rounded-md">
+              <span :class="'inline-block shrink-0 size-4 ' + statusIcons[run.status]" aria-hidden="true"></span>
+              <span class="grid min-w-0">
+                <span class="text-sm truncate" :text="run.title"></span>
+                <span class="text-neutral-600 text-xs truncate dark:text-neutral-300" :text="run.repository + (run.number ? ' #' + run.number : '') + ', ' + statusNames[run.status].toLowerCase()"></span>
+              </span>
+            </button>
+          </li>
+        </ul>
+
+        <article :if="picked()" data-tools-run class="grid gap-4 min-w-0">
+          <header class="flex flex-wrap gap-2 items-center">
+            <div class="grid gap-0.5 mr-auto min-w-0">
+              <h3 class="font-semibold text-base" :text="picked()?.title"></h3>
+              <p class="text-neutral-600 text-xs dark:text-neutral-300" :text="(picked()?.repository || '') + (picked()?.number ? ' #' + picked()?.number : '') + ', ' + shownTime(picked()?.startedAt)"></p>
+            </div>
+            <span role="status" data-tools-status class="text-sm" :text="statusNames[picked()?.status]"></span>
+            <button type="button" :if="picked()?.status === 'running'" @click="stopRun" :disabled="Boolean(stopping())" :text="stopping() ? 'Stopping…' : 'Stop'" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"></button>
+          </header>
+
+          <section :if="picked()?.report" data-tools-report class="grid gap-3">
+            <p class="break-words text-sm" :text="picked()?.report?.summary"></p>
+            <p class="font-medium text-sm" :text="(picked()?.report?.counts || '') + ', review effort ' + (picked()?.report?.effort || '')"></p>
+            <ul class="grid gap-3">
+              <li :for="(finding, findingIndex) in picked()?.report?.findings || []" :key="findingIndex" data-tools-finding class="grid gap-1 p-3 border border-black/10 rounded-lg dark:border-white/15">
+                <span class="break-all font-medium text-xs" :text="finding.location"></span>
+                <span class="text-neutral-600 text-xs dark:text-neutral-300" :text="finding.severity + ', ' + finding.category"></span>
+                <span class="break-words text-sm whitespace-pre-wrap" :text="finding.description"></span>
+              </li>
+            </ul>
+            <details :if="picked()?.report?.walkthrough.length">
+              <summary class="flex items-center min-h-11 text-sm">What changed in each file</summary>
+              <dl class="grid gap-2 text-sm">
+                <div :for="entry in picked()?.report?.walkthrough || []" :key="entry.path">
+                  <dt class="break-all font-medium text-xs" :text="entry.path"></dt>
+                  <dd class="break-words" :text="entry.description"></dd>
+                </div>
+              </dl>
+            </details>
+            <p :if="picked()?.report?.omitted.length" class="break-words text-neutral-600 text-xs dark:text-neutral-300" :text="'Not reviewed: ' + picked()?.report?.omitted.join(', ')"></p>
+          </section>
+
+          <section :if="picked()?.fixes.length" class="grid gap-3" aria-label="Proposed fixes">
+            <h4 class="font-semibold text-sm" :text="picked()?.fixes.length === 1 ? 'Proposed fix' : picked()?.fixes.length + ' proposed fixes'"></h4>
+            <article :for="fix in picked()?.fixes || []" :key="fix.index" data-tools-fix class="grid gap-3 p-3 border border-black/10 rounded-lg dark:border-white/15">
+              <div class="flex flex-wrap gap-2 items-center">
+                <span class="mr-auto min-w-0 break-all font-medium text-sm" :text="fix.place"></span>
+                <button type="button" @click="shownFix.set(shownFix() === fix.index ? -1 : fix.index)" :aria-expanded="shownFix() === fix.index ? 'true' : 'false'" :text="shownFix() === fix.index ? 'Hide diff' : 'Review diff'" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"></button>
+              </div>
+              <div :if="shownFix() === fix.index" class="grid gap-3">
+                <p class="text-neutral-600 text-xs dark:text-neutral-300" :text="'Reviewed commit ' + (picked()?.head || '').slice(0, 12)"></p>
+                <div class="overflow-x-auto" tabindex="0" role="region" aria-label="Proposed change">
+                  <pre data-removed aria-label="Removed lines" :text="fix.original"></pre>
+                  <pre :if="fix.replacement !== ''" data-added aria-label="Added lines" :text="fix.replacement"></pre>
+                </div>
+                <div :if="!fix.worktree" class="grid gap-2 justify-items-start">
+                  <p class="break-words text-xs" :text="fix.commit?.branch ? 'Committed on ' + fix.commit.branch + '. Applying it again starts over in a new worktree.' : 'This goes into a separate worktree. Your checkout stays as it is.'"></p>
+                  <button type="button" @click="workOnFix(fix.index, 'apply')" :disabled="workingFix() !== -1" :text="workingFix() === fix.index ? 'Applying…' : 'Apply in a new worktree'" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"></button>
+                </div>
+              </div>
+              <div :if="fix.worktree" class="grid gap-2" data-tools-worktree>
+                <p class="break-all text-xs" :text="fix.commit ? 'Committed on ' + (fix.commit.branch || fix.commit.sha.slice(0, 12)) : 'Applied in ' + fix.worktree"></p>
+                <p class="text-sm" data-tools-check :text="fix.checkLabel"></p>
+                <p :if="fix.check?.files.length" class="break-all text-neutral-600 text-xs dark:text-neutral-300" :text="fix.check?.files.join(', ')"></p>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" :if="!fix.commit" @click="workOnFix(fix.index, 'test')" :disabled="workingFix() !== -1 || fix.check?.status === 'running'" :text="fix.check ? 'Run tests again' : 'Run tests'" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"></button>
+                  <button type="button" :if="fix.check?.output" @click="shownTests.set(shownTests() === fix.index ? -1 : fix.index)" :aria-expanded="shownTests() === fix.index ? 'true' : 'false'" :text="shownTests() === fix.index ? 'Hide test output' : 'Test output'" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"></button>
+                  <button type="button" :if="!fix.commit && fix.check?.status === 'passed'" @click="editCommit(fix)" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Commit…</button>
+                  <button type="button" @click="copyWorktree(fix)" :text="copied() === fix.index ? 'Copied' : 'Copy path'" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"></button>
+                  <button type="button" @click="workOnFix(fix.index, 'remove')" :disabled="workingFix() !== -1 || fix.check?.status === 'running'" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Remove worktree</button>
+                </div>
+                <pre :if="shownTests() === fix.index" data-tools-output tabindex="0" aria-label="Test output" :text="fix.check?.output"></pre>
+                <form :if="committing()?.index === fix.index && !fix.commit" @submit="commitFix" class="grid gap-2">
+                  <label class="grid gap-1 text-xs">Commit message
+                    <input name="message" maxlength="200" required :value="committing()?.message" @input="committing.set({ ...committing(), message: $event.target.value })" class="px-3 min-h-11 text-sm bg-transparent border border-black/10 rounded-md dark:border-white/15">
+                  </label>
+                  <div class="flex gap-2">
+                    <button type="button" @click="committing.set(null)" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Cancel</button>
+                    <button type="submit" :disabled="workingFix() !== -1 || !committing()?.message.trim()" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Commit on this computer</button>
+                  </div>
+                </form>
+              </div>
+              <p role="alert" :if="fixError()?.index === fix.index" :text="fixError()?.message" class="break-words text-red-700 text-sm dark:text-red-300"></p>
+            </article>
+          </section>
+
+          <p :if="picked()?.status === 'running' && !picked()?.output" class="text-neutral-600 text-sm dark:text-neutral-300">Buddy is working…</p>
+          <details :if="picked()?.output" :open="!picked()?.report">
+            <summary class="flex items-center min-h-11 text-sm">Full output</summary>
+            <pre data-tools-output tabindex="0" aria-label="Full output" :text="picked()?.output"></pre>
+          </details>
+        </article>
+      </section>
+    </div>
+  </div>
+
+  <dialog ref="confirmDialog" data-tools-dialog aria-labelledby="tools-confirm-heading" @cancel="pending.set(null)">
+    <h2 id="tools-confirm-heading" class="font-semibold text-base" :text="pending()?.title"></h2>
+    <p class="mt-2 text-sm" :text="pending()?.detail"></p>
+    <p class="mt-2 break-words text-neutral-600 text-xs dark:text-neutral-300" :text="pending()?.place"></p>
+    <div class="flex flex-wrap gap-2 mt-5">
+      <button type="button" autofocus @click="closeConfirm" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Cancel</button>
+      <button type="button" data-tools-confirm @click="confirmTool" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Run it</button>
+    </div>
+  </dialog>
+</main>
+
+<style>
+[data-tools-page] {
+  min-height: 100dvh;
+  padding: clamp(0px, calc((100vw - 600px) / 10), 32px) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #f1f2f4;
+}
+.dark [data-tools-page] { background: #101114; }
+[data-tools-surface] {
+  --tools-line: #202a3824;
+  --tools-selected: #e9edf2;
+  --tools-accent: #42668d;
+  --tools-added: #e3f3e6;
+  --tools-removed: #fbe7e6;
+  width: min(100%, 75rem);
+  min-height: calc(100dvh - 3rem);
+  background: #fff;
+  border: 1px solid var(--tools-line);
+  border-radius: 14px;
+}
+.dark [data-tools-surface] {
+  --tools-line: #dce7f526;
+  --tools-selected: #2b3440;
+  --tools-accent: #89add5;
+  --tools-added: #1d3325;
+  --tools-removed: #3d2324;
+  background: #181a1e;
+}
+[data-tools-header] {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding: 0.5rem clamp(0.5rem, 2.5vw, 1rem);
+  border-bottom: 1px solid var(--tools-line);
+  border-radius: 14px 14px 0 0;
+  background: inherit;
+}
+[data-tools-columns] {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(1.25rem, 3vw, 2.5rem);
+  padding: clamp(0.875rem, 3vw, 1.75rem);
+}
+[data-tools-page] :is(a, button, select, input, summary, [tabindex]):focus-visible {
+  outline: 2px solid #42668d;
+  outline-offset: 2px;
+}
+.dark [data-tools-page] :is(a, button, select, input, summary, [tabindex]):focus-visible { outline-color: #89add5; }
+[data-tools-surface] :is(a, button):not(:disabled):hover,
+[data-tools-runs] [aria-current="true"] { background: var(--tools-selected); }
+[data-tools-page] button:disabled { opacity: 0.55; }
+[data-tools-select] { position: relative; display: block; }
+[data-tools-select] select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 2.75rem;
+  padding-inline: 0.75rem 1.9rem;
+  text-overflow: ellipsis;
+  background: inherit;
+  border: 1px solid var(--tools-line);
+  color: inherit;
+}
+[data-tools-select] > span {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 0.75rem;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+[data-tools-runs] { max-height: 18rem; overflow-y: auto; }
+[data-tools-page] pre {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  font-size: 12px;
+  line-height: 1.55;
+}
+[data-tools-output] {
+  max-height: 32rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--tools-selected);
+  border-radius: 8px;
+}
+[data-removed] { background: var(--tools-removed); }
+[data-added] { background: var(--tools-added); }
+[data-tools-dialog] {
+  width: min(28rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.25rem;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #202a3824;
+  border-radius: 14px;
+}
+.dark [data-tools-dialog] { background: #181a1e; border-color: #dce7f526; }
+[data-tools-dialog]::backdrop { background: #0007; }
+@media (max-width: 52rem) {
+  [data-tools-columns] { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 40rem) {
+  [data-tools-header] { padding-top: max(0.35rem, env(safe-area-inset-top)); border-radius: 0; }
+  [data-tools-surface] { min-height: 100dvh; border: 0; border-radius: 0; }
+}
+</style>

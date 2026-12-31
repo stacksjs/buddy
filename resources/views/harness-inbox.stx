@@ -1,0 +1,405 @@
+<script server>
+export const view = $props
+</script>
+
+<script client>
+const inboxRoot = useRef('inboxRoot')
+const inboxList = useRef('inboxList')
+const inboxSearch = useRef('inboxSearch')
+/** What somebody was looking at comes back after a restart. */
+const saved = useLocalStorage('harness.inbox', {})
+const before = saved() || {}
+const kind = state(before.kind === 'pull' ? 'pull' : 'issue')
+const status = state(['closed', 'all'].includes(before.status) ? before.status : 'open')
+const repository = state(typeof before.repository === 'string' ? before.repository : '')
+const search = state(typeof before.search === 'string' ? before.search : '')
+const others = state(before.others === true)
+const hideBots = state(before.hideBots === true)
+const page = state(Number.isInteger(before.page) && before.page > 0 ? before.page : 1)
+const selected = state(before.selected && typeof before.selected === 'object' ? before.selected : null)
+const feed = state(null)
+const inboxError = state('')
+const refreshing = state(false)
+const detail = state(null)
+const detailError = state('')
+const detailLoading = state(false)
+let scrollTop = Number.isFinite(before.scrollTop) ? before.scrollTop : 0
+let restoreScroll = scrollTop > 0
+let listRequest
+let detailRequest
+let timer
+let searchTimer
+let closed = false
+
+const statuses = [{ id: 'open', name: 'Open' }, { id: 'closed', name: 'Closed' }, { id: 'all', name: 'All' }]
+const stateNames = { open: 'Open', closed: 'Closed', merged: 'Merged' }
+const countText = derived(() => {
+  const list = feed()
+  if (!list) return ''
+  const noun = kind() === 'pull' ? 'pull request' : 'issue'
+  if (!list.total) return list.loading ? '' : 'No matching ' + noun + 's'
+  if (list.pages > 1) return list.first + ' to ' + list.last + ' of ' + list.total
+  return list.total + ' ' + noun + (list.total === 1 ? '' : 's')
+})
+const progress = derived(() => feed()?.loading || refreshing()
+  ? feed()?.repositories ? 'Checking GitHub: ' + feed().checked + ' of ' + feed().repositories + ' repositories' : 'Checking GitHub…'
+  : '')
+const removable = derived(() => feed()?.projects.find(project => project.repository === repository())?.removable || '')
+
+function keyOf(item) { return item ? item.repository + '#' + item.number : '' }
+
+function shownDate(value) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date)
+}
+
+function save() {
+  saved.set({
+    kind: kind(), status: status(), repository: repository(), search: search(), others: others(), hideBots: hideBots(), page: page(), scrollTop,
+    selected: selected() && { kind: selected().kind, repository: selected().repository, number: selected().number, title: selected().title },
+  })
+}
+
+async function read(path, options) {
+  const response = await fetch(path, { mode: 'same-origin', ...options })
+  const data = await response.json().catch(() => null)
+  if (!response.ok || !data) throw new Error(data?.message || 'Buddy could not load this. Try again.')
+  return data
+}
+
+async function loadList(refresh) {
+  clearTimeout(timer)
+  listRequest?.abort()
+  const request = new AbortController()
+  listRequest = request
+  if (refresh) refreshing.set(true)
+  const query = new URLSearchParams({ kind: kind(), state: status(), page: String(page()) })
+  if (repository()) query.set('repository', repository())
+  if (search().trim()) query.set('search', search().trim())
+  if (others()) query.set('others', '1')
+  if (hideBots()) query.set('bots', 'hide')
+  if (refresh) query.set('refresh', '1')
+  try {
+    const data = await read('/api/inbox?' + query, { signal: request.signal })
+    if (listRequest !== request) return
+    feed.set(data)
+    inboxError.set('')
+    // Repositories still arriving can add the page somebody was on.
+    if (!data.loading && data.page !== page()) {
+      page.set(data.page)
+      save()
+    }
+    if (restoreScroll && data.items.length) {
+      restoreScroll = false
+      nextTick(() => { if (inboxList.current) inboxList.current.scrollTop = scrollTop })
+    }
+    if (data.loading && !closed) timer = setTimeout(() => loadList(false), 1500)
+  }
+  catch (error) {
+    if (request.signal.aborted) return
+    inboxError.set(error.message)
+  }
+  refreshing.set(false)
+}
+
+/** A new filter starts at the first page and the top of the list. */
+function changed() {
+  page.set(1)
+  scrollTop = 0
+  restoreScroll = false
+  if (inboxList.current) inboxList.current.scrollTop = 0
+  save()
+  void loadList(false)
+}
+
+function chooseKind(event) {
+  kind.set(event.currentTarget.dataset.kind)
+  changed()
+}
+function chooseStatus(event) {
+  status.set(event.currentTarget.dataset.state)
+  changed()
+}
+function chooseRepository(event) {
+  repository.set(event.target.value)
+  changed()
+}
+function toggleOthers(event) {
+  others.set(event.target.checked)
+  changed()
+}
+function toggleBots(event) {
+  hideBots.set(event.target.checked)
+  changed()
+}
+function typeSearch(event) {
+  search.set(event.target.value)
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(changed, 200)
+}
+function movePage(by) {
+  page.set(page() + by)
+  scrollTop = 0
+  if (inboxList.current) inboxList.current.scrollTop = 0
+  save()
+  void loadList(false)
+}
+function rememberScroll(event) {
+  if (restoreScroll) return
+  scrollTop = event.currentTarget.scrollTop
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(save, 200)
+}
+
+async function loadDetail() {
+  const item = selected()
+  detailRequest?.abort()
+  detail.set(null)
+  detailError.set('')
+  if (!item) return
+  const request = new AbortController()
+  detailRequest = request
+  detailLoading.set(true)
+  try {
+    const data = await read('/api/inbox/item?' + new URLSearchParams({ repository: item.repository, number: String(item.number), kind: item.kind }), { signal: request.signal })
+    if (detailRequest === request) detail.set(data.item)
+  }
+  catch (error) {
+    if (request.signal.aborted) return
+    detailError.set(error.message)
+  }
+  detailLoading.set(false)
+}
+
+function choose(item) {
+  selected.set(item)
+  save()
+  void loadDetail()
+}
+
+/** Show a linked item in the list too, when its project is there. */
+function openLinked(item) {
+  if (feed()?.projects.some(project => project.repository === item.repository)) {
+    kind.set(item.kind)
+    status.set(item.state === 'open' ? 'open' : 'all')
+    repository.set(item.repository)
+    search.set('#' + item.number)
+    changed()
+  }
+  choose(item)
+}
+
+async function removeProject() {
+  try {
+    await read('/api/inbox/projects?id=' + encodeURIComponent(removable()), { method: 'DELETE' })
+    repository.set('')
+    changed()
+  }
+  catch (error) { inboxError.set(error.message) }
+}
+
+function inboxShortcuts(event) {
+  if (event.defaultPrevented || event.isComposing || event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey
+    || event.target?.closest?.('input, select, textarea, [contenteditable]')) return
+  event.preventDefault()
+  inboxSearch.current?.focus()
+}
+
+useEventListener('keydown', inboxShortcuts)
+useEventListener('pagehide', () => {
+  save()
+  clearTimeout(timer)
+})
+useEventListener('pageshow', (event) => { if (event.persisted) void loadList(false) })
+onMount(() => {
+  void loadList(false)
+  void loadDetail()
+})
+onUnmounted(() => {
+  closed = true
+  clearTimeout(timer)
+  clearTimeout(searchTimer)
+  listRequest?.abort()
+  detailRequest?.abort()
+})
+</script>
+
+<main data-harness-shell data-inbox-page ref="inboxRoot" class="text-neutral-900 dark:text-neutral-100">
+  <div data-inbox-surface class="mx-auto min-h-0 w-full">
+    <header data-inbox-header class="flex flex-wrap gap-2 items-center">
+      <a href="{{ view.from }}" aria-label="Back to workspace" title="Back to workspace" class="flex items-center justify-center size-11 rounded-lg">
+        <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>
+      </a>
+      <h1 class="mr-auto font-semibold text-base">Inbox</h1>
+      <div role="group" aria-label="Kind of work" class="flex gap-1">
+        <button type="button" data-kind="issue" @click="chooseKind" :aria-pressed="kind() === 'issue' ? 'true' : 'false'" class="px-3 min-h-11 text-xs rounded-md">Issues</button>
+        <button type="button" data-kind="pull" @click="chooseKind" :aria-pressed="kind() === 'pull' ? 'true' : 'false'" class="px-3 min-h-11 text-xs rounded-md">Pull requests</button>
+      </div>
+      <button type="button" @click="loadList(true)" :disabled="Boolean(progress())" aria-label="Check GitHub again" title="Check GitHub again" class="flex items-center justify-center size-11 rounded-lg">
+        <span class="inline-block size-4 i-hugeicons-refresh" aria-hidden="true"></span>
+      </button>
+    </header>
+
+    <div data-inbox-columns :data-selected="selected() ? 'true' : 'false'">
+      <section aria-label="Work" class="grid content-start gap-3 min-w-0" data-inbox-work>
+        <div class="flex flex-wrap gap-2 items-end">
+          <label class="grid flex-1 gap-1 min-w-48 text-xs">Search
+            <input ref="inboxSearch" type="search" name="search" :value="search()" @input="typeSearch" placeholder="Title, author, label, or #number" class="px-3 min-h-11 w-full text-sm bg-transparent border border-black/10 rounded-md dark:border-white/15">
+          </label>
+          <label class="grid gap-1 min-w-0 text-xs">Project
+            <span data-inbox-select>
+              <select name="repository" :value="repository()" @change="chooseRepository" class="text-sm rounded-md">
+                <option value="">All projects</option>
+                <option :for="project in feed()?.projects || []" :key="project.repository" :value="project.repository" :selected="project.repository === repository()" :text="project.name"></option>
+              </select>
+              <span class="size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+            </span>
+          </label>
+        </div>
+        <div class="flex flex-wrap gap-x-4 gap-y-1 items-center">
+          <div role="group" aria-label="State" class="flex gap-1">
+            <button type="button" :for="option in statuses" :key="option.id" :data-state="option.id" @click="chooseStatus" :aria-pressed="status() === option.id ? 'true' : 'false'" :text="option.name" class="px-3 min-h-11 text-xs rounded-md"></button>
+          </div>
+          <label class="flex gap-2 items-center min-h-11 text-xs">
+            <input type="checkbox" name="others" :checked="others()" @change="toggleOthers" class="size-4 accent-neutral-900 dark:accent-neutral-100"> Other people’s
+          </label>
+          <label class="flex gap-2 items-center min-h-11 text-xs">
+            <input type="checkbox" name="bots" :checked="hideBots()" @change="toggleBots" class="size-4 accent-neutral-900 dark:accent-neutral-100"> Hide bots
+          </label>
+          <button type="button" :if="removable()" @click="removeProject" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Remove project from the inbox</button>
+        </div>
+        <p role="alert" hidden :hidden="!inboxError()" :text="inboxError()" class="text-red-700 text-sm dark:text-red-300"></p>
+        <p :if="feed() && !feed()?.signedIn" class="text-neutral-600 text-xs dark:text-neutral-300">Run gh auth login in a terminal to include private projects.</p>
+        <details :if="feed()?.failures.length" class="text-xs">
+          <summary class="flex items-center min-h-11" :text="feed()?.failures.length === 1 ? '1 repository could not be checked' : feed()?.failures.length + ' repositories could not be checked'"></summary>
+          <ul class="grid gap-1">
+            <li :for="failure in feed()?.failures || []" :key="failure.repository" class="break-words" :text="failure.repository + ': ' + failure.message"></li>
+          </ul>
+        </details>
+        <p role="status" data-inbox-count class="text-neutral-600 text-xs dark:text-neutral-300" :text="[countText(), progress()].filter(Boolean).join('. ')"></p>
+        <ul ref="inboxList" :if="feed()?.items.length" data-inbox-list @scroll="rememberScroll">
+          <li :for="item in feed()?.items || []" :key="item.repository + item.number">
+            <button type="button" data-inbox-item @click="choose(item)" :aria-current="keyOf(item) === keyOf(selected()) ? 'true' : 'false'" class="grid gap-0.5 px-3 py-2 min-h-11 w-full text-left rounded-md">
+              <span class="break-words text-sm" :text="item.title"></span>
+              <span class="break-words text-neutral-600 text-xs dark:text-neutral-300" :text="item.repository + ' #' + item.number + ', ' + stateNames[item.state].toLowerCase() + (item.author ? ', ' + item.author : '') + ', ' + shownDate(item.updatedAt)"></span>
+            </button>
+          </li>
+        </ul>
+        <nav :if="feed()?.pages > 1" aria-label="Pages" class="flex gap-2 items-center justify-end">
+          <button type="button" @click="movePage(-1)" :disabled="page() <= 1" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Previous</button>
+          <span class="text-xs" :text="'Page ' + feed()?.page + ' of ' + feed()?.pages"></span>
+          <button type="button" @click="movePage(1)" :disabled="page() >= feed()?.pages" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Next</button>
+        </nav>
+      </section>
+
+      <section aria-label="Details" class="min-w-0" data-inbox-details>
+        <p :if="!selected()" class="text-neutral-600 text-sm dark:text-neutral-300">Choose an issue or pull request to read it.</p>
+        <article :if="selected()" class="grid gap-4 min-w-0">
+          <button type="button" data-inbox-close @click="choose(null)" class="justify-self-start px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Back to the list</button>
+          <header class="grid gap-1">
+            <p class="break-words text-neutral-600 text-xs dark:text-neutral-300" :text="keyOf(selected())"></p>
+            <h2 class="break-words font-semibold text-lg" :text="detail()?.title || selected()?.title"></h2>
+            <p :if="detail()" class="text-neutral-600 text-xs dark:text-neutral-300" :text="stateNames[detail()?.state] + (detail()?.author ? ', by ' + detail()?.author : '') + ', updated ' + shownDate(detail()?.updatedAt)"></p>
+          </header>
+          <ul :if="detail()?.labels.length" aria-label="Labels" class="flex flex-wrap gap-1.5">
+            <li :for="label in detail()?.labels || []" :key="label" :text="label" class="px-2 py-0.5 break-all text-xs border border-black/10 rounded-full dark:border-white/15"></li>
+          </ul>
+          <div :if="detail()" class="flex flex-wrap gap-2">
+            <a :href="detail()?.toolsHref" data-inbox-tools :text="detail()?.kind === 'pull' ? 'Review and fix' : 'Triage'" class="flex items-center px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15"></a>
+            <a :href="detail()?.url" target="_blank" rel="noopener noreferrer" class="flex items-center px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Open on GitHub</a>
+          </div>
+          <p role="status" :if="detailLoading()" class="text-neutral-600 text-sm dark:text-neutral-300">Loading…</p>
+          <div :if="detailError()" role="alert" class="grid gap-2 justify-items-start text-sm">
+            <p class="break-words text-red-700 dark:text-red-300" :text="detailError()"></p>
+            <button type="button" @click="loadDetail" class="px-3 min-h-11 text-xs border border-black/10 rounded-md dark:border-white/15">Try again</button>
+          </div>
+          <p :if="detail()" data-inbox-body class="break-words text-sm whitespace-pre-wrap" :text="detail()?.body || 'No description.'"></p>
+          <section :if="detail()?.related.length" class="grid gap-1">
+            <h3 class="font-semibold text-sm">Linked issues and pull requests</h3>
+            <ul>
+              <li :for="linked in detail()?.related || []" :key="linked.url">
+                <button type="button" data-inbox-linked @click="openLinked(linked)" class="px-3 py-2 min-h-11 w-full break-words text-left text-sm rounded-md" :text="linked.repository + ' #' + linked.number + ' ' + linked.title"></button>
+              </li>
+            </ul>
+          </section>
+        </article>
+      </section>
+    </div>
+  </div>
+</main>
+
+<style>
+[data-inbox-page] {
+  min-height: 100dvh;
+  padding: clamp(0px, calc((100vw - 600px) / 10), 32px) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #f1f2f4;
+}
+.dark [data-inbox-page] { background: #101114; }
+[data-inbox-surface] {
+  --inbox-line: #202a3824;
+  --inbox-selected: #e9edf2;
+  width: min(100%, 80rem);
+  min-height: calc(100dvh - 3rem);
+  background: #fff;
+  border: 1px solid var(--inbox-line);
+  border-radius: 14px;
+}
+.dark [data-inbox-surface] {
+  --inbox-line: #dce7f526;
+  --inbox-selected: #2b3440;
+  background: #181a1e;
+}
+[data-inbox-header] {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding: 0.5rem clamp(0.5rem, 2.5vw, 1rem);
+  border-bottom: 1px solid var(--inbox-line);
+  border-radius: 14px 14px 0 0;
+  background: inherit;
+}
+[data-inbox-columns] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(1.25rem, 3vw, 2.5rem);
+  padding: clamp(0.875rem, 3vw, 1.75rem);
+}
+[data-inbox-page] :is(a, button, select, input, summary):focus-visible { outline: 2px solid #42668d; outline-offset: 2px; }
+.dark [data-inbox-page] :is(a, button, select, input, summary):focus-visible { outline-color: #89add5; }
+[data-inbox-surface] :is(a, button):not(:disabled):hover,
+[data-inbox-surface] [aria-pressed="true"],
+[data-inbox-list] [aria-current="true"] { background: var(--inbox-selected); }
+[data-inbox-page] button:disabled { opacity: 0.55; }
+[data-inbox-select] { position: relative; display: block; }
+[data-inbox-select] select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  max-width: 14rem;
+  height: 2.75rem;
+  padding-inline: 0.75rem 1.9rem;
+  text-overflow: ellipsis;
+  background: inherit;
+  border: 1px solid var(--inbox-line);
+  color: inherit;
+}
+[data-inbox-select] > span {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 0.75rem;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+[data-inbox-list] { max-height: calc(100dvh - 20rem); min-height: 16rem; overflow-y: auto; }
+[data-inbox-close] { display: none; }
+@media (max-width: 52rem) {
+  [data-inbox-columns] { grid-template-columns: minmax(0, 1fr); }
+  [data-inbox-columns][data-selected="true"] [data-inbox-work],
+  [data-inbox-columns][data-selected="false"] [data-inbox-details] { display: none; }
+  [data-inbox-close] { display: block; }
+}
+@media (max-width: 40rem) {
+  [data-inbox-header] { padding-top: max(0.35rem, env(safe-area-inset-top)); border-radius: 0; }
+  [data-inbox-surface] { min-height: 100dvh; border: 0; border-radius: 0; }
+}
+</style>

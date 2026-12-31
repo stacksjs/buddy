@@ -1,0 +1,31 @@
+{
+  "name": "@harness/server",
+  "type": "module",
+  "version": "0.0.0",
+  "private": true,
+  "description": "HTTP + WebSocket surface over the harness engine.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./app-root": "./src/app-root.ts",
+    "./app-update": "./src/app-update.ts",
+    "./buddy-command": "./src/buddy-command.ts",
+    "./direct-environment": "./src/direct-environment.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.122.0",
+    "@buddysh/buddy": "^0.13.1",
+    "@harness/ansi": "workspace:*",
+    "@harness/contract": "workspace:*",
+    "@harness/engine": "workspace:*",
+    "@stacksjs/components": "^0.2.1102",
+    "@stacksjs/path": "^0.76.20",
+    "@stacksjs/stx": "^0.2.1102",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "highlight.js": "^11.12.0",
+    "localtunnels": "0.2.12",
+    "markdown-it": "^15.0.3",
+    "playwright-core": "^1.62.1",
+    "ts-qr-codes": "0.1.9"
+  }
+}

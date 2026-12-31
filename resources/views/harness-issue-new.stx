@@ -1,0 +1,134 @@
+<script server>
+export const projects = $props.projects
+export const project = $props.project
+export const profile = $props.profile
+export const listHref = $props.listHref
+export const action = $props.action
+export const draft = $props.draft
+export const message = $props.message
+export const pending = $props.pending
+export const canCreate = $props.canCreate
+export const tracker = $props.tracker
+export const forge = $props.forge
+export const targetLabel = $props.unit
+export const boards = tracker === 'azure-devops'
+export const team = tracker === 'linear'
+export const heading = boards ? 'New work item' : 'New issue'
+export const formLabel = boards ? 'New Azure Boards work item' : 'New ' + forge + ' issue'
+export const targetFormLabel = 'Choose ' + (boards ? 'an ' : 'a ') + targetLabel
+export const templates = $props.templates
+export const externalTemplates = $props.externalTemplates
+export const templateId = $props.templateId
+export const labelChoices = $props.labelChoices
+export const assigneeChoices = $props.assigneeChoices
+export const selectedLabels = $props.selectedLabels
+</script>
+
+<main data-harness-shell data-issue-workspace data-issue-creation class="text-neutral-900 dark:text-neutral-100">
+  <header data-issue-header>
+    <a href="{{ listHref }}" data-issue-back>Issues</a>
+    <h1>{{ heading }}</h1>
+  </header>
+  <div class="overflow-y-auto p-4 sm:p-8 min-h-0">
+    <div class="grid gap-4 mx-auto max-w-2xl w-full">
+      @if(projects.length > 1 || (!project && projects.length))
+      <form method="get" action="/issues/new" data-issue-metadata-editor aria-label="{{ targetFormLabel }}">
+        <input type="hidden" name="profile" value="{{ profile }}">
+        @if(!boards)<input type="hidden" name="tracker" value="{{ tracker }}">@endif
+        <label for="new-issue-project">{{ targetLabel }}</label>
+        <div data-issue-create-select>
+          <select id="new-issue-project" name="repository" required>
+            @if(!project)<option value="">Choose @if(team)a team@else a project@endif</option>@endif
+            @foreach(projects as choice)
+              <option value="{{ choice.key }}" @if(choice.key === project?.key)selected@endif>{{ choice.label }}</option>
+            @endforeach
+          </select>
+        </div>
+        <button type="submit" data-issue-button>@if(team)Use team@else Use project@endif</button>
+      </form>
+      @endif
+      @if(!projects.length)<p>@if(boards)No trusted Azure Boards projects are available.@else Choose what your projects show in Settings, Issue trackers.@endif</p>@endif
+      @if(message)<p role="status">{{ message }}</p>@endif
+      @if(project && !boards && !pending && templates.length)
+        <form method="get" action="/issues/new" data-issue-metadata-editor aria-label="Choose an issue template">
+          <input type="hidden" name="profile" value="{{ profile }}">
+          <input type="hidden" name="tracker" value="{{ tracker }}">
+          <input type="hidden" name="repository" value="{{ project.key }}">
+          <input type="hidden" name="workspace" value="{{ project.workspace }}">
+          <label for="new-issue-template">Template</label>
+          <div data-issue-create-select>
+            <select id="new-issue-template" name="template">
+              <option value="">Blank issue</option>
+              @foreach(templates as template)
+                <option value="{{ template.key }}" @if(template.key === templateId)selected@endif>{{ template.name }}</option>
+              @endforeach
+            </select>
+          </div>
+          <button type="submit" data-issue-button>Load template</button>
+        </form>
+      @endif
+      @if(!boards && !pending && externalTemplates.length)
+        <div class="flex flex-wrap gap-2">
+          @foreach(externalTemplates as template)
+            <a href="{{ template.url }}" data-issue-button target="_blank" rel="noreferrer">{{ template.name }} in {{ forge }}</a>
+          @endforeach
+        </div>
+      @endif
+      @if(project)
+        <form method="post" action="{{ action }}" aria-label="{{ formLabel }}" data-issue-metadata-editor data-issue-create>
+          <input type="hidden" name="scope" value="{{ draft.scope }}">
+          <input type="hidden" name="intent" value="{{ draft.intent }}">
+          <input type="hidden" name="type" value="{{ draft.type }}">
+          <p>{{ project.label }}</p>
+          @if(draft.type)<p>Work item type <strong>{{ draft.type }}</strong></p>@endif
+          <label for="new-issue-title">Title</label>
+          <input id="new-issue-title" name="title" value="{{ draft.title }}" maxlength="255" required @if(!canCreate || pending)readonly@endif>
+          <label for="new-issue-body">Description</label>
+          <textarea id="new-issue-body" name="body" rows="5" maxlength="65536" @if(!canCreate || pending)readonly@endif>{{ draft.body }}</textarea>
+          @if(!boards)
+            @if(pending)
+              @foreach(selectedLabels as key)
+                <input type="hidden" name="labels" value="{{ key }}">
+              @endforeach
+              <input type="hidden" name="assignee" value="{{ draft.assignee }}">
+            @else
+              @if(labelChoices.length)
+                <fieldset>
+                  <legend>Labels</legend>
+                  <div data-issue-filter-choices>
+                    @foreach(labelChoices as label)
+                      <label>
+                        <input type="checkbox" name="labels" value="{{ label.key }}" @if(selectedLabels.includes(label.key))checked@endif @if(!canCreate)disabled@endif>
+                        <span>{{ label.name }} <small>{{ label.description }}</small></span>
+                      </label>
+                    @endforeach
+                  </div>
+                </fieldset>
+              @endif
+              <label for="new-issue-assignee">Assignee</label>
+              <div data-issue-create-select>
+                <select id="new-issue-assignee" name="assignee" @if(!canCreate)disabled@endif>
+                  <option value="">Unassigned</option>
+                  @foreach(assigneeChoices as user)
+                    <option value="{{ user.key }}" @if(draft.assignee === user.key)selected@endif>{{ user.name }}@if(user.description) · {{ user.description }}@endif</option>
+                  @endforeach
+                </select>
+              </div>
+            @endif
+          @else
+            <label for="new-issue-labels">Project tags, separated by commas</label>
+            <input id="new-issue-labels" name="labels" value="{{ draft.labels }}" @if(!canCreate || pending)readonly@endif>
+            <label for="new-issue-assignee">Assignee account</label>
+            <input id="new-issue-assignee" name="assignee" value="{{ draft.assignee }}" maxlength="255" @if(!canCreate || pending)readonly@endif>
+          @endif
+          <div data-issue-metadata-editor-actions>
+            <a href="{{ listHref }}" data-issue-button>Return to issues</a>
+            @if(canCreate)
+              <button type="submit" data-issue-button data-issue-primary>@if(pending)Check {{ forge }}@elseif(boards)Create work item@else Create issue@endif</button>
+            @endif
+          </div>
+        </form>
+      @endif
+    </div>
+  </div>
+</main>

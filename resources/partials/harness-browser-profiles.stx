@@ -1,0 +1,38 @@
+{{-- Browser profiles for host previews. Adapted from T3 Code pull request #7254 (MIT). --}}
+<section :hidden="settingsSelection() !== 'browser'" data-settings-pane>
+  <h3 data-workspace-focus-target data-settings-section="browser" tabindex="-1">Browser profiles</h3>
+  <p class="mb-3 text-neutral-600 text-xs dark:text-neutral-300">Pages you render on the host open in a browser profile. Each one keeps its own cookies and site data on this computer, so you can stay signed in to a site you are building as different people. Private keeps nothing.</p>
+  @if(canChangePermissions)
+    <p hidden :hidden="browserProfileView().available" class="mb-3 p-3 text-xs border border-black/10 rounded-lg dark:border-white/15">This host has no preview browser yet. Start Buddy with <code>HARNESS_PREVIEW_CHROMIUM</code> set to the full path of Chromium or Chrome to render pages here.</p>
+    <p role="alert" hidden :hidden="!browserProfileError()" :text="browserProfileError()" class="mb-2 text-red-700 text-xs dark:text-red-300"></p>
+    <p role="status" hidden :hidden="!browserProfileStatus()" :text="browserProfileStatus()" class="mb-2 text-xs"></p>
+    <ul data-browser-profiles aria-label="Browser profiles in {{ profileSettingsName }}" class="grid gap-2 mb-3 list-none">
+      <template :for="profile in keptBrowserProfiles()" :key="profile.id">
+        <li class="grid gap-2 p-3 min-w-0 border border-black/10 rounded-lg dark:border-white/15">
+          <div class="flex flex-wrap gap-2 items-center min-w-0">
+            <p class="flex-1 min-w-32 break-words font-medium text-[13px]"><span :text="profile.name"></span><span class="font-normal text-neutral-600 dark:text-neutral-300" hidden :hidden="profile.id !== browserProfileView().selected"> · Used for new previews</span></p>
+            <button type="button" class="px-3 min-h-11 text-[13px]" hidden :hidden="profile.id === browserProfileView().selected" :aria-label="'Use ' + profile.name + ' for new previews'" :disabled="browserProfileBusy()" @click="changeBrowserProfiles('PUT', { selected: true }, profile.id)">Use for new previews</button>
+            <button type="button" class="px-3 min-h-11 text-[13px]" hidden :hidden="profile.id === 'default'" :aria-label="'Rename ' + profile.name" :disabled="browserProfileBusy()" @click="editBrowserProfile(profile)">Rename</button>
+            <button type="button" class="px-3 min-h-11 text-[13px]" :aria-label="'Clear data of ' + profile.name" :disabled="browserProfileBusy()" @click="clearBrowserProfile(profile)">Clear data</button>
+            <button type="button" class="harness-icon-button shrink-0" hidden :hidden="profile.id === 'default'" :aria-label="'Remove ' + profile.name" title="Remove" :disabled="browserProfileBusy()" @click="removeBrowserProfile(profile)">
+              <span class="size-4 i-hugeicons-delete-02" aria-hidden="true"></span>
+            </button>
+          </div>
+          <form class="flex flex-wrap gap-2" hidden :hidden="browserProfileEditing() !== profile.id" @submit.prevent="renameBrowserProfile(profile)">
+            <input type="text" required maxlength="48" autocomplete="off" :aria-label="'New name for ' + profile.name" :value="browserProfileDraft()" @input="browserProfileDraft.set($event.currentTarget.value)" class="flex-1 px-2 min-h-11 min-w-40 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+            <button type="submit" :disabled="browserProfileBusy()" class="px-3 min-h-11 font-medium text-[13px] border border-black/15 rounded-lg dark:border-white/20">Save name</button>
+            <button type="button" class="px-3 min-h-11 text-[13px]" @click="browserProfileEditing.set('')">Cancel</button>
+          </form>
+        </li>
+      </template>
+    </ul>
+    <form data-browser-profile-add @submit.prevent="addBrowserProfile" class="flex flex-wrap gap-2 items-end p-3 border border-black/10 rounded-lg dark:border-white/15">
+      <label class="grid flex-1 gap-1 min-w-40 text-[13px]" for="browser-profile-name">Add a browser profile
+        <input id="browser-profile-name" type="text" required maxlength="48" autocomplete="off" placeholder="Admin" :value="browserProfileName()" @input="browserProfileName.set($event.currentTarget.value)" class="px-2 w-full min-h-11 bg-transparent border border-black/10 rounded-lg dark:border-white/15">
+      </label>
+      <button type="submit" :disabled="browserProfileBusy() || !browserProfileName().trim()" class="px-3 min-h-11 font-medium text-[13px] border border-black/15 rounded-lg dark:border-white/20 disabled:opacity-50">Add profile</button>
+    </form>
+  @else
+    <p class="text-neutral-600 text-xs dark:text-neutral-300">Change browser profiles on the Buddy host. You can still choose one in the Browser pane.</p>
+  @endif
+</section>

@@ -1,0 +1,28 @@
+<ul data-mcp-sign-ins aria-label="Sign-ins needed" @if(!initialMcpSignIns.length)hidden@endif :hidden="!mcpSignIns().length" class="mx-auto mb-2 px-3 w-full shrink-0 text-neutral-600 text-xs dark:text-neutral-300">
+  <template :for="server in mcpSignIns()" :key="server">
+    <li class="flex flex-wrap gap-x-3 gap-y-1 items-center justify-between">
+      <span class="min-w-0 break-words" :text="'The MCP server ' + server + ' needs you to sign in.'"></span>
+      <button type="button" @click="startMcpSignIn(server)" :aria-label="'Sign in to ' + server" class="shrink-0 px-2 min-h-8 font-medium hover:bg-black/5 dark:hover:bg-white/10 rounded-md">Sign in</button>
+    </li>
+  </template>
+</ul>
+<p data-mcp-signed-in role="status" hidden :hidden="!mcpSignInDone()" :text="mcpSignInDone()" class="mx-auto mb-2 px-3 text-neutral-600 text-xs dark:text-neutral-300"></p>
+<dialog data-mcp-sign-in-dialog ref="mcpSignInDialog" @close="mcpSignInClosed" aria-labelledby="mcp-sign-in-title" class="overflow-auto m-auto p-0 max-h-[85dvh] w-[min(92vw,460px)] text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-900 border border-black/15 rounded-xl dark:border-white/15 shadow-xl">
+  <form @submit="submitMcpSignIn" class="grid gap-3 p-4">
+    <h2 id="mcp-sign-in-title" class="font-medium text-sm" :text="'Sign in to ' + mcpSignInServer()"></h2>
+    <p role="status" :hidden="!mcpSignInBusy() || Boolean(mcpSignInAddress())" class="text-neutral-600 text-sm dark:text-neutral-300">Asking the agent for the sign-in page</p>
+    <div :hidden="!mcpSignInAddress()" class="grid gap-3">
+      <p class="text-neutral-600 text-sm dark:text-neutral-300">Open the sign-in page and approve. On this host's own computer, this closes by itself. Otherwise your browser may end on a page that does not load. Paste that page's address here.</p>
+      <a data-mcp-sign-in-page :href="mcpSignInAddress() || null" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-3 min-h-9 w-fit font-medium text-sm border border-black/15 rounded-md dark:border-white/20">Open sign-in page</a>
+      <label class="grid gap-1 text-xs">
+        <span>Address after you approved</span>
+        <input data-mcp-sign-in-address type="text" :value="mcpSignInPasted()" @input="mcpSignInPasted.set($event.target.value)" :disabled="mcpSignInBusy()" placeholder="http://localhost/callback?code=" autocomplete="off" autocapitalize="off" spellcheck="false" class="px-2 min-h-9 w-full min-w-0 text-sm bg-transparent border border-black/15 rounded-md dark:border-white/20">
+      </label>
+    </div>
+    <p role="alert" :hidden="!mcpSignInError()" :text="mcpSignInError()" class="text-red-700 text-sm dark:text-red-300"></p>
+    <div class="flex gap-2 justify-end">
+      <button type="button" @click="closeMcpSignIn" class="px-3 min-h-9 text-sm hover:bg-black/5 dark:hover:bg-white/10 rounded-md">Cancel</button>
+      <button type="submit" :hidden="!mcpSignInAddress()" :disabled="mcpSignInBusy() || !mcpSignInPasted().trim()" class="px-3 min-h-9 font-medium text-sm text-white dark:text-neutral-900 bg-neutral-900 dark:bg-white rounded-md disabled:opacity-50" :text="mcpSignInBusy() ? 'Finishing...' : 'Finish'"></button>
+    </div>
+  </form>
+</dialog>

@@ -1,0 +1,108 @@
+name: Mobile development builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mobile-build.yml'
+      - 'config/mobile.ts'
+      - 'resources/native/**'
+      - 'packages/server/src/companion.ts'
+      - 'packages/contract/src/companion.ts'
+      - 'scripts/drive-companion-*.ts'
+      - 'scripts/support/companion-host.ts'
+      - 'config/deps.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - 'pantry.lock'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: android, runner: ubuntu-24.04 }
+          - { platform: ios, runner: xcode-27 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pantry-pm/pantry/packages/action@485c7b102fe14f8af00b57441a13dc3daa1505e7 # v0.10.39
+        with:
+          version: '0.11.239'
+          install: 'false'
+      - run: test "$(bun --version)" = 1.3.14
+      - run: bun install --frozen-lockfile
+
+      - name: Build and verify Android debug APK
+        if: matrix.platform == 'android'
+        run: |
+          ./buddy build:android
+          project=storage/framework/mobile/android
+          apk="$project/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "package: name='sh.buddy.mobile'"
+          mkdir "$RUNNER_TEMP/buddy-mobile"
+          cp "$apk" "$RUNNER_TEMP/buddy-mobile/Buddy-debug.apk"
+          cp "$project/stacks-mobile.json" "$RUNNER_TEMP/buddy-mobile/"
+
+      - name: Install Pantry XcodeGen
+        if: matrix.platform == 'ios'
+        run: pantry install --user 'github.com/yonaskolb/XcodeGen@^2.46.0'
+
+      - name: Build and verify iOS Simulator app
+        if: matrix.platform == 'ios'
+        run: |
+          ./buddy build:ios
+          project=storage/framework/mobile/ios
+          derived="$RUNNER_TEMP/buddy-ios-derived"
+          # Signed to run locally: without its entitlements the Keychain refuses the pairing token.
+          xcodebuild -project "$project/Buddy.xcodeproj" -scheme Buddy \
+            -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$derived" ARCHS=arm64 CODE_SIGN_IDENTITY=- build
+          app="$derived/Build/Products/Debug-iphonesimulator/Buddy.app"
+          test -x "$app/Buddy"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = sh.buddy.mobile
+          mkdir "$RUNNER_TEMP/buddy-mobile"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/buddy-mobile/Buddy-simulator.zip"
+          cp "$project/stacks-mobile.json" "$RUNNER_TEMP/buddy-mobile/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: buddy-${{ matrix.platform }}-development
+          path: ${{ runner.temp }}/buddy-mobile/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Walk through the app on an iPhone
+        if: matrix.platform == 'ios'
+        run: |
+          bun --config=/dev/null scripts/drive-companion-ios.ts \
+            "$RUNNER_TEMP/buddy-ios-derived/Build/Products/Debug-iphonesimulator/Buddy.app" "$RUNNER_TEMP/buddy-companion"
+
+      - name: Walk through the app on Android
+        if: matrix.platform == 'android'
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          bun --config=/dev/null scripts/drive-companion-android.ts \
+            "$RUNNER_TEMP/buddy-mobile/Buddy-debug.apk" "$RUNNER_TEMP/buddy-companion"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: buddy-companion-${{ matrix.platform }}
+          path: ${{ runner.temp }}/buddy-companion/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,116 @@
+<script server>
+import { dashboardPageVisibility } from '@stacksjs/defaults/resources/functions/dashboard/page-availability'
+
+const analyticsPageAvailable = dashboardPageVisibility()
+
+export const analyticsCards = [
+  { name: 'Web Analytics', description: 'Page views, visitors, and request performance', icon: 'i-hugeicons-chart-line-data-02', to: '/analytics/web' },
+  { name: 'Blog Analytics', description: 'Recorded traffic to blog routes', icon: 'i-hugeicons-edit-02', to: '/analytics/blog' },
+  { name: 'Commerce Analytics', description: 'Persisted sales and revenue', icon: 'i-hugeicons-shopping-cart-01', to: '/analytics/commerce/sales' },
+  { name: 'Marketing Analytics', description: 'Persisted campaign performance', icon: 'i-hugeicons-megaphone-02', to: '/analytics/marketing' },
+  { name: 'Events', description: 'Custom event records', icon: 'i-hugeicons-calendar-03', to: '/analytics/events' },
+  { name: 'Referrers', description: 'Traffic sources when provided', icon: 'i-hugeicons-link-01', to: '/analytics/referrers' },
+  { name: 'Pages', description: 'Recorded page request totals', icon: 'i-hugeicons-file-02', to: '/analytics/pages' },
+  { name: 'Countries', description: 'Geographic data when provided', icon: 'i-hugeicons-globe-02', to: '/analytics/countries' },
+  { name: 'Devices', description: 'Device classes from user agents', icon: 'i-hugeicons-smart-phone-01', to: '/analytics/devices' },
+  { name: 'Browsers', description: 'Browser families from user agents', icon: 'i-hugeicons-browser', to: '/analytics/browsers' },
+].filter(card => analyticsPageAvailable(card.to))
+
+defineClientPayload({ analyticsCards })
+</script>
+
+<script client>
+import type { AnalyticsRange, WebAnalyticsResponse } from '../../../../functions/analytics'
+import { fetchWebAnalytics } from '../../../../functions/analytics'
+
+const analytics = state<WebAnalyticsResponse | null>(null)
+const analyticsRange = state<AnalyticsRange>('month')
+const loading = state(true)
+const loadError = state('')
+
+let request = 0
+
+function setAnalyticsRange(value: string | CustomEvent<string>): void {
+  analyticsRange.set((typeof value === 'string' ? value : value.detail) as AnalyticsRange)
+  void loadOverview()
+}
+
+async function loadOverview(): Promise<void> {
+  const current = ++request
+  loading.set(true)
+  loadError.set('')
+  try {
+    const data = await fetchWebAnalytics(analyticsRange())
+    if (current === request)
+      analytics.set(data)
+  }
+  catch (error) {
+    if (current === request)
+      loadError.set(error instanceof Error ? error.message : 'Analytics overview could not be loaded.')
+  }
+  finally {
+    if (current === request)
+      loading.set(false)
+  }
+}
+
+onMount(() => {
+  void loadOverview()
+})
+
+onDestroy(() => {
+  request++
+})
+</script>
+
+<div class="flex flex-col gap-6">
+  <AnalyticsPageHeader
+    title="Analytics"
+    :range="analyticsRange()"
+    :loading="loading()"
+    @range-change="setAnalyticsRange"
+    @refresh="loadOverview"
+  />
+
+  <div :if="loadError()" role="alert" class="px-4 py-3 text-red-700 text-sm dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 rounded-lg dark:border-red-900">
+    {{ loadError() }}
+  </div>
+
+  <AnalyticsMetricCharts :analytics="analytics()" :loading="loading()" />
+
+  <section>
+    <h2 class="font-semibold text-neutral-900 dark:text-white">Explore analytics</h2>
+    <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 mt-4">
+      <div :for="card in analyticsCards" class="contents">
+        <StxLink :to="card.to" class="block">
+          <Card variant="default" padding="md" hoverable clickable>
+            <div class="flex gap-4 items-start">
+              <div class="flex-shrink-0 p-2.5 text-blue-600 dark:text-blue-400 bg-blue-500/15 dark:bg-blue-400/20 rounded-lg">
+                <span :class="card.icon" class="block h-5 w-5"></span>
+              </div>
+              <div class="flex-1 min-w-0">
+                <h3 class="font-medium text-neutral-900 text-sm dark:text-white">{{ card.name }}</h3>
+                <p class="mt-1 text-neutral-500 text-xs dark:text-neutral-400">{{ card.description }}</p>
+              </div>
+              <span class="flex-shrink-0 h-4 w-4 text-neutral-400 i-hugeicons-arrow-right-01"></span>
+            </div>
+          </Card>
+        </StxLink>
+      </div>
+    </div>
+  </section>
+
+  <section class="p-4 min-w-0 border border-neutral-200 rounded-xl dark:border-neutral-700" data-dashboard-card="default">
+    <h2 class="font-semibold text-neutral-900 dark:text-white">How request analytics works</h2>
+    <div class="overflow-x-auto" tabindex="0" role="group" aria-label="Request analytics flowchart">
+      <img
+        class="block mx-auto h-auto max-w-[920px] min-w-[560px] w-full"
+        src="/__deps/analytics-flow.svg"
+        alt="Stacks records application requests. Page requests contribute to page views and unique visitors. All recorded requests contribute to response times and error rates."
+        loading="lazy"
+        width="712"
+        height="224"
+      />
+    </div>
+  </section>
+</div>

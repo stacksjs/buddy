@@ -1,0 +1,195 @@
+<script server>
+export const attentionCodecUrl = $props.attentionCodecUrl || ''
+export const profile = $props.profile
+export const profiles = $props.profiles
+export const search = $props.search
+export const result = $props.result || null
+export const groups = $props.groups
+export const groupBy = $props.groupBy
+export const tags = $props.tags
+export const actions = $props.actions
+export const action = $props.action
+export const total = $props.total
+export const threads = $props.threads
+export const filtered = $props.filtered
+export const clearHref = $props.clearHref
+export const page = $props.page
+export const pages = $props.pages
+export const previousHref = $props.previousHref
+export const nextHref = $props.nextHref
+export const scope = $props.scope
+export const countLabel = total + (total === 1 ? ' thread' : ' threads')
+export const rowIds = [...new Set(groups.flatMap(group => group.rows.map(row => row.id)))]
+export const filters = [
+  { name: 'state', label: 'Show', value: $props.show, options: $props.states },
+  { name: 'project', label: 'Project', value: $props.project ? String($props.project) : '',
+    options: [{ value: '', name: 'All projects' }, ...$props.projects.map(item => ({ value: String(item.id), name: item.name }))] },
+  { name: 'agent', label: 'Agent', value: $props.agent,
+    options: [{ value: '', name: 'All agents' }, ...$props.agents.map(item => ({ value: item.id, name: item.name }))] },
+  { name: 'tag', label: 'Tag', value: $props.tag,
+    options: [{ value: '', name: 'Any tag' }, ...tags.map(item => ({ value: item.name, name: item.name + ' (' + item.threads + ')' }))] },
+  { name: 'group', label: 'Group by', value: groupBy, options: $props.groupings },
+]
+</script>
+<script client>
+import { initialSavedViews, savedViewsMenu, threadViews } from '../client/saved-views'
+
+const threadScope = @json(scope)
+const rowIds = @json(rowIds)
+const selected = state([])
+const selectedLabel = derived(() => selected().length ? selected().length + ' selected' : 'Select all')
+const savedViewTitle = 'thread view'
+const savedViewMenuRef = useRef('savedViewMenuRef')
+const savedViewTrigger = useRef('savedViewTrigger')
+const savedViewDialog = useRef('savedViewDialog')
+const savedViewNameInput = useRef('savedViewNameInput')
+const savedViewState = state(initialSavedViews())
+const listViews = savedViewsMenu({
+  kind: threadViews,
+  scope: () => threadScope,
+  detail: '',
+  profiles: @json(profiles.map(item => String(item.id))),
+  repositories: [],
+  elements: () => ({ menu: savedViewMenuRef.current, trigger: savedViewTrigger.current,
+    dialog: savedViewDialog.current, nameInput: savedViewNameInput.current }),
+  publish: value => savedViewState.set(value),
+  nextTick,
+})
+
+onMount(listViews.mount)
+useEventListener('storage', listViews.storageChanged)
+useEventListener('pageshow', listViews.refresh)
+useEventListener('pointerdown', event => listViews.dismissOutside(event))
+
+function selectThread(event) {
+  const id = Number(event.target.value)
+  selected.set(event.target.checked ? [...new Set([...selected(), id])] : selected().filter(item => item !== id))
+}
+function selectAll(event) {
+  selected.set(event.target.checked ? [...rowIds] : [])
+}
+</script>
+<main data-harness-shell data-issue-workspace data-threads class="text-neutral-900 dark:text-neutral-100">
+  <header data-issue-header>
+    <a href="/?profile={{ profile }}" data-issue-back>
+      <span class="inline-block size-4 i-hugeicons-arrow-left-01" aria-hidden="true"></span>Workspace
+    </a>
+    <h1>Threads</h1>
+  </header>
+  @if(attentionCodecUrl)@include('../partials/harness-route-attention')@endif
+  <div data-issue-columns>
+    <section data-issue-list aria-label="Thread list">
+      <form action="/threads" method="get" data-issue-filters aria-label="Thread filters">
+        <div data-issue-search>
+          <label for="threads-search" class="sr-only">Search threads</label>
+          <span class="i-hugeicons-search-01" aria-hidden="true"></span>
+          <input id="threads-search" type="search" name="q" maxlength="160" value="{{ search }}" placeholder="Search threads" enterkeyhint="search">
+          <button type="submit" data-issue-button aria-label="Search">
+            <span class="inline-block size-4 i-hugeicons-arrow-right-01" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div data-issue-filter-toolbar>
+          @include('../partials/harness-saved-views', { savedViewSurface: 'thread', savedViewLabel: 'Saved thread views' })
+        </div>
+        <div data-threads-filters>
+          @if(profiles.length > 1)
+            <label>
+              <span id="threads-filter-profile">Profile</span>
+              <select name="profile" aria-labelledby="threads-filter-profile" @change="$event.target.form?.requestSubmit()">
+                @foreach(profiles as item)
+                  <option value="{{ item.id }}" @if(item.id === profile)selected@endif>{{ item.name }}</option>
+                @endforeach
+              </select>
+            </label>
+          @else
+            <input type="hidden" name="profile" value="{{ profile }}">
+          @endif
+          @foreach(filters as filter)
+            <label>
+              <span id="threads-filter-{{ filter.name }}">{{ filter.label }}</span>
+              <select name="{{ filter.name }}" aria-labelledby="threads-filter-{{ filter.name }}" @change="$event.target.form?.requestSubmit()">
+                @foreach(filter.options as option)
+                  <option value="{{ option.value }}" @if(option.value === filter.value)selected@endif>{{ option.name }}</option>
+                @endforeach
+              </select>
+            </label>
+          @endforeach
+        </div>
+      </form>
+      @include('../partials/harness-saved-view-dialog')
+      @if(result)
+        <div data-issue-notice data-threads-result role="status">
+          <p>{{ result.message }}</p>
+          @foreach(result.failures as failure)
+            <p><strong>{{ failure.title }}</strong> {{ failure.error }}</p>
+          @endforeach
+        </div>
+      @endif
+      @if(rowIds.length)
+        <form action="{{ action }}" method="post" aria-label="Change threads">
+          <div data-threads-actions>
+            <label data-threads-select>
+              <input type="checkbox" :checked="selected().length === rowIds.length" :indeterminate="selected().length > 0 && selected().length < rowIds.length" @change="selectAll">
+              <span aria-live="polite" :text="selectedLabel()">Select all</span>
+            </label>
+            <span data-threads-tag>
+              <label for="threads-tag" class="sr-only">Tag</label>
+              <input id="threads-tag" type="text" name="tag" maxlength="64" autocomplete="off" placeholder="Tag" list="threads-tags">
+              <datalist id="threads-tags">
+                @foreach(tags as item)
+                  <option value="{{ item.name }}"></option>
+                @endforeach
+              </datalist>
+              <button type="submit" name="action" value="tag" data-issue-button :disabled="!selected().length">Add tag</button>
+              <button type="submit" name="action" value="untag" data-issue-button :disabled="!selected().length">Remove tag</button>
+            </span>
+            <span data-threads-buttons>
+              @foreach(actions as item)
+                <button type="submit" name="action" value="{{ item.value }}" data-issue-button :disabled="!selected().length">{{ item.name }}</button>
+              @endforeach
+            </span>
+          </div>
+          <p data-threads-count>{{ countLabel }}</p>
+          @foreach(groups as group)
+            <section @if(groupBy !== 'none')aria-label="{{ group.name }}"@endif>
+              @if(groupBy !== 'none')<h2 data-threads-group>{{ group.name }} <span>{{ group.rows.length }}</span></h2>@endif
+              <ul data-issue-rows>
+                @foreach(group.rows as row)
+                  <li data-threads-row>
+                    <label>
+                      <input type="checkbox" name="thread" value="{{ row.id }}" :checked="selected().includes({{ row.id }})" @change="selectThread">
+                      <span class="sr-only">Select {{ row.title }}</span>
+                    </label>
+                    <a data-threads-link href="{{ row.href }}">
+                      <strong>{{ row.title }}</strong>
+                      <span>{{ row.project }} · {{ row.agent }}@if(row.when) · {{ row.when }}@endif</span>
+                    </a>
+                    @if(row.tags.length)
+                      <span data-threads-tags>
+                        @foreach(row.tags as item)
+                          <a href="{{ item.href }}" aria-label="Show threads tagged {{ item.name }}">{{ item.name }}</a>
+                        @endforeach
+                      </span>
+                    @endif
+                    <span data-threads-state @if(row.attention)data-attention@endif>{{ row.state }}</span>
+                  </li>
+                @endforeach
+              </ul>
+            </section>
+          @endforeach
+        </form>
+      @elseif(!threads)
+        <p data-issue-empty>This profile has no threads yet. Start one from the workspace.</p>
+      @else
+        <p data-issue-empty>No threads match. @if(filtered)<a href="{{ clearHref }}">Clear filters</a>@endif</p>
+      @endif
+      @if(previousHref || nextHref)
+        <nav data-issue-pages aria-label="Thread pages">
+          @if(previousHref)<a data-issue-button href="{{ previousHref }}">Previous page</a>@endif
+          <span>Page {{ page }} of {{ pages }}</span>
+          @if(nextHref)<a data-issue-button href="{{ nextHref }}">Next page</a>@endif
+        </nav>
+      @endif
+    </section>
+  </div>
+</main>
