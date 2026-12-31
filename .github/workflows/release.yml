@@ -1,10 +1,8 @@
 name: Release
 
-# A tag ships everything at once: the Mac installer, the phone app to TestFlight,
-# and a GitHub release whose notes are written from the commits. Pantry signs,
-# uploads and publishes. The release appears only once both apps are through.
-# Started by hand, it tries one app before the version is tagged: the phone app
-# goes to TestFlight, the Mac installer is only kept with the run.
+# A tag ships everything at once: the @buddysh/buddy npm package and standalone
+# binaries, the Mac installer, the phone app to TestFlight, and a unified GitHub
+# release. Started by hand, workflow_dispatch can dry-run one app before tagging.
 on:
   push:
     tags:
@@ -12,11 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: The app to try
+        description: The release target to run
         type: choice
         options:
-          - phone
+          - all
+          - cli
           - mac
+          - phone
         default: phone
 
 permissions:
@@ -27,15 +27,132 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # What is published cannot be taken back, so everything CI checks is verified
+  # here first with a read-only token.
+  check:
+    name: Verify release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.239'
+          install: 'false'
+
+      - name: Check that this is the release it says it is
+        if: github.event_name == 'push'
+        run: bun packages/buddy/scripts/check-release.ts
+
+      - name: Verify Root Package Version
+        if: github.event_name == 'push'
+        run: test "v$(bun -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Lint
+        run: bun run lint
+
+      - name: Build CLI and SDK
+        run: bun run build:cli
+
+      - name: Typecheck
+        run: bun run typecheck && bun run check:types
+
+      - name: Check docs against source
+        run: bun run check:docs
+
+      - name: Unit Test
+        run: bun test --timeout 300000 && bun run test:packages
+
+  npm:
+    name: CLI binaries and npm package
+    needs: check
+    if: github.event_name == 'push' || inputs.app == 'all' || inputs.app == 'cli'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
+        with:
+          version: '0.11.239'
+          install: 'false'
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build SDK
+        run: bun run build:cli
+
+      - name: Build release binaries
+        run: bun run build:binaries
+
+      - name: Verify standalone consumer behavior
+        run: bun run test:binaries
+
+      - name: Verify the pinned Stacks runtime is installable
+        timeout-minutes: 45
+        run: |
+          version=$(bun -e 'import { stacksRuntimeVersion } from "./packages/buddy/src/stacks-cli"; console.log(stacksRuntimeVersion)')
+          for attempt in $(seq 1 90); do
+            if bun pm view "@stacksjs/buddy@$version" version >/dev/null 2>&1 &&
+              output=$(bun ./packages/buddy/dist/bin/entry.js stacks --version 2>&1) &&
+              printf '%s\n' "$output" | grep -F "buddy/$version stacks/$version "; then
+              exit 0
+            fi
+            echo "Waiting for the Stacks $version runtime ($attempt/90)"
+            sleep 30
+          done
+          echo "::error::The published Stacks $version runtime could not be run."
+          exit 1
+
+      - name: Publish @buddysh/buddy to npm
+        if: github.event_name == 'push'
+        working-directory: packages/buddy
+        run: pantry publish --npm --access public
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Keep the CLI binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cli
+          path: |
+            packages/buddy/bin/buddy-linux-x64.zip
+            packages/buddy/bin/buddy-linux-arm64.zip
+            packages/buddy/bin/buddy-windows-x64.zip
+            packages/buddy/bin/buddy-darwin-x64.zip
+            packages/buddy/bin/buddy-darwin-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
+
   macos:
     name: Mac installer
-    if: github.event_name == 'push' || inputs.app == 'mac'
+    needs: check
+    if: github.event_name == 'push' || inputs.app == 'all' || inputs.app == 'mac'
     runs-on: macos-15
     timeout-minutes: 30
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
       - name: Setup Pantry
         uses: pantry-pm/pantry/packages/action@82fae27ff9ee25fbf7fb4906be071c3477b4ee99
@@ -75,7 +192,8 @@ jobs:
 
   ios:
     name: iPhone and iPad app (TestFlight)
-    if: github.event_name == 'push' || inputs.app == 'phone'
+    needs: check
+    if: github.event_name == 'push' || inputs.app == 'all' || inputs.app == 'phone'
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -86,7 +204,7 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           # What to Test is written from the commits since the previous tag.
           fetch-depth: 0
@@ -196,7 +314,8 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: [macos, ios]
+    needs: [npm, macos, ios]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -204,12 +323,18 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           # The notes are written from the commits since the previous tag.
           fetch-depth: 0
 
-      - name: Get the Installer
+      - name: Get the CLI Binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: release-cli
+          path: release
+
+      - name: Get the Mac Installer
         uses: actions/download-artifact@v4
         with:
           name: release-macos
@@ -227,3 +352,37 @@ jobs:
           release-changelog: auto
           release-attach-changelog: section
           release-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prune binaries from older releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ github.ref_name }}
+          KEEP_RELEASES: '3'
+        run: |
+          set -uo pipefail
+
+          PLATFORMS="linux-x64 linux-arm64 windows-x64 darwin-x64 darwin-arm64"
+          PRUNABLE="checksums.txt release-manifest.json"
+          for platform in $PLATFORMS; do
+            PRUNABLE="$PRUNABLE buddy-${platform}.zip buddy-bot-${platform}.zip"
+          done
+
+          KEPT=$(gh release list --limit 30 --json tagName --jq '.[].tagName' | head -n "$KEEP_RELEASES")
+          echo "Keeping binaries on: $(echo "$KEPT" | tr '\n' ' ')"
+
+          for tag in $(gh release list --limit 30 --json tagName --jq '.[].tagName'); do
+            [ "$tag" = "$CURRENT_TAG" ] && continue
+            if echo "$KEPT" | grep -qxF "$tag"; then
+              continue
+            fi
+
+            for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
+              case " $PRUNABLE " in
+                *" $asset "*)
+                  echo "Pruning $asset from $tag"
+                  gh release delete-asset "$tag" "$asset" --yes || true
+                  ;;
+              esac
+            done
+          done

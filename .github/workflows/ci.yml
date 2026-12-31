@@ -95,6 +95,9 @@ jobs:
       - name: Set Application Key
         run: bun buddy key:generate
 
+      - name: Build @buddysh/buddy CLI and SDK
+        run: bun run build:cli
+
       # tsc invoked directly: `buddy test:types` logs the failure and exits 0,
       # so nine real errors rode a green job until one was caught locally.
       - name: Typecheck
@@ -102,6 +105,12 @@ jobs:
 
       - name: Typecheck Tests and Scripts
         run: bun x --bun tsc --noEmit -p tsconfig.tests.json --pretty false
+
+      - name: Typecheck @buddysh/buddy Package and Published Types
+        run: bun x --bun tsc --noEmit -p packages/buddy/tsconfig.json --pretty false && bun run check:types
+
+      - name: Check Docs Against CLI and Config Source
+        run: bun run check:docs
 
   test:
     runs-on: ${{ matrix.os }}
@@ -152,7 +161,39 @@ jobs:
       - name: Performance Budgets
         run: bun --config=/dev/null scripts/performance-budgets.ts
         env:
+          BUDDY_BUDGET_SLACK: '2'
           HARNESS_BUDGET_SLACK: '2'
+
+  # Dogfood smoke: the PR's own code runs its own light review, with a read-only
+  # token and no API key. Catches a broken command surface before merge.
+  buddy-smoke:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Pantry
+        uses: pantry-pm/pantry/packages/action@485c7b102fe14f8af00b57441a13dc3daa1505e7 # v0.10.39
+        with:
+          version: '0.11.239'
+          install: 'false'
+
+      - name: Use cached node_modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-exact-${{ hashFiles('**/bun.lock') }}
+
+      - name: Install Dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Review this branch with its own code
+        run: bun ./packages/buddy/bin/cli.ts review --branch --base origin/main --light --format github
 
   # What a new contributor does first: migrate an empty database, start the
   # host, and open the page.

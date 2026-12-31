@@ -1,6 +1,6 @@
 name: Buddy
 
-# Dogfood: every job runs the checked-out source (bun ./bin/cli.ts), never the
+# Dogfood: every job runs the checked-out source (bun ./packages/buddy/bin/cli.ts), never the
 # published package — merged changes are exercised by the next scheduled run.
 
 on:
@@ -224,10 +224,10 @@ jobs:
 
           if [ "$DRY_RUN" = "true" ]; then
             echo "📋 Running in DRY RUN mode..."
-            bun ./bin/cli.ts update-check --dry-run --verbose
+            bun ./packages/buddy/bin/cli.ts update-check --dry-run --verbose
           else
             echo "🔄 Running in LIVE mode..."
-            bun ./bin/cli.ts update-check --verbose
+            bun ./packages/buddy/bin/cli.ts update-check --verbose
           fi
 
         env:
@@ -330,7 +330,7 @@ jobs:
 
           set -e  # Exit on any error
 
-          CMD=(bun ./bin/cli.ts update)
+          CMD=(bun ./packages/buddy/bin/cli.ts update)
           if [ -n "$PACKAGES" ]; then
             CMD+=(--packages "$PACKAGES")
           else
@@ -463,7 +463,7 @@ jobs:
 
           set -e  # Exit on any error
 
-          CMD=(bun ./bin/cli.ts dashboard)
+          CMD=(bun ./packages/buddy/bin/cli.ts dashboard)
 
           if [ -n "$TITLE" ]; then
             CMD+=(--title "$TITLE")
@@ -494,9 +494,9 @@ jobs:
             # Run scan to show what would be included
             echo "🔍 Scanning for dependencies that would be included:"
             if [ "$VERBOSE" = "true" ]; then
-              bun ./bin/cli.ts scan --verbose
+              bun ./packages/buddy/bin/cli.ts scan --verbose
             else
-              bun ./bin/cli.ts scan
+              bun ./packages/buddy/bin/cli.ts scan
             fi
           else
             echo "🚀 Executing dashboard update:"
