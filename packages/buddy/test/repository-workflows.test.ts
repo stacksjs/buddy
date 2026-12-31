@@ -7,7 +7,7 @@ import { version } from '../package.json'
 import { releaseMistake } from '../scripts/check-release'
 import { audit } from '../src/security/engine'
 
-const ROOT = join(import.meta.dir, '..')
+const ROOT = join(import.meta.dir, '../../..')
 const files = [...new Bun.Glob('.github/workflows/*.{yml,yaml}').scanSync({ cwd: ROOT, dot: true })].sort()
 
 interface Workflow {

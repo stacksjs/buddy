@@ -27,3 +27,10 @@ pantry
 # Local native app build output
 /storage/framework/desktop/
 /.stx/
+
+.env
+.env.keys
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.tsbuildinfo

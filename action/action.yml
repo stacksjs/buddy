@@ -109,7 +109,11 @@ runs:
         fi
 
         # The action is checked out whole, so the release it belongs to is known.
-        version="${BUDDY_VERSION:-$(bun -p 'require(process.argv[1]).version' "$GITHUB_ACTION_PATH/../package.json")}"
+        pkg_json="$GITHUB_ACTION_PATH/../packages/buddy/package.json"
+        if [ ! -f "$pkg_json" ]; then
+          pkg_json="$GITHUB_ACTION_PATH/../package.json"
+        fi
+        version="${BUDDY_VERSION:-$(bun -p 'require(process.argv[1]).version' "$pkg_json")}"
         if [[ ! "$version" =~ ^[A-Za-z0-9._+-]+$ ]]; then
           echo "::error::Invalid Buddy version: $version"
           exit 1

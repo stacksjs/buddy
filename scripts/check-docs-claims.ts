@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { Glob } from 'bun'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const BUDDY_PKG = join(ROOT, 'packages/buddy')
 
 /** A documentation claim that source does not support. */
 interface Problem {
@@ -65,8 +66,8 @@ const PROSE_AFTER_BUDDY = new Set([
  * @returns Command name to the set of flags it accepts
  */
 async function readCliSurface(): Promise<Map<string, Set<string>>> {
-  const files = ['bin/cli.ts', ...await Array.fromAsync(new Glob('bin/commands/*.ts').scan(ROOT))]
-  const lines = (await Promise.all(files.map(file => Bun.file(join(ROOT, file)).text()))).join('\n').split(/\r?\n/)
+  const files = ['bin/cli.ts', ...await Array.fromAsync(new Glob('bin/commands/*.ts').scan(BUDDY_PKG))]
+  const lines = (await Promise.all(files.map(file => Bun.file(join(BUDDY_PKG, file)).text()))).join('\n').split(/\r?\n/)
   const commands = new Map<string, Set<string>>()
   const aliases = new Map<string, string>()
   const marks: Array<{ line: number, name: string }> = []
@@ -133,7 +134,7 @@ async function readCliSurface(): Promise<Map<string, Set<string>>> {
  * `types.ts`, so a rule key like `groupName` is only valid because of the
  * second entry here.
  */
-const CONFIG_TYPE_FILES = ['src/types.ts', 'src/rules/engine.ts']
+const CONFIG_TYPE_FILES = ['packages/buddy/src/types.ts', 'packages/buddy/src/rules/engine.ts']
 
 /**
  * Read every property name declared by the config types.
