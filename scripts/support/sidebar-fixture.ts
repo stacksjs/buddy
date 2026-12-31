@@ -48,7 +48,21 @@ export async function serveSidebarFixture() {
     db.exec('CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER, turn_id INTEGER, seq INTEGER NOT NULL, type TEXT NOT NULL, payload TEXT, command_id TEXT, at INTEGER, created_at TEXT, updated_at TEXT, uuid TEXT)')
     db.exec('CREATE TABLE command_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL UNIQUE, seqs TEXT, at INTEGER, created_at TEXT, updated_at TEXT, uuid TEXT)')
   }
-  const host = await serve({ port: 0, databasePath })
+  // A stand-in agent, so a message sent here never starts one that is installed.
+  const host = await serve({ port: 0, databasePath, resolveDriver: kind => ({
+    kind,
+    async probe() { return { status: 'ready' } },
+    async create() {
+      return {
+        async *startTurn() {
+          yield { type: 'turn-complete', finalResponse: 'Understood.', tokensIn: 1, tokensOut: 1, costMicros: 0 }
+        },
+        async respondApproval() {},
+        async interrupt() {},
+        async stop() {},
+      }
+    },
+  }) })
 
   let next = 0
   async function send(command: ClientCommand | InternalCommand, at = Date.now()): Promise<number> {
