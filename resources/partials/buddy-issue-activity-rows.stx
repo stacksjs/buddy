@@ -11,7 +11,7 @@
       </header>
       <div data-issue-markdown="{{ item.id }}" class="transcript-markdown"></div>
       @if(item.reactions)
-        @include('../partials/harness-issue-reactions', { bar: item.reactions, barLabel: 'Comment ' + item.id + ' reactions' })
+        @include('../partials/buddy-issue-reactions', { bar: item.reactions, barLabel: 'Comment ' + item.id + ' reactions' })
       @endif
     </article>
   @else

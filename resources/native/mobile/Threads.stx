@@ -1,7 +1,7 @@
 <script client>
-import type { CompanionThread } from '../harness-client'
-import type { Connection, SavedHost } from '../harness-client'
-import { activeHost, follow, host, onHosts, openHost, readThreads, threadSections, threadStatus, timeAgo } from '../harness-client'
+import type { CompanionThread } from '../buddy-client'
+import type { Connection, SavedHost } from '../buddy-client'
+import { activeHost, follow, host, onHosts, openHost, readThreads, threadSections, threadStatus, timeAgo } from '../buddy-client'
 
 const current = state<SavedHost | null>(activeHost())
 const threads = state<CompanionThread[]>([])

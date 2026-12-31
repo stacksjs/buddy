@@ -537,7 +537,7 @@ let viewPath: string | null | undefined
 /** Resolve the template once; a missing one is a 404, not a crash. */
 function resolveView(): string | null {
   if (viewPath !== undefined) return viewPath
-  const candidate = join(appRoot, 'resources/views/harness.stx')
+  const candidate = join(appRoot, 'resources/views/buddy.stx')
   viewPath = existsSync(candidate) ? candidate : null
   return viewPath
 }

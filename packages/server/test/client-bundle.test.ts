@@ -6,7 +6,7 @@ import { buildClientCodec, codecEntry } from '../src/client-bundle'
 // `undefined` until the moment someone needs it.
 it('exports every name the workspace view imports', async () => {
   const exported = new Set(new Bun.Transpiler({ loader: 'ts' }).scan(codecEntry).exports)
-  const view = await Bun.file(join(import.meta.dir, '../../../resources/views/harness.stx')).text()
+  const view = await Bun.file(join(import.meta.dir, '../../../resources/views/buddy.stx')).text()
   const used = new Set<string>()
   for (const [, names] of view.matchAll(/const \{([^}]+)\} = (?:codec\b|await import\(codecUrl\))/gu))
     for (const name of names!.split(',')) used.add(name.split(':')[0]!.trim())

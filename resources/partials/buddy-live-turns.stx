@@ -28,7 +28,7 @@
     </details>
     <p data-automatic-compaction hidden :hidden="!turn.automaticCompaction" class="mb-1 text-end text-neutral-600 text-xs dark:text-neutral-300">Buddy</p>
     <div data-user-prompt :if="!turn.restartedFromTurnId && !turn.nativeContinuationHref" :data-original-prompt="turn.originalPrompt || null" class="mb-4 ms-auto px-3 py-2 max-w-[90%] w-fit rounded-xl whitespace-pre-wrap break-words text-sm leading-5" :hidden="!turn.prompt"><div class="transcript-markdown" data-linked-user-prompt hidden :hidden="!turn.promptHtml" :html="turn.promptHtml || ''"></div><span :hidden="Boolean(turn.promptHtml)" :text="turn.prompt"></span></div>
-    @include('../partials/harness-live-citations')
+    @include('../partials/buddy-live-citations')
     <template :for="excerpt in turn.terminalExcerpts ?? []" :key="excerpt.id">
       <details data-sent-terminal-excerpt>
         <summary :text="excerptLabel(excerpt)"></summary>
@@ -36,7 +36,7 @@
       </details>
     </template>
     <div :hidden="!turn.prompt || turn.automaticCompaction || turn.restartedFromTurnId">
-      @include('../partials/harness-prompt-link-buttons')
+      @include('../partials/buddy-prompt-link-buttons')
     </div>
     <ul :hidden="!turn.attachments?.length" aria-label="Message attachments" class="flex flex-wrap gap-2 justify-end mb-4">
       <template :for="file in turn.attachments ?? []" :key="file.id">
@@ -70,13 +70,13 @@
       </template>
     </div>
     <template :for="app in mcpApps(turn.id)" :key="app.id">
-      @include('../partials/harness-mcp-app')
+      @include('../partials/buddy-mcp-app')
     </template>
     <template :for="agent in subagentCards(turn.id)" :key="subagentKey(agent)">
-      @include('../partials/harness-subagent-card')
+      @include('../partials/buddy-subagent-card')
     </template>
     <template :for="reply in unmatchedSubagentReplies(turn.id)" :key="reply.parentCallId">
-      @include('../partials/harness-subagent-reply')
+      @include('../partials/buddy-subagent-reply')
     </template>
     <template :for="request in turn.inputRequests" :key="request.requestId">
       <div data-question-activity :data-question-request="request.requestId" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-400">
@@ -91,7 +91,7 @@
     <p data-zen-working class="mb-2 text-neutral-600 text-xs dark:text-neutral-300">Working…</p>
     <div class="transcript-markdown" data-response></div>
     <template :for="approval in approvalRows(turn.id)" :key="approval.approvalId">
-      @include('../partials/harness-approval-activity')
+      @include('../partials/buddy-approval-activity')
     </template>
     <p data-turn-interrupted hidden :hidden="!turn.interrupted" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Response interrupted</p>
     <button type="button" hidden :data-revert="rewindCheckpoints()[turn.id]?.id"
@@ -99,14 +99,14 @@
       class="harness-response-action" @click="revertTurn(turn.id)"
       :text="revertingId() && revertingId() === rewindCheckpoints()[turn.id]?.id ? 'Reverting…' : 'Revert this turn'">Revert this turn</button>
     <template :for="reviewTurn in [turn.id]" :key="reviewTurn">
-      @includeWhen(activeSession, '../partials/harness-turn-file-summary')
+      @includeWhen(activeSession, '../partials/buddy-turn-file-summary')
     </template>
     <button type="button" data-open-turn-diff aria-controls="harness-changes" :data-turn-file-review="turnDiffs()[turn.id]?.length ? String(turn.id) : ''"
       hidden :hidden="!canOpenTurnDiff(turn.id)" :aria-expanded="diffOpen() && diffReviewMode() === 'turn' && diffTurn() === String(turn.id) ? 'true' : 'false'"
       @click="openTurnDiff(turn.id, $event)" class="harness-response-action">
       <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
     </button>
-    <button type="button" :data-copy-response="'/s/' + sessionId + '/turns/' + turn.id + '/response'" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!turn.hasResponse || turnRunning(turn.id)" class="harness-response-action">@include('../partials/harness-copy-response')</button>
+    <button type="button" :data-copy-response="'/s/' + sessionId + '/turns/' + turn.id + '/response'" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!turn.hasResponse || turnRunning(turn.id)" class="harness-response-action">@include('../partials/buddy-copy-response')</button>
     <button type="button" data-read-aloud-trigger @click="toggleReadAloud(turn.id)" hidden :hidden="!readAloudSupported() || !turn.hasResponse || turnRunning(turn.id)" :aria-pressed="readingReply() === replyAddress(turn.id) ? 'true' : 'false'" title="Read this reply aloud" class="harness-response-action"><span class="inline-block size-4" :class="readingReply() === replyAddress(turn.id) ? 'i-hugeicons-stop' : 'i-hugeicons-volume-high'" aria-hidden="true"></span><span :text="readingReply() === replyAddress(turn.id) ? 'Stop reading' : 'Read aloud'">Read aloud</span></button>
       <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
         @click="forkResponse(turn.id)" :disabled="forkingResponseId() !== 0"

@@ -46,7 +46,7 @@ async function until(predicate: () => boolean, timeoutMs = 3000): Promise<boolea
 }
 
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'harness-client-'))
+  dir = mkdtempSync(join(tmpdir(), 'buddy-client-'))
   dbPath = join(dir, 'test.sqlite')
   prepareDatabase(dbPath)
   port = ++portCounter

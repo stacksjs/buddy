@@ -105,7 +105,7 @@ it('renders transcript markup in threads and keeps settled responses out of clie
     expect(setup).not.toContain(response)
     // A declared value that renders as undefined never reaches the page, and the first
     // line that reads it stops the whole workspace from starting.
-    const view = readFileSync('resources/views/harness.stx', 'utf8')
+    const view = readFileSync('resources/views/buddy.stx', 'utf8')
     const declared = view.slice(view.indexOf('defineClientPayload({')).split('\n})')[0]!.split('\n').slice(1).map(line => line.trim().replace(/,$/u, '')).filter(Boolean)
     expect(declared.length).toBeGreaterThan(50)
     // The page setup receives one value per declared name, so a short list is a dropped name.
@@ -705,7 +705,7 @@ it('renders checkboxes for shared metadata and radios for single-assignee tracke
   const previousCwd = process.cwd()
   process.chdir(join(import.meta.dir, '../../..'))
   try {
-    const path = join(process.cwd(), 'resources/partials/harness-issue-metadata-editor.stx')
+    const path = join(process.cwd(), 'resources/partials/buddy-issue-metadata-editor.stx')
     for (const [tracker, kind, expected] of [
       ['GitHub', 'labels', ['checkbox']],
       ['Forgejo', 'assignees', ['checkbox']],

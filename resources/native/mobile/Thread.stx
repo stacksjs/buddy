@@ -1,8 +1,8 @@
 <script client>
 import type { ClientCommand } from '@buddy/contract'
-import type { CompanionThreadDetail, CompanionTurn, Connection } from '../harness-client'
+import type { CompanionThreadDetail, CompanionTurn, Connection } from '../buddy-client'
 import type { AnswerDraft, ThreadRow } from '../thread-rows'
-import { activeHost, applyThreadEvent, command, follow, host, openHost, readTurnsBefore } from '../harness-client'
+import { activeHost, applyThreadEvent, command, follow, host, openHost, readTurnsBefore } from '../buddy-client'
 import { createThreadRows, questionAnswers, toggleAnswer } from '../thread-rows'
 
 const entry = activeHost()

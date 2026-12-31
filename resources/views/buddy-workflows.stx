@@ -243,7 +243,7 @@ if (workflowCanPoll) {
       @endif
     </div>
   </header>
-  @if(attentionCodecUrl)@include('../partials/harness-route-attention')@endif
+  @if(attentionCodecUrl)@include('../partials/buddy-route-attention')@endif
 
   @if(pageMessage)
     <p data-workflow-notice role="status">{{ pageMessage }}</p>

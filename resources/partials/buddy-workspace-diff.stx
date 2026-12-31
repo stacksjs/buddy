@@ -184,7 +184,7 @@
       @pointerdown="startDiffTreeResize" @pointermove="moveDiffTreeResize" @pointerup="finishDiffTreeResize"
       @pointercancel="finishDiffTreeResize" @lostpointercapture="finishDiffTreeResize" @keydown="resizeDiffTreeByKey"></div>
     <div data-diff-body>
-      @includeWhen(workspaceEditorAllowed, '../partials/harness-pull-request-checks')
+      @includeWhen(workspaceEditorAllowed, '../partials/buddy-pull-request-checks')
       <div data-diff-overview>
         <p data-diff-status role="status"><span :text="diffStatus()">Loading…</span><span hidden :hidden="!diffTotals()"> · <span data-diff-count="addition" :text="'+' + (diffTotals()?.insertions ?? 0)"></span> <span data-diff-count="deletion" :text="'−' + (diffTotals()?.deletions ?? 0)"></span></span></p>
         <button type="button" hidden :hidden="!diffFiles().length" :aria-disabled="diffFileLimits().size ? 'false' : 'true'" @click="collapseDiffFiles">Collapse all</button>

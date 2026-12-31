@@ -1,5 +1,5 @@
 <script client>
-import { host, hostAddress, pairHost, pairingLink } from '../harness-client'
+import { host, hostAddress, pairHost, pairingLink } from '../buddy-client'
 
 const address = state('')
 const code = state('')

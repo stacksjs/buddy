@@ -42,5 +42,5 @@
       </details>
     </div>
   </div>
-  @include('../partials/harness-connector-consent')
+  @include('../partials/buddy-connector-consent')
 </div>

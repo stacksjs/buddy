@@ -4,7 +4,7 @@ import { compileNativeBundle } from '@stacksjs/stx/native'
 import { mountNativeScreen, status } from '@stacksjs/stx/native/testing'
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { resolve } from 'node:path'
-import { applyThreadEvent, hostAddress, pairingLink, threadNotices, threadSections } from '../../../resources/native/harness-client'
+import { applyThreadEvent, hostAddress, pairingLink, threadNotices, threadSections } from '../../../resources/native/buddy-client'
 import { replyBlocks } from '../../../resources/native/reply-blocks'
 import { questionAnswers } from '../../../resources/native/thread-rows'
 

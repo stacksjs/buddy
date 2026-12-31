@@ -1,6 +1,6 @@
 <script client>
-import type { CompanionAgent, CompanionHost } from '../harness-client'
-import { activeHost, command, host, openHost, readAgents } from '../harness-client'
+import type { CompanionAgent, CompanionHost } from '../buddy-client'
+import { activeHost, command, host, openHost, readAgents } from '../buddy-client'
 
 const lastChoice = 'harness-new-thread'
 const entry = activeHost()

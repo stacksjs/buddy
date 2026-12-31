@@ -1,6 +1,6 @@
 import type { CompanionThread } from '@buddy/contract'
 import type { NativeCraft } from '@stacksjs/stx/native'
-import { chooseHost, noticesOn, openHost, readThreads, savedHosts, threadNotices } from './harness-client'
+import { chooseHost, noticesOn, openHost, readThreads, savedHosts, threadNotices } from './buddy-client'
 
 const seenName = (hostId: string, profileId: number) => `harness-seen-${hostId}-${profileId}`
 

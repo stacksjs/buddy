@@ -73,6 +73,6 @@ defineClientPayload({ childCodecUrl, childLive })
       <a href="{{ view.refreshHref }}" @click="refreshChildTranscript" class="inline-flex items-center px-2 min-h-11 text-sm hover:bg-black/5 dark:hover:bg-white/10 rounded-lg">Refresh</a>
     </nav>
     <p role="status" class="mt-2 text-neutral-600 text-sm dark:text-neutral-300" :hidden="!childConnection()" :text="childConnection()"></p>
-    @include('../partials/harness-subagent-content')
+    @include('../partials/buddy-subagent-content')
   </div>
 </main>

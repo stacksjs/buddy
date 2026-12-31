@@ -48,7 +48,7 @@
       </details>
     @endforeach
     @if(turn.prompt && !turn.automaticCompaction && !turn.restartedFromTurnId)
-      @include('../partials/harness-prompt-link-buttons')
+      @include('../partials/buddy-prompt-link-buttons')
     @endif
     @if(turn.attachments.length)
       <ul aria-label="Message attachments" class="flex flex-wrap gap-2 justify-end mb-4">
@@ -105,13 +105,13 @@
     @endforeach
     </div>
     <template :for="app in mcpApps({{ turn.id }})" :key="app.id">
-      @include('../partials/harness-mcp-app')
+      @include('../partials/buddy-mcp-app')
     </template>
     <template :for="agent in subagentCards({{ turn.id }})" :key="subagentKey(agent)">
-      @include('../partials/harness-subagent-card')
+      @include('../partials/buddy-subagent-card')
     </template>
     <template :for="reply in unmatchedSubagentReplies({{ turn.id }})" :key="reply.parentCallId">
-      @include('../partials/harness-subagent-reply')
+      @include('../partials/buddy-subagent-reply')
     </template>
     @foreach(turn.inputRequests as request)
       <div data-question-activity class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-400">
@@ -140,7 +140,7 @@
     @if(turn.status === 'interrupted')<p data-turn-interrupted class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Response interrupted</p>@endif
     @if(turn.reviewRepositories.length)
     <template :for="reviewTurn in [{{ turn.id }}]" :key="reviewTurn">
-      @includeWhen(activeSession, '../partials/harness-turn-file-summary')
+      @includeWhen(activeSession, '../partials/buddy-turn-file-summary')
     </template>
     <button type="button" data-open-turn-diff aria-controls="harness-changes" :data-turn-file-review="turnDiffs()[{{ turn.id }}]?.length ? String({{ turn.id }}) : ''"
       :hidden="!canOpenTurnDiff({{ turn.id }})" :aria-expanded="diffOpen() && diffReviewMode() === 'turn' && diffTurn() === String({{ turn.id }}) ? 'true' : 'false'"
@@ -149,7 +149,7 @@
     </button>
     @endif
     @if(turn.response)
-      <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ turn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" class="harness-response-action">@include('../partials/harness-copy-response')</button>
+      <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ turn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" class="harness-response-action">@include('../partials/buddy-copy-response')</button>
       <button type="button" data-read-aloud-trigger @click="toggleReadAloud({{ turn.id }})" hidden :hidden="!readAloudSupported()" :aria-pressed="readingReply() === replyAddress({{ turn.id }}) ? 'true' : 'false'" title="Read this reply aloud" class="harness-response-action"><span class="inline-block size-4" :class="readingReply() === replyAddress({{ turn.id }}) ? 'i-hugeicons-stop' : 'i-hugeicons-volume-high'" aria-hidden="true"></span><span :text="readingReply() === replyAddress({{ turn.id }}) ? 'Stop reading' : 'Read aloud'">Read aloud</span></button>
     @endif
     @if(turn.status === 'complete' && turn.response)
@@ -192,7 +192,7 @@
     @endif
   </article>
   @if(initialFork && initialFork.sourceTurnId === turn.id)
-    @include('../partials/harness-fork-lineage')
+    @include('../partials/buddy-fork-lineage')
   @endif
 @endforeach
 
@@ -247,7 +247,7 @@
       </details>
     @endforeach
     @if(liveTurn.prompt && !liveTurn.automaticCompaction && !liveTurn.restartedFromTurnId)
-      @include('../partials/harness-prompt-link-buttons')
+      @include('../partials/buddy-prompt-link-buttons')
     @endif
     @if(liveTurn.attachments.length)
       <ul aria-label="Message attachments" class="flex flex-wrap gap-2 justify-end mb-4">
@@ -315,13 +315,13 @@
     </template>
     </div>
     <template :for="app in mcpApps({{ liveTurn.id }})" :key="app.id">
-      @include('../partials/harness-mcp-app')
+      @include('../partials/buddy-mcp-app')
     </template>
     <template :for="agent in subagentCards({{ liveTurn.id }})" :key="subagentKey(agent)">
-      @include('../partials/harness-subagent-card')
+      @include('../partials/buddy-subagent-card')
     </template>
     <template :for="reply in unmatchedSubagentReplies({{ liveTurn.id }})" :key="reply.parentCallId">
-      @include('../partials/harness-subagent-reply')
+      @include('../partials/buddy-subagent-reply')
     </template>
     <template :for="request in ssrInputActivity()" :key="request.requestId">
       <div data-question-activity :data-question-request="request.requestId" class="mb-2 text-[12px] text-neutral-600 dark:text-neutral-400">
@@ -343,18 +343,18 @@
       </noscript>
     @endif
     <template :for="approval in approvalRows({{ liveTurn.id }})" :key="approval.approvalId">
-      @include('../partials/harness-approval-activity')
+      @include('../partials/buddy-approval-activity')
     </template>
     <p data-turn-interrupted @if(!initialInterrupted)hidden@endif :hidden="!ssrInterrupted()" class="mt-2 text-neutral-600 text-xs dark:text-neutral-300">Response interrupted</p>
     <template :for="reviewTurn in [{{ liveTurn.id }}]" :key="reviewTurn">
-      @includeWhen(activeSession, '../partials/harness-turn-file-summary')
+      @includeWhen(activeSession, '../partials/buddy-turn-file-summary')
     </template>
     <button type="button" data-open-turn-diff aria-controls="harness-changes" :data-turn-file-review="turnDiffs()[{{ liveTurn.id }}]?.length ? String({{ liveTurn.id }}) : ''"
       @if(!liveTurn.reviewRepositories.length)hidden@endif :hidden="!canOpenTurnDiff({{ liveTurn.id }})" :aria-expanded="diffOpen() && diffReviewMode() === 'turn' && diffTurn() === String({{ liveTurn.id }}) ? 'true' : 'false'"
       @click="openTurnDiff({{ liveTurn.id }}, $event)" class="harness-response-action">
       <span class="inline-block size-4 i-hugeicons-file-01" aria-hidden="true"></span><span>Open diff</span>
     </button>
-    <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ liveTurn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!ssrHasResponse() || turnRunning({{ liveTurn.id }})" class="harness-response-action">@include('../partials/harness-copy-response')</button>
+    <button type="button" data-copy-response="/s/{{ activeSession.id }}/turns/{{ liveTurn.id }}/response" aria-label="Copy reply" title="Copy reply as Markdown" hidden :hidden="!ssrHasResponse() || turnRunning({{ liveTurn.id }})" class="harness-response-action">@include('../partials/buddy-copy-response')</button>
     <button type="button" data-read-aloud-trigger @click="toggleReadAloud({{ liveTurn.id }})" hidden :hidden="!readAloudSupported() || !ssrHasResponse() || turnRunning({{ liveTurn.id }})" :aria-pressed="readingReply() === replyAddress({{ liveTurn.id }}) ? 'true' : 'false'" title="Read this reply aloud" class="harness-response-action"><span class="inline-block size-4" :class="readingReply() === replyAddress({{ liveTurn.id }}) ? 'i-hugeicons-stop' : 'i-hugeicons-volume-high'" aria-hidden="true"></span><span :text="readingReply() === replyAddress({{ liveTurn.id }}) ? 'Stop reading' : 'Read aloud'">Read aloud</span></button>
       <button type="button" data-fork-response aria-label="Fork from this response" title="Fork from this response"
         @click="forkResponse({{ liveTurn.id }})" :disabled="forkingResponseId() !== 0"
@@ -392,6 +392,6 @@
     </div>
   </article>
   @if(initialFork && initialFork.sourceTurnId === liveTurn.id)
-    @include('../partials/harness-fork-lineage')
+    @include('../partials/buddy-fork-lineage')
   @endif
 @endif

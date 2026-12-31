@@ -1879,7 +1879,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
     if ('redirect' in read) return leave(read.redirect)
     const levels = outsideAgentLevels(permissionCeiling)
     const page = async (status: number, view: { problem?: string, error?: string }) => {
-      const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-connect-agent.stx'), {
+      const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-connect-agent.stx'), {
         problem: '', error: '', ...view, onHost, levels, profiles: onHost ? [...engine.current.profiles.values()].map(({ id, name }) => ({ id, name })) : [],
       }).catch(() => null)
       if (html === null) return new Response('Could not load this page.', { status: 503, headers })
@@ -3437,7 +3437,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const session = engine.current.sessions.get(operationStores.sharedThreads.open(sharedThread[1]!) ?? 0)
         const thread = session ? sharedThreadView(session) : null
         srv.timeout(request, 30)
-        return renderHarnessTemplate(join(appRoot, 'resources/views/harness-shared-thread.stx'), { thread })
+        return renderHarnessTemplate(join(appRoot, 'resources/views/buddy-shared-thread.stx'), { thread })
           .then(html => new Response(session ? renderSharedMessages(html, session) : html,
             { status: session ? 200 : 404, headers: thread?.working ? { ...headers, refresh: '10' } : headers }))
           .catch(() => new Response('Could not load this thread.', { status: 503, headers }))
@@ -4094,7 +4094,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           return new Response(null, { status: 403, headers })
         const render = async (result: ThreadsResult | undefined, status = 200) => {
           const view = threadsWorkspace(engine.current, url.searchParams, operationStores.threadTags)
-          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-threads.stx'),
+          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-threads.stx'),
             { ...view, result, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
           return new Response(html, { status, headers })
         }
@@ -4523,7 +4523,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const profileId = rawProfile && Number.isSafeInteger(Number(rawProfile)) && Number(rawProfile) > 0 ? Number(rawProfile) : null
         const initialBoard = operationStores.buddies.buildBoardState(engine.current, { profileId })
         const profiles = [...engine.current.profiles.values()].map(p => ({ id: p.id, name: p.name }))
-        return renderHarnessTemplate(join(appRoot, 'resources/views/harness-buddies.stx'), {
+        return renderHarnessTemplate(join(appRoot, 'resources/views/buddy-buddies.stx'), {
           from: workspaceReturn(url.searchParams.get('from')),
           profileId,
           profiles,
@@ -4545,7 +4545,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
         const view = url.pathname === '/inbox' ? { from: workspaceReturn(url.searchParams.get('from')) } : projectToolsView(url.searchParams)
         if (!view) return new Response('Choose a pull request or an issue first.', { status: 400, headers })
-        return renderHarnessTemplate(join(appRoot, `resources/views/harness-${url.pathname.slice(1)}.stx`), view)
+        return renderHarnessTemplate(join(appRoot, `resources/views/buddy-${url.pathname.slice(1)}.stx`), view)
           .then(html => new Response(html, { headers }))
       }
 
@@ -4588,7 +4588,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
               if (result.response) return result.response
               query.set('page', result.page ?? 'start')
               const view = workflowWorkspace(workflows, engine.current, selectedProfile, query, result.draft, undefined, result.taskDraft)
-              const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+              const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
               return new Response(html, { status: 422, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } })
             }
             if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...headers, allow: 'GET' } })
@@ -4596,7 +4596,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const view = workflowWorkspace(workflows, engine.current, selectedProfile, query,
               undefined, requested ? await workflows.definitionSource(requested) : undefined)
             if (url.pathname === '/workflows/view') return Response.json(view, { headers })
-            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-workflows.stx'), { ...view, attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
             return new Response(html, { status: view.missingRun ? 404 : 200, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } })
           }
           return serveView().catch(() => new Response('Could not load workflows.', { status: 503, headers }))
@@ -4618,7 +4618,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])
           return loadAzureIssueActivity(engine.current, url.searchParams, signal).then(async (page) => {
             if (!page) return Response.json({ error: 'issue-unavailable' }, { status: 404, headers: jsonHeaders })
-            const fragment = await renderHarnessTemplate(join(appRoot, 'resources/partials/harness-issue-activity-rows.stx'),
+            const fragment = await renderHarnessTemplate(join(appRoot, 'resources/partials/buddy-issue-activity-rows.stx'),
               { activityRows: page.activityRows, textForge: 'Azure DevOps' }, { autoShell: false })
             return Response.json({ html: renderIssueActivityMarkdown(fragment, page.activityRows), olderHref: page.olderHref }, { headers: jsonHeaders })
           }).catch(() => Response.json({ error: 'activity-unavailable' }, { status: 503, headers: jsonHeaders }))
@@ -4714,7 +4714,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const message = status ? messages[status]
               : templateId && !template ? 'That template is unavailable. Start a blank issue or choose another template.'
                 : project && !authority?.canCreate ? 'This ' + unit + ' could not accept a new ' + noun + '.' : ''
-            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-issue-new.stx'), {
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-issue-new.stx'), {
               projects, project, profile, listHref, draft, message, tracker, forge, unit, selectedLabels: draft.labels.split(',').filter(Boolean),
               templateId, templates: authority?.templates ?? [], externalTemplates: authority?.externalTemplates ?? [],
               labelChoices: authority?.labelChoices ?? [], assigneeChoices: authority?.assigneeChoices ?? [], pending: status === 'pending',
@@ -4756,7 +4756,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])
         const render = async (writes: Parameters<typeof issueWorkspace>[3] = {}, result?: string) => {
           const view = await issueWorkspace(engine.current, url.searchParams, signal, writes)
-          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-issues.stx'), { ...view, toolsHref: projectToolsHref(view.selected?.url, '/issues?' + url.searchParams), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
+          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-issues.stx'), { ...view, toolsHref: projectToolsHref(view.selected?.url, '/issues?' + url.searchParams), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
           const status = !result || ['search', 'preview', 'write'].includes(result) ? 200 : result === 'pending' ? 202
             : result === 'denied' ? 403 : result === 'invalid' ? 422 : 409
           return new Response(renderIssueMarkdown(html, view), { status, headers })
@@ -4837,7 +4837,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           srv.timeout(request, 150)
           return pullRequestWorkspace(engine.current, url.searchParams, signal, true).then(async (view) => {
             if (view.listUnavailable) return new Response(null, { status: 503, headers })
-            const html = await renderHarnessTemplate(join(appRoot, 'resources/partials/harness-pr-results.stx'), view, { autoShell: false })
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/partials/buddy-pr-results.stx'), view, { autoShell: false })
             return Response.json({ html, scope: view.savedViewScope, search: view.search, draft: view.draftChoice,
               filterCount: view.activeFilterCount,
               partial: view.incompleteSearch || view.partitionsUnavailable || view.failures.length > 0,
@@ -4874,7 +4874,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
             const guide = view.tab === 'guide' && view.selected && 'url' in view.selected ? {
               ...operationStores.reviewGuides.read(reviewGuideKey(view.profile, view.selected.url)), agents: reviewGuideAgents(view.profile).map(({ value, label }) => ({ value, label })),
             } : null
-            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-pull-requests.stx'), { ...view, ...formState, guide,
+            const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-pull-requests.stx'), { ...view, ...formState, guide,
               toolsHref: projectToolsHref(view.selected && 'url' in view.selected ? view.selected.url : undefined, '/pull-requests?' + query),
               diffColorScheme: diffColorSchemeFromCookie(request.headers.get('cookie')), attentionCodecUrl: (await loadBrowserAssets()).codecUrl })
             return new Response(renderPullRequestMarkdown(html, view, guide?.guide), { status, headers })
@@ -4989,7 +4989,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         const now = Date.now()
         return readUsageHistory(url.searchParams, now)
           .then(history => usageWorkspace(store, engine.current, url.searchParams, now, history, provider => operationStores.consent.hasConsent(provider, 'usage-history')))
-          .then(view => renderHarnessTemplate(join(appRoot, 'resources/views/harness-usage.stx'), view))
+          .then(view => renderHarnessTemplate(join(appRoot, 'resources/views/buddy-usage.stx'), view))
           .then(html => new Response(html, { headers }))
           .catch((error) => {
             console.error('[usage] could not render the page:', error)
@@ -5024,7 +5024,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           licenseCatalog ??= nativeLicenseVersions(options.craftExecutable, findDenShell())
             .then(versions => readLicenseCatalog(appRoot, versions))
           const view = await licenseCatalogView(await licenseCatalog, url.searchParams)
-          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/harness-licenses.stx'), view)
+          const html = await renderHarnessTemplate(join(appRoot, 'resources/views/buddy-licenses.stx'), view)
           return new Response(html, { status: view.missing ? 404 : 200, headers })
         }
         catch {
@@ -5082,7 +5082,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           sessionId: session.id, originTurnId, taskId, sinceSeq: session.lastSeq,
           address: url.pathname + '?view=activity',
         }
-        const path = fragment ? 'resources/partials/harness-subagent-content.stx' : 'resources/views/harness-subagent.stx'
+        const path = fragment ? 'resources/partials/buddy-subagent-content.stx' : 'resources/views/buddy-subagent.stx'
         const assets = fragment ? Promise.resolve({ codecUrl: '' }) : loadBrowserAssets()
         return assets.then(({ codecUrl }) => renderHarnessTemplate(join(appRoot, path), {
           ...view, childContent, live, codecUrl, refreshHref: url.pathname,

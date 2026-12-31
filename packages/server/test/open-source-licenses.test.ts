@@ -41,7 +41,7 @@ it('reads installed runtime versions and complete package notices without exposi
     expect(selected.query).toBe('sample MIT')
     expect(selected.selected?.source).toBe('https://example.org/sample/repo')
     expect(JSON.stringify(selected)).not.toContain(root)
-    const template = join(import.meta.dir, '../../../resources/views/harness-licenses.stx')
+    const template = join(import.meta.dir, '../../../resources/views/buddy-licenses.stx')
     const html = await renderHarnessTemplate(template, { ...selected, __stx_inject_css: false })
     expect(html).toContain('&lt;script&gt;Literal text&lt;/script&gt;')
     expect(html).not.toContain('<script>Literal text</script>')

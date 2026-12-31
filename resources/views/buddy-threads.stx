@@ -76,7 +76,7 @@ function selectAll(event) {
     </a>
     <h1>Threads</h1>
   </header>
-  @if(attentionCodecUrl)@include('../partials/harness-route-attention')@endif
+  @if(attentionCodecUrl)@include('../partials/buddy-route-attention')@endif
   <div data-issue-columns>
     <section data-issue-list aria-label="Thread list">
       <form action="/threads" method="get" data-issue-filters aria-label="Thread filters">
@@ -89,7 +89,7 @@ function selectAll(event) {
           </button>
         </div>
         <div data-issue-filter-toolbar>
-          @include('../partials/harness-saved-views', { savedViewSurface: 'thread', savedViewLabel: 'Saved thread views' })
+          @include('../partials/buddy-saved-views', { savedViewSurface: 'thread', savedViewLabel: 'Saved thread views' })
         </div>
         <div data-threads-filters>
           @if(profiles.length > 1)
@@ -116,7 +116,7 @@ function selectAll(event) {
           @endforeach
         </div>
       </form>
-      @include('../partials/harness-saved-view-dialog')
+      @include('../partials/buddy-saved-view-dialog')
       @if(result)
         <div data-issue-notice data-threads-result role="status">
           <p>{{ result.message }}</p>

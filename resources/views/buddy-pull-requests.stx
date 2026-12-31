@@ -1004,7 +1004,7 @@ function prFiltersKeydown(event) {
     </a>
     <h1>Pull requests</h1>
   </header>
-  @if(attentionCodecUrl)@include('../partials/harness-route-attention')@endif
+  @if(attentionCodecUrl)@include('../partials/buddy-route-attention')@endif
   <div data-pr-workspace-columns data-detail="{{ hasDetail }}">
     <section data-workspace-focus tabindex="-1" aria-label="Pull request list" data-pr-workspace-list @scroll="livePrSearch?.listScrolled()">
       <form method="get" action="/pull-requests" data-pr-filters @submit="livePrSearch?.submit($event)">
@@ -1159,14 +1159,14 @@ function prFiltersKeydown(event) {
               </div>
             </div>
           </details>
-          @include('../partials/harness-saved-views', { savedViewSurface: 'pr', savedViewLabel: 'Saved pull request views' })
+          @include('../partials/buddy-saved-views', { savedViewSurface: 'pr', savedViewLabel: 'Saved pull request views' })
         </div>
       </form>
-      @include('../partials/harness-saved-view-dialog')
+      @include('../partials/buddy-saved-view-dialog')
       <p role="status" data-pr-search-status :class="{ 'sr-only': !prSearchStatus().startsWith('Could not') }"
         :text="prSearchPending() === 'page' ? 'Loading more pull requests…' : prSearchPending() ? 'Searching pull requests…' : prSearchStatus()"></p>
       <div ref="prListResults" :aria-busy="prSearchPending() ? 'true' : null" @click="livePrSearch?.next($event)">
-        @include('../partials/harness-pr-results')
+        @include('../partials/buddy-pr-results')
       </div>
     </section>
     @if(hasDetail)
@@ -1189,7 +1189,7 @@ function prFiltersKeydown(event) {
               <div data-pr-branches>
                 <code>{{ selected.baseRef }}</code><span aria-label="receives changes from">←</span><code>{{ selected.headRef }}</code>
                 @if(selected.lifecycle?.branchUpdate)
-                  @include('../partials/harness-pr-branch-update')
+                  @include('../partials/buddy-pr-branch-update')
                 @endif
                 @if(changedFileCount || hasChangeTotals)
                   <a href="{{ codeHref }}" data-pr-change-totals>
@@ -1212,7 +1212,7 @@ function prFiltersKeydown(event) {
                 <a href="{{ toolsHref }}" data-pr-button data-pr-tools>Buddy tools</a>
               @endif
               <a href="{{ selected.url }}" target="_blank" rel="noopener noreferrer">Open on {{ forge }}</a>
-              @include('../partials/harness-pr-lifecycle')
+              @include('../partials/buddy-pr-lifecycle')
             </div>
             @if(lifecycleNotice || lifecycleError)
               <p data-pr-lifecycle-message role="status">{{ lifecycleError || lifecycleNotice }}</p>
@@ -1235,10 +1235,10 @@ function prFiltersKeydown(event) {
           <div data-pr-detail-content>
           @if(tab === 'summary')
             @if(selected.reviewers.length || selected.reviewDecision || selected.reviewOutcomesNotice || selected.canEditReviewers || reviewerEditor || reviewerDraft || reviewerError || reviewersNotice)
-              @include('../partials/harness-pr-reviewers')
+              @include('../partials/buddy-pr-reviewers')
             @endif
             @if(selected.labels.length || selected.canEditLabels || labelsNotice || labelError)
-              @include('../partials/harness-pr-labels')
+              @include('../partials/buddy-pr-labels')
             @endif
             <h3>Description</h3>
             @if(selected.description)
@@ -1253,7 +1253,7 @@ function prFiltersKeydown(event) {
               <div class="flex flex-wrap gap-2 items-center justify-between">
                 <h4>{{ approvalRuns.length === 1 ? '1 workflow awaiting approval' : approvalRuns.length + ' workflows awaiting approval' }}</h4>
                 @if(selected.workflowApproval && !lifecyclePending)
-                  @include('../partials/harness-pr-workflow-approval')
+                  @include('../partials/buddy-pr-workflow-approval')
                 @endif
               </div>
               <ul data-pr-result-list>
@@ -1307,7 +1307,7 @@ function prFiltersKeydown(event) {
           @elseif(selected.error)
             <p role="status">{{ selected.error }}</p>
           @elseif(tab === 'guide')
-            @include('../partials/harness-pr-guide')
+            @include('../partials/buddy-pr-guide')
           @elseif(tab === 'timeline')
             @if(!selected.items?.length)<p>No conversation activity on this page.</p>@endif
             <ol data-pr-activity>
@@ -1399,12 +1399,12 @@ function prFiltersKeydown(event) {
                         @endif
                         @foreach(file.sections as section)
                           @if(section.rows.length)
-                            @include('../partials/harness-pr-patch', { section, file })
+                            @include('../partials/buddy-pr-patch', { section, file })
                           @elseif(section.patch)
                             <pre data-pr-patch tabindex="0" aria-label="Patch for {{ file.path }}" style="--pr-split-row: {{ section.splitRawRow }}"><code>{{ section.patch }}</code></pre>
                           @endif
                           @foreach(section.conversations as thread)
-                            @include('../partials/harness-pr-conversation', { thread, detached: !section.patch, showPath: false })
+                            @include('../partials/buddy-pr-conversation', { thread, detached: !section.patch, showPath: false })
                           @endforeach
                         @endforeach
                       </div>
@@ -1426,13 +1426,13 @@ function prFiltersKeydown(event) {
               @endforeach
             </ul>
             @if(inlineReviewAvailable)
-              @include('../partials/harness-pr-inline-review')
+              @include('../partials/buddy-pr-inline-review')
             @endif
             @if(selected.detachedConversations?.length)
               <details data-pr-other-conversations @if(selected.detachedConversations.some(thread => thread.anchor === conversationAnchor)) open@endif>
                 <summary>Conversations outside this file page</summary>
                 @foreach(selected.detachedConversations as thread)
-                  @include('../partials/harness-pr-conversation', { thread, detached: true, showPath: true })
+                  @include('../partials/buddy-pr-conversation', { thread, detached: true, showPath: true })
                 @endforeach
               </details>
             @endif

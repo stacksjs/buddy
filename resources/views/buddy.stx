@@ -423,7 +423,7 @@ defineClientPayload({
     </div>
     <div data-navigation-content>
     <template ref="sidebarDraftTemplate">
-      @include('../partials/harness-sidebar-drafts')
+      @include('../partials/buddy-sidebar-drafts')
     </template>
     <template ref="draftDiscardTemplate">
       <button type="button" data-draft-discard-row aria-label="Discard draft" title="Discard draft" class="harness-icon-button">
@@ -468,7 +468,7 @@ defineClientPayload({
           <span>Settings</span>
         </button>
         <div data-navigation-undo :hidden="arrangementOpen()">
-          @include('../partials/harness-thread-undo')
+          @include('../partials/buddy-thread-undo')
         </div>
       </div>
     </div>
@@ -632,7 +632,7 @@ defineClientPayload({
     </header>
 
     <div data-compact-thread-undo :hidden="sidebarOpen() || arrangementOpen()">
-      @include('../partials/harness-thread-undo')
+      @include('../partials/buddy-thread-undo')
     </div>
     <section
       data-feedback-panel
@@ -696,7 +696,7 @@ defineClientPayload({
         </section>
       @endif
     @if(activeSession)
-      @include('../partials/harness-transcript-find')
+      @include('../partials/buddy-transcript-find')
     @endif
     <div data-workspace-lane @if(!activeSession)data-workspace-draft@endif :inert="workspaceActionsOpen() || threadIsOut()">
     @if(activeSession)
@@ -767,9 +767,9 @@ defineClientPayload({
           @endif
         </div>
       @endif
-      @includeWhen(initialHasTurns, '../partials/harness-server-transcript')
+      @includeWhen(initialHasTurns, '../partials/buddy-server-transcript')
 
-      @includeWhen(activeSession, '../partials/harness-live-turns')
+      @includeWhen(activeSession, '../partials/buddy-live-turns')
 
       @if(activeSession)
         <template ref="steeringMessageBox">
@@ -812,7 +812,7 @@ defineClientPayload({
           </div>
         </section>
       @endif
-      @includeWhen(activeSession, '../partials/harness-follow-ups')
+      @includeWhen(activeSession, '../partials/buddy-follow-ups')
       @if(activeSession)
         <div data-thread-settled-note @if(!initialNavigation.settledAt || initialNavigation.archivedAt)hidden@endif :hidden="!threadNavigation().settledAt || !!threadNavigation().archivedAt" class="flex flex-wrap gap-x-3 items-center mb-3 text-neutral-600 text-sm dark:text-neutral-300">
           <span class="flex gap-1.5 items-center"><span class="size-4 i-hugeicons-checkmark-circle-02" aria-hidden="true"></span><span :text="threadNavigation().settledAutomatically ? 'Settled after inactivity' : 'Settled'">{{ initialNavigation.settledAutomatically ? 'Settled after inactivity' : 'Settled' }}</span></span>
@@ -835,7 +835,7 @@ defineClientPayload({
       </div>
     @endif
 
-    @includeWhen(activeSession, '../partials/harness-question-card')
+    @includeWhen(activeSession, '../partials/buddy-question-card')
 
     @if(activeSession)
       <div data-thread-connection hidden :hidden="Boolean(sessionOnline() || sessionConnecting() || terminalKeyboardViewport())"
@@ -853,10 +853,10 @@ defineClientPayload({
       <p data-worktree-setup role="status" @if(!initialWorktreeSetup || sessionState !== 'running')hidden@endif :hidden="!worktreeSetup() || !uiBusy()" class="mb-2 mx-auto text-neutral-600 text-xs dark:text-neutral-300">Preparing the project worktree</p>
       <p data-session-notices role="status" @if(!initialSessionNotices.length)hidden@endif :hidden="!sessionNotices().length" :text="sessionNotices().join(' ')" class="mx-auto mb-2 px-3 max-h-28 shrink-0 overflow-auto break-words text-neutral-600 text-xs dark:text-neutral-300">{{ initialSessionNotices.join(' ') }}</p>
       @if(activeSession)
-        @include('../partials/harness-mcp-sign-in')
+        @include('../partials/buddy-mcp-sign-in')
       @endif
       <p data-session-error role="alert" @if(!initialSessionError)hidden@endif :hidden="!sessionError() || projectSetupOwnsError()" :text="sessionError()" class="mx-auto mb-2 px-3 py-2 max-h-28 shrink-0 overflow-auto break-words text-sm text-red-700 border border-red-500/30 rounded-md dark:text-red-300">{{ initialSessionError }}</p>
-      @include('../partials/harness-usage-limit')
+      @include('../partials/buddy-usage-limit')
     @endif
 
     @if(canCompose)
@@ -877,10 +877,10 @@ defineClientPayload({
         <p role="status">Your next message starts a fresh session</p>
         <button type="button" @click="keepCurrentProviderSession" class="px-2 min-h-8 font-medium hover:bg-black/5 dark:hover:bg-white/10 rounded-md">Keep current session</button>
       </div>
-      @include('../partials/harness-composer-file-menu')
-      @include('../partials/harness-composer-attachments')
-      @include('../partials/harness-composer-terminal-excerpts')
-      @include('../partials/harness-composer-citations')
+      @include('../partials/buddy-composer-file-menu')
+      @include('../partials/buddy-composer-attachments')
+      @include('../partials/buddy-composer-terminal-excerpts')
+      @include('../partials/buddy-composer-citations')
       <div
         data-composer-suggestions
         hidden
@@ -949,8 +949,8 @@ defineClientPayload({
           </button>
         </div>
         <div data-composer-provider-controls :hidden="Boolean(approvalFeedbackTarget())">
-        @include('../partials/harness-model-picker')
-        @includeWhen(activeSession, '../partials/harness-permission-trigger')
+        @include('../partials/buddy-model-picker')
+        @includeWhen(activeSession, '../partials/buddy-permission-trigger')
         </div>
         <div data-composer-actions class="flex flex-wrap gap-2 justify-end">
           <button type="button" data-discard-composer hidden :hidden="!canDiscardComposer()" @click="discardCurrentDraft" aria-label="Discard draft" title="Discard draft" class="harness-icon-button">
@@ -971,7 +971,7 @@ defineClientPayload({
       </div>
       @if(!activeSession)
         <div data-draft-permission-context class="flex items-center min-w-0 text-neutral-600 dark:text-neutral-300">
-          @include('../partials/harness-permission-trigger')
+          @include('../partials/buddy-permission-trigger')
         </div>
       @endif
       <p data-prompt-stash-error role="alert" :hidden="stashOpen() || !stashError()" :text="stashError()" class="text-red-700 text-sm dark:text-red-300"></p>
@@ -983,14 +983,14 @@ defineClientPayload({
         <span class="size-4 i-hugeicons-cancel-01" aria-hidden="true"></span>
       </button>
     </div>
-    @include('../partials/harness-assistant-citation-dialog')
-    @include('../partials/harness-model-batch')
-    @include('../partials/harness-permission-modes')
-    @include('../partials/harness-prompt-stash')
-    @include('../partials/harness-composer-secret')
+    @include('../partials/buddy-assistant-citation-dialog')
+    @include('../partials/buddy-model-batch')
+    @include('../partials/buddy-permission-modes')
+    @include('../partials/buddy-prompt-stash')
+    @include('../partials/buddy-composer-secret')
     @endif
-    @include('../partials/harness-thread-notice')
-    @includeWhen(!workflowThreadPane, '../partials/harness-recent-threads')
+    @include('../partials/buddy-thread-notice')
+    @includeWhen(!workflowThreadPane, '../partials/buddy-recent-threads')
     <p role="status" class="sr-only" :text="effortAnnouncement()"></p>
     @if(!activeSession && draftProjectChoices.length)
       <div data-draft-context>
@@ -1005,7 +1005,7 @@ defineClientPayload({
           </select>
         </label>
         @if(draftProject?.trusted)
-          @include('../partials/harness-composer-worktree')
+          @include('../partials/buddy-composer-worktree')
         @endif
       </div>
     @endif
@@ -1054,7 +1054,7 @@ defineClientPayload({
           </button>
         </div>
       </div>
-      @include('../partials/harness-terminal-find')
+      @include('../partials/buddy-terminal-find')
       <div data-terminal-pane-picker role="group" aria-label="Terminals in split" :hidden="visibleTerminalTabs().length < 2">
         <button :for="pane in visibleTerminalTabs()" :key="pane.key" type="button" :aria-pressed="pane.key === terminalTabs().activeKey ? 'true' : 'false'" @click="focusTerminalPane(pane.key)" :text="'Terminal ' + pane.number"></button>
       </div>
@@ -1204,7 +1204,7 @@ defineClientPayload({
           <span>Add project</span>
         </button>
         @endif
-        @includeWhen(activeSession, '../partials/harness-thread-subagents')
+        @includeWhen(activeSession, '../partials/buddy-thread-subagents')
         @if(activeSession)
           <div data-context-window hidden :hidden="showContextWindow() !== true || !contextUsage()" class="grid gap-1 mt-1 mx-2 pb-2 pt-2 text-xs border-black/10 border-t dark:border-white/10">
             <div class="flex flex-wrap gap-x-2 items-baseline justify-between">
@@ -1215,32 +1215,32 @@ defineClientPayload({
           </div>
         @endif
       </div>
-        @includeWhen(activeSession, '../partials/harness-workspace-diff')
+        @includeWhen(activeSession, '../partials/buddy-workspace-diff')
         @if(hasWorkspaceFiles)
-          @include('../partials/harness-workspace-files')
+          @include('../partials/buddy-workspace-files')
         @endif
-        @include('../partials/harness-browser-preview')
+        @include('../partials/buddy-browser-preview')
       </aside>
     @endif
     </div>
   </main>
 
   @if(hasWorkspaceFiles)
-    @include('../partials/harness-workspace-quick-open')
+    @include('../partials/buddy-workspace-quick-open')
   @endif
 
   @if(workspaceEditorAllowed)
-    @include('../partials/harness-workspace-editor')
-    @includeWhen(activeSession, '../partials/harness-project-scripts')
+    @include('../partials/buddy-workspace-editor')
+    @includeWhen(activeSession, '../partials/buddy-project-scripts')
   @endif
 
-  @includeWhen(activeSession && !workflowThreadPane, '../partials/harness-thread-actions')
-  @includeWhen(canCompose, '../partials/harness-image-annotation')
-  @includeWhen(activeSession && !workflowThreadPane, '../partials/harness-thread-arrangement')
-  @includeWhen(activeSession, '../partials/harness-conversation-rewind')
+  @includeWhen(activeSession && !workflowThreadPane, '../partials/buddy-thread-actions')
+  @includeWhen(canCompose, '../partials/buddy-image-annotation')
+  @includeWhen(activeSession && !workflowThreadPane, '../partials/buddy-thread-arrangement')
+  @includeWhen(activeSession, '../partials/buddy-conversation-rewind')
 
   @if(activeSessionId)
-    @include('../partials/harness-sent-image')
+    @include('../partials/buddy-sent-image')
   @endif
 
   <dialog data-thread-search ref="threadSearchDialogBox" aria-labelledby="thread-search-heading" @cancel="cancelThreadSearch" @click.self="closeThreadSearch" class="mb-auto mt-8 mx-auto p-0 md:mt-[10dvh] text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-900 border border-black/10 rounded-[12px] dark:border-white/15 shadow-xl">
@@ -1282,12 +1282,12 @@ defineClientPayload({
     </div>
   </dialog>
 
-  @include('../partials/harness-prompt-link-dialogs')
-  @includeWhen(activeSession && workspaceEditorAllowed, '../partials/harness-repository-commit')
-  @includeWhen(activeSession && workspaceEditorAllowed, '../partials/harness-repository-sync')
-  @includeWhen(activeSession && workspaceEditorAllowed, '../partials/harness-repository-pull-request')
-  @include('../partials/harness-project-clone')
-  @includeWhen(projectCloneAllowed, '../partials/harness-recent-project-review')
+  @include('../partials/buddy-prompt-link-dialogs')
+  @includeWhen(activeSession && workspaceEditorAllowed, '../partials/buddy-repository-commit')
+  @includeWhen(activeSession && workspaceEditorAllowed, '../partials/buddy-repository-sync')
+  @includeWhen(activeSession && workspaceEditorAllowed, '../partials/buddy-repository-pull-request')
+  @include('../partials/buddy-project-clone')
+  @includeWhen(projectCloneAllowed, '../partials/buddy-recent-project-review')
 
   @if(workspaceEditorAllowed)
     <dialog data-history-import-dialog ref="historyImportDialogBox" aria-labelledby="history-import-heading" aria-describedby="history-import-description" @cancel="cancelProjectHistoryImport" class="m-auto p-0 w-[min(440px,calc(100%_-_32px))] text-neutral-900 dark:text-neutral-100 bg-white dark:bg-neutral-900 border border-black/10 rounded-[14px] dark:border-white/15 shadow-xl">
@@ -1404,7 +1404,7 @@ defineClientPayload({
     </form>
   </dialog>
 
-  @include('../partials/harness-agent-login')
+  @include('../partials/buddy-agent-login')
 
   {{--
     Settings. Opened by Cmd+, — as the app-menu item in the desktop window
@@ -1591,7 +1591,7 @@ defineClientPayload({
       <section :hidden="settingsSelection() !== 'appearance'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="appearance" tabindex="-1">Appearance</h3>
         <AppearancePicker v-model:value="appearancePreference" label="Appearance" :options="[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }, { value: 'auto', label: 'System' }]" />
-        @include('../partials/harness-terminal-appearance')
+        @include('../partials/buddy-terminal-appearance')
         <fieldset class="mt-5 p-0 border-0">
           <legend class="font-semibold text-[13px]">Thread details</legend>
           <label class="flex gap-2 items-center mt-1 min-h-11 text-[13px]">
@@ -1800,7 +1800,7 @@ defineClientPayload({
         </div>
         <p class="mt-2 text-[12px] text-neutral-600 dark:text-neutral-300">The host settles idle threads even when the app is closed. Pinned and snoozed threads stay put. Choose Never in a thread’s actions to opt out.</p>
         <p role="alert" :hidden="!settingsSaveError()" :text="settingsSaveError()" class="mb-2 text-[12px] text-red-700 dark:text-red-300"></p>
-        @include('../partials/harness-snooze-settings')
+        @include('../partials/buddy-snooze-settings')
       </section>
       <section :hidden="settingsSelection() !== 'providers'" data-settings-pane>
       <h3 data-workspace-focus-target data-settings-section="providers" tabindex="-1">Providers</h3>
@@ -2193,11 +2193,11 @@ defineClientPayload({
         @else
           <p class="mb-3 text-[12px] opacity-60">Manage paired devices on the Buddy host.</p>
         @endif
-        @include('../partials/harness-outside-agents')
+        @include('../partials/buddy-outside-agents')
       </section>
-      @include('../partials/harness-mcp-servers')
-      @include('../partials/harness-browser-profiles')
-      @include('../partials/harness-issue-trackers')
+      @include('../partials/buddy-mcp-servers')
+      @include('../partials/buddy-browser-profiles')
+      @include('../partials/buddy-issue-trackers')
       <section :hidden="settingsSelection() !== 'environments'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="environments" tabindex="-1">Environments</h3>
         <div class="mb-6 mt-4">
@@ -2276,7 +2276,7 @@ defineClientPayload({
             </template>
           </ul>
         </div>
-        @include('../partials/harness-host-search')
+        @include('../partials/buddy-host-search')
       </section>
       <section :hidden="settingsSelection() !== 'maintenance'" data-settings-pane>
         <h3 data-workspace-focus-target data-settings-section="maintenance" tabindex="-1">Maintenance</h3>

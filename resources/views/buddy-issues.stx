@@ -230,7 +230,7 @@ function closeIssueFilters(event) {
     </a>
     <h1>Issues</h1>
   </header>
-  @if(attentionCodecUrl)@include('../partials/harness-route-attention')@endif
+  @if(attentionCodecUrl)@include('../partials/buddy-route-attention')@endif
   <div data-issue-columns data-detail="{{ hasDetail }}">
     <section data-issue-list aria-label="Issue list">
       <form action="/issues" method="get" data-issue-filters aria-label="Issue filters">
@@ -395,10 +395,10 @@ function closeIssueFilters(event) {
               <div data-issue-filter-actions><button type="submit" data-issue-button>Apply filters</button></div>
             </div>
           </details>
-          @include('../partials/harness-saved-views', { savedViewSurface: 'issue', savedViewLabel: 'Saved issue views' })
+          @include('../partials/buddy-saved-views', { savedViewSurface: 'issue', savedViewLabel: 'Saved issue views' })
         </div>
       </form>
-      @include('../partials/harness-saved-view-dialog')
+      @include('../partials/buddy-saved-view-dialog')
       @if(failures.length || partial)
         <div data-issue-notice role="status">
           @if(partial)<p>Some issue results are beyond the search limit.</p>@endif
@@ -453,7 +453,7 @@ function closeIssueFilters(event) {
               @endif
             </div>
             @if(textDraft?.field === 'title')
-              @include('../partials/harness-issue-text-editor')
+              @include('../partials/buddy-issue-text-editor')
             @elseif(textMessage && !textDraft && textMessageField === 'title')
               <p role="status" data-issue-metadata-message>{{ textMessage }}</p>
             @endif
@@ -489,7 +489,7 @@ function closeIssueFilters(event) {
             </div>
           </header>
           <div id="issue-status">
-            @include('../partials/harness-issue-status-editor')
+            @include('../partials/buddy-issue-status-editor')
           </div>
           <div data-issue-actions>
             <a data-issue-button data-issue-primary href="{{ draftHref }}">Open as draft</a>
@@ -529,7 +529,7 @@ function closeIssueFilters(event) {
                 </dd>
               </div>
             </dl>
-            @include('../partials/harness-issue-metadata-editor')
+            @include('../partials/buddy-issue-metadata-editor')
           </section>
           <section aria-labelledby="issue-description" data-issue-description>
             <div data-issue-field-header>
@@ -540,7 +540,7 @@ function closeIssueFilters(event) {
             </div>
             @if(bodyLock)<p data-issue-body-lock class="text-neutral-600 text-sm dark:text-neutral-400">{{ bodyLock }}</p>@endif
             @if(textDraft?.field === 'body')
-              @include('../partials/harness-issue-text-editor')
+              @include('../partials/buddy-issue-text-editor')
             @else
               @if(textMessage && !textDraft && textMessageField === 'body')
                 <p role="status" data-issue-metadata-message>{{ textMessage }}</p>
@@ -548,10 +548,10 @@ function closeIssueFilters(event) {
               <div data-issue-markdown="description" class="transcript-markdown">@if(!selected.description)No description.@endif</div>
             @endif
             @if(reactionMessage && !reactionComment)
-              @include('../partials/harness-issue-reaction-result')
+              @include('../partials/buddy-issue-reaction-result')
             @endif
             @if(issueReactions)
-              @include('../partials/harness-issue-reactions', { bar: issueReactions, barLabel: 'Issue reactions' })
+              @include('../partials/buddy-issue-reactions', { bar: issueReactions, barLabel: 'Issue reactions' })
             @endif
           </section>
           @if(linkedThreads.length || threadChoices.length)
@@ -632,7 +632,7 @@ function closeIssueFilters(event) {
               </nav>
             @endif
             @if(reactionMessage && reactionComment)
-              @include('../partials/harness-issue-reaction-result')
+              @include('../partials/buddy-issue-reaction-result')
             @endif
             @if(selected.activityDegraded && selected.activityAvailable)
               @if(selected.tracker === 'azure-devops')
@@ -656,7 +656,7 @@ function closeIssueFilters(event) {
               <p data-issue-activity-empty>No activity on this page.</p>
             @endif
             <div data-issue-activity-rows>
-              @include('../partials/harness-issue-activity-rows')
+              @include('../partials/buddy-issue-activity-rows')
             </div>
             @if(newerActivityHref || newerCommentsHref)
               <nav data-issue-pages aria-label="Later activity">
@@ -670,7 +670,7 @@ function closeIssueFilters(event) {
           </section>
           @if((selected.tracker !== 'azure-devops' && selected.tracker !== 'linear' && selected.tracker !== 'jira') || commentScope || commentText)
             @if(commentNote)<p data-issue-comment-note class="text-neutral-600 text-sm dark:text-neutral-400">{{ commentNote }}</p>@endif
-            @include('../partials/harness-issue-comment-composer')
+            @include('../partials/buddy-issue-comment-composer')
           @endif
         @else
           <h2 id="issue-title">Issue unavailable</h2>
@@ -678,8 +678,8 @@ function closeIssueFilters(event) {
           @if(selectionUnavailable)
             <a href="{{ retryHref }}" data-issue-button class="self-start min-h-11">Retry issue</a>
           @endif
-          @if(commentText)@include('../partials/harness-issue-comment-composer')@endif
-          @if(textDraft)@include('../partials/harness-issue-text-editor')@endif
+          @if(commentText)@include('../partials/buddy-issue-comment-composer')@endif
+          @if(textDraft)@include('../partials/buddy-issue-text-editor')@endif
         @endif
       </section>
     @endif

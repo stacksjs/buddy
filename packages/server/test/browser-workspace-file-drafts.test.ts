@@ -134,7 +134,7 @@ it('tracks multiple open tabs, disambiguated labels, dirty state, tab switching,
 
 it('maps file paths to syntax languages and disambiguates duplicate tab names', () => {
   expect(languageForFilePath('src/app.ts')).toBe('typescript')
-  expect(languageForFilePath('resources/views/harness.stx')).toBe('html')
+  expect(languageForFilePath('resources/views/buddy.stx')).toBe('html')
   expect(languageForFilePath('config/settings.json')).toBe('json')
   expect(languageForFilePath('Dockerfile')).toBe('dockerfile')
   expect(languageForFilePath('UNKNOWN')).toBe('plaintext')

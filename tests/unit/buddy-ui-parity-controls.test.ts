@@ -6,7 +6,7 @@ describe('Buddy STX workspace and usage parity controls', () => {
   const root = join(import.meta.dir, '../..')
 
   test('harness-usage.stx wires API cost estimate and Buddy Wrapped summary using native STX', () => {
-    const source = readFileSync(join(root, 'resources/views/harness-usage.stx'), 'utf8')
+    const source = readFileSync(join(root, 'resources/views/buddy-usage.stx'), 'utf8')
     expect(source).toContain('data-usage-wrapped-toggle')
     expect(source).toContain('data-usage-wrapped-panel')
     expect(source).toContain('data-usage-estimated-cost')
@@ -15,16 +15,16 @@ describe('Buddy STX workspace and usage parity controls', () => {
   })
 
   test('harness.stx wires host health warning pill, triage quick-jump, prompt suggestions, MCP popover, Read Aloud, and feedback panel using native STX', () => {
-    const source = readFileSync(join(root, 'resources/views/harness.stx'), 'utf8')
+    const source = readFileSync(join(root, 'resources/views/buddy.stx'), 'utf8')
     expect(source).toContain('data-host-health-pill')
     expect(source).toContain('data-header-triage')
     expect(source).toContain('data-composer-suggestions')
     expect(source).toContain('data-feedback-trigger')
     expect(source).toContain('data-feedback-panel')
-    const menu = readFileSync(join(root, 'resources/partials/harness-thread-actions.stx'), 'utf8')
+    const menu = readFileSync(join(root, 'resources/partials/buddy-thread-actions.stx'), 'utf8')
     expect(menu).toContain('data-thread-capabilities-trigger')
     expect(menu).toContain('data-thread-capabilities-panel')
-    expect(readFileSync(join(root, 'resources/partials/harness-server-transcript.stx'), 'utf8')).toContain('data-read-aloud-trigger')
+    expect(readFileSync(join(root, 'resources/partials/buddy-server-transcript.stx'), 'utf8')).toContain('data-read-aloud-trigger')
     expect(source).toContain('/api/host/health')
     expect(source).toContain('/api/triage?')
     expect(source).toContain('/api/feedback')
@@ -35,7 +35,7 @@ describe('Buddy STX workspace and usage parity controls', () => {
   })
 
   test('harness-buddies.stx uses buddies terminology, STX callable signals, 150ms transitions, and zero em-dashes', () => {
-    const source = readFileSync(join(root, 'resources/views/harness-buddies.stx'), 'utf8')
+    const source = readFileSync(join(root, 'resources/views/buddy-buddies.stx'), 'utf8')
     expect(source).toContain('data-buddies-page')
     expect(source).toContain('Buddies Board')
     expect(source).toContain('data-filter-lane="urgent"')

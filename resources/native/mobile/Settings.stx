@@ -1,6 +1,6 @@
 <script client>
-import type { CompanionHost, SavedHost } from '../harness-client'
-import { activeHost, chooseHost, chooseProfile, forgetHost, host, noticesOn, onHosts, openHost, savedHosts, setNotices } from '../harness-client'
+import type { CompanionHost, SavedHost } from '../buddy-client'
+import { activeHost, chooseHost, chooseProfile, forgetHost, host, noticesOn, onHosts, openHost, savedHosts, setNotices } from '../buddy-client'
 
 const hosts = state<SavedHost[]>(savedHosts().hosts)
 const current = state<SavedHost | null>(activeHost())
