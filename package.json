@@ -95,9 +95,9 @@
   },
   "dependencies": {
     "@buddy/ansi": "workspace:*",
-    "@stacksjs/components": "^0.2.1102",
-    "@stacksjs/stx": "^0.2.1102",
-    "bun-plugin-stx": "^0.2.1102",
+    "@stacksjs/components": "^0.2.1112",
+    "@stacksjs/stx": "^0.2.1112",
+    "bun-plugin-stx": "^0.2.1112",
     "stacks": "^0.76.20",
     "ts-qr-codes": "0.1.9"
   },
