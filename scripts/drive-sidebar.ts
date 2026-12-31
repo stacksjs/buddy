@@ -1,15 +1,15 @@
 /** The sidebar's two views: what goes where, what counts as read, and what a reload keeps. */
 import { strict as assert } from 'node:assert'
 import process from 'node:process'
-import { chromium } from 'playwright-core'
+import { chromium, webkit } from 'playwright-core'
 import { launchBrowser } from './support/browser'
 import { serveSidebarFixture } from './support/sidebar-fixture'
 
 const fixture = await serveSidebarFixture()
-const browser = await launchBrowser(chromium)
+const browser = await launchBrowser(process.env.HARNESS_BROWSER === 'webkit' ? webkit : chromium)
 
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: process.env.HARNESS_COLOR_SCHEME === 'dark' ? 'dark' : 'light' })
   page.setDefaultTimeout(8000)
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
