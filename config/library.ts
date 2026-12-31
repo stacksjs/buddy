@@ -1,46 +1,12 @@
 import type { LibraryConfig } from '@stacksjs/types'
 
 /**
- * **Library Configuration**
- *
- * This configuration defines all of your library options. Because Stacks is fully-typed, you
- * may hover any of the options below and the definitions will be provided. In case you
- * have any questions, feel free to reach out via Discord or GitHub Discussions.
+ * Buddy ships application releases rather than workspace npm packages.
+ * All other library fields inherit Stacks framework defaults.
  */
 export default {
-  name: 'hello-world',
-  owner: '@stacksjs', // you may or may not add the @ prefix here (it is added automatically)
   repository: 'stacksjs/harness',
-  license: 'MIT',
   author: 'Chris Breuer',
   contributors: ['Chris Breuer <chris@stacksjs.com>'],
-  defaultLanguage: 'en',
-  // Buddy ships application releases. The scaffold libraries are local workspaces.
   releaseable: false,
-
-  webComponents: {
-    name: 'hello-world-elements',
-    description: 'Your framework agnostic web component library description.',
-    keywords: ['custom-elements', 'web-components', 'library', 'framework-agnostic', 'typescript', 'javascript'],
-    tags: [
-      {
-        name: ['HelloWorld', 'AppHelloWorld'],
-        description: 'The Hello World custom element, built via this framework.',
-        attributes: [
-          {
-            name: 'greeting',
-            description: 'The greeting.',
-          },
-        ],
-      },
-    ],
-  },
-
-  functions: {
-    name: 'hello-world-fx',
-    description: 'Your function library description.',
-    keywords: ['functions', 'composables', 'library', 'typescript', 'javascript'],
-    shouldGenerateSourcemap: false,
-    files: ['counter', 'dark'],
-  },
 } satisfies LibraryConfig

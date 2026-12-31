@@ -1,10 +1,7 @@
 import type { UserConfig } from 'cz-git'
-import git from './git'
+import { defaults } from '@stacksjs/config'
 
-// `components` and `functions` used to be appended here from `@stacksjs/utils`,
-// which has never exported them: the import resolved to `undefined` and the
-// spread silently contributed nothing. It only ever surfaced as a type error
-// once @stacksjs/utils started shipping declarations.
+const git = defaults.git
 const scopes = [...new Set(git.scopes)]
 
 export default {

@@ -34,11 +34,9 @@ export default {
   ios: {
     ...app,
     bundleId: 'sh.buddy.mobile',
-    deploymentTarget: '16.0',
-    deviceFamilies: ['iphone', 'ipad'],
     // The App Store takes an iPad app that shares the screen only if it turns every way.
     orientations: ['portrait', 'landscape-left', 'landscape-right', 'portrait-upside-down'],
-    backgroundRefresh: { enabled: true, minimumIntervalMinutes: 15 },
+    backgroundRefresh: { enabled: true },
     capabilities,
     usageDescriptions: {
       NSCameraUsageDescription: 'Buddy uses the camera to scan the QR code that pairs this device with your computer.',
