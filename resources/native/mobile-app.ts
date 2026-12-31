@@ -1,4 +1,4 @@
-import type { CompanionThread } from '@harness/contract'
+import type { CompanionThread } from '@buddy/contract'
 import type { NativeCraft } from '@stacksjs/stx/native'
 import { chooseHost, noticesOn, openHost, readThreads, savedHosts, threadNotices } from './harness-client'
 

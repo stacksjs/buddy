@@ -1,4 +1,4 @@
-import type { QuestionAttachment } from '@harness/contract'
+import type { QuestionAttachment } from '@buddy/contract'
 import { link, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AttachmentError, QuestionAttachments } from './question-attachments'

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wr
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { COMPOSER_SECRET_TTL, ComposerSecrets } from '../src/composer-secrets'
-import { assistantPromptText, hideSecretFiles, mentionedSecrets, secretMention, threadDisplayTitle } from '@harness/contract'
+import { assistantPromptText, hideSecretFiles, mentionedSecrets, secretMention, threadDisplayTitle } from '@buddy/contract'
 import { detectPastedSecret, secretNameProblem, splitPastedSecrets, uniqueSecretName } from '../src/pasted-secrets'
 
 // Built here so no scanner mistakes this file for a leak.

@@ -9,7 +9,7 @@
  * Every kind in the contract has a registered driver and an availability probe.
  */
 
-import type { DriverKind } from '@harness/contract'
+import type { DriverKind } from '@buddy/contract'
 import type { Driver } from './types'
 import { CursorDriver, GrokDriver, OpenCodeDriver } from './acp'
 import { ClaudeDriver } from './claude'

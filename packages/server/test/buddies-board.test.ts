@@ -1,12 +1,12 @@
-import type { Driver, ProviderInstance } from '@harness/drivers'
-import type { HarnessState, ProfileState, SessionState, TurnState } from '@harness/engine'
+import type { Driver, ProviderInstance } from '@buddy/drivers'
+import type { HarnessState, ProfileState, SessionState, TurnState } from '@buddy/engine'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
-import { derivedId, emptyState } from '@harness/engine'
+import { derivedId, emptyState } from '@buddy/engine'
 import {
   BuddiesBoardStore,
   checkCommitIdentities,

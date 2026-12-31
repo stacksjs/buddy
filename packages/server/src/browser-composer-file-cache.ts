@@ -1,4 +1,4 @@
-import type { ComposerUploads } from '@harness/contract'
+import type { ComposerUploads } from '@buddy/contract'
 
 export type ComposerUploadSource = Pick<ComposerUploads, 'scope' | 'draft'>
 

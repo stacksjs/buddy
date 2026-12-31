@@ -1,11 +1,11 @@
-import type { DriverKind } from '@harness/contract'
+import type { DriverKind } from '@buddy/contract'
 import type { CLI } from '@stacksjs/types'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
-import { driverKinds, formatConformance, resolveDriver, runConformance } from '@harness/drivers'
-import { formatToolchainSummary, probeRuntimeToolchain } from '@harness/server'
+import { driverKinds, formatConformance, resolveDriver, runConformance } from '@buddy/drivers'
+import { formatToolchainSummary, probeRuntimeToolchain } from '@buddy/server'
 import { ExitCode } from '@stacksjs/types'
 
 /**

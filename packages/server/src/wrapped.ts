@@ -6,7 +6,7 @@
  * workspaces, busiest times, and streaks for a chosen window.
  */
 
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import type { UsageLog } from './usage-turns'
 import { basename } from 'node:path'
 import { loadEffectivePolicy } from './managed-policy'

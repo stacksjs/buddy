@@ -1,5 +1,5 @@
 {
-  "name": "@harness/contract",
+  "name": "@buddy/contract",
   "type": "module",
   "version": "0.0.0",
   "private": true,

@@ -17,9 +17,9 @@
  *   after the fact rather than baked into history.
  */
 
-import type { Command, CommandEnvelope, HarnessEvent } from '@harness/contract'
+import type { Command, CommandEnvelope, HarnessEvent } from '@buddy/contract'
 import type { AppendableEvent, EngineStore } from './store'
-import { isClientCommand } from '@harness/contract'
+import { isClientCommand } from '@buddy/contract'
 import { apply, emptyState, replay } from './projections'
 import type { HarnessState } from './projections'
 

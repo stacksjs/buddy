@@ -1,5 +1,5 @@
 {
-  "name": "@harness/ansi",
+  "name": "@buddy/ansi",
   "type": "module",
   "version": "0.0.0",
   "private": true,

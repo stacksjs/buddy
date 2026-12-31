@@ -1,5 +1,5 @@
-import type { CommandEnvelope, EventPayload, ThreadPlacement, ThreadUndoOffer, ThreadUndoRecord } from '@harness/contract'
-import { threadPlacementKeys, threadUndoDuration } from '@harness/contract'
+import type { CommandEnvelope, EventPayload, ThreadPlacement, ThreadUndoOffer, ThreadUndoRecord } from '@buddy/contract'
+import { threadPlacementKeys, threadUndoDuration } from '@buddy/contract'
 import type { HarnessState, ProfileState } from './projections'
 import type { AppendableEvent } from './store'
 

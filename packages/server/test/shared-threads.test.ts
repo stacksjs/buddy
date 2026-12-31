@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { derivedId } from '@harness/engine'
+import { derivedId } from '@buddy/engine'
 import { serve } from '../src/server'
 import { SharedThreadStore } from '../src/shared-threads'
 

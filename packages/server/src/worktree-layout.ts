@@ -1,4 +1,4 @@
-import type { CombinedWorktreeIntent } from '@harness/contract'
+import type { CombinedWorktreeIntent } from '@buddy/contract'
 import { lstat, open, unlink } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'

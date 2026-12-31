@@ -1,4 +1,4 @@
-import { gitLabProject } from '@harness/contract'
+import { gitLabProject } from '@buddy/contract'
 import process from 'node:process'
 import { RepositoryPullRequestError } from './repository-pull-request'
 

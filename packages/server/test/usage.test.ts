@@ -1,5 +1,5 @@
-import type { EventPayload } from '@harness/contract'
-import { apply, emptyState, SqliteStore } from '@harness/engine'
+import type { EventPayload } from '@buddy/contract'
+import { apply, emptyState, SqliteStore } from '@buddy/engine'
 import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'

@@ -1,5 +1,5 @@
-import { assistantPromptText } from '@harness/contract'
-import type { HarnessState, SessionState } from '@harness/engine'
+import { assistantPromptText } from '@buddy/contract'
+import type { HarnessState, SessionState } from '@buddy/engine'
 import { referencedThreadIds } from './transcript-markdown'
 import { threadTitle } from './thread-search'
 

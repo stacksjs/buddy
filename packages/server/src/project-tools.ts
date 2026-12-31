@@ -7,7 +7,7 @@
  * it may run in and answers the pages that ask.
  */
 
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import type { ActionId, Checkout, FixAction, Run, Runs, Workspace } from '@buddysh/buddy/runs'
 import { actions, command, createRuns, createWorkspace, redact, reviewReport, RunError, testResultLabel } from '@buddysh/buddy/runs'
 import { listProjects } from '@stacksjs/path'

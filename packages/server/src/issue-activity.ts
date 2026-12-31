@@ -1,4 +1,4 @@
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import type { GitHubWorkspaceRepository } from './github-workspace-repositories'
 import type { PullRequestReplyReceipts } from './pull-request-reply-receipts'
 import { createHash } from 'node:crypto'

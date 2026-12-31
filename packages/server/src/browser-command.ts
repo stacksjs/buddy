@@ -1,5 +1,5 @@
-import type { CommandEnvelope, ThreadUndoOffer, ThreadUndoResult } from '@harness/contract'
-import { decode, encode } from '@harness/contract'
+import type { CommandEnvelope, ThreadUndoOffer, ThreadUndoResult } from '@buddy/contract'
+import { decode, encode } from '@buddy/contract'
 
 class CommandConnectionError extends Error {
   constructor(message: string) {

@@ -1,4 +1,4 @@
-import { emptyState } from '@harness/engine'
+import { emptyState } from '@buddy/engine'
 import { expect, it, spyOn } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

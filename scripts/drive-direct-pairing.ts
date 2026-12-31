@@ -6,7 +6,7 @@ import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
 import { launchBrowser } from './support/browser'
 import { serve } from '../packages/server/src/server'
-import { environmentDescriptorPath } from '@harness/contract'
+import { environmentDescriptorPath } from '@buddy/contract'
 
 const directory = mkdtempSync(join(tmpdir(), 'harness-environment-browser-'))
 const databasePath = join(directory, 'fixture.sqlite')

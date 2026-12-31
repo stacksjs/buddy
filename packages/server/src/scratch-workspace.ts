@@ -1,6 +1,6 @@
 import { mkdir, realpath } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { derivedId } from '@harness/engine'
+import { derivedId } from '@buddy/engine'
 
 export function scratchWorkspacePath(root: string, commandId: string, label: unknown): string {
   const date = new Date().toISOString().slice(0, 10)

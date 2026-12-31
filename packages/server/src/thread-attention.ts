@@ -1,5 +1,5 @@
-import type { EventPayload, HarnessEvent } from '@harness/contract'
-import type { EventLogCursor, SessionState } from '@harness/engine'
+import type { EventPayload, HarnessEvent } from '@buddy/contract'
+import type { EventLogCursor, SessionState } from '@buddy/engine'
 import type { ThreadAttentionKind } from './browser-thread-attention'
 import { threadTitle } from './thread-search'
 

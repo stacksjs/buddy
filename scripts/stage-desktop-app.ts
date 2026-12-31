@@ -104,7 +104,7 @@ for (const suffix of ['', '-wal', '-shm']) rmSync(scratch + suffix, { force: tru
 for (const directory of readdirSync(join(root, 'packages'))) {
   const source = join(root, 'packages', directory)
   for (const dependency of Object.keys(manifestOf(source).dependencies ?? {})) {
-    if (!dependency.startsWith('@harness/') && dependency !== '@buddysh/buddy') collect(dependency, source)
+    if (!dependency.startsWith('@buddy/') && dependency !== '@buddysh/buddy') collect(dependency, source)
   }
 }
 for (const name of ['@stacksjs/components', '@stacksjs/desktop', '@iconify-json/hugeicons', 'bun-plugin-stx']) collect(name, root)
@@ -132,7 +132,7 @@ function keepSource(path: string): void {
   const source = readFileSync(join(root, path), 'utf8')
   for (const match of source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*(['"])(\.{1,2}\/[^'"\n]+|@harness\/[^'"\n]+)\1/g)) {
     const specifier = match[2]!
-    if (specifier.startsWith('@harness/')) {
+    if (specifier.startsWith('@buddy/')) {
       const [, name, subpath] = /^@harness\/([^/]+)(\/.+)?$/.exec(specifier)!
       const entry = manifestOf(join(root, 'packages', name!)).exports?.[subpath ? `.${subpath}` : '.']
       if (!entry || subpath) throw new Error(`${path} imports ${specifier}, which the installed app cannot find.`)
@@ -157,7 +157,7 @@ for (const name of workspaces) {
   const entry = join(app, 'packages', name, manifestOf(join(root, 'packages', name)).exports!['.']!)
   mkdirSync(target, { recursive: true })
   writeFileSync(join(target, 'index.ts'), `export * from ${JSON.stringify(relative(target, entry))}\n`)
-  writeFileSync(join(target, 'package.json'), `${JSON.stringify({ name: `@harness/${name}`, type: 'module', exports: './index.ts' }, null, 2)}\n`)
+  writeFileSync(join(target, 'package.json'), `${JSON.stringify({ name: `@buddy/${name}`, type: 'module', exports: './index.ts' }, null, 2)}\n`)
 }
 
 const unused = /\.(?:d\.[cm]?ts|map|tsbuildinfo)$/

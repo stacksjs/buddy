@@ -1,4 +1,4 @@
-import type { GitBranchAttempt } from '@harness/contract'
+import type { GitBranchAttempt } from '@buddy/contract'
 import { gitOperationInProgress, repositoryGit, RepositoryCommitError } from './repository-commit'
 
 function localRef(branch: string) {

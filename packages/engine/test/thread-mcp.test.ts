@@ -1,4 +1,4 @@
-import type { Command } from '@harness/contract'
+import type { Command } from '@buddy/contract'
 import { expect, it } from 'bun:test'
 import { Engine, MemoryStore, reduce, threadMcpServers } from '../src/index'
 

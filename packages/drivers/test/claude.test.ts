@@ -1,5 +1,5 @@
 import type { Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import type { DriverKind } from '@harness/contract'
+import type { DriverKind } from '@buddy/contract'
 import type { ProviderEvent } from '../src/types'
 import { describe, expect, it } from 'bun:test'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'

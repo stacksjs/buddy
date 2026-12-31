@@ -1,4 +1,4 @@
-import { claudeCompactionReturnAt } from '@harness/contract'
+import { claudeCompactionReturnAt } from '@buddy/contract'
 import type { HarnessState, SessionState } from './projections'
 import { providerConversation } from './projections'
 

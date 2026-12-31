@@ -3,9 +3,9 @@
  * enrollment, and secret reference checks.
  */
 
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import type { McpServerRow } from './browser-mcp-servers'
-import { threadMcpServers } from '@harness/engine'
+import { threadMcpServers } from '@buddy/engine'
 import { Database } from 'bun:sqlite'
 import { ExternalAgentStore, validateExternalAgentScopes } from './external-agents'
 import { checkFeaturePolicy, loadEffectivePolicy } from './managed-policy'

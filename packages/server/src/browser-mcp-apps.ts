@@ -6,7 +6,7 @@
  * apps/web/src/components/chat/{McpAppFrame,mcpAppDocumentLink}.
  */
 
-import type { ThreadMcpApp } from '@harness/contract'
+import type { ThreadMcpApp } from '@buddy/contract'
 
 const protocolVersion = '2026-01-26'
 const messageLimit = 256 * 1024

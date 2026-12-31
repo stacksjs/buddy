@@ -1,7 +1,7 @@
-import type { ClientCommand, ComposerUploads, QueuedFollowUp, TerminalExcerpt } from '@harness/contract'
+import type { ClientCommand, ComposerUploads, QueuedFollowUp, TerminalExcerpt } from '@buddy/contract'
 import type { ComposerUploadSource } from './browser-composer-file-cache'
 import type { ComposerDraftFile } from './browser-composer-files'
-import { assistantPromptText, composeWithAssistantCitations, splitAssistantCitations, terminalExcerptLabel } from '@harness/contract'
+import { assistantPromptText, composeWithAssistantCitations, splitAssistantCitations, terminalExcerptLabel } from '@buddy/contract'
 import { composerFileCache } from './browser-composer-file-cache'
 import { ComposerUploadConnectionError, releaseComposerUploads, uploadComposerFile } from './browser-composer-files'
 

@@ -1,4 +1,4 @@
-import { emptyState } from '@harness/engine'
+import { emptyState } from '@buddy/engine'
 import { expect, it, spyOn } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'

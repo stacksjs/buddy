@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { open } from 'node:fs/promises'
 import { promisify } from 'node:util'
-import { PREVIEW_THREAD_ENV } from '@harness/drivers'
+import { PREVIEW_THREAD_ENV } from '@buddy/drivers'
 import { isLoopbackHost } from './access'
 import type { PreviewServer, PreviewServerSnapshot } from './browser-preview'
 

@@ -1,4 +1,4 @@
-import type { ThreadDrop } from '@harness/contract'
+import type { ThreadDrop } from '@buddy/contract'
 import type { threadSidebarLayout } from './thread-sidebar'
 
 const sectionSelector = '[data-sidebar-section], [data-arrangement-section]'

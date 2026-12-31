@@ -1,8 +1,8 @@
-import type { DriverKind } from '@harness/contract'
+import type { DriverKind } from '@buddy/contract'
 import type { PtyOptions } from './pty'
 import type { ProjectScript } from './project-scripts'
 import type { SavedTerminalScope, TerminalHistoryStore } from './terminal-history'
-import { Terminal } from '@harness/ansi'
+import { Terminal } from '@buddy/ansi'
 import { Pty } from './pty'
 import { terminalHistory } from './terminal-history'
 

@@ -176,7 +176,7 @@ export async function readLicenseCatalog(root: string, nativeVersions: NativeVer
     if (!manifest) return
 
     const name = manifest.name
-    if (!workspace && typeof name === 'string' && packageName.test(name) && !name.startsWith('@harness/')) {
+    if (!workspace && typeof name === 'string' && packageName.test(name) && !name.startsWith('@buddy/')) {
       const version = typeof manifest.version === 'string' ? manifest.version : ''
       const id = version ? name + '@' + version : name
       let entry = entries.get(id)

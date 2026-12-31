@@ -1,4 +1,4 @@
-import type { DriverKind } from '@harness/contract'
+import type { DriverKind } from '@buddy/contract'
 
 export type ProviderReleaseFetch = (url: string, init: RequestInit) => Promise<Response>
 

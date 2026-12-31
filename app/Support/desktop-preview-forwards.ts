@@ -1,4 +1,4 @@
-import { credentialFrom, hashToken } from '@harness/server'
+import { credentialFrom, hashToken } from '@buddy/server'
 import { listPreviewForwards, openPreviewForward, PreviewForwardInventoryError } from './preview-forward'
 
 const maximumForwards = 12

@@ -7,10 +7,10 @@
  * kept, and every link ends by itself.
  */
 
-import type { SessionState } from '@harness/engine'
+import type { SessionState } from '@buddy/engine'
 import type { Database } from 'bun:sqlite'
 import { randomBytes } from 'node:crypto'
-import { providerNames, threadDisplayTitle } from '@harness/contract'
+import { providerNames, threadDisplayTitle } from '@buddy/contract'
 import { hashToken } from './access'
 import { renderTranscriptMarkdown } from './transcript-markdown'
 

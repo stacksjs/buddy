@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MAX_QUESTION_ATTACHMENTS, MAX_QUESTION_IMAGE_BYTES } from '@harness/contract'
+import { MAX_QUESTION_ATTACHMENTS, MAX_QUESTION_IMAGE_BYTES } from '@buddy/contract'
 import { QuestionAttachments } from '../src/question-attachments'
 
 let root: string

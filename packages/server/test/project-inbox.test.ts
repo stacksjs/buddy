@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emptyState } from '@harness/engine'
+import { emptyState } from '@buddy/engine'
 import { inboxPage, inboxQuery, respondProjectInbox } from '../src/project-inbox'
 import { ProjectTools } from '../src/project-tools'
 

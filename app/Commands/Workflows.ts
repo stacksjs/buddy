@@ -1,6 +1,6 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
-import { readLocalToken } from '@harness/server'
+import { readLocalToken } from '@buddy/server'
 import { hostOrigin } from '../Support/engine'
 
 type Options = { port?: number | string }

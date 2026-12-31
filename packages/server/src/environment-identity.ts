@@ -1,4 +1,4 @@
-import type { EnvironmentDescriptor } from '@harness/contract'
+import type { EnvironmentDescriptor } from '@buddy/contract'
 import { link, readFile, unlink, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { version } from '../../../package.json'

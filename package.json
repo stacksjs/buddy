@@ -94,7 +94,7 @@
     "stx": "./buddy"
   },
   "dependencies": {
-    "@harness/ansi": "workspace:*",
+    "@buddy/ansi": "workspace:*",
     "@stacksjs/components": "^0.2.1102",
     "@stacksjs/stx": "^0.2.1102",
     "bun-plugin-stx": "^0.2.1102",

@@ -1,4 +1,4 @@
-import type { ThreadUsageLimit } from '@harness/contract'
+import type { ThreadUsageLimit } from '@buddy/contract'
 
 /**
  * What a thread stopped by a usage limit says and offers.

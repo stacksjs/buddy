@@ -1,6 +1,6 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
-import { firstBuddyFolders, localTokenPath, serve } from '@harness/server'
+import { firstBuddyFolders, localTokenPath, serve } from '@buddy/server'
 import { lanAddress } from '../Support/network'
 import { stopOnSignal } from '../Support/shutdown'
 import { ensureTailscaleHttps, tailscalePort } from '../Support/tailscale'

@@ -7,8 +7,8 @@
  * project's answers when the project itself goes away.
  */
 
-import type { Command, CommandEnvelope } from '@harness/contract'
-import { defaultHostSettings, effectiveSettings } from '@harness/contract'
+import type { Command, CommandEnvelope } from '@buddy/contract'
+import { defaultHostSettings, effectiveSettings } from '@buddy/contract'
 import { beforeEach, describe, expect, it } from 'bun:test'
 import { Engine } from '../src/engine'
 import { apply, emptyState, replay, workspaceSettings } from '../src/projections'

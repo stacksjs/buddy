@@ -1,9 +1,9 @@
-import type { EventPayload } from '@harness/contract'
+import type { EventPayload } from '@buddy/contract'
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emptyState, SqliteStore } from '@harness/engine'
+import { emptyState, SqliteStore } from '@buddy/engine'
 import { OperationStores, respondOperations } from '../src/operations-http'
 import { computeHarnessWrapped, formatWrappedText, normalizeWrappedProviderLabel } from '../src/wrapped'
 

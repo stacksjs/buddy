@@ -21,7 +21,7 @@
  * what may go wrong and leave the choice open, because a version nobody has
  * run failing is a guess, while the one recorded failure is a measurement.
  */
-import type { DriverKind } from '@harness/contract'
+import type { DriverKind } from '@buddy/contract'
 
 export type CompatibilityStatus = 'supported' | 'graceful' | 'unsupported' | 'broken' | 'unknown'
 

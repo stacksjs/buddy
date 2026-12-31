@@ -1,5 +1,5 @@
 {
-  "name": "@harness/engine",
+  "name": "@buddy/engine",
   "type": "module",
   "version": "0.0.0",
   "private": true,
@@ -8,6 +8,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@harness/contract": "workspace:*"
+    "@buddy/contract": "workspace:*"
   }
 }

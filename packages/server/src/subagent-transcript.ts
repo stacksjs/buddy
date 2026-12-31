@@ -1,4 +1,4 @@
-import type { SessionState } from '@harness/engine'
+import type { SessionState } from '@buddy/engine'
 import { threadTitle } from './thread-search'
 import { escapeTranscriptText, renderTranscriptMarkdown } from './transcript-markdown'
 

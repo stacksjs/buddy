@@ -1,6 +1,6 @@
-import type { Engine as EngineType } from '@harness/engine'
-import { Engine, reduce, runningHost, SqliteStore } from '@harness/engine'
-import { defaultDatabasePath } from '@harness/server/app-root'
+import type { Engine as EngineType } from '@buddy/engine'
+import { Engine, reduce, runningHost, SqliteStore } from '@buddy/engine'
+import { defaultDatabasePath } from '@buddy/server/app-root'
 
 /**
  * The engine, for commands that run outside the server.

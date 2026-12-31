@@ -1,5 +1,5 @@
-import type { Command, CommandEnvelope } from '@harness/contract'
-import { usageLimitContinuation } from '@harness/contract'
+import type { Command, CommandEnvelope } from '@buddy/contract'
+import { usageLimitContinuation } from '@buddy/contract'
 import { describe, expect, it } from 'bun:test'
 import { Engine } from '../src/engine'
 import { replay, usageLimitDeadline } from '../src/projections'

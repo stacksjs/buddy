@@ -7,8 +7,8 @@
  * following whatever is above it rather than freezing at today's value.
  */
 
-import type { Command, CommandEnvelope } from '@harness/contract'
-import { defaultHostSettings } from '@harness/contract'
+import type { Command, CommandEnvelope } from '@buddy/contract'
+import { defaultHostSettings } from '@buddy/contract'
 import { beforeEach, describe, expect, it } from 'bun:test'
 import { Engine } from '../src/engine'
 import { apply, emptyState, profileSettings, replay, workspaceSettings } from '../src/projections'

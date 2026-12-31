@@ -1,4 +1,4 @@
-import type { HarnessEvent } from '@harness/contract'
+import type { HarnessEvent } from '@buddy/contract'
 import { createSessionSocket } from './browser-session-socket'
 import { updateTranscriptMarkup } from './transcript-markdown'
 

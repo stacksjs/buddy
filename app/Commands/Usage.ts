@@ -1,8 +1,8 @@
 import type { CLI } from '@stacksjs/types'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { SqliteStore } from '@harness/engine'
-import { computeHarnessWrapped, formatWrappedText, usageWorkspace, type WrappedPeriod } from '@harness/server'
+import { SqliteStore } from '@buddy/engine'
+import { computeHarnessWrapped, formatWrappedText, usageWorkspace, type WrappedPeriod } from '@buddy/server'
 import { ExitCode } from '@stacksjs/types'
 import { boot } from '../Support/engine'
 

@@ -9,8 +9,8 @@
  * The tools and the rule that work never gains access follow T3 Code's
  * orchestrator toolkit, its secret requests, and its worktree handoff (MIT). The limit on relayed messages is Buddy's own.
  */
-import type { ClientCommand, HarnessEvent, InputQuestion, InputResponse, PermissionMode } from '@harness/contract'
-import type { HarnessState, SessionState } from '@harness/engine'
+import type { ClientCommand, HarnessEvent, InputQuestion, InputResponse, PermissionMode } from '@buddy/contract'
+import type { HarnessState, SessionState } from '@buddy/engine'
 import type { ResolvedMcpServer } from './mcp'
 import type { EventWebhooks } from './event-webhooks'
 import type { MilestoneHub } from './milestones'
@@ -18,8 +18,8 @@ import type { OutsideAgent } from './outside-agents'
 import { eventsExtension, respondEvents } from './milestones'
 import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
-import { effectivePermissionMode, inputResponseValues, isPermissionModeAbove, threadDisplayTitle } from '@harness/contract'
-import { InvalidCommand, threadMcpServers } from '@harness/engine'
+import { effectivePermissionMode, inputResponseValues, isPermissionModeAbove, threadDisplayTitle } from '@buddy/contract'
+import { InvalidCommand, threadMcpServers } from '@buddy/engine'
 import { hashToken } from './access'
 import { agentToolsAddress } from './agent-tools-address'
 import { MAX_SECRET_LENGTH } from './composer-secrets'

@@ -1,4 +1,4 @@
-import { Terminal, toHtml } from '@harness/ansi'
+import { Terminal, toHtml } from '@buddy/ansi'
 import { terminalPreviewAddress } from './browser-preview'
 
 export interface TerminalTab {

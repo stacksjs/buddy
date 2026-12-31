@@ -11,10 +11,10 @@ import type { DesktopTailnetState } from './direct-environment'
  * has run.
  */
 
-import type { ClaudeAccountCompaction, DriverKind, HostSettings, PermissionMode, ProfileSettings, ProjectSettings, ThreadNavigation } from '@harness/contract'
-import { approvalOutcomeLabel, assistantCitationHref, assistantPromptText, handoffDivider, hideSecretFiles, isPermissionModeAbove, modelSelectionDrivers, modelSelectionLabel, permissionModes, splitAssistantCitations, supportsPermissionMode, terminalExcerptLabel } from '@harness/contract'
-import type { HarnessState, SessionState } from '@harness/engine'
-import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, isForkableResponse, isolatedRewindScope, providerConversation } from '@harness/engine'
+import type { ClaudeAccountCompaction, DriverKind, HostSettings, PermissionMode, ProfileSettings, ProjectSettings, ThreadNavigation } from '@buddy/contract'
+import { approvalOutcomeLabel, assistantCitationHref, assistantPromptText, handoffDivider, hideSecretFiles, isPermissionModeAbove, modelSelectionDrivers, modelSelectionLabel, permissionModes, splitAssistantCitations, supportsPermissionMode, terminalExcerptLabel } from '@buddy/contract'
+import type { HarnessState, SessionState } from '@buddy/engine'
+import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, isForkableResponse, isolatedRewindScope, providerConversation } from '@buddy/engine'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DiffColorScheme } from './diff-colors'

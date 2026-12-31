@@ -1,6 +1,6 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
-import { releaseWorktrees, worktree, worktreesOfProfile } from '@harness/server'
+import { releaseWorktrees, worktree, worktreesOfProfile } from '@buddy/server'
 import { boot } from '../Support/engine'
 
 /**

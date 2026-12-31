@@ -1,5 +1,5 @@
-import type { HostSettings } from '@harness/contract'
-import { acceptedSettings, settingsDelta } from '@harness/contract'
+import type { HostSettings } from '@buddy/contract'
+import { acceptedSettings, settingsDelta } from '@buddy/contract'
 
 /**
  * Preferences a browser keeps for itself that make sense somewhere else.

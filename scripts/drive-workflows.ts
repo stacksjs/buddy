@@ -1,4 +1,4 @@
-import type { ProviderEvent } from '@harness/drivers'
+import type { ProviderEvent } from '@buddy/drivers'
 import { strict as assert } from 'node:assert'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { release, tmpdir } from 'node:os'

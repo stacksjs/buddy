@@ -1,5 +1,5 @@
-import type { IssueReference } from '@harness/contract'
-import { gitLabProject, issueRepositoryKey, parseForgejoIssueUrl, parseIssueUrl } from '@harness/contract'
+import type { IssueReference } from '@buddy/contract'
+import { gitLabProject, issueRepositoryKey, parseForgejoIssueUrl, parseIssueUrl } from '@buddy/contract'
 
 // Prompt sanitization follows T3 Code's MIT-licensed promptLinks.ts at
 // 431da7f4e55b82b386e68a9f32c543fac2efedf5. See ../../drivers/T3CODE-LICENSE.md.

@@ -1,5 +1,5 @@
-import type { AssistantCitation } from '@harness/contract'
-import { composeWithAssistantCitations, splitAssistantCitations } from '@harness/contract'
+import type { AssistantCitation } from '@buddy/contract'
+import { composeWithAssistantCitations, splitAssistantCitations } from '@buddy/contract'
 
 type Direction = 'backward' | 'forward'
 

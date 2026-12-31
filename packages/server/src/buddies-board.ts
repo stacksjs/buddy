@@ -10,9 +10,9 @@
  *   - done: idle and ready for the next prompt
  */
 
-import type { HarnessEvent } from '@harness/contract'
-import { providerNames, threadDisplayTitle } from '@harness/contract'
-import type { HarnessState, SessionState, TurnState } from '@harness/engine'
+import type { HarnessEvent } from '@buddy/contract'
+import { providerNames, threadDisplayTitle } from '@buddy/contract'
+import type { HarnessState, SessionState, TurnState } from '@buddy/engine'
 import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'

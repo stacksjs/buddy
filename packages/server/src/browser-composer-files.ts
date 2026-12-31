@@ -1,6 +1,6 @@
-import type { ComposerAttachment } from '@harness/contract'
+import type { ComposerAttachment } from '@buddy/contract'
 import type { ComposerFileCache, ComposerUploadSource } from './browser-composer-file-cache'
-import { MAX_COMPOSER_ATTACHMENTS, MAX_QUESTION_FILE_BYTES } from '@harness/contract'
+import { MAX_COMPOSER_ATTACHMENTS, MAX_QUESTION_FILE_BYTES } from '@buddy/contract'
 import { composerFileCache } from './browser-composer-file-cache'
 import { newComposerDraftId } from './browser-prompt-stash'
 

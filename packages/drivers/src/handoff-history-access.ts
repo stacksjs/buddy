@@ -1,4 +1,4 @@
-import type { ApprovalSelection } from '@harness/contract'
+import type { ApprovalSelection } from '@buddy/contract'
 import type { EventQueue } from './event-queue'
 import type { HandoffHistoryQuery, ReadHandoffHistory } from './types'
 import { handoffHistoryTool } from './handoff-history-tool'

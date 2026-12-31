@@ -1,5 +1,5 @@
-import type { DriverKind } from '@harness/contract'
-import type { HarnessState } from '@harness/engine'
+import type { DriverKind } from '@buddy/contract'
+import type { HarnessState } from '@buddy/engine'
 import type { NativeUsageFeed, NativeUsageRecord } from './native-usage'
 import type { UsageLog } from './usage-turns'
 import { loadEffectivePolicy } from './managed-policy'

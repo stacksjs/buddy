@@ -1,5 +1,5 @@
-import type { ProviderEvent } from '@harness/drivers'
-import { derivedId } from '@harness/engine'
+import type { ProviderEvent } from '@buddy/drivers'
+import { derivedId } from '@buddy/engine'
 import { Database } from 'bun:sqlite'
 import { expect, it } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'

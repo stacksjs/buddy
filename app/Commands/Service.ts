@@ -6,7 +6,7 @@ import { ExitCode } from '@stacksjs/types'
 import {
   generateBackgroundService,
   loadEffectivePolicy,
-} from '@harness/server'
+} from '@buddy/server'
 
 /**
  * Operations CLI commands: background service management and managed policy

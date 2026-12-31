@@ -8,10 +8,10 @@
  * differs — so the engine tests exercise the same behaviour.
  */
 
-import type { DriverKind, EventPayload, HarnessEvent } from '@harness/contract'
+import type { DriverKind, EventPayload, HarnessEvent } from '@buddy/contract'
 import { createHash } from 'node:crypto'
 import { Database } from 'bun:sqlite'
-import { GLOBAL_SESSION_ID } from '@harness/contract'
+import { GLOBAL_SESSION_ID } from '@buddy/contract'
 import type { AppendableEvent, CommandIdentity, EngineStore } from './store'
 import { recordsThreadActivity } from './projections'
 

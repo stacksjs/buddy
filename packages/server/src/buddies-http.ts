@@ -25,7 +25,7 @@
  *   - DELETE /api/buddies/workday
  */
 
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import type {
   BuddiesBoardStore,
   BuddiesSseHub,

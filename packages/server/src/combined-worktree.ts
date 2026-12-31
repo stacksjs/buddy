@@ -1,4 +1,4 @@
-import type { CombinedWorktreeIntent, WorktreeSelection } from '@harness/contract'
+import type { CombinedWorktreeIntent, WorktreeSelection } from '@buddy/contract'
 import { lstat, mkdir, readdir, readlink, realpath, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { isWorkspaceGitRoot } from './diff'

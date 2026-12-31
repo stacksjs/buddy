@@ -1,5 +1,5 @@
-import type { InputAnswer, QuestionAttachment } from '@harness/contract'
-import { MAX_QUESTION_ATTACHMENTS, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_IMAGE_BYTES, MAX_QUESTION_TOTAL_IMAGE_BYTES } from '@harness/contract'
+import type { InputAnswer, QuestionAttachment } from '@buddy/contract'
+import { MAX_QUESTION_ATTACHMENTS, MAX_QUESTION_FILE_BYTES, MAX_QUESTION_IMAGE_BYTES, MAX_QUESTION_TOTAL_IMAGE_BYTES } from '@buddy/contract'
 import { link, mkdir, open, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 

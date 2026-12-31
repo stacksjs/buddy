@@ -5,7 +5,7 @@
  * in T3 Code at 54edf6af83e72fefa86c2977afdd762b9075101c. See T3CODE-LICENSE.md.
  */
 
-import type { ApprovalScope, InputAnswer, InputQuestion, ToolApprovalChoice } from '@harness/contract'
+import type { ApprovalScope, InputAnswer, InputQuestion, ToolApprovalChoice } from '@buddy/contract'
 import type { ProviderModel, ResolvedMcpServer } from './types'
 
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']

@@ -1,5 +1,5 @@
 import type { resolveSettings, Settings } from '@anthropic-ai/claude-agent-sdk'
-import type { PermissionFallback, PermissionMode } from '@harness/contract'
+import type { PermissionFallback, PermissionMode } from '@buddy/contract'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'

@@ -1,6 +1,6 @@
-import type { SessionState, WorkspaceState } from '@harness/engine'
-import { pinOrder } from '@harness/contract'
-import { activeThreadOrder, isTurnActive, threadShelf } from '@harness/engine'
+import type { SessionState, WorkspaceState } from '@buddy/engine'
+import { pinOrder } from '@buddy/contract'
+import { activeThreadOrder, isTurnActive, threadShelf } from '@buddy/engine'
 import { basename } from 'node:path'
 import { threadTitle } from './thread-search'
 

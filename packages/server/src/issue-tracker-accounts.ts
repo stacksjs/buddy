@@ -5,7 +5,7 @@
  *
  * More than one account per tracker is adapted from T3 Code pull request #39179 (MIT).
  */
-import type { WorkspaceState } from '@harness/engine'
+import type { WorkspaceState } from '@buddy/engine'
 import { constants, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'

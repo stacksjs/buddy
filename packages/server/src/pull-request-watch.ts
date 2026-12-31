@@ -7,7 +7,7 @@
  */
 
 import type { Database } from 'bun:sqlite'
-import type { RepositoryPullRequest } from '@harness/contract'
+import type { RepositoryPullRequest } from '@buddy/contract'
 import { RepositoryPullRequestError, repositoryGitHubRequest } from './repository-pull-request'
 import { readRepositoryPullRequestChecks } from './repository-pull-request-checks'
 

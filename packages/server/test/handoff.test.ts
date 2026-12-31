@@ -1,4 +1,4 @@
-import type { TurnState } from '@harness/engine'
+import type { TurnState } from '@buddy/engine'
 import { expect, it } from 'bun:test'
 import { historicalContext } from '../src/handoff'
 

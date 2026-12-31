@@ -7,7 +7,7 @@
  * when it changes, and each computer's token in the keychain.
  */
 
-import type { ClientCommand, CompanionAgent, CompanionEvent, CompanionHost, CompanionThread, CompanionThreadDetail, CompanionTurn } from '@harness/contract'
+import type { ClientCommand, CompanionAgent, CompanionEvent, CompanionHost, CompanionThread, CompanionThreadDetail, CompanionTurn } from '@buddy/contract'
 import type { NativeCraft } from '@stacksjs/stx/native'
 
 export interface SavedHost {

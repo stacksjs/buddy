@@ -1,4 +1,4 @@
-import type { ApprovalChoice, ApprovalScope, ConnectorApproval } from '@harness/contract'
+import type { ApprovalChoice, ApprovalScope, ConnectorApproval } from '@buddy/contract'
 
 // Adapted from T3 Code apps/server/src/provider/CodexMcpElicitation.ts at
 // 431da7f4e55b82b386e68a9f32c543fac2efedf5. See T3CODE-LICENSE.md.

@@ -19,8 +19,8 @@
  * CLI's model flag and auth-state reporting.
  */
 
-import type { ApprovalSelection, DriverKind, InputAnswer, ModelTurnSelection, SteeringOutcome, ToolApprovalChoice } from '@harness/contract'
-import { offeredToolApproval } from '@harness/contract'
+import type { ApprovalSelection, DriverKind, InputAnswer, ModelTurnSelection, SteeringOutcome, ToolApprovalChoice } from '@buddy/contract'
+import { offeredToolApproval } from '@buddy/contract'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Driver, DriverConfig, ForkInput, ForkResult, ProbeResult, ProviderCommand, ProviderEvent, ProviderInstance, ResolvedMcpServer, StartTurnInput } from './types'
 import { spawn } from 'node:child_process'

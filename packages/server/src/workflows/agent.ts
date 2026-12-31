@@ -1,4 +1,4 @@
-import type { CodexTurnOptions, DriverKind, IssueReference } from '@harness/contract'
+import type { CodexTurnOptions, DriverKind, IssueReference } from '@buddy/contract'
 import type { WorkflowDuration } from './duration'
 import type { WorkflowJson, WorkflowSignalSchema } from './signals'
 

@@ -1,4 +1,4 @@
-import type { DriverKind } from '@harness/contract'
+import type { DriverKind } from '@buddy/contract'
 
 /**
  * Each CLI's own sign-in flow. The CLIs hold their credentials; Buddy only

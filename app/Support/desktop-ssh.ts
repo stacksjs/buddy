@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as pause } from 'node:timers/promises'
-import { environmentProbePath } from '@harness/server/direct-environment'
+import { environmentProbePath } from '@buddy/server/direct-environment'
 
 export function sshDestination(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 255 || /[\s\x00-\x1f]/u.test(value)) return

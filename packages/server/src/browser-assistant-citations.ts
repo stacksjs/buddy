@@ -1,5 +1,5 @@
-import type { AssistantCitation } from '@harness/contract'
-import { assistantCitationTextHash, maxAssistantCitationText } from '@harness/contract'
+import type { AssistantCitation } from '@buddy/contract'
+import { assistantCitationTextHash, maxAssistantCitationText } from '@buddy/contract'
 
 const responseSelector = '[data-response]'
 const nonQuote = '.transcript-code-bar, button, [aria-hidden="true"]'

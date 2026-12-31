@@ -2,8 +2,8 @@ import type { DesktopSshConnection } from './desktop-ssh'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
-import { dataRoot } from '@harness/server/app-root'
-import { directOrigin } from '@harness/server/direct-environment'
+import { dataRoot } from '@buddy/server/app-root'
+import { directOrigin } from '@buddy/server/direct-environment'
 import { desktopSshConnection } from './desktop-ssh'
 
 export type DesktopStartup = { kind: 'direct', origin: string } | DesktopSshConnection

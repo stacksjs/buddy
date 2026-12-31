@@ -1,4 +1,4 @@
-import type { ClientCommand, ComposerUploads, TerminalExcerpt } from '@harness/contract'
+import type { ClientCommand, ComposerUploads, TerminalExcerpt } from '@buddy/contract'
 
 interface ModelBatchTarget {
   id: string

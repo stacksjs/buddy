@@ -1,4 +1,4 @@
-import type { SnoozePreset } from '@harness/contract'
+import type { SnoozePreset } from '@buddy/contract'
 import { describe, expect, it } from 'bun:test'
 import { chosenSnoozeTime, createSnoozeEditor, threadSnoozeChoices } from '../src/browser-thread-snooze'
 

@@ -1,4 +1,4 @@
-import type { CompanionThread, CompanionThreadDetail, CompanionTurn } from '@harness/contract'
+import type { CompanionThread, CompanionThreadDetail, CompanionTurn } from '@buddy/contract'
 import type { NativeNode, NativeScreen, NativeScreenOptions } from '@stacksjs/stx/native/testing'
 import { compileNativeBundle } from '@stacksjs/stx/native'
 import { mountNativeScreen, status } from '@stacksjs/stx/native/testing'

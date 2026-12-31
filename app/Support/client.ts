@@ -1,5 +1,5 @@
-import { HarnessClient } from '@harness/client'
-import { readLocalToken } from '@harness/server'
+import { HarnessClient } from '@buddy/client'
+import { readLocalToken } from '@buddy/server'
 
 /**
  * A client of the running server, authenticated if it has to be.

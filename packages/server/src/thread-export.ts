@@ -5,8 +5,8 @@
  * workspaces without losing turn structure, tool summaries, or cost totals.
  */
 
-import type { SessionState } from '@harness/engine'
-import { threadDisplayTitle } from '@harness/contract'
+import type { SessionState } from '@buddy/engine'
+import { threadDisplayTitle } from '@buddy/contract'
 
 export const THREAD_EXPORT_SCHEMA = 'harness.thread.v1' as const
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024

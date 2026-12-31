@@ -115,7 +115,7 @@ export default function (cli: CLI) {
   cli
     .command('mcp:secrets [profile]', 'Audit secret references (${VAR}, op://, secret://) across MCP servers')
     .action(async (profile?: string) => {
-      const { resolveForDriver, secretReferencesOf } = await import('@harness/server')
+      const { resolveForDriver, secretReferencesOf } = await import('@buddy/server')
       const engine = await boot()
       const wanted = profile ? Number(profile) : null
       let missingTotal = 0

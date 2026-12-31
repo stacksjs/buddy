@@ -1,4 +1,4 @@
-import type { UsageLimitStop } from '@harness/contract'
+import type { UsageLimitStop } from '@buddy/contract'
 import type { ProviderUsage, ProviderUsageWindow } from './types'
 
 const SESSION_MINS = 5 * 60

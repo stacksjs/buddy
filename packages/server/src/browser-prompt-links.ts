@@ -1,4 +1,4 @@
-import type { IssueReference } from '@harness/contract'
+import type { IssueReference } from '@buddy/contract'
 import { parseLinkedPrompt, promptLinkKeys } from './prompt-links'
 
 export function readPromptLink(element: Element, activeThread: boolean) {

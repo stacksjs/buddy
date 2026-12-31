@@ -1,4 +1,4 @@
-import type { ProviderEvent } from '@harness/drivers'
+import type { ProviderEvent } from '@buddy/drivers'
 
 /** How long streamed text may wait for more before it is saved and shown. */
 export const TEXT_BATCH_MS = 50

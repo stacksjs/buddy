@@ -1,6 +1,6 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
-import { isLoopbackHost, readLocalToken } from '@harness/server'
+import { isLoopbackHost, readLocalToken } from '@buddy/server'
 import { hostOrigin } from '../Support/engine'
 import { listPreviewForwards, openPreviewForward, pairPreviewForward, previewHost } from '../Support/preview-forward'
 

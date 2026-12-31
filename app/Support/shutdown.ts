@@ -1,4 +1,4 @@
-import type { HarnessServer } from '@harness/server'
+import type { HarnessServer } from '@buddy/server'
 import process from 'node:process'
 
 /**

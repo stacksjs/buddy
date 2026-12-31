@@ -1,4 +1,4 @@
-import { assistantPromptText } from '@harness/contract'
+import { assistantPromptText } from '@buddy/contract'
 
 const draftPrefix = 'harness.composer.v1:'
 

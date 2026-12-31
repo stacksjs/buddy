@@ -1,5 +1,5 @@
-import type { EventPayload, InputAnswer, InputQuestion, QuestionAttachment } from '@harness/contract'
-import { inputAnswerLength, MAX_QUESTION_ATTACHMENTS, questionAllowsAttachments, validInputAnswers } from '@harness/contract'
+import type { EventPayload, InputAnswer, InputQuestion, QuestionAttachment } from '@buddy/contract'
+import { inputAnswerLength, MAX_QUESTION_ATTACHMENTS, questionAllowsAttachments, validInputAnswers } from '@buddy/contract'
 import { escapeTranscriptText } from './transcript-markdown'
 
 interface Signal<T> {

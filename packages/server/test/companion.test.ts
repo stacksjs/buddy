@@ -1,10 +1,10 @@
-import type { ClientCommand, CompanionEvent, InternalCommand } from '@harness/contract'
+import type { ClientCommand, CompanionEvent, InternalCommand } from '@buddy/contract'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isClientCommand } from '@harness/contract'
-import { derivedId } from '@harness/engine'
+import { isClientCommand } from '@buddy/contract'
+import { derivedId } from '@buddy/engine'
 import { CompanionStreams, companionThreads, companionTurns } from '../src/companion'
 import { serve } from '../src/server'
 import { prepareDatabase } from './fixtures/host'
@@ -140,7 +140,7 @@ test('an open stream hears about changes, and ends when the phone is revoked', a
 
   const device = [...host.engine.current.devices.keys()][0]!
   const socket = new WebSocket(`ws://127.0.0.1:${host.server.port}/ws`, { headers: { authorization: `Bearer ${host.access!.localToken}` } } as never)
-  const { encode } = await import('@harness/contract')
+  const { encode } = await import('@buddy/contract')
   await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }))
   socket.send(encode({ t: 'dispatch', envelope: { id: 'revoke-phone', at: Date.now(), command: { type: 'device.revoke', deviceId: device } } }))
   expect(await stream.ended()).toBe(true)

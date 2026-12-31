@@ -1,4 +1,4 @@
-import type { EventPayload } from '@harness/contract'
+import type { EventPayload } from '@buddy/contract'
 import type { Milestone } from '../src/milestones'
 import { expect, test } from 'bun:test'
 import { MilestoneHub } from '../src/milestones'

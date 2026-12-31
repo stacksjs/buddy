@@ -1,11 +1,11 @@
-import type { Driver, ProviderEvent, StartTurnInput } from '@harness/drivers'
+import type { Driver, ProviderEvent, StartTurnInput } from '@buddy/drivers'
 import type { HarnessServer } from '../src/server'
 import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { derivedId } from '@harness/engine'
+import { derivedId } from '@buddy/engine'
 import { serve } from '../src/server'
 import { prepareDatabase, TestClient } from './fixtures/host'
 

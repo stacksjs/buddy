@@ -1,6 +1,6 @@
 /** A thread as rows of one native list, so a long one scrolls smoothly. */
 
-import type { CompanionThreadDetail, CompanionTurn } from '@harness/contract'
+import type { CompanionThreadDetail, CompanionTurn } from '@buddy/contract'
 import type { ReplyBlock, Span } from './reply-blocks'
 import { replyBlocks } from './reply-blocks'
 

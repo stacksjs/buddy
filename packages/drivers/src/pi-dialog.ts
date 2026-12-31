@@ -1,6 +1,6 @@
-import type { InputQuestion, ToolApprovalChoice } from '@harness/contract'
+import type { InputQuestion, ToolApprovalChoice } from '@buddy/contract'
 import type { PiRecord } from './pi-rpc'
-import { inputAnswerLength, MAX_INPUT_ANSWER_LENGTH } from '@harness/contract'
+import { inputAnswerLength, MAX_INPUT_ANSWER_LENGTH } from '@buddy/contract'
 
 export const piConfirmationChoices: ToolApprovalChoice[] = [
   { id: 'confirm-once', decision: 'allowed', scope: 'once', label: 'Allow once' },

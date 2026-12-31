@@ -1,5 +1,5 @@
 {
-  "name": "@harness/server",
+  "name": "@buddy/server",
   "type": "module",
   "version": "0.0.0",
   "private": true,
@@ -14,9 +14,9 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.122.0",
     "@buddysh/buddy": "workspace:*",
-    "@harness/ansi": "workspace:*",
-    "@harness/contract": "workspace:*",
-    "@harness/engine": "workspace:*",
+    "@buddy/ansi": "workspace:*",
+    "@buddy/contract": "workspace:*",
+    "@buddy/engine": "workspace:*",
     "@stacksjs/components": "^0.2.1102",
     "@stacksjs/path": "^0.76.20",
     "@stacksjs/stx": "^0.2.1102",

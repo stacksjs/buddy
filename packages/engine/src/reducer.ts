@@ -6,9 +6,9 @@
  * identical state rather than a similar one.
  */
 
-import { acceptedIssueProjects } from '@harness/contract'
-import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, DriverKind, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, UsageLimitStop } from '@harness/contract'
-import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, modelSelectionDrivers, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, usageLimitContinuation, usageLimitReset, validInputAnswers, validTerminalExcerpts, providerNames } from '@harness/contract'
+import { acceptedIssueProjects } from '@buddy/contract'
+import type { CodexTurnOptions, CodexTurnSelection, Command, ComposerAttachment, CommandEnvelope, DriverKind, EventPayload, InternalCommand, ModelTurnSelection, Subagent, TerminalExcerpt, ThreadNavigation, ThreadUndoRecord, UsageLimitStop } from '@buddy/contract'
+import { acceptedClaudeAccountCompaction, acceptedProjectSettingKeys, issueReference, GLOBAL_SESSION_ID, inputResponseValues, isClearCommand, isPermissionMode, isCompactCommand, maximumThreadSnooze, modelSelectionDrivers, snoozeUntilWoken, normalizePullRequestTitle, offeredToolApproval, projectSettingsDelta, sameIssue, samePullRequestIdentity, settingsDelta, supportsPermissionMode, threadPlacementKeys, threadUndoDuration, usageLimitContinuation, usageLimitReset, validInputAnswers, validTerminalExcerpts, providerNames } from '@buddy/contract'
 import { activeThreadOrder, checkpointReviewRepositories, conversationRewindPoint, forkResponsePoint, inactivityDeadline, isTurnActive, isolatedRewindScope, isVisiblePin, modelFavoriteIndex, profilePinnedThreads, providerConversation, sharesCheckout, threadShelf, usageLimitDeadline, workspaceSettings } from './projections'
 import { claudeIdleCompaction, effectiveClaudeCompaction } from './idle-compaction'
 import type { AppendableEvent } from './store'

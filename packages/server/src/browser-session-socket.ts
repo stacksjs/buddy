@@ -1,4 +1,4 @@
-import { decode, encode } from '@harness/contract'
+import { decode, encode } from '@buddy/contract'
 
 interface SessionSocketOptions {
   url: string

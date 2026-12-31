@@ -1,8 +1,8 @@
-import type { CommandEnvelope, ThreadOrganizationAction } from '@harness/contract'
-import type { HarnessState, SessionState } from '@harness/engine'
+import type { CommandEnvelope, ThreadOrganizationAction } from '@buddy/contract'
+import type { HarnessState, SessionState } from '@buddy/engine'
 import type { ThreadTagStore } from './thread-tags'
-import { providerNames, snoozeUntilWoken, threadDisplayTitle } from '@harness/contract'
-import { isTurnActive, threadShelf } from '@harness/engine'
+import { providerNames, snoozeUntilWoken, threadDisplayTitle } from '@buddy/contract'
+import { isTurnActive, threadShelf } from '@buddy/engine'
 import { basename } from 'node:path'
 import { validateThreadTag } from './thread-tags'
 

@@ -1,4 +1,4 @@
-import type { EventLogCursor } from '@harness/engine'
+import type { EventLogCursor } from '@buddy/engine'
 import type { ThreadAttention, ThreadAttentionBatch } from './thread-attention'
 import { createSessionSocket } from './browser-session-socket'
 

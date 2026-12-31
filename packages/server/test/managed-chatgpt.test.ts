@@ -1,5 +1,5 @@
-import type { EventPayload } from '@harness/contract'
-import { apply, emptyState } from '@harness/engine'
+import type { EventPayload } from '@buddy/contract'
+import { apply, emptyState } from '@buddy/engine'
 import { describe, expect, it } from 'bun:test'
 import { accountThreads, disconnectManagedChatGpt } from '../src/managed-chatgpt'
 

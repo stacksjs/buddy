@@ -1,7 +1,7 @@
-import type { ComposerAttachment, ProviderContextUsage } from '@harness/contract'
-import type { HandoffHistoryMetadata, HistoricalContext, ReadHandoffHistory } from '@harness/drivers'
-import type { TurnState } from '@harness/engine'
-import { textWithPromptContext } from '@harness/contract'
+import type { ComposerAttachment, ProviderContextUsage } from '@buddy/contract'
+import type { HandoffHistoryMetadata, HistoricalContext, ReadHandoffHistory } from '@buddy/drivers'
+import type { TurnState } from '@buddy/engine'
+import { textWithPromptContext } from '@buddy/contract'
 
 interface HistoricalItem {
   id: string

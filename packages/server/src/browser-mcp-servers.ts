@@ -1,4 +1,4 @@
-import type { Command } from '@harness/contract'
+import type { Command } from '@buddy/contract'
 import { agentToolsAddress } from './agent-tools-address'
 
 /** One of a profile's MCP servers as Settings lists it. Values are never sent, only the names that hold them. */

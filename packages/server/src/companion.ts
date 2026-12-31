@@ -6,10 +6,10 @@
  * cannot use these routes.
  */
 
-import type { ClientCommand, CommandEnvelope, CompanionAgent, CompanionApproval, CompanionEvent, CompanionHost, CompanionNeed, CompanionShelf, CompanionThread, CompanionThreadDetail, CompanionTurn, DriverKind, EventPayload, HarnessEvent } from '@harness/contract'
-import type { HarnessState, SessionState, TurnState } from '@harness/engine'
-import { assistantPromptText, companionCommands, providerNames, threadDisplayTitle } from '@harness/contract'
-import { isTurnActive, threadShelf } from '@harness/engine'
+import type { ClientCommand, CommandEnvelope, CompanionAgent, CompanionApproval, CompanionEvent, CompanionHost, CompanionNeed, CompanionShelf, CompanionThread, CompanionThreadDetail, CompanionTurn, DriverKind, EventPayload, HarnessEvent } from '@buddy/contract'
+import type { HarnessState, SessionState, TurnState } from '@buddy/engine'
+import { assistantPromptText, companionCommands, providerNames, threadDisplayTitle } from '@buddy/contract'
+import { isTurnActive, threadShelf } from '@buddy/engine'
 import { basename } from 'node:path'
 import { readRepositoryBody } from './repository-commit'
 

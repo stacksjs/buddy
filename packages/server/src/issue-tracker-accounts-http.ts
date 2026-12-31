@@ -1,8 +1,8 @@
-import type { Command } from '@harness/contract'
-import type { HarnessState } from '@harness/engine'
+import type { Command } from '@buddy/contract'
+import type { HarnessState } from '@buddy/engine'
 import type { IssueTrackerAccounts } from './issue-tracker-accounts'
 import { basename } from 'node:path'
-import { acceptedIssueProjects } from '@harness/contract'
+import { acceptedIssueProjects } from '@buddy/contract'
 import { TrackerAccountError } from './issue-tracker-accounts'
 import { readRepositoryBody } from './repository-commit'
 

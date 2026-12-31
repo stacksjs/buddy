@@ -1,5 +1,5 @@
 import type { WorkflowAgentOptions, WorkflowAgentRuntime } from '../src/workflows/agent'
-import { emptyState } from '@harness/engine'
+import { emptyState } from '@buddy/engine'
 import { Database } from 'bun:sqlite'
 import { expect, it } from 'bun:test'
 import { createHmac } from 'node:crypto'

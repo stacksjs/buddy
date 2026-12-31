@@ -1,5 +1,5 @@
-import type { ImportedThreadHistory } from '@harness/contract'
-import { threadDisplayTitle } from '@harness/contract'
+import type { ImportedThreadHistory } from '@buddy/contract'
+import { threadDisplayTitle } from '@buddy/contract'
 import type { ProjectHistoryProvider, ProjectHistorySource, RecentHistoryCandidate } from './recent-projects'
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'

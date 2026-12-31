@@ -1,5 +1,5 @@
-import type { ApprovalSelection, ToolApprovalChoice } from '@harness/contract'
-import { offeredToolApproval } from '@harness/contract'
+import type { ApprovalSelection, ToolApprovalChoice } from '@buddy/contract'
+import { offeredToolApproval } from '@buddy/contract'
 
 const standardChoices = [
   { id: 'accept', decision: 'allowed', scope: 'once', label: 'Allow' },

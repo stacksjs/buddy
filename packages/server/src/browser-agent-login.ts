@@ -1,5 +1,5 @@
 import type { TerminalTab } from './browser-terminal-dock'
-import { decode, encode } from '@harness/contract'
+import { decode, encode } from '@buddy/contract'
 import { agentLoginCommand } from './agent-login'
 import { createTerminalDock } from './browser-terminal-dock'
 

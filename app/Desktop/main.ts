@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import process from 'node:process'
-import { appRoot } from '@harness/server/app-root'
+import { appRoot } from '@buddy/server/app-root'
 
 /**
  * Buddy itself, run by the installed app as Resources/app/packages/server/bundle/main.js.
@@ -14,7 +14,7 @@ process.execPath = join(appRoot, '../bun')
 
 const { desktopStartupPath, readDesktopStartup } = await import('../Support/desktop-startup')
 const { runDesktopWindow } = await import('../Support/desktop-window')
-const { createBuddyCommand } = await import('@harness/server/buddy-command')
+const { createBuddyCommand } = await import('@buddy/server/buddy-command')
 const { createSelfUpdateController } = await import('@stacksjs/desktop')
 const { default: { version } } = await import('../../package.json')
 const appUpdater = createSelfUpdateController({ repository: 'stacksjs/harness', currentVersion: version, appName: 'Buddy' })

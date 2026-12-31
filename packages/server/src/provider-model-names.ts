@@ -1,6 +1,6 @@
-import type { DriverKind } from '@harness/contract'
-import type { ProviderModel } from '@harness/drivers'
-import type { WorkspaceState } from '@harness/engine'
+import type { DriverKind } from '@buddy/contract'
+import type { ProviderModel } from '@buddy/drivers'
+import type { WorkspaceState } from '@buddy/engine'
 import type { SavedProviderLaunch } from './provider-instances'
 
 type CatalogWorkspace = Pick<WorkspaceState, 'id' | 'profileId' | 'path'>

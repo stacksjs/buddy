@@ -1,5 +1,5 @@
-import type { HarnessEvent } from '@harness/contract'
-import type { HarnessState, SessionState } from '@harness/engine'
+import type { HarnessEvent } from '@buddy/contract'
+import type { HarnessState, SessionState } from '@buddy/engine'
 import { Database } from 'bun:sqlite'
 import { foldThreadMessage, threadSearchMessages } from './thread-search'
 

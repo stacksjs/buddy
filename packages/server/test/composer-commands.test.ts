@@ -1,4 +1,4 @@
-import type { ProviderCommand } from '@harness/drivers'
+import type { ProviderCommand } from '@buddy/drivers'
 import { describe, expect, it } from 'bun:test'
 import { createFileMentionPicker, harnessCommands, matchingCommands } from '../src/browser-file-mentions'
 

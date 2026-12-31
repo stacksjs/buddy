@@ -1,5 +1,5 @@
 import process from 'node:process'
-import { environmentProbePath, tailnetHttpsOrigin } from '@harness/server/direct-environment'
+import { environmentProbePath, tailnetHttpsOrigin } from '@buddy/server/direct-environment'
 
 type ServeConfig = {
   TCP?: Record<string, { HTTPS?: boolean }>

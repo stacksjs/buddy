@@ -1,4 +1,4 @@
-import type { IssueProjectBinding } from '@harness/contract'
+import type { IssueProjectBinding } from '@buddy/contract'
 
 export interface IssueTrackerView {
   accounts: { id: string, tracker: string, name: string, scope: string, projects: { key: string, name: string }[] }[]

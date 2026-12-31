@@ -1,7 +1,7 @@
 import type { CLI } from '@stacksjs/types'
 import process from 'node:process'
-import { ChatGptCredentialStore, driverKinds, nativeProviderAuth, prepareCodexHome, startChatGptAuthorization } from '@harness/drivers'
-import { addSavedProvider, chatGptCredentialDirectory, kiroCredentialDirectory, KiroCredentialStore, removeSavedProvider, SavedProviderInstances } from '@harness/server'
+import { ChatGptCredentialStore, driverKinds, nativeProviderAuth, prepareCodexHome, startChatGptAuthorization } from '@buddy/drivers'
+import { addSavedProvider, chatGptCredentialDirectory, kiroCredentialDirectory, KiroCredentialStore, removeSavedProvider, SavedProviderInstances } from '@buddy/server'
 import { boot, DB_PATH } from '../Support/engine'
 
 function asId(value: string): number {

@@ -6,9 +6,9 @@
  * can rapidly approve, answer, retry, snooze, or archive them in order.
  */
 
-import type { HarnessState, SessionState } from '@harness/engine'
-import { threadDisplayTitle } from '@harness/contract'
-import { threadShelf } from '@harness/engine'
+import type { HarnessState, SessionState } from '@buddy/engine'
+import { threadDisplayTitle } from '@buddy/contract'
+import { threadShelf } from '@buddy/engine'
 
 export type TriageCategory = 'approval' | 'input' | 'failed' | 'running' | 'review-ready' | 'idle'
 

@@ -1,4 +1,4 @@
-import type { ComposerAttachment, ComposerUploads, TerminalExcerpt } from '@harness/contract'
+import type { ComposerAttachment, ComposerUploads, TerminalExcerpt } from '@buddy/contract'
 import type { ComposerDraftFile } from './browser-composer-files'
 
 export const PROMPT_STASH_KEY = 'harness.prompt-stash.v1'

@@ -1,5 +1,5 @@
-import type { CommandEnvelope, Command } from '@harness/contract'
-import { defaultHostSettings, defaultSnoozePresets, snoozeUntilWoken } from '@harness/contract'
+import type { CommandEnvelope, Command } from '@buddy/contract'
+import { defaultHostSettings, defaultSnoozePresets, snoozeUntilWoken } from '@buddy/contract'
 import { beforeEach, describe, expect, it } from 'bun:test'
 import { CommandRejected, Engine } from '../src/engine'
 import { activeThreadOrder, emptyState, replay, threadShelf } from '../src/projections'

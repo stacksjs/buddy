@@ -13,10 +13,10 @@
  * approval only to a program on the computer whose browser gave it.
  */
 
-import type { PermissionMode } from '@harness/contract'
+import type { PermissionMode } from '@buddy/contract'
 import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { isPermissionMode } from '@harness/contract'
+import { isPermissionMode } from '@buddy/contract'
 import { hashesMatch, hashToken, isLoopbackHost, mintPairingCode, mintToken, normaliseCode } from './access'
 import { readRepositoryBody, readRepositoryInput } from './repository-commit'
 

@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import process from 'node:process'
-import { appRoot } from '@harness/server/app-root'
+import { appRoot } from '@buddy/server/app-root'
 
 /**
  * The `buddy` command, run by the installed app as Resources/app/packages/server/bundle/buddy.js.

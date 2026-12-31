@@ -1,4 +1,4 @@
-import { normalizePullRequestTitle } from '@harness/contract'
+import { normalizePullRequestTitle } from '@buddy/contract'
 import { createHash } from 'node:crypto'
 import { readRepositoryInput, repositoryGit } from './repository-commit'
 import { parsePullRequest, repositoryFromRemote } from './prompt-links'

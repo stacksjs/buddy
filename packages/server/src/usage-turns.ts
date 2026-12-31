@@ -1,5 +1,5 @@
-import type { DriverKind } from '@harness/contract'
-import type { SqliteStore } from '@harness/engine'
+import type { DriverKind } from '@buddy/contract'
+import type { SqliteStore } from '@buddy/engine'
 
 export type UsageLog = Pick<SqliteStore, 'usageEvents'>
 

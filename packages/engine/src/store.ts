@@ -7,7 +7,7 @@
  * uses SQLite; tests can use the in-memory store below.
  */
 
-import type { EventPayload, HarnessEvent } from '@harness/contract'
+import type { EventPayload, HarnessEvent } from '@buddy/contract'
 
 export interface AppendableEvent {
   sessionId: number

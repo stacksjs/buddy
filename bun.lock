@@ -5,7 +5,7 @@
     "": {
       "name": "harness",
       "dependencies": {
-        "@harness/ansi": "workspace:*",
+        "@buddy/ansi": "workspace:*",
         "@stacksjs/components": "^0.2.1102",
         "@stacksjs/stx": "^0.2.1102",
         "bun-plugin-stx": "^0.2.1102",
@@ -22,7 +22,7 @@
       },
     },
     "packages/ansi": {
-      "name": "@harness/ansi",
+      "name": "@buddy/ansi",
       "version": "0.0.0",
       "dependencies": {
         "get-east-asian-width": "^1.7.0",
@@ -55,23 +55,23 @@
       ],
     },
     "packages/client": {
-      "name": "@harness/client",
+      "name": "@buddy/client",
       "version": "0.0.0",
       "dependencies": {
-        "@harness/contract": "workspace:*",
-        "@harness/engine": "workspace:*",
+        "@buddy/contract": "workspace:*",
+        "@buddy/engine": "workspace:*",
       },
     },
     "packages/contract": {
-      "name": "@harness/contract",
+      "name": "@buddy/contract",
       "version": "0.0.0",
     },
     "packages/drivers": {
-      "name": "@harness/drivers",
+      "name": "@buddy/drivers",
       "version": "0.0.0",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.2.141",
-        "@harness/contract": "workspace:*",
+        "@buddy/contract": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.32.2",
         "jose": "^6.2.8",
         "proper-lockfile": "^4.1.2",
@@ -82,21 +82,21 @@
       },
     },
     "packages/engine": {
-      "name": "@harness/engine",
+      "name": "@buddy/engine",
       "version": "0.0.0",
       "dependencies": {
-        "@harness/contract": "workspace:*",
+        "@buddy/contract": "workspace:*",
       },
     },
     "packages/server": {
-      "name": "@harness/server",
+      "name": "@buddy/server",
       "version": "0.0.0",
       "dependencies": {
         "@anthropic-ai/sdk": "^0.122.0",
+        "@buddy/ansi": "workspace:*",
+        "@buddy/contract": "workspace:*",
+        "@buddy/engine": "workspace:*",
         "@buddysh/buddy": "workspace:*",
-        "@harness/ansi": "workspace:*",
-        "@harness/contract": "workspace:*",
-        "@harness/engine": "workspace:*",
         "@stacksjs/components": "^0.2.1102",
         "@stacksjs/path": "^0.76.20",
         "@stacksjs/stx": "^0.2.1102",
@@ -152,6 +152,18 @@
 
     "@babel/types": ["@babel/types@8.1.3", "", { "dependencies": { "@babel/helper-string-parser": "^8.1.3", "@babel/helper-validator-identifier": "^8.0.6" } }, "sha512-eBREGwDHRPHtdsg44t071GE2KRDEuJrf0J2uT5/qvJPB2+pfPZOKlx93dMZOFkE7QW5G0JWoczySD7a01Jf0iw=="],
 
+    "@buddy/ansi": ["@buddy/ansi@workspace:packages/ansi"],
+
+    "@buddy/client": ["@buddy/client@workspace:packages/client"],
+
+    "@buddy/contract": ["@buddy/contract@workspace:packages/contract"],
+
+    "@buddy/drivers": ["@buddy/drivers@workspace:packages/drivers"],
+
+    "@buddy/engine": ["@buddy/engine@workspace:packages/engine"],
+
+    "@buddy/server": ["@buddy/server@workspace:packages/server"],
+
     "@buddysh/buddy": ["@buddysh/buddy@workspace:packages/buddy"],
 
     "@bughq/sdk": ["@bughq/sdk@0.3.0", "", {}, "sha512-7hHjXJNUrMK/G5w+arw2b8IM2dlV1pU6i7KOScvO9+K/QbHDUjsz/CousavHEh7CE0Puo1TavbG7hl3Rkt1LOA=="],
@@ -161,18 +173,6 @@
     "@dtsx/bun": ["@dtsx/bun@0.11.56", "", { "dependencies": { "@dtsx/dtsx": "0.11.56" } }, "sha512-688u41g8E54iy967Bx9BIAoynxkeK78ATFkRtRpUvGDzkz+0o9cMlHuC2zoKmFgHK2pmVfYGXrHJh5prG+XB1w=="],
 
     "@dtsx/dtsx": ["@dtsx/dtsx@0.11.38", "", { "peerDependencies": { "prettier": "^3.9.10" }, "optionalPeers": ["prettier"], "bin": { "dtsx": "./dist/bin/cli.js" } }, "sha512-ZNc+6v59/zcGyYZd/0Yzs4/S6ajvu1das4Pn+WowKdlT9kwcnk5BpVfbfGRDe/AljG83MAnGA/dNZCIvQ/hePA=="],
-
-    "@harness/ansi": ["@harness/ansi@workspace:packages/ansi"],
-
-    "@harness/client": ["@harness/client@workspace:packages/client"],
-
-    "@harness/contract": ["@harness/contract@workspace:packages/contract"],
-
-    "@harness/drivers": ["@harness/drivers@workspace:packages/drivers"],
-
-    "@harness/engine": ["@harness/engine@workspace:packages/engine"],
-
-    "@harness/server": ["@harness/server@workspace:packages/server"],
 
     "@hono/node-server": ["@hono/node-server@2.1.11", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog=="],
 

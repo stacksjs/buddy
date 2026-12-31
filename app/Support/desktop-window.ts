@@ -1,8 +1,8 @@
 import type { DesktopSshConnection } from './desktop-ssh'
 import type { DesktopStartup } from './desktop-startup'
-import type { AppUpdater } from '@harness/server/app-update'
-import type { BuddyCommand } from '@harness/server/buddy-command'
-import type { DesktopTailnetState } from '@harness/server/direct-environment'
+import type { AppUpdater } from '@buddy/server/app-update'
+import type { BuddyCommand } from '@buddy/server/buddy-command'
+import type { DesktopTailnetState } from '@buddy/server/direct-environment'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
@@ -10,8 +10,8 @@ import { release } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as pause } from 'node:timers/promises'
-import { runningHost } from '@harness/engine'
-import { dataRoot } from '@harness/server/app-root'
+import { runningHost } from '@buddy/engine'
+import { dataRoot } from '@buddy/server/app-root'
 import { desktopSshConnection, openDesktopSsh } from './desktop-ssh'
 import { openDesktopSshRoute } from './desktop-ssh-route'
 import { openDesktopPreviewRelay } from './desktop-preview-relay'
@@ -240,7 +240,7 @@ export async function runDesktopWindow(options: DesktopWindowOptions): Promise<n
       try { tailnet.port = await readDesktopTailnetPort(tailnetPath) }
       catch { tailnet.error = 'The saved Tailscale port is invalid. Choose a port to save it again.' }
     }
-    const { firstBuddyFolders, readLocalToken, serve } = await import('@harness/server')
+    const { firstBuddyFolders, readLocalToken, serve } = await import('@buddy/server')
     // A background service may already own this database. The window is a
     // client like any other, so show that host rather than fail to start a
     // second one.

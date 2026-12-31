@@ -1,4 +1,4 @@
-import type { SessionState, WorkspaceState } from '@harness/engine'
+import type { SessionState, WorkspaceState } from '@buddy/engine'
 import { expect, test } from 'bun:test'
 import { threadSidebarLayout } from '../src/thread-sidebar'
 

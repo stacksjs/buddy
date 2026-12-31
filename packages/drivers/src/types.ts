@@ -11,7 +11,7 @@
  */
 
 import type { McpSignIn } from './mcp-sign-in'
-import type { McpAppCapture, McpAppResult, McpAppTool, SubagentUpdate, ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ProviderCompaction, ProviderContextUsage, ConnectorApproval, DriverKind, InputAnswer, InputQuestion, PermissionFallback, PermissionMode, SteeringOutcome, ToolApprovalChoice, UsageLimitStop } from '@harness/contract'
+import type { McpAppCapture, McpAppResult, McpAppTool, SubagentUpdate, ApprovalSelection, CodexTurnOptions, CodexTurnSelection, ModelTurnSelection, ProviderCompaction, ProviderContextUsage, ConnectorApproval, DriverKind, InputAnswer, InputQuestion, PermissionFallback, PermissionMode, SteeringOutcome, ToolApprovalChoice, UsageLimitStop } from '@buddy/contract'
 
 /**
  * What a driver emits while a turn runs.

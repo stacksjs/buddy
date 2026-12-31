@@ -11,7 +11,7 @@
  * every other shared asset, so it is fetched once per deploy and never
  * revalidated.
  *
- * `@harness/contract` is pure — no imports beyond a type — so this bundle is
+ * `@buddy/contract` is pure — no imports beyond a type — so this bundle is
  * small and has no server-only code to strip.
  */
 
@@ -25,7 +25,7 @@ import { appRoot, preparedAsset } from './app-root'
  * so the codec is scoped to the code that uses it rather than being two more
  * names on `window` that anything could overwrite.
  */
-export const codecEntry = `export { applyFollowUpEvent, hideSecretFiles, approvalOutcomeLabel, assistantCitationHref, assistantCitationPreview, assistantPromptText, composeWithAssistantCitations, maxAssistantCitationComment, maxAssistantCitationText, mergeCitedPrompts, splitAssistantCitations, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, encode, decode, terminalExcerptLabel, threadDisplayTitle, validTerminalExcerpts } from '@harness/contract'
+export const codecEntry = `export { applyFollowUpEvent, hideSecretFiles, approvalOutcomeLabel, assistantCitationHref, assistantCitationPreview, assistantPromptText, composeWithAssistantCitations, maxAssistantCitationComment, maxAssistantCitationText, mergeCitedPrompts, splitAssistantCitations, claudeCompactionReturnAt, handoffDivider, modelSelectionLabel, rewindGaps, encode, decode, terminalExcerptLabel, threadDisplayTitle, validTerminalExcerpts } from '@buddy/contract'
 export { clearAssistantSelection, revealAssistantCitation, watchAssistantSelection } from './packages/server/src/browser-assistant-citations'
 export { completeEnvironmentPairing, environmentRouteHref, forgetEnvironmentRoute, moveEnvironmentRoute, nextEnvironmentRoute, resumeEnvironmentRoute, savedEnvironments, startEnvironmentPairing, switchDesktopEnvironment, switchDesktopSsh } from './packages/server/src/browser-environments'
 export { agentLoginCommand } from './packages/server/src/agent-login'
@@ -68,7 +68,7 @@ export { suggestNextPrompts } from './packages/server/src/prompt-suggestions'
 export { createPromptStash, newComposerDraftId, PROMPT_STASH_KEY } from './packages/server/src/browser-prompt-stash'
 export { IMAGE_MARK_COLORS, createImageAnnotation } from './packages/server/src/browser-image-annotation'
 export { secretNameProblem, splitPastedSecrets, uniqueSecretName } from './packages/server/src/pasted-secrets'
-export { mentionedSecrets, secretMention } from '@harness/contract'
+export { mentionedSecrets, secretMention } from '@buddy/contract'
 export { browserSpeechRecognition, createDictationController, dictationEdit } from './packages/server/src/browser-voice-dictation'
 export { composerFileStatus, createComposerFileActions, releaseComposerUploads, restoreRewoundAttachments } from './packages/server/src/browser-composer-files'
 export { discardComposerDraft, expireComposerDraft, persistDraftUndo, restoreComposerDraft, wasComposerDraftDiscarded, watchSidebarDrafts } from './packages/server/src/browser-composer-drafts'
@@ -76,7 +76,7 @@ export { loadProjectRepositoryStatuses, loadRepositoryStatus, loadWorkspaceDiffC
 export { copyWorkspaceDiffLink, currentWorkspaceDiffLink, expandWorkspaceDiffGap, focusWorkspaceDiffFile, hasWorkspaceDiffLine, isTestChangedFile, moveWorkspaceDiffLine, moveWorkspaceDiffTreeFocus, observeWorkspaceDiffLineLayout, parseWorkspacePatch, revealWorkspaceDiffContext, revealWorkspaceDiffLine, revealWorkspaceDiffTreeSelection, workspaceDiffContextKey, workspaceDiffLinkedRows, workspaceDiffRows, workspaceDiffTreeRows } from './packages/server/src/browser-diff'
 export { commentOnDiffLines, diffSelectionLabel, diffSelectionRange, extendDiffSelection } from './packages/server/src/browser-diff-comments'
 export { closeTranscriptMenu, followTranscriptSize, useTranscriptControl } from './packages/server/src/browser-transcript-controls'
-export { MAX_COMPOSER_ATTACHMENTS, maxSnoozePresets, snoozeUntilWoken } from '@harness/contract'
+export { MAX_COMPOSER_ATTACHMENTS, maxSnoozePresets, snoozeUntilWoken } from '@buddy/contract'
 export { watchUsageLimit } from './packages/server/src/browser-usage-limit'
 export { chosenSnoozeTime, createSnoozeEditor, threadSnoozeChoices } from './packages/server/src/browser-thread-snooze'
 export { readSettingsFile, settingsFile } from './packages/server/src/settings-transfer'

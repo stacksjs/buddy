@@ -1,4 +1,4 @@
-import type { WorkspaceState } from '@harness/engine'
+import type { WorkspaceState } from '@buddy/engine'
 import { isWorkspaceGitRoot } from './diff'
 import { resolveProjectRepository, scanProjectRepositories } from './project-repositories'
 import { repositoryFromRemote } from './prompt-links'

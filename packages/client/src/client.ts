@@ -11,10 +11,10 @@
  * and resubscribes from there, so the server replays exactly the gap.
  */
 
-import type { ClientCommand, HarnessEvent } from '@harness/contract'
-import type { HarnessState } from '@harness/engine'
-import { decode, encode, GLOBAL_SESSION_ID } from '@harness/contract'
-import { apply, emptyState } from '@harness/engine'
+import type { ClientCommand, HarnessEvent } from '@buddy/contract'
+import type { HarnessState } from '@buddy/engine'
+import { decode, encode, GLOBAL_SESSION_ID } from '@buddy/contract'
+import { apply, emptyState } from '@buddy/engine'
 
 export interface ClientOptions {
   url: string

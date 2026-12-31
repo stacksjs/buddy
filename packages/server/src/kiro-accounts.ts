@@ -1,4 +1,4 @@
-import { ensurePrivateDirectory, readPrivateFile, replacePrivateFile } from '@harness/drivers'
+import { ensurePrivateDirectory, readPrivateFile, replacePrivateFile } from '@buddy/drivers'
 import { randomUUID } from 'node:crypto'
 import { unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'

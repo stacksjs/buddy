@@ -3,8 +3,8 @@
  * feedback.
  */
 
-import type { HarnessState } from '@harness/engine'
-import { isTurnActive } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
+import { isTurnActive } from '@buddy/engine'
 import { Database } from 'bun:sqlite'
 import type { BuddiesBoardStoreOptions } from './buddies-board'
 import { BuddiesBoardStore } from './buddies-board'

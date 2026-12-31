@@ -4,7 +4,7 @@
  */
 
 import type { Database } from 'bun:sqlite'
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import { evaluateHostWarnings, sampleHostTelemetry } from './host-telemetry'
 
 export const FEEDBACK_CATEGORIES = ['bug', 'feature', 'performance', 'provider', 'other'] as const

@@ -1,7 +1,7 @@
 import type { CLI } from '@stacksjs/types'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { nativeBuddyId, readLocalToken } from '@harness/server'
+import { nativeBuddyId, readLocalToken } from '@buddy/server'
 import { ExitCode } from '@stacksjs/types'
 
 const DEFAULT_BUDDY_URL = 'http://127.0.0.1:4190'

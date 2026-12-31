@@ -1,5 +1,5 @@
-import type { ClientCommand, CommandEnvelope } from '@harness/contract'
-import { claimDatabase, runningHost } from '@harness/engine'
+import type { ClientCommand, CommandEnvelope } from '@buddy/contract'
+import { claimDatabase, runningHost } from '@buddy/engine'
 import { connect } from './client'
 import { boot, DB_PATH, hostSocket } from './engine'
 

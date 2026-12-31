@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { chromium, webkit } from 'playwright-core'
 import { launchBrowser } from './support/browser'
-import { environmentDescriptorPath } from '@harness/contract'
+import { environmentDescriptorPath } from '@buddy/contract'
 import { environmentProbePath } from '../packages/server/src/direct-environment'
 import { serve } from '../packages/server/src/server'
 

@@ -20,7 +20,7 @@ import {
   safeExportFilename,
   sampleHostTelemetry,
   summarizeWorkspaceDiff,
-} from '@harness/server'
+} from '@buddy/server'
 import { ExitCode } from '@stacksjs/types'
 import { boot } from '../Support/engine'
 

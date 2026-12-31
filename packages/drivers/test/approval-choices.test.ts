@@ -1,5 +1,5 @@
 import type { Options, PermissionUpdate, Query } from '@anthropic-ai/claude-agent-sdk'
-import type { ApprovalSelection, PermissionMode } from '@harness/contract'
+import type { ApprovalSelection, PermissionMode } from '@buddy/contract'
 import { expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

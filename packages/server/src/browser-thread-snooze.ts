@@ -1,5 +1,5 @@
-import type { SnoozeDay, SnoozePreset } from '@harness/contract'
-import { defaultSnoozePresets, maxSnoozeMinutes, maxSnoozePresets, sameSnoozePresets, snoozeDays, snoozePresetKey } from '@harness/contract'
+import type { SnoozeDay, SnoozePreset } from '@buddy/contract'
+import { defaultSnoozePresets, maxSnoozeMinutes, maxSnoozePresets, sameSnoozePresets, snoozeDays, snoozePresetKey } from '@buddy/contract'
 
 export interface ThreadSnoozeChoice {
   id: string

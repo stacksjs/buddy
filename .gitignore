@@ -162,3 +162,5 @@ packages/buddy/bin/buddy-*
 packages/buddy/bin/*.zip
 *.tsbuildinfo
 /.stx/
+
+.pantry.lock.*.tmp

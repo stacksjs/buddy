@@ -1,9 +1,9 @@
-import type { ClientCommand, Command, HarnessEvent } from '@harness/contract'
-import type { Engine, EngineStore, SessionState } from '@harness/engine'
+import type { ClientCommand, Command, HarnessEvent } from '@buddy/contract'
+import type { Engine, EngineStore, SessionState } from '@buddy/engine'
 import type { WorkflowAgentRuntime } from './agent'
 import { hashToken } from '../access'
-import { workspaceSettings } from '@harness/engine'
-import { driverKinds } from '@harness/drivers'
+import { workspaceSettings } from '@buddy/engine'
+import { driverKinds } from '@buddy/drivers'
 import { workflowProject } from './tracker-triggers'
 
 export function workflowAgentRuntime(

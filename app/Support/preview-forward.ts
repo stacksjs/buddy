@@ -1,8 +1,8 @@
 import type { AddressInfo, Socket } from 'node:net'
-import type { PreviewForwardInventory } from '@harness/server'
+import type { PreviewForwardInventory } from '@buddy/server'
 import { createServer } from 'node:net'
-import { isLoopbackHost, PREVIEW_TUNNEL_FRAME_BYTES, PREVIEW_TUNNEL_QUEUE_BYTES } from '@harness/server'
-import { directOrigin } from '@harness/server/direct-environment'
+import { isLoopbackHost, PREVIEW_TUNNEL_FRAME_BYTES, PREVIEW_TUNNEL_QUEUE_BYTES } from '@buddy/server'
+import { directOrigin } from '@buddy/server/direct-environment'
 
 export function previewHost(value: string): string {
   const origin = directOrigin(value)

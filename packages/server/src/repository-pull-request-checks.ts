@@ -1,4 +1,4 @@
-import type { RepositoryPullRequest } from '@harness/contract'
+import type { RepositoryPullRequest } from '@buddy/contract'
 import { RepositoryPullRequestError, repositoryGitHubRequest } from './repository-pull-request'
 
 const checksQuery = `query PullRequestChecks($owner: String!, $name: String!, $number: Int!, $cursor: String) {

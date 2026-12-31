@@ -6,7 +6,7 @@
  * @see https://github.com/cwcss/crosswind
  */
 import type { CrosswindConfig } from '@cwcss/crosswind'
-import { TERMINAL_CSS } from '@harness/ansi'
+import { TERMINAL_CSS } from '@buddy/ansi'
 
 /**
  * `hidden` must always mean hidden. A display utility on the same element
@@ -2354,7 +2354,7 @@ const THINKING_DOTS = `
 /**
  * The terminal. One dark scheme regardless of page theme — a terminal is its
  * own surface, and shells assume a dark ground. The 16-color palette is the
- * app's token set for the t-fg-N and t-bg-N classes from `@harness/ansi`
+ * app's token set for the t-fg-N and t-bg-N classes from `@buddy/ansi`
  * (whose own rules are the preflight below this one). The toggle lives in the
  * toolbar so it leaves space for the composer at phone widths.
  */

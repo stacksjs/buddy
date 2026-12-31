@@ -11,7 +11,7 @@
  * The saved account and its host registration both survive, so reconnecting is
  * the same account rather than a new one. Only the session goes.
  */
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import { createHash, randomBytes } from 'node:crypto'
 import { hashesMatch, hashToken } from './access'
 

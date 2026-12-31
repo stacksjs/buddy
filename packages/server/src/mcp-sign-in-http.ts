@@ -1,5 +1,5 @@
 import type { ProviderRuntime } from './runtime'
-import { McpSignInError } from '@harness/drivers'
+import { McpSignInError } from '@buddy/drivers'
 
 /** Start, check, finish, or cancel a sign-in to an MCP server that a thread's agent reported. */
 export async function respondMcpSignIn(runtime: Pick<ProviderRuntime, 'startMcpSignIn' | 'finishMcpSignIn' | 'cancelMcpSignIn'>, request: Request, url: URL): Promise<Response> {

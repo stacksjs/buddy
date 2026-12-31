@@ -1,4 +1,4 @@
-import type { SessionState } from '@harness/engine'
+import type { SessionState } from '@buddy/engine'
 import { expect, it } from 'bun:test'
 import { exportThread, renderThreadMarkdown, validateImportedThreadBundle } from '../src/thread-export'
 

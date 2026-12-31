@@ -35,7 +35,7 @@
  * own merge flow would be a worse version of one you have.
  */
 
-import type { CheckoutIntent } from '@harness/contract'
+import type { CheckoutIntent } from '@buddy/contract'
 import { spawn } from 'node:child_process'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'

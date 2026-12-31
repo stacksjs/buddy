@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { gitLabProject, issueRepositoryKey, parseForgejoIssueUrl } from '@harness/contract'
+import { gitLabProject, issueRepositoryKey, parseForgejoIssueUrl } from '@buddy/contract'
 import type { IssueActivityItem } from './issue-activity'
 import type { ForgejoIssueRepository } from './issue-repositories'
 import type { IssueRelatedRequest, IssueScope } from './issue-workspace'

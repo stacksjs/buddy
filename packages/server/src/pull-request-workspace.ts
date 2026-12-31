@@ -1,4 +1,4 @@
-import type { HarnessState, WorkspaceState } from '@harness/engine'
+import type { HarnessState, WorkspaceState } from '@buddy/engine'
 import type { ReviewComment, ReviewCommentWindow } from './pull-request-conversations'
 import type { LifecycleAction, LifecycleSnapshot, MergeMethod } from './pull-request-lifecycle'
 import type { PullRequestLabel } from './pull-request-labels'

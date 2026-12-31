@@ -1,4 +1,4 @@
-import { hostSettings } from '@harness/contract'
+import { hostSettings } from '@buddy/contract'
 import { expect, test } from 'bun:test'
 import { readSettingsFile, settingsFile } from '../src/settings-transfer'
 

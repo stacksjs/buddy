@@ -1,4 +1,4 @@
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import type { IssueRepository } from '../issue-repositories'
 import { basename } from 'node:path'
 import { hashToken } from '../access'

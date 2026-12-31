@@ -10,9 +10,9 @@
  * packages/shared/src/mcpApp.ts.
  */
 
-import type { McpAppCapture, McpAppResult, McpAppSites, McpAppTool, ThreadMcpApp } from '@harness/contract'
+import type { McpAppCapture, McpAppResult, McpAppSites, McpAppTool, ThreadMcpApp } from '@buddy/contract'
 import type { Database } from 'bun:sqlite'
-import { mcpAppPolicy, mcpAppResultLimit } from '@harness/contract'
+import { mcpAppPolicy, mcpAppResultLimit } from '@buddy/contract'
 import { createHash } from 'node:crypto'
 import { readRepositoryInput } from './repository-commit'
 

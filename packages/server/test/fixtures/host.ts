@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { decode, encode } from '@harness/contract'
+import { decode, encode } from '@buddy/contract'
 
 /**
  * The two tables the engine needs, standalone.

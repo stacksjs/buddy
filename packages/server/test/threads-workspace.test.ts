@@ -1,6 +1,6 @@
-import type { CommandEnvelope } from '@harness/contract'
+import type { CommandEnvelope } from '@buddy/contract'
 import { Database } from 'bun:sqlite'
-import { emptyState, type SessionState } from '@harness/engine'
+import { emptyState, type SessionState } from '@buddy/engine'
 import { describe, expect, test } from 'bun:test'
 import { ThreadTagStore } from '../src/thread-tags'
 import { organizeThreads, threadsResult, threadsWorkspace } from '../src/threads-workspace'

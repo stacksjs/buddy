@@ -1,4 +1,4 @@
-import type { HarnessEvent } from '@harness/contract'
+import type { HarnessEvent } from '@buddy/contract'
 import { describe, expect, it } from 'bun:test'
 import { emptyState, replay } from '../src/projections'
 import { InvalidCommand, derivedId, reduce } from '../src/reducer'

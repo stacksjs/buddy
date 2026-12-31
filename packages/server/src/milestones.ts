@@ -12,7 +12,7 @@
  * apps/server/src/milestones.
  */
 
-import type { HarnessEvent } from '@harness/contract'
+import type { HarnessEvent } from '@buddy/contract'
 import type { EventWebhooks } from './event-webhooks'
 
 /** Enough for a reader that was away for a while to catch up. */

@@ -1,10 +1,10 @@
 import type { TrackerProbes } from '../src/issue-tracker-accounts'
-import type { WorkspaceState } from '@harness/engine'
+import type { WorkspaceState } from '@buddy/engine'
 import { afterEach, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { acceptedIssueProjects } from '@harness/contract'
+import { acceptedIssueProjects } from '@buddy/contract'
 import { linearIssueBindingsFor, probeLinearAccount } from '../src/linear-issues'
 import { IssueTrackerAccounts, TrackerAccountError } from '../src/issue-tracker-accounts'
 

@@ -1,5 +1,5 @@
-import type { DriverKind } from '@harness/contract'
-import type { ProviderCommand } from '@harness/drivers'
+import type { DriverKind } from '@buddy/contract'
+import type { ProviderCommand } from '@buddy/drivers'
 
 type Trigger = '@' | '/' | '$'
 

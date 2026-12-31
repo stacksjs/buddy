@@ -1,10 +1,10 @@
-import type { HarnessServer } from '@harness/server'
+import type { HarnessServer } from '@buddy/server'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Database } from 'bun:sqlite'
-import { serve } from '@harness/server'
+import { serve } from '@buddy/server'
 import { HarnessClient } from '../src/client'
 
 let dir: string

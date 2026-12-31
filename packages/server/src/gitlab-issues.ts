@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { issueRepositoryKey, parseIssueUrl } from '@harness/contract'
+import { issueRepositoryKey, parseIssueUrl } from '@buddy/contract'
 import type { IssueActivityItem } from './issue-activity'
 import type { GitLabIssueRepository } from './issue-repositories'
 import { issueCreationMarker } from './issue-creation-marker'

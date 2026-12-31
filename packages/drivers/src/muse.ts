@@ -15,11 +15,11 @@
  * 54edf6af83e72fefa86c2977afdd762b9075101c. See T3CODE-LICENSE.md.
  */
 
-import type { ApprovalSelection, InputAnswer, InputQuestion, SteeringOutcome, SubagentStatus, ToolApprovalChoice } from '@harness/contract'
+import type { ApprovalSelection, InputAnswer, InputQuestion, SteeringOutcome, SubagentStatus, ToolApprovalChoice } from '@buddy/contract'
 import type { BackgroundSubagentEvent, Driver, DriverConfig, DriverProbeOptions, ProbeResult, ProviderEvent, ProviderInstance, StartTurnInput } from './types'
 import type { MuseReply } from './muse-host'
 import { readFile, realpath } from 'node:fs/promises'
-import { offeredToolApproval } from '@harness/contract'
+import { offeredToolApproval } from '@buddy/contract'
 import { probeBinary } from './cli-driver'
 import { EventQueue } from './event-queue'
 import { museEnvironment, museErrorMessage, MuseHost } from './muse-host'

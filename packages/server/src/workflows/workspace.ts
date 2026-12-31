@@ -1,6 +1,6 @@
-import type { HarnessState } from '@harness/engine'
+import type { HarnessState } from '@buddy/engine'
 import type { DefinitionSourceResult, ScheduledTaskView, WorkflowRunner } from './runner'
-import { issueRepositoryKey, parseForgejoIssueUrl, parseIssueUrl } from '@harness/contract'
+import { issueRepositoryKey, parseForgejoIssueUrl, parseIssueUrl } from '@buddy/contract'
 import { basename } from 'node:path'
 import { readRepositoryBody } from '../repository-commit'
 import { workflowName } from './definitions'
