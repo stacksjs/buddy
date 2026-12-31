@@ -82,7 +82,7 @@ mkdirSync(join(app, 'database/migrations'), { recursive: true })
 const scratch = join(output, 'migrated.sqlite')
 const migrated = Bun.spawnSync(['./buddy', 'migrate', '--no-generate'], {
   // The app runs on Bun, so Bun prepares its database too.
-  cwd: root, env: { ...process.env, HARNESS_RUNTIME: 'bun', DB_CONNECTION: 'sqlite', DB_DATABASE_PATH: scratch }, stderr: 'pipe',
+  cwd: root, env: { ...process.env, BUDDY_RUNTIME: 'bun', HARNESS_RUNTIME: 'bun', DB_CONNECTION: 'sqlite', DB_DATABASE_PATH: scratch }, stderr: 'pipe',
 })
 if (migrated.exitCode !== 0) throw new Error(`buddy migrate failed:\n${migrated.stderr.toString().slice(-2000)}${migrated.stdout.toString().slice(-2000)}`)
 const template = new Database(scratch)

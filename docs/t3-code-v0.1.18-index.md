@@ -1,6 +1,6 @@
 # T3 Code v0.1.12 to v0.1.18
 
-The [parity inventory](harness-parity.md) is pinned to v0.1.11 and `431da7f`. This page tracks what [T3 Code](https://github.com/pingdotgg/t3code) released after that pin, through [v0.1.18](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18) at [`54edf6a`](https://github.com/pingdotgg/t3code/tree/54edf6af83e72fefa86c2977afdd762b9075101c). Those releases contain 201 feature entries. The lists below cover the ones with a visible effect in Buddy and leave out release tooling, marketing pages, and the reference's own mobile rewrite.
+The [parity inventory](buddy-parity.md) is pinned to v0.1.11 and `431da7f`. This page tracks what [T3 Code](https://github.com/pingdotgg/t3code) released after that pin, through [v0.1.18](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18) at [`54edf6a`](https://github.com/pingdotgg/t3code/tree/54edf6af83e72fefa86c2977afdd762b9075101c). Those releases contain 201 feature entries. The lists below cover the ones with a visible effect in Buddy and leave out release tooling, marketing pages, and the reference's own mobile rewrite.
 
 Code adapted from the reference names its source file and commit in a header comment and is used under the [MIT license](../packages/drivers/T3CODE-LICENSE.md).
 

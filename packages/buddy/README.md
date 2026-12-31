@@ -88,7 +88,7 @@ Neither half requires the other. Run the reviewer with no dependency workflows, 
 
 The Buddy app runs these reviews, repairs, gates, reports and updates from a
 window, next to your coding agents. It has its own repository:
-[download it for Mac](https://github.com/stacksjs/harness/releases/latest).
+[download it for Mac](https://github.com/stacksjs/buddy/releases/latest).
 Runs saved by the earlier Mac app, built from this checkout, show up there too.
 
 ## Quick Start

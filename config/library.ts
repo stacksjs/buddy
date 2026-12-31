@@ -5,7 +5,7 @@ import type { LibraryConfig } from '@stacksjs/types'
  * All other library fields inherit Stacks framework defaults.
  */
 export default {
-  repository: 'stacksjs/harness',
+  repository: 'stacksjs/buddy',
   author: 'Chris Breuer',
   contributors: ['Chris Breuer <chris@stacksjs.com>'],
   releaseable: false,

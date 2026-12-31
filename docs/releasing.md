@@ -6,7 +6,7 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the Mac insta
 
 ## Before the first TestFlight build
 
-In [App Store Connect](https://appstoreconnect.apple.com), create an app for the bundle ID `com.stacksjs.harness`. `pantry app-store:provision --platform ios --bundle-id com.stacksjs.harness` reports which of the bundle ID, certificate and profile are missing, and makes them when you add `--apply`.
+In [App Store Connect](https://appstoreconnect.apple.com), create an app for the bundle ID `sh.buddy.mobile`. `pantry app-store:provision --platform ios --bundle-id sh.buddy.mobile` reports which of the bundle ID, certificate and profile are missing, and makes them when you add `--apply`.
 
 The keys live encrypted in `.env.production`, which is committed. Add each one with `./buddy env:set NAME --stdin --file .env.production`, which reads the value from standard input so it never lands in your shell history:
 
@@ -14,7 +14,7 @@ The keys live encrypted in `.env.production`, which is committed. Add each one w
 |---|---|
 | `APPLE_IOS_CERTIFICATE_BASE64` | An Apple Distribution certificate with its private key (`.p12`), as base64 |
 | `APPLE_IOS_CERTIFICATE_PASSWORD` | The password of that `.p12` file |
-| `APPLE_IOS_PROVISIONING_PROFILE_BASE64` | An App Store profile for `com.stacksjs.harness` made with that certificate, as base64 |
+| `APPLE_IOS_PROVISIONING_PROFILE_BASE64` | An App Store profile for `sh.buddy.mobile` made with that certificate, as base64 |
 | `APP_STORE_CONNECT_API_KEY_ID` | The ID of an App Store Connect API key with the App Manager role |
 | `APP_STORE_CONNECT_ISSUER_ID` | The issuer ID above the list of keys in App Store Connect |
 | `APP_STORE_CONNECT_PRIVATE_KEY` | The contents of that key's `.p8` file |
@@ -22,7 +22,7 @@ The keys live encrypted in `.env.production`, which is committed. Add each one w
 `DOTENV_PRIVATE_KEY_PRODUCTION` in `.env.keys` opens that file. Git ignores `.env.keys`, so keep a copy somewhere safe, and give GitHub the same value once:
 
 ```bash
-grep '^DOTENV_PRIVATE_KEY_PRODUCTION=' .env.keys | cut -d= -f2- | tr -d '"' | gh secret set DOTENV_PRIVATE_KEY_PRODUCTION -R stacksjs/harness
+grep '^DOTENV_PRIVATE_KEY_PRODUCTION=' .env.keys | cut -d= -f2- | tr -d '"' | gh secret set DOTENV_PRIVATE_KEY_PRODUCTION -R stacksjs/buddy
 ```
 
 The repository variable `TESTFLIGHT_INTERNAL_TESTERS` is optional: email addresses, separated by commas, to add to the Internal Testers group.

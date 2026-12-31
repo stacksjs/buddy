@@ -3,7 +3,7 @@ import type { BuddyBotConfig } from '@stacksjs/types'
 export default {
   repository: {
     owner: 'stacksjs',
-    name: 'stacks',
+    name: 'buddy',
     provider: 'github',
     // token: process.env.BUDDY_BOT_TOKEN,
   },

@@ -2,9 +2,9 @@
 
 Harness and the first Buddy become one app, called Buddy. It keeps everything both of them do. The first Buddy's Mac app (`stacksjs/buddy`, `sh.buddy.desktop`) is replaced only when every box here is ticked, and a box is ticked only when the feature works in this app and a test covers it.
 
-`packages/server/test/buddy-cli.test.ts`, `project-tools.test.ts`, `project-inbox.test.ts`, and `buddy-command.test.ts` cover them, with `scripts/drive-project-tools.ts`, `drive-inbox.ts`, and `drive-app-update.ts` in a browser. The commands themselves are tested in `stacksjs/buddy`.
+`packages/server/test/buddy-cli.test.ts`, `project-tools.test.ts`, `project-inbox.test.ts`, and `buddy-command.test.ts` cover them, with `scripts/drive-project-tools.ts`, `drive-inbox.ts`, and `drive-app-update.ts` in a browser. The CLI commands themselves are tested in `packages/buddy/test`.
 
-What Harness does is tracked in [the parity page](./harness-parity.md). None of it goes away.
+Everything the host app does is tracked in [the parity page](./buddy-parity.md). None of it goes away.
 
 ## Reviews
 

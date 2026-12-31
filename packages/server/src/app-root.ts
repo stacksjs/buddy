@@ -1,3 +1,4 @@
+import { buddyEnv } from '@buddy/contract'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 
@@ -28,10 +29,10 @@ export async function preparedAsset(name: string): Promise<string | null> {
  * changing anything inside its bundle breaks the signature.
  */
 export function dataRoot(): string {
-  return resolve(process.env.HARNESS_DATA_DIR || '.')
+  return resolve(buddyEnv('DATA_DIR') || '.')
 }
 
 /** The database this host and its commands share. */
 export function defaultDatabasePath(): string {
-  return process.env.HARNESS_DATA_DIR ? resolve(dataRoot(), 'database/stacks.sqlite') : 'database/stacks.sqlite'
+  return buddyEnv('DATA_DIR') ? resolve(dataRoot(), 'database/stacks.sqlite') : 'database/stacks.sqlite'
 }

@@ -14,6 +14,6 @@ export default {
       bun: 'storage/framework/desktop-app/bun',
       buddy: 'storage/framework/desktop-app/buddy',
     },
-    githubUpdates: 'stacksjs/harness',
+    githubUpdates: 'stacksjs/buddy',
   },
 } satisfies DesktopConfig

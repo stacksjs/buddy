@@ -37,7 +37,7 @@ function run(...command: string[]): void {
   const { exitCode } = Bun.spawnSync(command, {
     cwd: root, stdio: ['ignore', 'inherit', 'inherit'],
     // The app runs on Bun, so Bun builds it, whichever runtime `buddy` prefers.
-    env: { ...process.env, HARNESS_RUNTIME: 'bun', CRAFT_BIN: craft },
+    env: { ...process.env, BUDDY_RUNTIME: 'bun', HARNESS_RUNTIME: 'bun', CRAFT_BIN: craft },
   })
   if (exitCode !== 0) throw new Error(`${command.join(' ')} exited with ${exitCode}.`)
 }

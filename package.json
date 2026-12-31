@@ -1,7 +1,7 @@
 {
-  "name": "harness",
+  "name": "buddy",
   "type": "module",
-  "version": "0.1.2",
+  "version": "0.13.1",
   "private": true,
   "engines": {
     "home": ">=0.1.1",
@@ -19,10 +19,10 @@
   "homepage": "https://buddy.sh",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/stacksjs/harness.git"
+    "url": "git+https://github.com/stacksjs/buddy.git"
   },
   "bugs": {
-    "url": "https://github.com/stacksjs/harness/issues"
+    "url": "https://github.com/stacksjs/buddy/issues"
   },
   "scripts": {
     "build:reset": "rm -rf node_modules && pantry install && ./buddy generate:types && ./buddy lint:fix",

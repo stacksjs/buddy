@@ -11,10 +11,11 @@ is_usable_bin() {
 }
 
 resolve_home() {
-  if [ "${HARNESS_RUNTIME:-}" = "bun" ]; then
+  if [ "${BUDDY_RUNTIME:-${HARNESS_RUNTIME:-}}" = "bun" ]; then
     return 1
   fi
   for candidate in \
+    "${BUDDY_HOME_BIN:-}" \
     "${HARNESS_HOME_BIN:-}" \
     "${PANTRY_LOCAL_BIN}/home" \
     "$(command -v home 2>/dev/null || true)" \
@@ -102,5 +103,5 @@ case "$SUBCMD" in
 esac
 
 echo "home-exec: could not locate the Home runtime (or a Pantry/Bun fallback)." >&2
-echo "  Install Home from https://home-lang.org or set HARNESS_HOME_BIN=/path/to/home." >&2
+echo "  Install Home from https://home-lang.org or set BUDDY_HOME_BIN=/path/to/home." >&2
 exit 1

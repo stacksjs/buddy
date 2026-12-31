@@ -1,5 +1,5 @@
 /**
- * The only module both the harness server and its clients import.
+ * The only module both the Buddy server and its clients import.
  *
  * Keeping the contract in one place is what lets the driver layer stay the sole
  * component that knows which agent is behind a session: everything above it
@@ -7,6 +7,7 @@
  */
 
 export { CborError, decode, encode } from './cbor'
+export { buddyEnv } from './env'
 export { environmentDescriptorPath } from './environment'
 export type { EnvironmentDescriptor } from './environment'
 export type {
