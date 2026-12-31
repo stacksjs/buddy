@@ -85,7 +85,12 @@ export const initialAccountCompaction = $props.claudeCompactionByAccount || {}
 // they are what a single swipe can reveal, so the common gesture never lands
 // on an empty panel; anything further away fills in on arrival.
 const activeSpaceIndex = Math.max(0, profiles.findIndex(profile => String(profile.id) === String(activeProfile)))
-export const sidebarProjectTemplateItems = [{ id: 'compose', label: 'New thread', icon: 'i-hugeicons-pencil-edit-02', href: '/?workspace=0' }]
+export const sidebarPreference = $props.sidebarPreference || { view: 'inbox', toggled: [] }
+export const sidebarProjects = Object.fromEntries(profiles.map(profile => [String(profile.id), (profile.workspaces || []).map(project => [String(project.id), project.name])]))
+// What the live sidebar copies when a project or a shelf appears after the first render.
+export const projectAction = { id: 'compose', label: 'New thread', icon: 'i-hugeicons-pencil-edit-02', href: '/?workspace=0' }
+export const shelfAction = { id: 'read-all', label: 'Mark all as read', icon: 'i-hugeicons-tick-double-02' }
+export const initialUnread = activeSession?.unread === true
 
 // id -> tint, for the native titlebar. The web sidebar gets the tint through
 // `<Sidebar :spaces>`; the window chrome around it is ours to paint.
@@ -104,22 +109,9 @@ export const spaces = profiles.map((profile, index) => {
     showTitle: false,
     // The server loads a deferred panel when it is selected. Avoid sending
     // its rows through the component renderer before that navigation.
-    sections: deferred ? [] : threadSections(profile),
+    sections: deferred ? [] : profile.sidebar || [],
   }
 })
-
-function threadSections(profile) {
-  return (profile.sidebar || []).map(section => {
-    const rows = section.rows.map(row => ({ id: String(row.id), label: row.title, icon: row.icon, href: `/s/${row.id}` }))
-    return {
-      id: section.id,
-      label: section.label,
-      items: section.workspaceId
-        ? [{ ...sidebarProjectTemplateItems[0], id: 'compose-' + section.workspaceId, href: `/?workspace=${section.workspaceId}` }, ...rows]
-        : rows,
-    }
-  })
-}
 
 export const initialNavigation = activeSession?.navigation || {}
 export const archivedThreads = (profiles.find(profile => String(profile.id) === String(activeProfile))?.sessions || [])
@@ -231,6 +223,9 @@ defineClientPayload({
   initialSettingsSection,
   settingsSections,
   initialDiffColorScheme,
+  sidebarPreference,
+  sidebarProjects,
+  initialUnread,
   keybindings,
   desktopEnvironmentSwitch,
   appUpdate,
@@ -349,76 +344,62 @@ defineClientPayload({
   @if(!workflowThreadPane && !threadWindow)
   <aside data-workspace-focus id="harness-sidebar" ref="sidebarBox" tabindex="-1" aria-label="Workspace navigation" class="shrink-0 border-black/5 border-r dark:border-white/5" data-harness-sidebar :data-open="sidebarOpen() ? 'true' : 'false'" :style="'--harness-sidebar-width: ' + sidebarWidth() + 'px'">
     <div data-navigation-chrome>
-      <div data-brand-bar class="flex gap-2 items-center h-11 px-3">
-        <a href="/" class="flex gap-2 items-center min-w-0 font-semibold text-sm">
+      <div data-brand-bar class="flex gap-1 items-center h-11 px-3">
+        <a href="/" class="flex gap-2 items-center mr-auto min-w-0 font-semibold text-sm">
           <span class="inline-block size-4 i-hugeicons-command-line" aria-hidden="true"></span>
           Buddy
         </a>
-        <button type="button" data-sidebar-close ref="sidebarCloseBox" @click="toggleSidebar" aria-label="Close navigation" aria-controls="harness-sidebar" :aria-keyshortcuts="shortcutKeys('sidebar.toggle') || null" class="harness-icon-button">
+        <button type="button" data-sidebar-close ref="sidebarCloseBox" @click="toggleSidebar" aria-label="Close navigation" title="Close navigation" aria-controls="harness-sidebar" :aria-keyshortcuts="shortcutKeys('sidebar.toggle') || null" class="harness-icon-button">
           <span class="inline-block size-4 i-hugeicons-sidebar-left" aria-hidden="true"></span>
         </button>
-      </div>
-      @if(hasProfiles)
-        <div class="flex gap-1 items-center px-2 pb-2">
-          <button type="button" data-nav-search @click="openThreadSearch" aria-label="Search threads" title="Search threads" aria-haspopup="dialog" :aria-keyshortcuts="shortcutKeys('thread.search')" class="harness-nav-search">
-            <span class="inline-block size-4 i-hugeicons-search-01" aria-hidden="true"></span>
-            <span>Search</span>
-          </button>
+        @if(hasProfiles)
           <button type="button" @click="openProjectPicker" aria-label="Add project" title="Add project" class="harness-icon-button">
             <span class="inline-block size-4 i-hugeicons-folder-add" aria-hidden="true"></span>
           </button>
           <button type="button" data-nav-new-thread @click="openDraft(visibleProfile())" aria-label="New thread" title="New thread" class="harness-icon-button">
             <span class="inline-block size-4 i-hugeicons-pencil-edit-02" aria-hidden="true"></span>
           </button>
-        </div>
-        <a data-navigation-threads href="/threads?profile={{ activeProfile }}" :href="'/threads?profile=' + visibleProfile()" class="duration-150 ease-in-out transition-colors harness-nav-search">
-          <span class="inline-block size-4 i-hugeicons-message-multiple-01" aria-hidden="true"></span>Threads
-        </a>
-        <a data-navigation-buddies href="/buddies?profile={{ activeProfile }}" :href="'/buddies?profile=' + visibleProfile()" class="duration-150 ease-in-out transition-colors harness-nav-search">
-          <span class="inline-block size-4 i-hugeicons-user-group" aria-hidden="true"></span>
-          <span>Buddies</span>
-          <span class="flex gap-1 items-center ml-auto">
-            <span
-              data-buddies-nav-urgent
-              hidden
-              :hidden="buddiesUrgentCount() <= 0"
-              :title="buddiesUrgentCount() + (buddiesUrgentCount() === 1 ? ' urgent buddy waiting' : ' urgent buddies waiting')"
-              class="px-1.5 py-0.5 font-semibold leading-none tabular-nums text-[11px] text-rose-700 dark:text-rose-200 bg-rose-500/15 dark:bg-rose-400/20 rounded-full"
-              :text="buddiesUrgentCount()"
-            ></span>
-            <span
-              data-buddies-nav-suggestions
-              hidden
-              :hidden="buddiesSuggestionsCount() <= 0"
-              :title="buddiesSuggestionsCount() + (buddiesSuggestionsCount() === 1 ? ' Overseer suggestion ready' : ' Overseer suggestions ready')"
-              class="inline-flex gap-0.5 items-center px-1.5 py-0.5 font-semibold leading-none tabular-nums text-[11px] text-violet-700 dark:text-violet-200 bg-violet-500/15 dark:bg-violet-400/20 rounded-full"
-            >
-              <span class="size-3 i-hugeicons-sparkles" aria-hidden="true"></span>
-              <span :text="buddiesSuggestionsCount()"></span>
-            </span>
-          </span>
-        </a>
-        @if(projectCloneAllowed)
-          <div data-navigation-pairs>
-            <a data-navigation-pr href="/pull-requests?profile={{ activeProfile }}" :href="'/pull-requests?profile=' + visibleProfile()" class="harness-nav-search">
-              <span class="inline-block size-4 i-hugeicons-git-pull-request" aria-hidden="true"></span>Pull requests
-            </a>
-            <a data-navigation-issues href="/issues?profile={{ activeProfile }}" :href="'/issues?profile=' + visibleProfile()" class="harness-nav-search">
-              <span class="inline-block size-4 i-hugeicons-task-01" aria-hidden="true"></span>Issues
-            </a>
-            <a data-navigation-inbox href="/inbox" class="harness-nav-search">
-              <span class="inline-block size-4 i-hugeicons-inbox" aria-hidden="true"></span>Inbox
-            </a>
-            <a data-navigation-tools href="/tools" title="Project tools" class="harness-nav-search">
-              <span class="inline-block size-4 i-hugeicons-wrench-01" aria-hidden="true"></span>Tools
-            </a>
-          </div>
-          @if(workflowManagementAllowed)
-            <a data-navigation-workflows href="/workflows?view=workspace&amp;profile={{ activeProfile }}" :href="'/workflows?view=workspace&profile=' + visibleProfile()" class="harness-nav-search">
-              <span class="inline-block size-4 i-hugeicons-workflow-square-01" aria-hidden="true"></span>Workflows
-            </a>
-          @endif
         @endif
+      </div>
+      @if(hasProfiles)
+        <button type="button" data-nav-search @click="openThreadSearch" aria-label="Search threads" title="Search threads" aria-haspopup="dialog" :aria-keyshortcuts="shortcutKeys('thread.search')" class="harness-nav-search">
+          <span class="inline-block size-4 i-hugeicons-search-01" aria-hidden="true"></span>
+          <span>Search</span>
+          <kbd data-nav-search-keys aria-hidden="true" hidden :hidden="!chordLabel('thread.search')" :text="chordLabel('thread.search')"></kbd>
+        </button>
+        <nav data-navigation-links aria-label="Pages">
+          <a data-navigation-threads href="/threads?profile={{ activeProfile }}" :href="'/threads?profile=' + visibleProfile()" aria-label="Threads" title="Threads" class="harness-nav-search">
+            <span class="inline-block size-4 i-hugeicons-message-multiple-01" aria-hidden="true"></span><span data-navigation-label>Threads</span>
+          </a>
+          <a data-navigation-buddies href="/buddies?profile={{ activeProfile }}" :href="'/buddies?profile=' + visibleProfile()" aria-label="Buddies" :aria-label="buddiesNavLabel()" title="Buddies" :title="buddiesNavLabel()" class="harness-nav-search">
+            <span class="inline-block size-4 i-hugeicons-user-group" aria-hidden="true"></span><span data-navigation-label>Buddies</span>
+            <span data-buddies-nav-urgent hidden :hidden="buddiesUrgentCount() <= 0" :text="buddiesUrgentCount()" aria-hidden="true"></span>
+            <span data-buddies-nav-suggestions hidden :hidden="buddiesSuggestionsCount() <= 0 || buddiesUrgentCount() > 0" :text="buddiesSuggestionsCount()" aria-hidden="true"></span>
+          </a>
+          @if(projectCloneAllowed)
+            <a data-navigation-pr href="/pull-requests?profile={{ activeProfile }}" :href="'/pull-requests?profile=' + visibleProfile()" aria-label="Pull requests" title="Pull requests" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-git-pull-request" aria-hidden="true"></span><span data-navigation-label>Pull requests</span>
+            </a>
+            <a data-navigation-issues href="/issues?profile={{ activeProfile }}" :href="'/issues?profile=' + visibleProfile()" aria-label="Issues" title="Issues" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-task-01" aria-hidden="true"></span><span data-navigation-label>Issues</span>
+            </a>
+            <a data-navigation-inbox href="/inbox" aria-label="Project inbox" title="Project inbox" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-inbox" aria-hidden="true"></span><span data-navigation-label>Project inbox</span>
+            </a>
+            <a data-navigation-tools href="/tools" aria-label="Project tools" title="Project tools" class="harness-nav-search">
+              <span class="inline-block size-4 i-hugeicons-wrench-01" aria-hidden="true"></span><span data-navigation-label>Project tools</span>
+            </a>
+            @if(workflowManagementAllowed)
+              <a data-navigation-workflows href="/workflows?view=workspace&amp;profile={{ activeProfile }}" :href="'/workflows?view=workspace&profile=' + visibleProfile()" aria-label="Workflows" title="Workflows" class="harness-nav-search">
+                <span class="inline-block size-4 i-hugeicons-workflow-square-01" aria-hidden="true"></span><span data-navigation-label>Workflows</span>
+              </a>
+            @endif
+          @endif
+        </nav>
+        <div data-sidebar-views role="group" aria-label="Arrange threads by">
+          <button type="button" data-sidebar-view="inbox" aria-pressed="{{ sidebarPreference.view === 'inbox' ? 'true' : 'false' }}" :aria-pressed="String(sidebarView() === 'inbox')" title="Sorted by what needs you" @click="showSidebarView('inbox')">Inbox</button>
+          <button type="button" data-sidebar-view="projects" aria-pressed="{{ sidebarPreference.view === 'projects' ? 'true' : 'false' }}" :aria-pressed="String(sidebarView() === 'projects')" title="Grouped by project" @click="showSidebarView('projects')">Projects</button>
+        </div>
       @endif
     </div>
     <div data-navigation-content>
@@ -435,7 +416,16 @@ defineClientPayload({
         <SidebarItem theme="arc" id="0" href="/s/0" icon="i-hugeicons-message-01" />
       </template>
       <template data-live-sidebar-project>
-        <SidebarSection theme="arc" id="project" label="Project" :items="sidebarProjectTemplateItems" />
+        <SidebarSection theme="arc" id="project" label="Project" icon="i-f7-folder-fill" iconColor="currentColor" :action="projectAction" />
+      </template>
+      <template data-live-sidebar-shelf>
+        <SidebarSection theme="arc" id="shelf" label="Threads" count="0" :action="shelfAction" />
+      </template>
+      {{-- A row changes its marks while the page is open. Naming them here gets their styles into the page. --}}
+      <template>
+        <i class="size-3.5 i-f7-folder-fill i-f7-question-circle-fill i-f7-exclamationmark-shield-fill i-f7-checkmark-circle-fill i-f7-exclamationmark-circle-fill"></i>
+        <i class="i-hugeicons-message-01 i-hugeicons-laptop i-hugeicons-git-branch i-hugeicons-record i-hugeicons-git-pull-request i-hugeicons-tick-double-02"></i>
+        <i class="i-hugeicons-claude i-hugeicons-chat-gpt i-hugeicons-copilot i-hugeicons-grok-02 i-hugeicons-google-gemini i-hugeicons-pi i-hugeicons-ai-brain-01"></i>
       </template>
       <template data-live-sidebar-rename>
         <input data-sidebar-rename type="text" aria-label="Thread title" maxlength="120" autocomplete="off" class="px-2 h-full min-w-0 w-full text-[13px] bg-white dark:bg-neutral-900 rounded-md" />
@@ -448,6 +438,11 @@ defineClientPayload({
         :spaceRestore="restoreProfile"
         :showSpaceAdd="true"
       />
+      <div data-sidebar-empty>
+        <span class="inline-block size-6 i-hugeicons-message-multiple-01" aria-hidden="true"></span>
+        <p class="font-medium text-[13px]">No threads yet</p>
+        <button type="button" @click="openDraft(visibleProfile())">Start a thread</button>
+      </div>
     @else
       <div class="flex flex-col gap-2 items-center justify-center px-6 h-full text-center">
         <p class="text-[13px] text-neutral-600 dark:text-neutral-300">No profiles yet</p>
@@ -484,7 +479,7 @@ defineClientPayload({
     aria-orientation="vertical"
     aria-valuemin="192"
     aria-valuemax="416"
-    aria-valuenow="250"
+    aria-valuenow="300"
     :aria-valuenow="String(sidebarWidth())"
     @keydown="resizeSidebarByKey"
     @pointerdown="beginSidebarResize"
@@ -997,12 +992,15 @@ defineClientPayload({
         <label class="flex gap-2 items-center text-[12px] text-neutral-600 dark:text-neutral-300">
           <span class="inline-block shrink-0 size-4 i-hugeicons-folder-01" aria-hidden="true"></span>
           <span class="sr-only">Project</span>
-          <select data-draft-project @change="chooseProject" class="px-2 h-8 max-w-[min(65vw,320px)] text-neutral-900 dark:text-neutral-100 bg-transparent rounded-md">
-            <option value="none" @if(draftWithoutProject)selected@endif>No project</option>
-            @foreach(draftProjectChoices as workspace)
-              <option value="{{ workspace.id }}" @if(workspace.id === draftProject?.id)selected@endif>{{ workspace.name }}</option>
-            @endforeach
-          </select>
+          <span class="flex relative items-center">
+            <select data-draft-project @change="chooseProject" class="pr-6 pl-1 h-8 max-w-[min(65vw,320px)] appearance-none text-neutral-900 dark:text-neutral-100 bg-transparent rounded-md">
+              <option value="none" @if(draftWithoutProject)selected@endif>No project</option>
+              @foreach(draftProjectChoices as workspace)
+                <option value="{{ workspace.id }}" @if(workspace.id === draftProject?.id)selected@endif>{{ workspace.name }}</option>
+              @endforeach
+            </select>
+            <span class="absolute right-1.5 pointer-events-none size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
+          </span>
         </label>
         @if(draftProject?.trusted)
           @include('../partials/buddy-composer-worktree')
@@ -1199,7 +1197,7 @@ defineClientPayload({
             :class="{ 'sr-only': !gitInitialized() }" :text="gitInitialized() ? 'Git initialized' : ''"></p>
         @endif
         @if(draftProject || activeSession || draftWithoutProject)
-        <button type="button" data-project-add @click="openProjectPicker" class="flex gap-1.5 items-center shrink-0 px-2 h-8 text-[12px] border border-black/10 rounded-[6px] dark:border-white/15" aria-label="Add project" title="Add project">
+        <button type="button" data-project-add @click="openProjectPicker" class="flex gap-2 items-center shrink-0 px-2 h-8 text-[12px] border border-black/10 rounded-[6px] dark:border-white/15" aria-label="Add project" title="Add project">
           <span class="inline-block size-4 i-hugeicons-folder-add" aria-hidden="true"></span>
           <span>Add project</span>
         </button>
@@ -2477,6 +2475,10 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const triageTooltip = state('Next thread needing attention')
   const buddiesUrgentCount = state(0)
   const buddiesSuggestionsCount = state(0)
+  const buddiesNavLabel = derived(() => ['Buddies',
+    buddiesUrgentCount() > 0 && `${buddiesUrgentCount()} urgent`,
+    buddiesSuggestionsCount() > 0 && `${buddiesSuggestionsCount()} ${buddiesSuggestionsCount() === 1 ? 'suggestion' : 'suggestions'}`,
+  ].filter(Boolean).join(', '))
   const composerToolsReady = state(false)
   const promptSuggestions = derived(() => {
     const turnId = liveTurns().at(-1)?.id || lastTurnId
@@ -3228,6 +3230,17 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const canSteer = derived(() => sessionOnline() && uiState() === 'running' && steerableTurn() !== 0 && steerableTurn() === runningTurnId())
   const currentThreadTitle = state(sessionTitle)
   const threadNavigation = state(initialNavigation)
+  const threadUnread = state(initialUnread)
+  // Set when someone asks for this thread to stay unread while it is open.
+  let keepsUnread = false
+
+  /** A thread is read once it is really in front of someone: open, visible and focused. */
+  function markThreadRead() {
+    if (!sessionId || !threadUnread() || keepsUnread || !sessionOnline() || document.visibilityState !== 'visible' || !document.hasFocus()) return
+    threadUnread.set(false)
+    sendCommand({ type: 'session.organize', sessionId, action: 'read' }).catch(() => threadUnread.set(true))
+  }
+  useEventListener('focus', markThreadRead, { target: window })
   const threadActionsOpen = state(false)
   const threadActionForm = state('')
   const threadSnoozePresets = state([])
@@ -3602,7 +3615,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
       if (threadActionsDialog.current?.open) closeThreadActions()
       // The active thread and sidebar already receive pin changes over the live
       // connection. Refreshing can replace an editor the user has resumed typing in.
-      const updatesPinLive = target === sessionId && sessionOnline() && ['pin', 'unpin', 'move-pin'].includes(action)
+      const updatesPinLive = target === sessionId && sessionOnline() && ['pin', 'unpin', 'move-pin', 'unread'].includes(action)
       const updatesSettlementLive = target === sessionId && (action === 'settle' || action === 'unsettle')
       if (action === 'auto-settle' || updatesPinLive || updatesSettlementLive) {
         threadActionBusy.set(false)
@@ -4100,6 +4113,12 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   })
   const gitInitialized = state(false)
   const visibleProfile = state(activeProfile)
+  const sidebarView = state(sidebarPreference.view)
+  let applySidebarView = () => {}
+  function showSidebarView(view) {
+    sidebarView.set(view)
+    applySidebarView(view)
+  }
   const nativeDesktop = useNativeDesktop()
   const desktop = () => workflowThreadPane ? null : nativeDesktop()
   const hasFolderPicker = state(typeof desktop()?.dialog?.showOpenDialog === 'function')
@@ -4244,7 +4263,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   const sidebarOpen = state(false)
   const sidebarCollapsed = useLocalStorage('harness.sidebarCollapsed', false)
   const desktopSidebar = useMediaQuery('(min-width: 48rem)')
-  const storedSidebarWidth = useLocalStorage('harness.sidebarWidth', 250)
+  const storedSidebarWidth = useLocalStorage('harness.sidebarWidth', 300)
   const sidebarWidth = state(boundedSidebarWidth(storedSidebarWidth()))
   let sidebarDrag = null
   const workspaceActionsOpen = state(false)
@@ -5474,7 +5493,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   }
 
   function boundedSidebarWidth(width) {
-    return Number.isFinite(width) ? Math.min(416, Math.max(192, Math.round(width))) : 250
+    return Number.isFinite(width) ? Math.min(416, Math.max(192, Math.round(width))) : 300
   }
 
   function resizeSidebarByKey(event) {
@@ -7898,7 +7917,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
   }
 
   function permissionLabel(mode) {
-    return permissionOptions.find(option => option.mode === mode)?.label || 'Host behavior'
+    return permissionOptions.find(option => option.mode === mode)?.label || 'Agent default'
   }
 
   function permissionCeilingLabel() {
@@ -12698,6 +12717,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     if (sidebar && discardTemplate && sectionTemplate) {
       sidebarDrafts = composerDraftTools.watchSidebarDrafts({
         root: sidebar, discardTemplate, sectionTemplate, currentKey: promptDraftKey,
+        projects: profile => new Map(sidebarProjects[profile] || []),
         discard: discardDraft, startProject: startProjectDraft, open: openDraftAddress,
       })
     }
@@ -14605,8 +14625,14 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
     let openingFileDrop = false
     const threadSidebar = sidebar && createThreadSidebar({
       root: sidebar,
+      preference: sidebarPreference,
       arrangement: threadArrangement.current,
       onLayout(profileId, layout) {
+        const projects = layout.filter(section => section.workspaceId).map(section => [String(section.workspaceId), section.label])
+        if (JSON.stringify(projects) !== JSON.stringify(sidebarProjects[profileId])) {
+          sidebarProjects[profileId] = projects
+          sidebarDrafts?.update()
+        }
         if (!arrangementOpen() || profileId !== Number(providerProfileId)) return
         arrangementLayout.set(layout)
         restoreArrangementFocus()
@@ -14645,7 +14671,17 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         try { await sendThreadOrganization({ sessionId, action: 'rename', title }) }
         catch (error) { stxAlert(error.message) }
       },
+      async markRead(ids) {
+        try {
+          for (const id of ids) await sendCommand({ type: 'session.organize', sessionId: id, action: 'read' })
+          threadOrderStatus.set(ids.length === 1 ? 'Thread marked as read.' : `${ids.length} threads marked as read.`)
+        }
+        catch (error) { stxAlert(error.message) }
+      },
     })
+    applySidebarView = view => threadSidebar ? threadSidebar.setView(view) : codec.writeSidebarPreference(document, { ...sidebarPreference, view })
+    // The switch works before this code has loaded, so catch up with it.
+    if (sidebarView() !== sidebarPreference.view) applySidebarView(sidebarView())
     cancelArrangementDrag = () => threadSidebar?.cancelArrangement()
     const watchOrder = (connection) => {
       watchSidebarOrder = () => {
@@ -14805,7 +14841,16 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
           ...('settledAt' in payload.changes && { settledAutomatically: payload.changes.settledAutomatically === true }),
         }))
         if (payload.changes.title) currentThreadTitle.set(payload.changes.title)
+        if ('readTurnId' in payload.changes) {
+          keepsUnread = payload.changes.readTurnId == null
+          threadUnread.set(keepsUnread)
+        }
         if (typeof payload.changes.settledAt === 'number') void refreshProjectSettlement()
+      }
+      if (payload.type === 'turn.completed' || payload.type === 'turn.failed') {
+        keepsUnread = false
+        threadUnread.set(true)
+        markThreadRead()
       }
       if (payload.type === 'session.pull-request-linked') rememberRepositoryPullRequest(payload.pullRequest)
       if (payload.type === 'session.issue-link-changed') {
@@ -15168,6 +15213,7 @@ import { canOpenThreadWindow, createThreadWindow, createThreadWindowHost, openTh
         sessionOnline.set(online)
         sessionConnecting.set(false)
         if (online) {
+          markThreadRead()
           watchSidebarOrder()
           watchThreadAttention(threadNotificationMode() !== 'off' || inAppThreadNotices())
           connection.send({ t: 'read-settings', ...(projectSettingsId ? { workspaceId: projectSettingsId } : {}), ...(profileSettingsId ? { profileId: profileSettingsId } : {}) })

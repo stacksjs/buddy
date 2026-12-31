@@ -1,6 +1,8 @@
 <details data-draft-worktree @toggle="loadDraftWorktreeOptions" class="text-xs">
-  <summary class="px-1 py-1.5 w-fit rounded-md cursor-pointer">
+  <summary class="flex gap-1.5 items-center px-2 min-h-8 w-fit rounded-md cursor-pointer">
+    <span class="inline-block shrink-0 size-3.5 i-hugeicons-folder-01" aria-hidden="true"></span>
     <span :text="draftUsesWorktree() ? 'New worktree' : 'Current folder'">Current folder</span>
+    <span class="inline-block shrink-0 size-3 i-hugeicons-arrow-down-01" aria-hidden="true"></span>
   </summary>
   <div class="grid gap-2">
     <label class="flex flex-wrap gap-2 items-center">

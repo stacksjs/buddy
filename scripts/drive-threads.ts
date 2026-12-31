@@ -130,6 +130,8 @@ try {
   await page.waitForURL(/\/s\/\d+/u)
 
   // Send and go to the next thread, down the sidebar and into a new draft after the last.
+  // The inbox sorts by what happened last, so this walks a project, where the order holds still.
+  await page.context().addCookies([{ name: 'buddy_sidebar', value: 'projects', url: base }])
   await page.setViewportSize({ width: 1280, height: 860 })
   const listed = () => page.locator('a[data-sidebar-item][href^="/s/"]').evaluateAll(links => links.map(link => link.getAttribute('href')!))
   const message = page.getByRole('textbox', { name: 'Message' })

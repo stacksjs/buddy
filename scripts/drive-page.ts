@@ -626,7 +626,12 @@ const browser = browserName === 'webkit'
   ? await launchBrowser(webkit)
   : await launchBrowser(chromium)
 browserVersion = browser.version()
-const browserContext = await browser.newContext({ colorScheme, reducedMotion })
+// The checks below look threads up in their project, so every client starts in that view.
+const byProject = {
+  cookies: [{ name: 'buddy_sidebar', value: 'projects', domain: 'localhost', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' as const }],
+  origins: [],
+}
+const browserContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const page = await browserContext.newPage()
 
 async function capture(name: string, target = page): Promise<void> {
@@ -792,8 +797,8 @@ check('mobile composer controls fit the viewport', await page.locator('[data-sen
 await page.setViewportSize({ width: 1280, height: 800 })
 const sidebarResize = page.locator('[data-sidebar-resize]')
 await sidebarResize.press('ArrowRight')
-await page.waitForFunction(() => document.querySelector('[data-sidebar-resize]')?.getAttribute('aria-valuenow') === '262')
-check('keyboard resizing expands desktop navigation', (await page.locator('[data-harness-sidebar]').boundingBox())?.width === 262)
+await page.waitForFunction(() => document.querySelector('[data-sidebar-resize]')?.getAttribute('aria-valuenow') === '312')
+check('keyboard resizing expands desktop navigation', (await page.locator('[data-harness-sidebar]').boundingBox())?.width === 312)
 const projectGroup = page.locator(`[data-section-id="project-${workspaceId}"]`)
 const projectHeader = projectGroup.locator('[data-sidebar-section-header]')
 const groupedThread = projectGroup.locator(`a[data-sidebar-item][href="/s/${sessionId}"]`)
@@ -812,10 +817,10 @@ await page.mouse.move(resizeX, resizeY)
 await page.mouse.down()
 await page.mouse.move(resizeX + 32, resizeY, { steps: 4 })
 await page.mouse.up()
-await page.waitForFunction(() => document.querySelector('[data-sidebar-resize]')?.getAttribute('aria-valuenow') === '294')
+await page.waitForFunction(() => document.querySelector('[data-sidebar-resize]')?.getAttribute('aria-valuenow') === '344')
 await page.reload()
-await page.waitForFunction(() => document.querySelector('[data-sidebar-resize]')?.getAttribute('aria-valuenow') === '294')
-check('desktop navigation restores its dragged width after reload', (await page.locator('[data-harness-sidebar]').boundingBox())?.width === 294)
+await page.waitForFunction(() => document.querySelector('[data-sidebar-resize]')?.getAttribute('aria-valuenow') === '344')
+check('desktop navigation restores its dragged width after reload', (await page.locator('[data-harness-sidebar]').boundingBox())?.width === 344)
 const desktopNav = page.locator('[data-harness-sidebar]')
 await desktopNav.locator('[data-sidebar-close]').click()
 await desktopNav.waitFor({ state: 'hidden' })
@@ -824,7 +829,7 @@ await page.locator('[data-harness-shell][data-sidebar-collapsed="true"]').waitFo
 await page.locator('[data-sidebar-toggle]').click()
 await desktopNav.waitFor()
 check('desktop navigation collapse survives reload and reopens at the saved width',
-  (await desktopNav.boundingBox())?.width === 294)
+  (await desktopNav.boundingBox())?.width === 344)
 const desktopChanges = page.locator('[data-diff-toggle]')
 await desktopChanges.waitFor()
 await workspaceActions.click()
@@ -1217,7 +1222,7 @@ await page.waitForFunction(() => document.activeElement?.matches('[data-header-t
 check('phone Terminal opens directly and returns focus to the header', !await phoneTerminal.isVisible())
 
 // A second browser context uses real touch events and the IME edit path.
-const terminalTouchContext = await browser.newContext({ colorScheme, hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+const terminalTouchContext = await browser.newContext({ storageState: byProject, colorScheme, hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
 try {
   const touch = await terminalTouchContext.newPage()
   const terminalCloseReply = Promise.withResolvers<() => void>()
@@ -2522,7 +2527,7 @@ if (screenshotDir) {
   await settingsDialog.waitFor({ state: 'hidden', timeout: 4000 })
 }
 
-const keyboardTouchContext = await browser.newContext({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true, colorScheme, reducedMotion })
+const keyboardTouchContext = await browser.newContext({ storageState: byProject, viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true, colorScheme, reducedMotion })
 try {
   const touch = await keyboardTouchContext.newPage()
   const keyboardUrl = new URL('/settings/keybindings', baseUrl)
@@ -3289,7 +3294,7 @@ await fileTools.click()
 await projectAttachmentDraft.locator('[data-files-toggle]').click()
 await filesPane.waitFor()
 await filesPane.getByRole('button', { name: 'Close workspace files' }).click()
-const touchFilesContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme, reducedMotion })
+const touchFilesContext = await browser.newContext({ storageState: byProject, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme, reducedMotion })
 const touchFilesPage = await touchFilesContext.newPage()
 await touchFilesPage.goto(`${baseUrl}/?workspace=${workspaceId}`)
 await touchFilesPage.getByRole('button', { name: 'Workspace actions' }).tap()
@@ -3672,7 +3677,7 @@ await followUpRows.first().getByText('Follow-up fixture: revised task').waitFor(
 check('editing an item restores the pre-edit draft', await promptBox.inputValue() === 'Keep this draft in the composer.')
 await capture('follow-ups-desktop')
 
-const followUpClient = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme })
+const followUpClient = await browser.newContext({ storageState: byProject, viewport: { width: 390, height: 844 }, colorScheme })
 let routeOffline = false
 let disconnectFollowUpClient = async () => {}
 await followUpClient.routeWebSocket('**/ws', async (route) => {
@@ -3910,7 +3915,7 @@ await threadActions.getByRole('button', { name: 'Move up', exact: true }).click(
 await pinnedThreads.first().and(otherPin).waitFor()
 check('pinning and moving a thread changes durable sidebar order', true)
 
-const sidebarDropContext = await browser.newContext({ colorScheme, reducedMotion, viewport: { width: 1280, height: 800 } })
+const sidebarDropContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion, viewport: { width: 1280, height: 800 } })
 try {
   const dropPage = await sidebarDropContext.newPage()
   const sourceUrl = `${baseUrl}/s/${sessionId}`
@@ -4049,6 +4054,11 @@ try {
   await moveReview(pickShelfHeader(activeSection), 'Unpin', 'thread-shelf-unpin')
   await observeReviewIn(activeSection)
   check('unpinning by drag moves a focused link to its project on both clients', await observerRow.evaluate(row => row === document.activeElement))
+  // Threads someone put away start folded; both clients open them to watch the moves.
+  for (const client of [page, pinObserver]) {
+    for (const shelf of ['snoozed', 'settled'])
+      await client.locator(`[data-section-id^="${shelf}-"] [data-sidebar-section-header]`).first().evaluate(header => (header as HTMLElement).click())
+  }
   cmd('d_shelf_snooze', { type: 'session.organize', sessionId: steerSessionId, action: 'snooze', until: Date.now() + 3_600_000 })
   const snoozedShelf = '[data-section-id^="snoozed-"]'
   await reviewRow.and(page.locator(`${snoozedShelf} [data-sidebar-item]`)).waitFor()
@@ -4402,7 +4412,7 @@ await draftDialog.getByRole('button', { name: 'Favorites', exact: true }).click(
 check('the Favorites filter shows the starred account and model',
   await fastModel.isVisible() && await modelGrid.getByRole('button', { name: 'Provider default', exact: true }).count() === 0)
 await capture('model-favorites-desktop')
-const favoritesClient = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme, reducedMotion })
+const favoritesClient = await browser.newContext({ storageState: byProject, viewport: { width: 390, height: 844 }, colorScheme, reducedMotion })
 try {
   const phoneFavorites = await favoritesClient.newPage()
   await phoneFavorites.goto(`${baseUrl}/?workspace=${workspaceId}`)
@@ -4545,7 +4555,9 @@ check('the desktop picker opens alongside the composer without covering the side
   const sidebar = document.querySelector('[data-harness-sidebar]')?.getBoundingClientRect()
   const trigger = document.querySelector('[data-model-picker-trigger]')?.getBoundingClientRect()
   const picker = dialog.getBoundingClientRect()
-  return !!sidebar && !!trigger && picker.left >= sidebar.right && Math.abs(picker.right - trigger.right) <= 1
+  // Lined up with its button, or as far left as a wide sidebar allows.
+  return !!sidebar && !!trigger && picker.left >= sidebar.right
+    && Math.abs(picker.right - Math.max(trigger.right, sidebar.right + 8 + picker.width)) <= 1
 }))
 await capture('active-codex-model-desktop')
 await draftDialog.getByRole('button', { name: 'Done' }).click()
@@ -5152,7 +5164,7 @@ try {
   const previewAddress = browserPane.getByRole('textbox', { name: 'Preview address' })
   const activeFrame = browserPane.frameLocator('iframe:not([hidden])')
   const loopback = `127.0.0.1:${previewSite.port}`
-  const legacyAndroidPage = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme, reducedMotion })
+  const legacyAndroidPage = await browser.newPage({ storageState: byProject, viewport: { width: 390, height: 844 }, colorScheme, reducedMotion })
   try {
     await legacyAndroidPage.addInitScript(() => Object.defineProperty(globalThis, 'CraftAndroid', { value: {} }))
     let embeddedRequests = 0
@@ -5176,7 +5188,7 @@ try {
   finally {
     await legacyAndroidPage.close()
   }
-  const recordingPage = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme, reducedMotion })
+  const recordingPage = await browser.newPage({ storageState: byProject, viewport: { width: 1440, height: 900 }, colorScheme, reducedMotion })
   try {
     await recordingPage.addInitScript(() => {
       let frame = 0
@@ -5797,7 +5809,7 @@ const readsAfterClose = ledgerReads
 await page.waitForTimeout(2300)
 check('closing Changes stops Git revision checks', ledgerReads === readsAfterClose)
 if (browserName === 'webkit') {
-  const leaving = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme, reducedMotion })
+  const leaving = await browser.newPage({ storageState: byProject, viewport: { width: 1440, height: 900 }, colorScheme, reducedMotion })
   leaving.on('pageerror', error => pageErrors.push(error.message))
   const destination = new URL(ledgerPath, baseUrl)
   const diffPath = destination.pathname + '/diff'
@@ -6615,7 +6627,7 @@ await restoredSetupReplies.nth(responsesBeforeRestore).waitFor()
 await page.waitForFunction(() => document.querySelector('[data-session-state]')?.textContent === 'idle')
 await page.setViewportSize({ width: 1440, height: 900 })
 
-const settlementContext = await browser.newContext({ colorScheme, reducedMotion })
+const settlementContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const settlementPage = await settlementContext.newPage()
 settlementPage.on('pageerror', error => pageErrors.push(error.message))
 const settlementAddress = page.url()
@@ -6773,7 +6785,7 @@ const snoozeFixturePresets = harness.engine.current.settings.snoozePresets.map(p
 await harness.engine.dispatch({ id: 'snooze-editor-fixture', at: Date.now(),
   command: { type: 'settings.update', changes: { snoozePresets: snoozeFixturePresets } } })
 await page.reload()
-const snoozeObserverContext = await browser.newContext({ colorScheme, reducedMotion })
+const snoozeObserverContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const snoozeObserver = await snoozeObserverContext.newPage()
 await snoozeObserver.goto(`${baseUrl}/settings/threads`)
 const snoozePanel = page.getByRole('region', { name: 'Snooze options' })
@@ -6949,11 +6961,11 @@ await newSidebarHeader.click()
 await newSidebarLink.waitFor()
 await initialSidebarLink.focus()
 sidebarDispatch('live-sidebar-first-turn', { type: 'session.turn.start', sessionId: sidebarNewThread, text: liveSidebarPrompt })
-const workingSidebarLink = page.locator(`${watchedSidebar} [data-section-id^="working-"] a[href="/s/${sidebarNewThread}"]`)
+const workingSidebarLink = page.locator(`${newSidebarSection} a[href="/s/${sidebarNewThread}"]`)
 await workingSidebarLink.getByText(liveSidebarPrompt, { exact: true }).waitFor()
 await newPhoneLink.getByText(liveSidebarPrompt, { exact: true }).waitFor()
 check('desktop and phone receive the first prompt title and working icon without a reload',
-  await workingSidebarLink.locator('.i-hugeicons-loading-03').count() === 1
+  await workingSidebarLink.locator('.sidebar-spinner').count() === 1
   && await initialSidebarLink.evaluate(link => link === link.ownerDocument.activeElement))
 await capture('workspace-live-sidebar-working-phone', sidebarPhone)
 liveSidebarTurn.resolve()
@@ -6979,7 +6991,7 @@ await sidebarTitleInput.press('Enter')
 await newSidebarLink.getByText(renamedSidebarTitle, { exact: true }).waitFor()
 await newPhoneLink.getByText(renamedSidebarTitle, { exact: true }).waitFor()
 check('a rename from another client preserves the route, focus, and title tooltip',
-  page.url().endsWith(`/s/${sidebarAnchor}`) && await newSidebarLink.getAttribute('title') === renamedSidebarTitle
+  page.url().endsWith(`/s/${sidebarAnchor}`) && (await newSidebarLink.getAttribute('title'))?.split('\n')[0] === renamedSidebarTitle
   && await initialSidebarLink.evaluate(link => link === link.ownerDocument.activeElement))
 await capture('workspace-live-sidebar-renamed')
 for (const [width, height] of workspaceViewports) {
@@ -7025,7 +7037,7 @@ await sidebarPhone.close()
 if (harness.engine.current.settings.defaultDriver !== 'claude')
   await harness.engine.dispatch({ id: 'background-fixture-agent', at: Date.now(), command: { type: 'settings.update', changes: { defaultDriver: 'claude' } } })
 execFileSync('git', ['branch', 'background-fixture-base'], { cwd: dir })
-const backgroundContext = await browser.newContext({ colorScheme, reducedMotion })
+const backgroundContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const backgroundPage = await backgroundContext.newPage()
 backgroundPage.on('pageerror', error => pageErrors.push(error.message))
 const backgroundDraftUrl = `${baseUrl}/?workspace=${workspaceId}`
@@ -7245,7 +7257,7 @@ check('sending from a scratch thread keeps the fresh draft projectless and on th
   && harness.engine.current.sessions.get(resumedBackgroundId)?.turns.filter(turn => turn.prompt === scratchFollowUp).length === 1)
 await backgroundContext.close()
 
-const modelBatchContext = await browser.newContext({ colorScheme, reducedMotion })
+const modelBatchContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const modelBatchPage = await modelBatchContext.newPage()
 modelBatchPage.on('pageerror', error => pageErrors.push(error.message))
 const batchEditor = modelBatchPage.getByRole('textbox', { name: 'Message', exact: true })
@@ -7396,7 +7408,7 @@ await batchDialog.getByRole('button', { name: 'Provider default', exact: true })
 check('projectless drafts offer single-model sends', await batchDialog.locator('[data-compare-model]:visible').count() === 0)
 await modelBatchContext.close()
 
-const savedDraftContext = await browser.newContext({ colorScheme, reducedMotion })
+const savedDraftContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const savedDraftPage = await savedDraftContext.newPage()
 savedDraftPage.on('pageerror', error => {
   console.error('Saved draft page error at', new URL(savedDraftPage.url()).pathname, error.message)
@@ -7709,7 +7721,7 @@ check('an intentional edit can still empty a saved draft after restore', true)
 await savedDraftContext.close()
 
 
-const shareContext = await browser.newContext({ colorScheme, reducedMotion })
+const shareContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const sharePage = await shareContext.newPage()
 sharePage.on('pageerror', error => {
   console.error('Share page error at', new URL(sharePage.url()).pathname, error.message)
@@ -7870,7 +7882,7 @@ check('a missing thread has a real 404 and a route back to the workspace',
 await sharePage.waitForLoadState('networkidle')
 await shareContext.close()
 
-const cloneContext = await browser.newContext({ colorScheme, reducedMotion })
+const cloneContext = await browser.newContext({ storageState: byProject, colorScheme, reducedMotion })
 const clonePage = await cloneContext.newPage()
 clonePage.on('pageerror', error => {
   console.error('Clone page error at', new URL(clonePage.url()).pathname, error.message)

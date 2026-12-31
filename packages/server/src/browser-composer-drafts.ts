@@ -60,6 +60,8 @@ interface SidebarDraftOptions {
   discardTemplate: HTMLTemplateElement
   sectionTemplate: HTMLTemplateElement
   currentKey: string
+  /** Names of a profile's projects, by id. A view of the sidebar need not list them. */
+  projects: (profile: string) => Map<string, string>
   discard: (key: string) => void
   startProject: (id: string) => void
   open: (href: string) => void
@@ -98,7 +100,7 @@ function plainActivation(event: MouseEvent): boolean {
   return event.button === 0 && !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
 }
 
-export function watchSidebarDrafts({ root, discardTemplate, sectionTemplate, currentKey, discard, startProject, open }: SidebarDraftOptions) {
+export function watchSidebarDrafts({ root, discardTemplate, sectionTemplate, currentKey, projects: projectsOf, discard, startProject, open }: SidebarDraftOptions) {
   const document = root.ownerDocument
   const browser = document.defaultView
   const rowTemplate = sectionTemplate.content.querySelector<HTMLElement>('[data-saved-draft]')
@@ -143,13 +145,7 @@ export function watchSidebarDrafts({ root, discardTemplate, sectionTemplate, cur
     const displayed = new Set<string>()
     const viewport = panel.querySelector<HTMLElement>('.stx-sidebar-scroll')
     if (!viewport) return displayed
-    const projects = new Map<string, string>()
-    for (const link of panel.querySelectorAll<HTMLAnchorElement>('a[data-sidebar-item][href^="/?workspace="]')) {
-      const address = new URL(link.href)
-      const id = address.pathname === '/' && address.searchParams.get('workspace')
-      const title = link.closest('[data-sidebar-section]')?.querySelector('[data-sidebar-section-header]')?.textContent?.trim()
-      if (id && title) projects.set(id, title)
-    }
+    const projects = projectsOf(panel.dataset.spaceId ?? '')
     const available = drafts.filter(entry => !entry.workspace || projects.has(entry.workspace))
     const existing = viewport.querySelector<HTMLElement>(':scope > [data-saved-drafts]')
     if (!available.length) {
@@ -196,9 +192,7 @@ export function watchSidebarDrafts({ root, discardTemplate, sectionTemplate, cur
       const profile = link.closest<HTMLElement>('[data-space-id]')?.dataset.spaceId
       const address = new URL(link.href)
       const session = /^\/s\/(\d+)$/.exec(address.pathname)?.[1]
-      const project = address.pathname === '/' && address.searchParams.get('workspace')
-      const target = session ? `session:${session}` : project ? `project:${project}` : ''
-      const key = profile && target ? `${draftPrefix}${profile}:${target}` : ''
+      const key = profile && session ? `${draftPrefix}${profile}:session:${session}` : ''
       const row = link.parentElement!
       const existing = row.querySelector<HTMLButtonElement>(':scope > [data-draft-discard-row]')
       if (!key || listed.has(key) || !draftHasContent(read(storage, key))) {
@@ -207,9 +201,7 @@ export function watchSidebarDrafts({ root, discardTemplate, sectionTemplate, cur
       }
       const button = existing ?? discardTemplate.content.firstElementChild?.cloneNode(true) as HTMLButtonElement | undefined
       if (!button) continue
-      const title = project
-        ? row.closest('[data-sidebar-section]')?.querySelector('[data-sidebar-section-header]')?.textContent?.trim()
-        : link.dataset.label ?? link.textContent?.trim()
+      const title = link.dataset.label ?? link.textContent?.trim()
       button.setAttribute('aria-label', title ? `Discard draft for ${title}` : 'Discard draft')
       if (!existing) {
         button.addEventListener('click', () => {
@@ -239,7 +231,7 @@ export function watchSidebarDrafts({ root, discardTemplate, sectionTemplate, cur
       }
       return
     }
-    const link = event.target.closest<HTMLAnchorElement>(selector)
+    const link = event.target.closest<HTMLAnchorElement>(`${selector}, a[data-sidebar-section-action]`)
     if (!link) return
     const url = new URL(link.href)
     const workspace = url.pathname === '/' && url.searchParams.get('workspace')

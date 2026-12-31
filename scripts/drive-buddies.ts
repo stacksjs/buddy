@@ -246,12 +246,13 @@ try {
       }
     })
 
-    // Navigate via workspace sidebar link and verify live Urgent + Suggestions badge pills
+    // Navigate via workspace sidebar link and verify the live badge
     await page.goto(base)
     const buddiesNav = page.locator('[data-navigation-buddies]')
     await buddiesNav.waitFor({ state: 'visible' })
     await buddiesNav.locator('[data-buddies-nav-urgent]').waitFor({ state: 'visible', timeout: 5_000 })
-    await buddiesNav.locator('[data-buddies-nav-suggestions]').waitFor({ state: 'visible', timeout: 5_000 })
+    // One badge at a time: what is urgent comes first, and the name still says both.
+    await page.waitForFunction(() => /\d+ urgent, \d+ suggestions?/u.test(document.querySelector('[data-navigation-buddies]')?.getAttribute('aria-label') ?? ''), undefined, { timeout: 5_000 })
     await buddiesNav.click()
     await page.waitForURL(url => url.pathname === '/buddies')
     const root = page.locator('[data-buddies-page]')

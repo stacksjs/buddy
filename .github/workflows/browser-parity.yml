@@ -133,6 +133,8 @@ jobs:
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/composer-images
       - if: ${{ !cancelled() }}
+        run: bun --config=/dev/null scripts/drive-sidebar.ts
+      - if: ${{ !cancelled() }}
         run: bun --config=/dev/null scripts/drive-threads.ts
         env:
           HARNESS_SCREENSHOT_DIR: ${{ runner.temp }}/harness-browser-parity/threads

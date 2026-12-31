@@ -62,6 +62,7 @@ export { watchSubagentTranscript } from './packages/server/src/browser-subagent-
 export { createSessionSocket } from './packages/server/src/browser-session-socket'
 export { stageThreadFileDrop, takeThreadFileDrop } from './packages/server/src/browser-thread-file-drop'
 export { createThreadSidebar } from './packages/server/src/browser-thread-sidebar'
+export { writeSidebarPreference } from './packages/server/src/sidebar-view'
 export { createRouteThreadAttention, createThreadAttention } from './packages/server/src/browser-thread-attention'
 export { createSidebarJumpHints, planNextThread, sidebarShortcutTarget } from './packages/server/src/browser-sidebar-shortcuts'
 export { suggestNextPrompts } from './packages/server/src/prompt-suggestions'

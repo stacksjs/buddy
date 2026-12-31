@@ -14,7 +14,7 @@ import type { DesktopTailnetState } from './direct-environment'
 import type { ClaudeAccountCompaction, DriverKind, HostSettings, PermissionMode, ProfileSettings, ProjectSettings, ThreadNavigation } from '@buddy/contract'
 import { approvalOutcomeLabel, assistantCitationHref, assistantPromptText, handoffDivider, hideSecretFiles, isPermissionModeAbove, modelSelectionDrivers, modelSelectionLabel, permissionModes, splitAssistantCitations, supportsPermissionMode, terminalExcerptLabel } from '@buddy/contract'
 import type { HarnessState, SessionState } from '@buddy/engine'
-import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, isForkableResponse, isolatedRewindScope, providerConversation } from '@buddy/engine'
+import { checkpointReviewRepositories, claudeIdleCompaction, conversationRewindPoint, isForkableResponse, isolatedRewindScope, isThreadUnread, providerConversation } from '@buddy/engine'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DiffColorScheme } from './diff-colors'
@@ -23,6 +23,8 @@ import { ariaKeyshortcuts, formatChord, keybindingCommands, parseChord } from '.
 import { settingsSections } from './settings-location'
 import type { SettingsSection } from './settings-location'
 import { threadTitle } from './thread-search'
+import type { SidebarPreference } from './sidebar-view'
+import { renderedSidebar } from './sidebar-view'
 import { threadSidebarLayout } from './thread-sidebar'
 import { escapeTranscriptText, renderLinkedUserPrompt } from './transcript-markdown'
 
@@ -59,7 +61,7 @@ export interface ViewProps {
     tint?: string
     workspaces: ProjectSummary[]
     sessions: Array<{ id: number, workspaceId: number, title: string, state: string, navigation?: ThreadNavigation }>
-    sidebar: ReturnType<typeof threadSidebarLayout>
+    sidebar: ReturnType<typeof renderedSidebar>
   }>
   activeProfile: string
   /** The address names a profile or thread, so the sidebar opens there rather than where it was left. */
@@ -103,6 +105,7 @@ export interface ViewProps {
   dictationAllowed?: boolean
   settingsSection: SettingsSection | null
   diffColorScheme: DiffColorScheme
+  sidebarPreference: SidebarPreference
   settingsSections: typeof settingsSections
   /**
    * Host settings, rendered rather than read from the browser store: they
@@ -230,6 +233,7 @@ export function viewProps(state: HarnessState, options: {
   workflowOrigin?: { title: string, step: string, href: string } | null
   settingsSection?: SettingsSection
   diffColorScheme?: DiffColorScheme
+  sidebar?: SidebarPreference
 }): ViewProps {
   const active = options.sessionId ? state.sessions.get(options.sessionId) : undefined
   const activeWorkspace = active && state.workspaces.get(active.workspaceId)
@@ -250,6 +254,7 @@ export function viewProps(state: HarnessState, options: {
 
   const profileList = [...state.profiles.values()]
   const selectedProfileId = requestedWorkspace?.profileId ?? options.profileId ?? activeWorkspace?.profileId ?? profileList[0]?.id
+  const sidebarPreference = options.sidebar ?? { view: 'inbox', toggled: [] }
   const activeSpaceIndex = Math.max(0, profileList.findIndex(p => p.id === selectedProfileId))
 
   const profiles = profileList.map((profile, index) => {
@@ -287,7 +292,7 @@ export function viewProps(state: HarnessState, options: {
       sessions,
       // Spaces more than one swipe away render empty deferred shells and load on
       // navigation, so skip building their sidebar sections on every SSR pass.
-      sidebar: deferred ? [] : threadSidebarLayout(profile.id, workspaces, profileSessions),
+      sidebar: deferred ? [] : renderedSidebar(threadSidebarLayout(profile.id, workspaces, profileSessions), sidebarPreference),
     }
   })
 
@@ -351,6 +356,7 @@ export function viewProps(state: HarnessState, options: {
     dictationAllowed: options.dictationAllowed !== false,
     settingsSection: options.settingsSection ?? null,
     diffColorScheme: options.diffColorScheme ?? 'red-green',
+    sidebarPreference,
     settingsSections,
     hostSettings: { ...state.settings },
     modelSelectionDrivers,
@@ -425,6 +431,7 @@ export function viewProps(state: HarnessState, options: {
           contextUsage: activeContextUsage(active),
           idleCompaction: claudeIdleCompaction(active, Date.now()),
           lastSeq: active.lastSeq,
+          unread: isThreadUnread(active),
           // For the terminal: a shell opens in the session's workspace, and
           // the island should not have to reverse-engineer it from the DOM.
           workspaceId: active.workspaceId,

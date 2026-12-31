@@ -113,6 +113,7 @@ import { renderSubagentAnswers, subagentTranscript } from './subagent-transcript
 import type { HistoryProvider, NativeUsageFeed } from './native-usage'
 import { NativeUsageHistory } from './native-usage'
 import { recentSearchThreads, searchThreadMentions, searchThreads, threadSearchPickQuery } from './thread-search'
+import { sidebarPreferenceFromCookie } from './sidebar-view'
 import { renderSharedMessages, SHARED_THREAD_HOURS, SHARED_THREAD_PATH, sharedThreadView } from './shared-threads'
 import { exportThread, renderThreadMarkdown, safeExportFilename } from './thread-export'
 import { ThreadSearchHistory } from './thread-search-history'
@@ -2356,7 +2357,9 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         || event.payload.type === 'session.fork-finished' || event.payload.type === 'session.fork-portable' || event.payload.type === 'session.fork-failed'
         || event.payload.type === 'session.failed' || event.payload.type === 'session.stopped'
         || event.payload.type === 'approval.requested' || event.payload.type === 'approval.resolved'
-        || event.payload.type === 'input.requested' || event.payload.type === 'input.resolved') {
+        || event.payload.type === 'input.requested' || event.payload.type === 'input.resolved'
+        || event.payload.type === 'session.issue-link-changed' || event.payload.type === 'session.pull-request-linked'
+        || event.payload.type === 'session.worktree-reserved') {
         const session = engine.current.sessions.get(event.sessionId)
         const profile = session && engine.current.workspaces.get(session.workspaceId)?.profileId
         if (profile !== undefined) changedProfiles.add(profile)
@@ -5129,6 +5132,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
           promptLinkProfile: sharedDraft ? Number(workspaceUrl.searchParams.get('profile')) || undefined : undefined,
           settingsSection: settings ?? undefined,
           diffColorScheme: diffColorSchemeFromCookie(request.headers.get('cookie')),
+          sidebar: sidebarPreferenceFromCookie(request.headers.get('cookie')),
           serverUrl: `${url.protocol === 'https:' ? 'wss' : 'ws'}://${url.host}/ws`,
           ...browser,
           remoteEnabled: access !== null,

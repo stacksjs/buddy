@@ -73,6 +73,9 @@
       <button type="button" data-thread-action :hidden="threadNavigation().pinnedOrder == null || Boolean(threadNavigation().snoozedUntil)" @click="organizeThread('move-pin', { direction: 'down' })" :disabled="threadActionBusy()">
         <span class="i-hugeicons-arrow-down-01" aria-hidden="true"></span>Move down
       </button>
+      <button type="button" data-thread-action hidden :hidden="threadUnread() || uiBusy() || (threadNavigation().readTurnId == null && !lastTurnId)" @click="organizeThread('unread')" :disabled="threadActionBusy()">
+        <span class="i-hugeicons-mail-01" aria-hidden="true"></span>Mark as unread
+      </button>
       <button type="button" data-thread-action :hidden="Boolean(threadNavigation().settledAt)" @click="organizeThread('settle')" :disabled="threadActionBusy() || uiBusy()">
         <span class="i-hugeicons-checkmark-circle-02" aria-hidden="true"></span>Settle thread
       </button>

@@ -1,11 +1,11 @@
 import type { ThreadDrop } from '@buddy/contract'
-import type { threadSidebarLayout } from './thread-sidebar'
+import type { SidebarPreference, SidebarView, SidebarViewSection } from './sidebar-view'
+import type { ThreadSidebarLayout, ThreadSidebarRow } from './thread-sidebar'
+import { isSectionCollapsed, shortAge, sidebarProjects, sidebarSections, threadRowLook, writeSidebarPreference } from './sidebar-view'
 
 const sectionSelector = '[data-sidebar-section], [data-arrangement-section]'
 const threadRowSelector = '[data-sidebar-row]:has(a[data-sidebar-item][href^="/s/"])'
 const targetRowSelector = `${threadRowSelector}, [data-arrangement-row]`
-const threadIcons = ['i-hugeicons-message-01', 'i-hugeicons-loading-03', 'i-hugeicons-help-circle', 'i-hugeicons-alert-02']
-type ThreadLayout = ReturnType<typeof threadSidebarLayout>
 
 interface SidebarDrop {
   marker: HTMLElement
@@ -27,20 +27,25 @@ interface SidebarDrag {
 
 interface ThreadSidebarOptions {
   root: HTMLElement
+  preference: SidebarPreference
   arrangement?: HTMLDialogElement | null
-  onLayout?: (profileId: number, layout: ThreadLayout) => void
+  onLayout?: (profileId: number, layout: ThreadSidebarLayout) => void
   save: (sessionId: number, intent: ThreadDrop, fromArrangement: boolean) => Promise<void>
   rename: (sessionId: number, title: string) => Promise<void>
   attach: (sessionId: number, href: string, files: File[]) => Promise<void>
+  /** Someone asked for every thread in a section to count as read. */
+  markRead: (sessionIds: number[]) => Promise<void>
 }
 
 /** Reconcile the host snapshot using the stx-rendered sidebar controls. */
-export function createThreadSidebar({ root, arrangement, onLayout, save, rename, attach }: ThreadSidebarOptions) {
+export function createThreadSidebar({ root, preference, arrangement, onLayout, save, rename, attach, markRead }: ThreadSidebarOptions) {
   const document = root.ownerDocument
   const listeners = new AbortController()
   const options = { signal: listeners.signal }
   const rowTemplate = root.querySelector<HTMLTemplateElement>('template[data-live-sidebar-row]')?.content.querySelector('[data-sidebar-row]')
-  const projectTemplate = root.querySelector<HTMLTemplateElement>('template[data-live-sidebar-project]')?.content.querySelector('[data-sidebar-section]')
+  const sectionTemplate = (kind: string) => root.querySelector<HTMLTemplateElement>(`template[data-live-sidebar-${kind}]`)?.content.querySelector('[data-sidebar-section]')
+  const projectTemplate = sectionTemplate('project')
+  const shelfTemplate = sectionTemplate('shelf')
   const renameTemplate = root.querySelector<HTMLTemplateElement>('template[data-live-sidebar-rename]')?.content.querySelector('input')
   let editing: { row: HTMLElement, link: HTMLAnchorElement, input: HTMLInputElement, originalTitle: string } | undefined
   let reconciling = false
@@ -49,7 +54,9 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
   let suppressClick = false
   let saving = false
   let scrollFrame = 0
-  let latestLayout: ThreadLayout | undefined
+  let { view } = preference
+  const toggled = new Set(preference.toggled)
+  const layouts = new Map<number, ThreadSidebarLayout>()
   const preview = arrangement?.querySelector<HTMLElement>('[data-arrangement-preview]')
   const previewTitle = preview?.querySelector('[data-arrangement-preview-title]')
   const previewAction = preview?.querySelector('[data-arrangement-preview-action]')
@@ -155,12 +162,14 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
     const id = section.dataset.sectionId ?? ''
     const origin = current.section.dataset.sectionId ?? ''
     const destination = id.startsWith('pinned-') ? 'pinned' : id.startsWith('settled-') ? 'settled'
-      : id === current.row.dataset.threadActiveSection ? 'active' : undefined
-    if (!destination || (destination === 'settled' && current.section === section)) return
+      : id === current.row.dataset.threadActiveSection || /^(?:needs|done|read)-/u.test(id) ? 'active' : undefined
+    // The inbox sorts itself, so the only thing to drop there is a thread that was put away.
+    const isSorted = /^(?:needs|done|read)-/u.test(id)
+    if (!destination || (destination === 'settled' && current.section === section) || (isSorted && !/^(?:pinned|snoozed|settled)-/u.test(origin))) return
     if (current.row.hasAttribute('data-arrangement-row') && current.row.dataset[destination === 'settled' ? 'canSettle' : destination === 'pinned' ? 'canPin' : 'canActivate'] === 'false') return
     const hitRow = hit?.closest<HTMLElement>(targetRowSelector)
     if (hitRow === current.row) return
-    const marker = destination !== 'settled' && hitRow ? hitRow
+    const marker = destination !== 'settled' && !isSorted && hitRow ? hitRow
       : section.querySelector<HTMLElement>('[data-sidebar-section-header], [data-arrangement-header]:not([hidden])')
     if (!marker) return
     const action = current.section === section ? '' : destination === 'pinned' ? 'Pin' : destination === 'settled' ? 'Settle'
@@ -183,7 +192,7 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
       const row = grip?.closest<HTMLElement>(targetRowSelector)
       const section = row?.closest<HTMLElement>(sectionSelector)
       const panel = section?.closest<HTMLElement>('[data-thread-order-ready]')
-      if (!grip || !row || !section || !panel || !row.dataset.threadActiveSection || section.dataset.sectionId?.startsWith('working-')) return
+      if (!grip || !row || !section || !panel || !row.dataset.threadActiveSection || row.hasAttribute('data-thread-working')) return
       grip.setPointerCapture(event.pointerId)
       drag = { pointerId: event.pointerId, grip, row, section, panel, viewport: panel.querySelector('.stx-sidebar-scroll, [data-arrangement-scroll]'), x: event.clientX, y: event.clientY, started: false }
     }, options)
@@ -274,17 +283,65 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
     input.select()
   }, options)
 
-  function createProjectSection(summary: ThreadLayout[number]): HTMLElement | undefined {
-    if (!('workspaceId' in summary) || !summary.workspaceId || !projectTemplate) return
-    const section = projectTemplate.cloneNode(true) as HTMLElement
+  function createSection(summary: SidebarViewSection): HTMLElement | undefined {
+    const section = (summary.workspaceId ? projectTemplate : shelfTemplate)?.cloneNode(true) as HTMLElement | undefined
+    if (!section) return
     section.dataset.sectionId = summary.id
-    const compose = section.querySelector<HTMLElement>('[data-sidebar-row]')
-    if (compose) compose.dataset.itemId = `compose-${summary.workspaceId}`
-    compose?.querySelector('a[data-sidebar-item]')?.setAttribute('href', `/?workspace=${summary.workspaceId}`)
+    section.querySelector('[role="group"]')?.replaceChildren()
+    const isExpanded = String(!isSectionCollapsed(summary.id, [...toggled]))
+    section.dataset.expanded = isExpanded
+    section.querySelector('[data-sidebar-section-header]')?.setAttribute('aria-expanded', isExpanded)
+    const icon = section.querySelector<HTMLElement>('[data-sidebar-section-icon]')
+    if (icon && summary.iconColor) icon.style.color = summary.iconColor
+    const action = section.querySelector<HTMLElement>('[data-sidebar-section-action]')
+    if (!summary.action) action?.remove()
+    else if (summary.action.href) action?.setAttribute('href', summary.action.href)
     return section
   }
 
-  function updateThreadRow(existing: HTMLElement | undefined, item: ThreadLayout[number]['rows'][number]): HTMLElement | undefined {
+  function setText(element: Element | null | undefined, text: string): void {
+    if (element && element.textContent !== text) element.textContent = text
+  }
+
+  function setIcon(element: Element, icon: string): void {
+    if (element.classList.contains(icon)) return
+    element.classList.remove(...Array.from(element.classList).filter(name => name.startsWith('i-') || name === 'sidebar-spinner'))
+    element.classList.add(icon)
+  }
+
+  /** The marks before or after a title. Each keeps its element while its kind stays, so a spinner is not restarted. */
+  function updateGlyphs(link: HTMLElement, side: 'before' | 'after', glyphs: ReturnType<typeof threadRowLook>['after']): void {
+    let holder = link.querySelector<HTMLElement>(`[data-sidebar-glyphs="${side}"]`)
+    if (!glyphs.length) {
+      holder?.remove()
+      return
+    }
+    if (!holder) {
+      holder = document.createElement('span')
+      holder.dataset.sidebarGlyphs = side
+      holder.className = 'flex shrink-0 items-center gap-[6px]'
+      holder.setAttribute('aria-hidden', 'true')
+      link.querySelector('[data-sidebar-label]')?.[side](holder)
+    }
+    const existing = new Map(Array.from(holder.querySelectorAll<HTMLElement>('[data-sidebar-glyph]'), glyph => [glyph.dataset.sidebarGlyph, glyph]))
+    let next = holder.firstElementChild
+    for (const { id, icon, text = '', color = '', label = '' } of glyphs) {
+      const glyph = existing.get(id) ?? document.createElement('span')
+      if (!existing.delete(id)) {
+        glyph.dataset.sidebarGlyph = id
+        glyph.className = icon ? 'h-[14px] w-[14px] shrink-0' : 'shrink-0 tabular-nums'
+      }
+      if (icon) setIcon(glyph, icon)
+      setText(glyph, text)
+      if (glyph.style.color !== color) glyph.style.color = color
+      if (glyph.title !== label) glyph.title = label
+      if (glyph === next) next = next.nextElementSibling
+      else holder.insertBefore(glyph, next)
+    }
+    for (const glyph of existing.values()) glyph.remove()
+  }
+
+  function updateThreadRow(existing: HTMLElement | undefined, item: ThreadSidebarRow, look: ReturnType<typeof threadRowLook>): HTMLElement | undefined {
     const row = existing ?? rowTemplate?.cloneNode(true) as HTMLElement | undefined
     if (!row) return
     const link = row.querySelector<HTMLAnchorElement>('a[data-sidebar-item]')
@@ -294,25 +351,28 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
       link.setAttribute('href', `/s/${item.id}`)
     }
     row.dataset.threadActiveSection = item.activeSection
-    if (link.dataset.label !== item.title) {
-      link.dataset.label = item.title
-      // Buddy thread rows have no badge after the label.
-      const label = link.lastElementChild
-      if (label) label.textContent = item.title
-    }
-    const title = item.status ? item.title + ' (' + item.status + ')' : item.title
+    row.toggleAttribute('data-thread-working', item.attention === 'working')
+    if (link.dataset.label !== item.title) link.dataset.label = item.title
+    const label = link.querySelector('[data-sidebar-label]')
+    setText(label, item.title)
+    label?.classList.toggle('font-semibold', look.unread)
+    if (look.unread) link.dataset.unread = 'true'
+    else delete link.dataset.unread
+    const title = `${item.title}\n${look.description}`
     if (link.title !== title) link.title = title
-    if (item.status) link.setAttribute('aria-description', item.status)
-    else link.removeAttribute('aria-description')
-    const icon = link.querySelector('[data-sidebar-icon]')
-    if (icon && item.icon && !icon.classList.contains(item.icon)) {
-      icon.classList.remove(...threadIcons)
-      icon.classList.add(item.icon)
+    if (link.getAttribute('aria-description') !== look.description) link.setAttribute('aria-description', look.description)
+    const icon = link.querySelector<HTMLElement>('[data-sidebar-icon]')
+    if (icon) {
+      setIcon(icon, look.icon)
+      if (look.iconColor) icon.style.setProperty('--stx-sidebar-icon', look.iconColor)
+      else icon.style.removeProperty('--stx-sidebar-icon')
     }
+    updateGlyphs(link, 'before', look.before)
+    updateGlyphs(link, 'after', look.after)
     return row
   }
 
-  function applyOrder(panel: HTMLElement, layout: ThreadLayout): void {
+  function applyOrder(panel: HTMLElement, layout: ThreadSidebarLayout): void {
     const focus = document.activeElement instanceof HTMLElement && panel.contains(document.activeElement) ? document.activeElement : null
     const focusSection = focus?.closest(sectionSelector)
     const viewport = panel.querySelector('.stx-sidebar-scroll')
@@ -321,9 +381,11 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
     const sections = new Map(Array.from(panel.querySelectorAll<HTMLElement>(sectionSelector), section => [section.dataset.sectionId, section]))
     const rows = new Map(Array.from(panel.querySelectorAll<HTMLElement>(threadRowSelector), row => [Number(row.dataset.itemId), row]))
 
+    const projects = sidebarProjects(layout)
+    const now = Date.now()
     let nextSection = viewport.querySelector('[data-sidebar-section]')
-    for (const summary of layout) {
-      const section = sections.get(summary.id) ?? createProjectSection(summary)
+    for (const summary of sidebarSections(layout, view)) {
+      const section = sections.get(summary.id) ?? createSection(summary)
       const group = section?.querySelector<HTMLElement>(':scope > [role="group"]')
       if (!section || !group) continue
       sections.delete(summary.id)
@@ -334,12 +396,17 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
       nextSection = section.nextElementSibling
       const collapsed = section.dataset.expanded === 'false'
       group.toggleAttribute('data-pin-order-ready', summary.id.startsWith('pinned-'))
-      const label = section.querySelector('[data-sidebar-section-header] > span')
-      if (label && label.textContent !== summary.label) label.textContent = summary.label
+      setText(section.querySelector('[data-sidebar-section-label]'), summary.label)
+      setText(section.querySelector('[data-sidebar-section-count]'), String(summary.rows.length))
+      const action = section.querySelector<HTMLElement>('[data-sidebar-section-action]')
+      if (action && summary.action && action.title !== summary.action.label) {
+        action.title = summary.action.label
+        action.setAttribute('aria-label', summary.action.label)
+      }
       if (group.getAttribute('aria-label') !== summary.label) group.setAttribute('aria-label', summary.label)
       let next = group.querySelector(threadRowSelector)
       for (const item of summary.rows) {
-        const row = updateThreadRow(rows.get(item.id), item)
+        const row = updateThreadRow(rows.get(item.id), item, threadRowLook(item, view, projects.get(item.activeSection), now))
         if (!row) continue
         rows.delete(item.id)
         if (row !== next) {
@@ -373,21 +440,62 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
     panel.setAttribute('data-thread-order-ready', '')
   }
 
+  function draw(profileId: number, layout: ThreadSidebarLayout): void {
+    const panel = root.querySelector<HTMLElement>(`[data-space-id="${profileId}"]:not([data-space-deferred])`)
+    if (!panel) return
+    reconciling = true
+    try { applyOrder(panel, layout) }
+    finally { reconciling = false }
+  }
+
+  root.addEventListener('click', (event) => {
+    const action = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-sidebar-section-action="read-all"]')
+    if (!action) return
+    const ids = Array.from(action.closest(sectionSelector)?.querySelectorAll<HTMLElement>(threadRowSelector) ?? [], row => Number(row.dataset.itemId))
+    action.disabled = true
+    void markRead(ids).finally(() => { action.disabled = false })
+  }, options)
+
+  const collapsing = new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      if (!(target instanceof HTMLElement) || !target.matches('[data-sidebar-section]') || !target.dataset.sectionId) continue
+      const id = target.dataset.sectionId
+      if (isSectionCollapsed(id, []) === (target.dataset.expanded === 'false')) toggled.delete(id)
+      else toggled.add(id)
+    }
+    writeSidebarPreference(document, { view, toggled: [...toggled] })
+  })
+  collapsing.observe(root, { subtree: true, attributes: true, attributeFilter: ['data-expanded'] })
+
+  const ages = setInterval(() => {
+    for (const [profileId, layout] of layouts) {
+      const rows = new Map(layout.flatMap(section => section.rows).map(row => [String(row.id), row.at]))
+      for (const age of root.querySelectorAll(`[data-space-id="${profileId}"] [data-sidebar-glyph="age"]`)) {
+        const at = rows.get(age.closest<HTMLElement>('[data-sidebar-row]')?.dataset.itemId ?? '')
+        if (at) setText(age, shortAge(at, Date.now()))
+      }
+    }
+  }, 30_000)
+
   return {
     receive(frame: unknown): boolean {
-      const order = frame as { t?: string, profileId?: number, sections?: ThreadLayout } | null
+      const order = frame as { t?: string, profileId?: number, sections?: ThreadSidebarLayout } | null
       if (order?.t !== 'sidebar-order') return false
       if (!Number.isSafeInteger(order.profileId) || !Array.isArray(order.sections)) return true
-      const panel = root.querySelector<HTMLElement>(`[data-space-id="${order.profileId}"]:not([data-space-deferred])`)
-      if (panel) {
-        reconciling = true
-        try { applyOrder(panel, order.sections) }
-        finally { reconciling = false }
-      }
-      if (drag && drag.panel === arrangement && JSON.stringify(latestLayout) !== JSON.stringify(order.sections)) cancel()
-      latestLayout = order.sections
-      onLayout?.(order.profileId!, order.sections)
+      const profileId = order.profileId!
+      const isChanged = JSON.stringify(layouts.get(profileId)) !== JSON.stringify(order.sections)
+      draw(profileId, order.sections)
+      if (drag && drag.panel === arrangement && isChanged) cancel()
+      layouts.set(profileId, order.sections)
+      onLayout?.(profileId, order.sections)
       return true
+    },
+    setView(next: SidebarView) {
+      if (next === view) return
+      cancel()
+      view = next
+      writeSidebarPreference(document, { view, toggled: [...toggled] })
+      for (const [profileId, layout] of layouts) draw(profileId, layout)
     },
     cancelArrangement() {
       if (drag && drag.panel === arrangement) cancel()
@@ -396,6 +504,8 @@ export function createThreadSidebar({ root, arrangement, onLayout, save, rename,
       cancel()
       finishRename(false)
       markFileTarget()
+      clearInterval(ages)
+      collapsing.disconnect()
       listeners.abort()
     },
   }
