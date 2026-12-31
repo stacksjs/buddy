@@ -68,5 +68,5 @@ useEventListener('pageshow', (event) => {
 </script>
 
 <div data-route-attention-anchor>
-  @include('./harness-thread-notice')
+  @include('./buddy-thread-notice')
 </div>

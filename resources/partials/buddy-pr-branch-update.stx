@@ -2,7 +2,7 @@
 @if(!lifecyclePending && selected.lifecycle.branchUpdate.canUpdate)
   <button type="button" popovertarget="pr-branch-update" data-pr-button data-pr-branch-update-trigger>Update branch</button>
   <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-branch-update-title" id="pr-branch-update" data-pr-branch-update-panel data-pr-lifecycle-panel popover>
-    @include('./harness-pr-lifecycle-fields')
+    @include('./buddy-pr-lifecycle-fields')
     <p id="pr-branch-update-title"><strong>Update pull request branch</strong></p>
     <dl data-pr-branch-update-target>
       <div><dt>Base</dt><dd><code>{{ selected.baseRef }}</code></dd></div>

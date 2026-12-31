@@ -43,7 +43,7 @@
     </template>
   </div>
   <div data-arrangement-undo>
-    @include('./harness-thread-undo')
+    @include('./buddy-thread-undo')
   </div>
   <div data-arrangement-preview hidden aria-hidden="true">
     <span data-arrangement-preview-title class="truncate"></span>

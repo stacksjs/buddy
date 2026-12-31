@@ -32,7 +32,7 @@
         </button>
         <div id="pr-lifecycle-menu" data-pr-lifecycle-menu data-pr-lifecycle-panel popover>
           <form method="post" action="{{ lifecycleEndpoint }}" aria-label="Update pull request">
-            @include('./harness-pr-lifecycle-fields')
+            @include('./buddy-pr-lifecycle-fields')
             @foreach(selected.lifecycle.actions as item)
               @if(item.action === 'close')
                 <button type="button" popovertarget="pr-close-confirmation" data-pr-lifecycle-action data-pr-close-trigger>{{ item.label }}</button>
@@ -50,7 +50,7 @@
             <dialog id="pr-delete-branch-dialog" data-pr-delete-branch-dialog ref="deleteBranchDialog" aria-labelledby="pr-delete-branch-title"
               aria-describedby="pr-delete-branch-description">
               <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-delete-branch-title">
-                @include('./harness-pr-lifecycle-fields')
+                @include('./buddy-pr-lifecycle-fields')
                 <input type="hidden" name="sourceBranch" value="{{ selected.lifecycle.branchToDelete.name }}">
                 <input type="hidden" name="sourceRepositoryId" value="{{ selected.lifecycle.branchToDelete.repositoryId }}">
                 <h3 id="pr-delete-branch-title">Delete remote branch?</h3>
@@ -66,7 +66,7 @@
       @endif
       @if(selected.lifecycle.actions.some(item => item.action === 'close'))
         <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-close-title" id="pr-close-confirmation" data-pr-close-confirmation data-pr-lifecycle-panel popover>
-          @include('./harness-pr-lifecycle-fields')
+          @include('./buddy-pr-lifecycle-fields')
           <p id="pr-close-title">Close this pull request on {{ forge }}?</p>
           <div data-pr-review-actions>
             <button type="button" popovertarget="pr-close-confirmation" popovertargetaction="hide" data-pr-button>Cancel</button>
@@ -76,7 +76,7 @@
       @endif
       @if(selected.lifecycle.actions.some(item => item.action === 'revert'))
         <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-revert-title" id="pr-revert-confirmation" data-pr-revert-confirmation data-pr-lifecycle-panel popover>
-          @include('./harness-pr-lifecycle-fields')
+          @include('./buddy-pr-lifecycle-fields')
           <p id="pr-revert-title"><strong>Open a revert pull request?</strong></p>
           <p>GitHub will open a pull request against <code>{{ selected.baseRef }}</code> to reverse #{{ selected.number }}.</p>
           <div data-pr-review-actions>
@@ -87,7 +87,7 @@
       @endif
       @if(selected.lifecycle.mergeAction)
         <form method="post" action="{{ lifecycleEndpoint }}" aria-labelledby="pr-merge-title" id="pr-merge-confirmation" data-pr-merge-confirmation data-pr-lifecycle-panel popover>
-          @include('./harness-pr-lifecycle-fields')
+          @include('./buddy-pr-lifecycle-fields')
           <p id="pr-merge-title"><strong>{{ selected.lifecycle.mergeAction.label }}</strong></p>
           <p data-pr-merge-target>Base <code>{{ selected.baseRef }}</code><span>Head <code title="{{ selected.head }}">{{ headLabel }}</code></span></p>
           @if(selected.lifecycle.mergeAction.chooseMethod)
