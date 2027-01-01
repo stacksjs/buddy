@@ -726,7 +726,8 @@ export function inspectBuddyGitWorkspace(
   const app = (remote.ok && extractRepoNameFromRemote(remote.stdout)) || fallbackApp
   const branch = branchRes.stdout && branchRes.stdout !== 'HEAD' ? branchRes.stdout : undefined
 
-  const since = `${localDateKey(now.getTime())} 00:00:00`
+  // With its offset: git reads a bare date in a time zone of its own.
+  const since = localDayBoundsIso(now.getTime()).from
   const todayRes = runGit(
     ['log', `--since=${since}`, '--format=%h%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%B%x1e'],
     effectiveDir,
