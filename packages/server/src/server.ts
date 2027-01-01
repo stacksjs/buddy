@@ -2238,8 +2238,10 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
    */
   let stateRev = 0
   let licenseCatalog: ReturnType<typeof readLicenseCatalog> | undefined
-  const renderCache = new Map<string, string>()
-  const pendingRenders = new Map<string, Promise<string | null>>()
+  // As sent: a thread's page is most of a megabyte to encode for every visit.
+  const renderCache = new Map<string, Uint8Array<ArrayBuffer>>()
+  const pageEncoder = new TextEncoder()
+  const pendingRenders = new Map<string, Promise<Uint8Array<ArrayBuffer> | null>>()
   const RENDER_CACHE_CAP = 16
 
   function invalidateRenders(): void {
@@ -5161,7 +5163,7 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         // Extra query parameters and different spellings of the same inputs
         // must not make the renderer build another copy of the page.
         const cacheKey = JSON.stringify(viewOptions)
-        const respond = (html: string, cache: 'hit' | 'miss' | 'coalesced') => new Response(html, {
+        const respond = (page: Uint8Array<ArrayBuffer>, cache: 'hit' | 'miss' | 'coalesced') => new Response(page, {
           status: missingThread ? 404 : 200,
           headers: { ...pageHeaders, 'x-render-cache': cache },
         })
@@ -5172,26 +5174,26 @@ async function startHost(options: ServeOptions, claim: (databasePath: string) =>
         let render = pending
         if (!render) {
           const revision = stateRev
-          render = renderHarnessView(viewProps(engine.current, viewOptions))
+          render = renderHarnessView(viewProps(engine.current, viewOptions)).then(html => html === null ? null : pageEncoder.encode(html))
           if (!shared) {
-            render = render.then((html) => {
-              if (html !== null && revision === stateRev) {
-                renderCache.set(cacheKey, html)
+            render = render.then((page) => {
+              if (page !== null && revision === stateRev) {
+                renderCache.set(cacheKey, page)
                 if (renderCache.size > RENDER_CACHE_CAP) {
                   const oldest = renderCache.keys().next().value
                   if (oldest !== undefined) renderCache.delete(oldest)
                 }
               }
-              return html
+              return page
             }).finally(() => {
               if (revision === stateRev) pendingRenders.delete(cacheKey)
             })
             pendingRenders.set(cacheKey, render)
           }
         }
-        return render.then((html) => {
-          if (html === null) return new Response('view not found', { status: 404 })
-          return respond(html, pending ? 'coalesced' : 'miss')
+        return render.then((page) => {
+          if (page === null) return new Response('view not found', { status: 404 })
+          return respond(page, pending ? 'coalesced' : 'miss')
         }).catch((error: unknown) => {
           // A template error must not take the socket down with it.
           const message = error instanceof Error ? error.message : String(error)
