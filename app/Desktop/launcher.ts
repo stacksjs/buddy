@@ -4,13 +4,14 @@ import process from 'node:process'
 import { migrateCompiledDatabase } from '@stacksjs/database/compiled-migrations'
 import { logToFileWhenDetached } from '@stacksjs/desktop-build/agent-launcher'
 import { applyWidenedPath, desktopAppPaths, pickAgentPort } from '@stacksjs/desktop-build/webview-agent'
+import { installPreparedPages, pageStateDirectory } from '@buddy/server/prepared-pages'
 import { joinPaths, loginShellPath } from './shell-path'
 
 /**
  * The executable inside Buddy.app.
  *
  * It prepares what a checkout already has: a data folder, a migrated
- * database, and the PATH a terminal would have, so agent CLIs are found. Then
+ * database, compiled pages, and the PATH a terminal would have, so agent CLIs are found. Then
  * it runs the same code from Resources/app. The executable is a compiled Bun
  * binary, so it also serves as that code's runtime, through Resources/bun.
  */
@@ -45,6 +46,10 @@ async function start(): Promise<number> {
     databasePath, migrations, backupDir: join(dataDir, 'database/backups'),
   })
   if (applied.length) console.log(`Applied ${applied.length} database change(s).${backup ? ` The previous database is at ${backup}.` : ''}`)
+
+  // Without them the app compiles the pages itself, only later.
+  try { installPreparedPages(join(app, 'storage/pages'), pageStateDirectory(dataDir)) }
+  catch (error) { console.error('The prepared pages could not be copied:', error) }
 
   // The same port each time, because the window keeps drafts per address.
   const port = String(pickAgentPort({ port: Number(process.env.BUDDY_PORT || process.env.HARNESS_PORT) || undefined, portFile: join(dataDir, 'host.port') }))

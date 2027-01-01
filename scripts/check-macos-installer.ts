@@ -110,6 +110,10 @@ try {
   }
   if (!scripts.size) throw new Error('The app\'s pages load no scripts.')
   await Promise.all([...scripts].map(load))
+  // The build compiled the workspace page. Compiling it again here would mean the app cannot use that copy.
+  const plansIn = (folder: string) => readdirSync(join(folder, 'page-plans')).filter(name => name.endsWith('.json')).sort().join()
+  const shipped = plansIn(join(app, 'Contents/Resources/app/storage/pages'))
+  if (plansIn(join(home, 'Library/Application Support/Buddy/storage/framework/stx')) !== shipped) throw new Error('The app compiled its pages again instead of using the ones it came with.')
   const complaints = logs().flatMap(({ text }) => text.split('\n')).filter(line => /\[stx[^\]]*\] error|File not found/i.test(line))
   if (complaints.length) throw new Error(`The app could not build its pages:\n${complaints.join('\n').slice(0, 2000)}`)
 

@@ -9,7 +9,9 @@
     "./app-root": "./src/app-root.ts",
     "./app-update": "./src/app-update.ts",
     "./buddy-command": "./src/buddy-command.ts",
-    "./direct-environment": "./src/direct-environment.ts"
+    "./direct-environment": "./src/direct-environment.ts",
+    "./prepared-pages": "./src/prepared-pages.ts",
+    "./views": "./src/views.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.122.0",

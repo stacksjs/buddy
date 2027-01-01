@@ -206,7 +206,7 @@ for (const directory of found) {
 
 const bundle = join(app, 'packages/server/bundle')
 const built = await Bun.build({
-  entrypoints: ['app/Desktop/main.ts', 'app/Desktop/buddy.ts', 'packages/drivers/src/claude-history-worker.ts', 'packages/drivers/src/chatgpt/token-helper.ts']
+  entrypoints: ['app/Desktop/main.ts', 'app/Desktop/buddy.ts', 'app/Desktop/prepare-pages.ts', 'packages/drivers/src/claude-history-worker.ts', 'packages/drivers/src/chatgpt/token-helper.ts']
     .map(path => join(root, path)),
   outdir: bundle,
   target: 'bun',
@@ -235,6 +235,18 @@ for (const [name, contents] of [[CLIENT_CODEC, await bundleClientCodec()], [HIGH
   if (!contents) throw new Error(`${name} could not be built.`)
   writeFileSync(join(bundle, name), contents)
 }
+
+// The first page a new install opens is as quick as the ones after it. The home
+// and data folders are scratch ones, so nothing of this computer gets into a page.
+const pages = join(output, 'pages')
+const { PATH = '', TMPDIR = '' } = process.env
+mkdirSync(pages, { recursive: true })
+const prepared = Bun.spawnSync([process.execPath, '--config=/dev/null', '--no-env-file', join(bundle, 'prepare-pages.js'), join(app, 'storage/pages')], {
+  cwd: app, env: { HOME: pages, PATH, TMPDIR, BUDDY_DATA_DIR: pages, HARNESS_DATA_DIR: pages }, stderr: 'pipe',
+})
+if (prepared.exitCode !== 0) throw new Error(`The app's pages could not be compiled:\n${prepared.stderr.toString().slice(-2000)}`)
+rmSync(pages, { recursive: true, force: true })
+rmSync(join(bundle, 'prepare-pages.js'))
 
 writeFileSync(join(output, 'bun'), `#!/bin/sh
 # Run the app's own executable as Bun.
