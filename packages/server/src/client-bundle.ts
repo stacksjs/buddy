@@ -146,9 +146,9 @@ export async function bundleClientCodec(): Promise<string | null> {
           namespace: 'harness-codec',
         }))
         build.onLoad({ filter: /.*/, namespace: 'harness-codec' }, () => ({
-          contents: codecEntry,
+          // Bun looks for a virtual file's imports in the folder it was started from.
+          contents: codecEntry.replace(/ from '\.\/([^']+)'/g, (_, path: string) => ` from ${JSON.stringify(join(appRoot, path))}`),
           loader: 'ts',
-          resolveDir: appRoot,
         }))
       },
     }],

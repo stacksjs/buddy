@@ -19,14 +19,7 @@ it('exports every name the workspace view imports', async () => {
 // The host serves the page without this script when it cannot be built, so a
 // server-only import shows up as a page that renders and then does nothing.
 it('builds for a browser', async () => {
-  const cwd = process.cwd()
-  process.chdir(join(import.meta.dir, '../../..'))
-  try {
-    const script = await buildClientCodec()
-    expect(script?.contents).toContain('startAgentLogin')
-    expect(script?.contents).not.toContain('bun:')
-  }
-  finally {
-    process.chdir(cwd)
-  }
+  const script = await buildClientCodec()
+  expect(script?.contents).toContain('startAgentLogin')
+  expect(script?.contents).not.toContain('bun:')
 }, 30_000)
