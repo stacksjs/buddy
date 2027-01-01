@@ -9,7 +9,7 @@ import { apply, emptyState } from '@buddy/engine'
 import { ThreadMessageIndex } from '../src/thread-message-index'
 import { recentSearchThreads, searchThreadMentions, searchThreads, threadSearchPickQuery } from '../src/thread-search'
 import { THREAD_SEARCH_PICK_WINDOW_MS, ThreadSearchHistory } from '../src/thread-search-history'
-import { insertResponses, renderHarnessTemplate, renderHarnessView, viewProps } from '../src/views'
+import { insertResponses, keepRenderedMarkdown, renderHarnessTemplate, renderHarnessView, viewProps } from '../src/views'
 
 /**
  * A turn with every field the projection sets.
@@ -138,6 +138,25 @@ it('writes each response into its own element and leaves the rest of the page al
   const decoded = source.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
   expect(JSON.parse(decoded)).toBe('"a" & <b>&amp;')
   expect(insertResponses(page, new Map(), String)).toBe(page)
+})
+
+it('renders a finished response once and a running one every time', () => {
+  const rendered: string[] = []
+  const render = (source: string) => {
+    rendered.push(source)
+    return source.toUpperCase()
+  }
+  const finished = keepRenderedMarkdown(render, 20)
+  const page = '<div data-ssr-response="1"></div><div data-ssr-response="2"></div>'
+  const turns = new Map([['1', { response: 'done', status: 'complete' as const }], ['2', { response: 'live', status: 'running' as const }]])
+  for (let visit = 0; visit < 2; visit++)
+    expect(insertResponses(page, turns, render, finished)).toBe('<div data-ssr-response="1">DONE</div><div data-ssr-response="2">LIVE</div>')
+  expect(rendered).toEqual(['done', 'live', 'live'])
+
+  // Those shown longest ago go first, and one too long to keep is still shown.
+  rendered.length = 0
+  for (const text of ['next', 'done', 'last', 'done', 'next', 'longer than the limit']) expect(finished(text)).toBe(text.toUpperCase())
+  expect(rendered).toEqual(['next', 'last', 'next', 'longer than the limit'])
 })
 
 describe('the compiled thread page', () => {

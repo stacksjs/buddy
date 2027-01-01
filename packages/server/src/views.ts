@@ -555,7 +555,7 @@ let cachedRenderer: {
   componentsDir: string
 } | null = null
 
-let cachedMarkdownRenderer: typeof import('./transcript-markdown').renderTranscriptMarkdown | null = null
+let cachedMarkdownRenderer: { render: (source: string) => string, renderFinished: (source: string) => string } | null = null
 
 export async function renderHarnessView(props: ViewProps): Promise<string | null> {
   const path = resolveView()
@@ -568,9 +568,36 @@ export async function renderHarnessView(props: ViewProps): Promise<string | null
   // Inject generated Markdown after stx has processed the template, so its
   // content cannot become a template directive or interpolation.
   if (!cachedMarkdownRenderer) {
-    cachedMarkdownRenderer = (await import('./transcript-markdown')).renderTranscriptMarkdown
+    const { renderTranscriptMarkdown } = await import('./transcript-markdown')
+    cachedMarkdownRenderer = { render: renderTranscriptMarkdown, renderFinished: keepRenderedMarkdown(renderTranscriptMarkdown) }
   }
-  return insertResponses(html, new Map(responses.map(turn => [String(turn.id), turn])), cachedMarkdownRenderer)
+  return insertResponses(html, new Map(responses.map(turn => [String(turn.id), turn])), cachedMarkdownRenderer.render, cachedMarkdownRenderer.renderFinished)
+}
+
+/** Characters of finished replies and their markup kept for the next visit, those shown last. */
+const KEPT_MARKDOWN = 16 * 1024 * 1024
+
+/** Keep what a renderer made of each text, for texts that do not change any more. */
+export function keepRenderedMarkdown(render: (source: string) => string, limit: number = KEPT_MARKDOWN): (source: string) => string {
+  const kept = new Map<string, string>()
+  let size = 0
+  return (source) => {
+    const known = kept.get(source)
+    if (known !== undefined) {
+      kept.delete(source)
+      kept.set(source, known)
+      return known
+    }
+    const html = render(source)
+    kept.set(source, html)
+    size += source.length + html.length
+    for (const [text, markup] of kept) {
+      if (size <= limit) break
+      kept.delete(text)
+      size -= text.length + markup.length
+    }
+    return html
+  }
 }
 
 const RESPONSE_ELEMENT = ' data-ssr-response="'
@@ -582,6 +609,7 @@ export function insertResponses(
   html: string,
   turns: ReadonlyMap<string, Pick<RenderedResponse, 'response' | 'finalResponse' | 'status'>>,
   renderTranscriptMarkdown: (source: string) => string,
+  renderFinished: (source: string) => string = renderTranscriptMarkdown,
 ): string {
   const chunks: string[] = []
   let copied = 0
@@ -592,12 +620,13 @@ export function insertResponses(
     const tagEnd = html.indexOf('>', idEnd)
     const turn = turns.get(html.slice(idStart, idEnd))
     if (turn?.response && html.startsWith('</div>', tagEnd + 1)) {
+      const render = turn.status === 'running' ? renderTranscriptMarkdown : renderFinished
       const isLive = turn.status === 'running' && html.slice(html.lastIndexOf('<', at), tagEnd).includes(' data-live-response')
       const source = isLive ? ` data-response-source="${Bun.escapeHTML(JSON.stringify(turn.response))}"` : ''
       const variant = turn.finalResponse ? ' data-response-variant="full"' : ''
-      chunks.push(html.slice(copied, tagEnd), source, variant, '>', renderTranscriptMarkdown(turn.response), '</div>')
+      chunks.push(html.slice(copied, tagEnd), source, variant, '>', render(turn.response), '</div>')
       if (turn.finalResponse)
-        chunks.push(`<div class="transcript-markdown" data-response data-response-variant="answer">${renderTranscriptMarkdown(turn.finalResponse)}</div>`)
+        chunks.push(`<div class="transcript-markdown" data-response data-response-variant="answer">${render(turn.finalResponse)}</div>`)
       copied = tagEnd + '></div>'.length
     }
     at = html.indexOf(RESPONSE_ELEMENT, idEnd)
