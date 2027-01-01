@@ -622,6 +622,8 @@ export async function renderHarnessTemplate(path: string, props: Record<string, 
     ...cachedRenderer.ui,
     // Requests differ in little of a page, so it is compiled once and filled in.
     pagePlans: true,
+    // The state directory is beside the database, and as private.
+    keepRenderedComponents: true,
     ...options,
     stateDir: join(dataRoot(), 'storage/framework/stx'),
     buildMode: 'serve',
