@@ -71,6 +71,9 @@ describe('Buddy - GitHub Actions Integration', () => {
     // Re-establish spies on the classes to ensure they work regardless of global mocks
     packageScannerSpy = spyOn(PackageScanner.prototype, 'scanProject')
     registryClientSpy = spyOn(RegistryClient.prototype, 'getOutdatedPackages')
+
+    // A test answers the lookups it is about. The rest end here, not in retries.
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => Response.json({}, { status: 404 })) as unknown as typeof fetch)
   })
 
   afterEach(() => {
