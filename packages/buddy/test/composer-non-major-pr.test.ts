@@ -1,11 +1,16 @@
 import type { UpdateGroup } from '../src/types'
-import { beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { PullRequestGenerator } from '../src/pr/pr-generator'
 import { stripManifest } from '../src/pr/pr-manifest'
 import { ReleaseNotesFetcher } from '../src/services/release-notes-fetcher'
 
 describe('Composer Non-Major PR', () => {
   let prGenerator: PullRequestGenerator
+  let spies: { mockRestore: () => void }[] = []
+
+  afterEach(() => {
+    for (const spy of spies.splice(0)) spy.mockRestore()
+  })
 
   beforeEach(() => {
     const _mockConfig = {
@@ -17,8 +22,11 @@ describe('Composer Non-Major PR', () => {
     }
     prGenerator = new PullRequestGenerator()
 
+    // The npm packages these groups also name are not what is tested here.
+    spies.push(spyOn(globalThis, 'fetch').mockImplementation((async () => Response.json({}, { status: 404 })) as unknown as typeof fetch))
+
     // Mock the fetchComposerPackageInfo to avoid real network calls
-    spyOn(ReleaseNotesFetcher.prototype, 'fetchComposerPackageInfo').mockImplementation(async (packageName: string) => {
+    spies.push(spyOn(ReleaseNotesFetcher.prototype, 'fetchComposerPackageInfo').mockImplementation(async (packageName: string) => {
       // Return mock data based on package name
       const mockPackageInfos: Record<string, any> = {
         'monolog/monolog': {
@@ -65,17 +73,17 @@ describe('Composer Non-Major PR', () => {
         repository: { url: `https://github.com/mock/${packageName.split('/')[1]}` },
         license: 'MIT',
       }
-    })
+    }))
 
     // Mock generateComposerBadges to avoid any additional network calls
-    spyOn(ReleaseNotesFetcher.prototype, 'generateComposerBadges').mockImplementation(() => {
+    spies.push(spyOn(ReleaseNotesFetcher.prototype, 'generateComposerBadges').mockImplementation(() => {
       return {
         age: '[![age](https://developer.mend.io/api/mc/badges/age/packagist/mock/mock/3.7.0?slim=true)](https://docs.renovatebot.com/merge-confidence/)',
         adoption: '[![adoption](https://developer.mend.io/api/mc/badges/adoption/packagist/mock/mock/3.7.0?slim=true)](https://docs.renovatebot.com/merge-confidence/)',
         passing: '[![passing](https://developer.mend.io/api/mc/badges/compatibility/packagist/mock/mock/3.7.0/3.8.0?slim=true)](https://docs.renovatebot.com/merge-confidence/)',
         confidence: '[![confidence](https://developer.mend.io/api/mc/badges/confidence/packagist/mock/mock/3.7.0/3.8.0?slim=true)](https://docs.renovatebot.com/merge-confidence/)',
       }
-    })
+    }))
   })
 
   it('should include Composer updates in non-major grouped PR', async () => {
