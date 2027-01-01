@@ -1,8 +1,8 @@
 import { expect, it } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { licenseCatalogView, readLicenseCatalog } from '../src/open-source-licenses'
+import { licenseCatalogView, packagedLicenses, packLicenses, readLicenseCatalog } from '../src/open-source-licenses'
 import { renderHarnessTemplate } from '../src/views'
 
 it('reads installed runtime versions and complete package notices without exposing host paths', async () => {
@@ -30,6 +30,17 @@ it('reads installed runtime versions and complete package notices without exposi
     await fixture('node_modules/ignored', { name: 'ignored', version: '1.0.0' }, 'Development only')
     const catalog = await readLicenseCatalog(root)
     expect(catalog.map(item => item.id)).toEqual(['@iconify-json/sample@1.0.0', 'extra-package@3.0.0', 'sample@1.0.0', 'sample@2.0.0'])
+
+    // A packaged app reads the list it was built with, wherever it is installed.
+    const packed = await packLicenses(root)
+    expect(packed).not.toContain(tmpdir())
+    await mkdir(join(root, packagedLicenses, '..'), { recursive: true })
+    await writeFile(join(root, packagedLicenses), packed)
+    await writeFile(join(root, 'node_modules/extra-package/package.json'), '{}')
+    const readBack = await readLicenseCatalog(root)
+    const notices = (entry: { files: Map<string, string> }) => Promise.all([...entry.files.values()].map(path => readFile(path, 'utf8')))
+    expect(readBack.map(({ files, ...entry }) => entry)).toEqual(catalog.map(({ files, ...entry }) => entry))
+    expect(await Promise.all(readBack.map(notices))).toEqual(await Promise.all(catalog.map(notices)))
 
     const from = '/s/123?workspace=456#turn-7'
     const list = await licenseCatalogView(catalog, new URLSearchParams({ from, q: 'sample MIT' }))

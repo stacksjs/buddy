@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process'
 import { readFile, readdir, realpath } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { workspaceReturn } from './settings-location'
 
 const catalogPath = '/settings/about/licenses'
+/** Where a packaged app keeps the list of what it came with, from its root. */
+export const packagedLicenses = 'packages/server/bundle/licenses.json'
 const packageName = /^(?:@[a-z\d._-]+\/)?[a-z\d][a-z\d._-]*$/i
 export const noticeFile = /^(?:licen[cs]es?|copying|notice)(?:[._-][\w.-]+)?$/i
 
@@ -157,7 +159,33 @@ async function installedPackage(from: string, name: string, resolutions: Map<str
   }
 }
 
+/** The installed packages as text, for an app whose packages never change after it is built. */
+export async function packLicenses(root: string): Promise<string> {
+  const from = await realpath(root)
+  return JSON.stringify((await installedLicenses(root)).map(entry => ({
+    ...entry,
+    surfaces: [...entry.surfaces],
+    files: [...entry.files].map(([name, path]) => [name, relative(from, path)]),
+  })))
+}
+
+async function packedLicenses(root: string): Promise<LicenseEntry[] | null> {
+  const text = await readFile(join(root, packagedLicenses), 'utf8').catch(() => null)
+  if (text === null) return null
+  const entries = JSON.parse(text) as (Omit<LicenseEntry, 'surfaces' | 'files'> & { surfaces: string[], files: [string, string][] })[]
+  return entries.map(entry => ({
+    ...entry,
+    surfaces: new Set(entry.surfaces),
+    files: new Map(entry.files.map(([name, path]) => [name, join(root, path)])),
+  }))
+}
+
 export async function readLicenseCatalog(root: string, nativeVersions: NativeVersions = {}): Promise<LicenseEntry[]> {
+  const installed = await packedLicenses(root) ?? await installedLicenses(root)
+  return [...installed, ...installedNativeNotices(root, nativeVersions)].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version, undefined, { numeric: true }))
+}
+
+async function installedLicenses(root: string): Promise<LicenseEntry[]> {
   const entries = new Map<string, LicenseEntry>()
   const visited = new Set<string>()
   const manifests = new Map<string, Promise<PackageManifest | null>>()
@@ -210,7 +238,7 @@ export async function readLicenseCatalog(root: string, nativeVersions: NativeVer
   await visit(join(root, 'packages/server'), 'Host server', true)
   await visit(join(root, 'packages/drivers'), 'Provider adapters', true)
   await visit(join(root, 'packages/client'), 'Workspace client', true)
-  return [...entries.values(), ...installedNativeNotices(root, nativeVersions)].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version, undefined, { numeric: true }))
+  return [...entries.values()]
 }
 
 export async function licenseCatalogView(catalog: readonly LicenseEntry[], params: URLSearchParams) {

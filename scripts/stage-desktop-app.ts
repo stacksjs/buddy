@@ -12,7 +12,7 @@ import process from 'node:process'
 import { Database } from 'bun:sqlite'
 import { bundleClientCodec, CLIENT_CODEC } from '../packages/server/src/client-bundle'
 import { bundleCodeEditor, CODE_EDITOR_BUNDLE } from '../packages/server/src/code-editor-asset'
-import { noticeFile } from '../packages/server/src/open-source-licenses'
+import { noticeFile, packagedLicenses, packLicenses } from '../packages/server/src/open-source-licenses'
 import { bundleHighlightWorker, HIGHLIGHT_WORKER } from '../packages/server/src/transcript-highlight-asset'
 import { combinePackage } from './support/combine-package'
 
@@ -243,6 +243,9 @@ for (const path of readdirSync(bundle)) {
   for (const [, entry] of readFileSync(join(bundle, path), 'utf8').matchAll(/["']@stacksjs\/stx\/([\w./-]+)["']/g)) stxEntries.add(entry!)
 }
 const combined = await combinePackage(join(app, 'node_modules/@stacksjs/stx'), [...stxEntries], ['acorn', 'entities', 'eslint-scope', 'esrecurse', 'estraverse'])
+
+// Finding them again means opening every package's folder.
+writeFileSync(join(app, packagedLicenses), await packLicenses(app))
 
 // The first page a new install opens is as quick as the ones after it. The home
 // and data folders are scratch ones, so nothing of this computer gets into a page.
