@@ -210,8 +210,15 @@ test('an agent allowed to message stays under its limit', async () => {
   expect(session(created.thread_id)).toMatchObject({ driverKind: 'claude', permissionMode: 'approval-required' })
   expect(await agent.call!('thread_create', { like_thread: threads['diary full-access'], message: 'x' })).toContain('has no thread')
   expect(await agent.call!('thread_rename', { thread_id: created.thread_id, title: 'Reader' })).toMatchObject({ title: 'Reader' })
-  for (let index = 0; index < 4; index++) expect(await agent.call!('thread_create', { like_thread: asks, message: 'Part ' + index })).toHaveProperty('thread_id')
+  const started = [created.thread_id]
+  for (let index = 0; index < 4; index++) {
+    const part = await agent.call!('thread_create', { like_thread: asks, message: 'Part ' + index })
+    expect(part).toHaveProperty('thread_id')
+    started.push(part.thread_id)
+  }
   expect(await agent.call!('thread_create', { like_thread: asks, message: 'One more' })).toContain('5 threads in ten minutes')
+  // Left running, they would be news in the tests that follow.
+  for (const id of started) expect(await agent.call!('thread_wait', { thread_id: id })).toMatchObject({ finished: true })
 })
 
 test('only someone at this computer or with its code can approve', async () => {
