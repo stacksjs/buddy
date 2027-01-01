@@ -14,6 +14,7 @@ import { bundleClientCodec, CLIENT_CODEC } from '../packages/server/src/client-b
 import { bundleCodeEditor, CODE_EDITOR_BUNDLE } from '../packages/server/src/code-editor-asset'
 import { noticeFile } from '../packages/server/src/open-source-licenses'
 import { bundleHighlightWorker, HIGHLIGHT_WORKER } from '../packages/server/src/transcript-highlight-asset'
+import { combinePackage } from './support/combine-package'
 
 interface Manifest {
   name: string
@@ -236,6 +237,13 @@ for (const [name, contents] of [[CLIENT_CODEC, await bundleClientCodec()], [HIGH
   writeFileSync(join(bundle, name), contents)
 }
 
+// stx has a file for each of its modules, and a page needs hundreds of them.
+const stxEntries = new Set(['index'])
+for (const path of readdirSync(bundle)) {
+  for (const [, entry] of readFileSync(join(bundle, path), 'utf8').matchAll(/["']@stacksjs\/stx\/([\w./-]+)["']/g)) stxEntries.add(entry!)
+}
+const combined = await combinePackage(join(app, 'node_modules/@stacksjs/stx'), [...stxEntries], ['acorn', 'entities', 'eslint-scope', 'esrecurse', 'estraverse'])
+
 // The first page a new install opens is as quick as the ones after it. The home
 // and data folders are scratch ones, so nothing of this computer gets into a page.
 const pages = join(output, 'pages')
@@ -264,4 +272,4 @@ exec "$resources/bun" "$resources/app/packages/server/bundle/buddy.js" "$@"
 chmodSync(join(output, 'buddy'), 0o755)
 
 const megabytes = Number(Bun.spawnSync(['du', '-sk', output]).stdout.toString().split('\t')[0]) / 1024
-console.log(`Staged a bundle, ${whole.size} of ${found.size} packages, and ${migrations.length} migrations, ${megabytes.toFixed(0)} MB, in ${relative(process.cwd(), output)}`)
+console.log(`Staged a bundle, ${whole.size} of ${found.size} packages, ${combined} stx modules combined, and ${migrations.length} migrations, ${megabytes.toFixed(0)} MB, in ${relative(process.cwd(), output)}`)
