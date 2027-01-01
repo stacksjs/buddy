@@ -33,7 +33,7 @@ const library = candidates.find(dir => existsSync(dir)) ?? candidates[candidates
 function packageDirs(): string[] {
   try {
     // eslint-disable-next-line ts/no-require-imports
-    const { packageComponentRoots } = require('@stacksjs/config')
+    const { packageComponentRoots } = require('@stacksjs/config/discovered-resources')
     return packageComponentRoots().map((root: { dir: string }) => root.dir)
   }
   catch {
