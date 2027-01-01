@@ -8,7 +8,6 @@ import { supports } from '../../src/git/provider'
 import { baseBranchOf } from '../../src/utils/base-branch'
 import { formatError } from '../../src/utils/errors'
 import { Logger } from '../../src/utils/logger'
-import { inertText } from '../../src/utils/markdown'
 import { REBASE_OUTCOMES, rebasePullRequest } from './rebase'
 import { resolveConfig, providerFor } from './shared'
 
