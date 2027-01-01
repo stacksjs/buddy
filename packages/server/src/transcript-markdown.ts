@@ -3,6 +3,11 @@ import MarkdownIt from 'markdown-it'
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 const responsesWithWrapOverrides = new WeakSet<Element>()
 
+/** An address has a scheme, two slashes, or a dot inside it. Looking for that first spares most text the search for links, the slowest step of a response. */
+const mayHoldLink = /[.:][^\s]|\/\//u
+const findLinks = markdown.linkify.test.bind(markdown.linkify)
+markdown.linkify.test = text => mayHoldLink.test(text) && findLinks(text)
+
 export function escapeTranscriptText(value: string): string {
   // The stx hydration fallback scans individual text nodes for template
   // expressions. Split adjacent opening braces without changing copied text.
