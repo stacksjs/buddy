@@ -30,12 +30,12 @@ export const filters = [
     options: [{ value: '', name: 'Any tag' }, ...tags.map(item => ({ value: item.name, name: item.name + ' (' + item.threads + ')' }))] },
   { name: 'group', label: 'Group by', value: groupBy, options: $props.groupings },
 ]
+defineClientPayload({ attentionAsset: attentionCodecUrl, threadScope: scope, rowIds, profileIds: profiles.map(item => String(item.id)) })
 </script>
+
 <script client>
 import { initialSavedViews, savedViewsMenu, threadViews } from '../client/saved-views'
 
-const threadScope = @json(scope)
-const rowIds = @json(rowIds)
 const selected = state([])
 const selectedLabel = derived(() => selected().length ? selected().length + ' selected' : 'Select all')
 const savedViewTitle = 'thread view'
@@ -48,7 +48,7 @@ const listViews = savedViewsMenu({
   kind: threadViews,
   scope: () => threadScope,
   detail: '',
-  profiles: @json(profiles.map(item => String(item.id))),
+  profiles: profileIds,
   repositories: [],
   elements: () => ({ menu: savedViewMenuRef.current, trigger: savedViewTrigger.current,
     dialog: savedViewDialog.current, nameInput: savedViewNameInput.current }),
@@ -69,6 +69,7 @@ function selectAll(event) {
   selected.set(event.target.checked ? [...rowIds] : [])
 }
 </script>
+
 <main data-harness-shell data-issue-workspace data-threads class="text-neutral-900 dark:text-neutral-100">
   <header data-issue-header>
     <a href="/?profile={{ profile }}" data-issue-back>

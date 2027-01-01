@@ -2,11 +2,11 @@
 const view = $props
 export const initialQuery = view.query
 export const licenseSearchFields = view.entries.map(entry => [entry.name, entry.version, entry.license, entry.surfaces].join(' ').toLowerCase())
+defineClientPayload({ initialQuery, searchFields: licenseSearchFields })
 </script>
 
 <script client>
-const licenseQuery = state(@json(initialQuery))
-const searchFields = @json(licenseSearchFields)
+const licenseQuery = state(initialQuery)
 const searchWords = derived(() => licenseQuery().toLowerCase().trim().split(/\s+/).filter(Boolean))
 const licenseMatches = index => searchWords().every(word => searchFields[index]?.includes(word))
 const resultCount = derived(() => searchFields.filter((_, index) => licenseMatches(index)).length)

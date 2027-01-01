@@ -1,11 +1,10 @@
 <script server>
 export const view = $props
 export const target = { kind: view.kind, repository: view.repository, number: view.number, project: view.project }
+defineClientPayload({ target, firstRun: view.run })
 </script>
 
 <script client>
-const target = @json(target)
-const firstRun = @json(view.run)
 const toolsRoot = useRef('toolsRoot')
 const confirmDialog = useRef('confirmDialog')
 const projects = state([])

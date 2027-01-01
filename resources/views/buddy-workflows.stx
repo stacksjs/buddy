@@ -38,10 +38,18 @@ export const initialView = {
 export const refreshHref = $props.showDetail && $props.detail
   ? listHref + '&run=' + $props.detail.runId
   : listHref
+defineClientPayload({
+  attentionAsset: attentionCodecUrl,
+  initialView,
+  workflowPollAddress: pollHref,
+  workflowCanPoll: mode === 'runs',
+  initialThreadTabs,
+  initialThread,
+})
 </script>
 
 <script client>
-const workflowView = state(@json(initialView))
+const workflowView = state(initialView)
 const workflowRefreshPending = state(false)
 const workflowConnection = state('')
 const workflowSelectedChild = state('')
@@ -53,11 +61,9 @@ const workflowChildPreview = derived(() => {
 })
 const cancelRunDialog = useRef('cancelRunDialog')
 const workflowRoot = useRef('workflowRoot')
-const workflowPollAddress = @json(pollHref)
-const workflowCanPoll = @json(mode === 'runs')
 let workflowDocument = new AbortController()
-const workflowThreadTabs = state(@json(initialThreadTabs))
-const workflowThreadId = state(@json(initialThread))
+const workflowThreadTabs = state(initialThreadTabs)
+const workflowThreadId = state(initialThread)
 const workflowThread = derived(() => workflowThreadTabs().find(tab => tab.id === workflowThreadId()) || null)
 const workflowThreadFrame = useRef('workflowThreadFrame')
 const workflowThreadLoaded = state(false)
@@ -141,7 +147,6 @@ useEventListener('message', (event) => {
   if (frame && event.source === frame.contentWindow && event.origin === frame.ownerDocument.location.origin
     && event.data === 'harness-workflow-close-transcript') closeWorkflowThreads()
 })
-
 
 async function readWorkflowView(lifetime = workflowDocument) {
   if (lifetime.signal.aborted || workflowRefreshPending()) return

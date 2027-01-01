@@ -1,5 +1,6 @@
 <script server>
 export const view = $props
+defineClientPayload({})
 </script>
 
 <script client>

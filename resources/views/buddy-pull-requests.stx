@@ -155,6 +155,40 @@ export const linkedPatchLabel = linkedPatch ? lineLabel(linkedPatch.start)
 export const linkedPatchHref = linkedPatch ? commentsBase + '&reviewHead=' + selected.head + '&reviewBase=' + selected.baseSha + '&reviewLine=' + linkedPatch.line
   + (linkedPatch.line === linkedPatch.start ? '' : '&reviewStart=' + linkedPatch.start) + '#' + linkedPatch.line : ''
 export const conversationOnPage = conversations.some(thread => thread.anchor === conversationAnchor)
+defineClientPayload({
+  attentionAsset: attentionCodecUrl,
+  initialViewedStates,
+  viewedNotice,
+  initialConversationStates,
+  initialReviewMessages: conversationOnPage && conversationNotice ? { [conversationAnchor]: conversationNotice } : {},
+  replyDraftStorage,
+  initialReplyDrafts,
+  initialReplyMessages: replyDraft ? { [replyDraft.anchor]: replyDraft.message } : replyNotice ? { [conversationAnchor]: replyNotice } : {},
+  knownCommentPages: initialCommentPages,
+  commentsPageBase: commentsBase,
+  commentsApi: commentsAction,
+  commentsAccount: selected?.conversationViewer || '',
+  commentsHead: selected?.head || '',
+  linkedPatch,
+  patchBase: commentsBase,
+  patchHead: selected?.head || '',
+  patchBaseSha: selected?.baseSha || '',
+  inlineReviewApi: inlineReviewAction,
+  inlineReviewViewer: selected?.reviewViewer?.id || '',
+  inlineReviewPage: detailPage,
+  requestedReviewEdit: inlineReviewEditId,
+  inlineReviewStorage,
+  guideAction,
+  searchableLabels: labelOptions.map(label => [label.key, (label.name + ' ' + label.description).toLowerCase()]),
+  initialDiffColorScheme,
+  savedViewScope,
+  activeFilterCount,
+  savedViewDetail,
+  profileIds: profiles.map(profile => String(profile.id)),
+  repositoryKeys: repositories.map(repository => repository.name.toLowerCase()),
+  suggestedViewName: filters.involvement === 'reviewing' ? 'PRs requesting my review' : '',
+  pageRange: { page, through },
+})
 </script>
 @if(tab === 'code')
 <script client>
@@ -168,23 +202,18 @@ function openDeleteBranchDialog() {
   openLegacyBranchDeletion(deleteBranchDialog.current, deleteBranchTrigger.current)
 }
 
-const fileViewedStates = state(@json(initialViewedStates))
+const fileViewedStates = state(initialViewedStates)
 const viewedUpdate = state('')
-const viewedMessage = state(@json(viewedNotice))
-const reviewThreads = state(@json(initialConversationStates))
+const viewedMessage = state(viewedNotice)
+const reviewThreads = state(initialConversationStates)
 const reviewPending = state({})
-const reviewMessages = state(@json(conversationOnPage && conversationNotice ? { [conversationAnchor]: conversationNotice } : {}))
-const replyDrafts = useSessionStorage(@json(replyDraftStorage), @json(initialReplyDrafts), { listenToStorageChanges: false })
-const replyMessages = state(@json(replyDraft ? { [replyDraft.anchor]: replyDraft.message } : replyNotice ? { [conversationAnchor]: replyNotice } : {}))
+const reviewMessages = state(initialReviewMessages)
+const replyDrafts = useSessionStorage(replyDraftStorage, initialReplyDrafts, { listenToStorageChanges: false })
+const replyMessages = state(initialReplyMessages)
 const replySending = state({})
 const sentReviewReplies = state({})
-const knownCommentPages = @json(initialCommentPages)
-const commentsPageBase = @json(commentsBase)
-const commentsApi = @json(commentsAction)
-const commentsAccount = @json(selected?.conversationViewer || '')
-const commentsHead = @json(selected?.head || '')
 const reviewCommentPages = state({})
-const patchSelection = state(@json(linkedPatch))
+const patchSelection = state(linkedPatch)
 const extendPatch = state(false)
 const patchMessage = state('')
 const showPatchLink = state(false)
@@ -197,21 +226,14 @@ const storedPrWrap = useLocalStorage('harness.diffWrap', true)
 const prWrapOverride = state(null)
 const prDiffWrap = derived(() => prWrapOverride() ?? (storedPrWrap() !== false))
 const prIgnoreWhitespace = derived(() => prWhitespaceOverride() ?? (diffWhitespacePreference() !== false))
-const patchBase = @json(commentsBase)
-const patchHead = @json(selected?.head || '')
-const patchBaseSha = @json(selected?.baseSha || '')
 const patchDesktop = useNativeDesktop()
-const inlineReviewApi = @json(inlineReviewAction)
-const inlineReviewViewer = @json(selected?.reviewViewer?.id || '')
 const inlineReviewReady = state(Boolean(inlineReviewViewer))
-const inlineReviewPage = @json(detailPage)
-const requestedReviewEdit = @json(inlineReviewEditId)
 const reviewComposerBox = useRef('reviewComposerBox')
 const reviewPreviewBox = useRef('reviewPreviewBox')
 const reviewDialogBox = useRef('reviewDialogBox')
 const reviewOpenButton = useRef('reviewOpenButton')
 const emptyInlineReview = { head: patchHead, base: patchBaseSha, comments: [], summary: '', verdict: 'COMMENT', intent: '' }
-const inlineReview = useLocalStorage(@json(inlineReviewStorage), emptyInlineReview)
+const inlineReview = useLocalStorage(inlineReviewStorage, emptyInlineReview)
 const reviewEditor = state(null)
 const reviewEditorError = state('')
 const submittingInlineReview = state(false)
@@ -853,7 +875,7 @@ async function sendReviewReply(event) {
 const guideProgress = useRef('guideProgress')
 // The page is drawn by the host, so it is read again once the guide is ready.
 useInterval(async () => {
-  const response = await fetch(@json(guideAction)).catch(() => null)
+  const response = await fetch(guideAction).catch(() => null)
   if (response?.ok && !(await response.json()).running) guideProgress.current?.ownerDocument.location.reload()
 }, 3000)
 </script>
@@ -880,7 +902,6 @@ function dismissWorkflowApproval(event) {
 }
 
 const labelSearch = state('')
-const searchableLabels = @json(labelOptions.map(label => [label.key, (label.name + ' ' + label.description).toLowerCase()]))
 const matchingLabelIds = derived(() => {
   const search = labelSearch().trim().toLowerCase()
   return new Set(searchableLabels.filter(([, text]) => text.includes(search)).map(([id]) => id))
@@ -896,7 +917,7 @@ import { pullRequestLiveSearch } from '../client/pull-request-live-search'
 import { initialSavedViews, pullRequestViews, savedViewsMenu } from '../client/saved-views'
 
 const prFocusRoot = useRef('prFocusRoot')
-const prDiffColorScheme = state(@json(initialDiffColorScheme))
+const prDiffColorScheme = state(initialDiffColorScheme)
 useEventListener('pageshow', event => {
   if (event.persisted && prFocusRoot.current)
     prDiffColorScheme.set(diffColorSchemeFromCookie(prFocusRoot.current.ownerDocument.cookie))
@@ -922,7 +943,7 @@ function rememberPrFocus(event) {
   prFocus.remember(event.target)
 }
 
-const currentSavedPrScope = state(@json(savedViewScope))
+const currentSavedPrScope = state(savedViewScope)
 const savedViewTitle = 'PR view'
 const savedViewMenuRef = useRef('savedViewMenuRef')
 const savedViewTrigger = useRef('savedViewTrigger')
@@ -935,7 +956,7 @@ const prDraftChoice = useRef('prDraftChoice')
 const prShownDraft = useRef('prShownDraft')
 const prSearchPending = state('')
 const prSearchStatus = state('')
-const prFilterCount = state(@json(activeFilterCount))
+const prFilterCount = state(activeFilterCount)
 const prFiltersName = derived(() => prFilterCount() ? 'Filters (' + prFilterCount() + ')' : 'Filters')
 let livePrSearch
 const prFiltersMenu = useRef('prFiltersMenu')
@@ -943,10 +964,10 @@ const prFiltersTrigger = useRef('prFiltersTrigger')
 const listViews = savedViewsMenu({
   kind: pullRequestViews,
   scope: currentSavedPrScope,
-  detail: @json(savedViewDetail),
-  profiles: @json(profiles.map(profile => String(profile.id))),
-  repositories: @json(repositories.map(repository => repository.name.toLowerCase())),
-  suggestedName: @json(filters.involvement === 'reviewing' ? 'PRs requesting my review' : ''),
+  detail: savedViewDetail,
+  profiles: profileIds,
+  repositories: repositoryKeys,
+  suggestedName: suggestedViewName,
   elements: () => ({ menu: savedViewMenuRef.current, trigger: savedViewTrigger.current,
     dialog: savedViewDialog.current, nameInput: savedViewNameInput.current }),
   publish: value => savedViewState.set(value),
@@ -968,7 +989,7 @@ onMount(() => {
         shown.value = result.draft
       }
       listViews.scopeChanged()
-    }, value => prSearchPending.set(value), message => prSearchStatus.set(message), @json({ page, through }))
+    }, value => prSearchPending.set(value), message => prSearchStatus.set(message), pageRange)
   }
   listViews.mount()
   const root = prFocusRoot.current
@@ -997,6 +1018,7 @@ function prFiltersKeydown(event) {
   prFiltersTrigger.current?.focus()
 }
 </script>
+
 <main ref="prFocusRoot" data-diff-colors="{{ initialDiffColorScheme }}" :data-diff-colors="prDiffColorScheme()" @focusin="rememberPrFocus" @keydown="focusPrArea" data-harness-shell data-pr-workspace class="h-[100dvh] w-full text-neutral-900 dark:text-neutral-100" @click="livePrSearch?.rememberNavigation($event)">
   <header data-pr-workspace-header>
     <a href="{{ backHref }}" data-pr-back>

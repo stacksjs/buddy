@@ -1,20 +1,22 @@
 <script server>
 export const view = $props
 export const initialLimitsUrl = view.metric === 'limits' ? view.limitsUrl : ''
+defineClientPayload({
+  limitUrl: initialLimitsUrl,
+  usagePeriodValue: view.period,
+  usageProfileValue: view.profile,
+  usageTimeZone: view.timeZone,
+})
 </script>
 
 <script client>
 const usageRoot = useRef('usageRoot')
-const limitUrl = @json(initialLimitsUrl)
-const usagePeriodValue = @json(view.period)
-const usageProfileValue = @json(view.profile)
 const limitState = state('loading')
 const limitAccounts = state([])
 const wrappedOpen = state(false)
 const wrappedLoading = state(false)
 const wrappedReport = state(null)
 const wrappedError = state('')
-const usageTimeZone = @json(view.timeZone)
 const historyError = state('')
 let limitRequest
 

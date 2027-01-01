@@ -101,14 +101,23 @@ export const reactionAction = $props.reactionAction
 export const olderActivityHref = $props.olderActivityHref
 export const newerActivityHref = $props.newerActivityHref
 export const states = [{ value: 'open', name: 'Open' }, { value: 'closed', name: 'Closed' }, { value: 'all', name: 'All states' }]
+defineClientPayload({
+  attentionAsset: attentionCodecUrl,
+  issueScope: savedViewScope,
+  projectSearchNames: projectFilters.map(item => [item.id, (item.name + ' ' + item.path).toLowerCase()]),
+  hiddenProjectIds,
+  savedViewDetail,
+  profileIds: profiles.map(item => String(item.id)),
+  repositoryKeys: repositories.map(item => item.toLowerCase()),
+})
 </script>
+
 <script client>
 import { loadOlderAzureComments } from '../client/issue-activity'
 import { initialSavedViews, issueViews, savedViewsMenu } from '../client/saved-views'
 
-const issueScope = @json(savedViewScope)
-const projectNames = new Map(@json(projectFilters.map(item => [item.id, (item.name + ' ' + item.path).toLowerCase()])))
-const hiddenProjects = state(@json(hiddenProjectIds))
+const projectNames = new Map(projectSearchNames)
+const hiddenProjects = state(hiddenProjectIds)
 const projectSearch = state('')
 const projectVisibility = derived(() => hiddenProjects().length ? hiddenProjects().length + ' hidden' : 'All shown')
 const matchingProjects = derived(() => {
@@ -127,9 +136,9 @@ const savedViewState = state(initialSavedViews())
 const listViews = savedViewsMenu({
   kind: issueViews,
   scope: () => issueScope,
-  detail: @json(savedViewDetail),
-  profiles: @json(profiles.map(item => String(item.id))),
-  repositories: @json(repositories.map(item => item.toLowerCase())),
+  detail: savedViewDetail,
+  profiles: profileIds,
+  repositories: repositoryKeys,
   elements: () => ({ menu: savedViewMenuRef.current, trigger: savedViewTrigger.current,
     dialog: savedViewDialog.current, nameInput: savedViewNameInput.current }),
   publish: value => savedViewState.set(value),
@@ -223,6 +232,7 @@ function closeIssueFilters(event) {
   issueFilterTrigger.current?.focus()
 }
 </script>
+
 <main data-harness-shell data-issue-workspace class="text-neutral-900 dark:text-neutral-100">
   <header data-issue-header>
     <a href="{{ backHref }}" data-issue-back>

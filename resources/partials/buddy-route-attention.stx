@@ -1,5 +1,4 @@
 <script client>
-const attentionAsset = @json(attentionCodecUrl)
 const routeNativeDesktop = useNativeDesktop()
 const routeNotificationPreference = useLocalStorage('harness.thread-notification-mode', 'off')
 const routeInAppNotices = useLocalStorage('harness.thread-in-app-notices', false)

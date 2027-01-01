@@ -853,7 +853,9 @@ onUnmounted(() => {
               class="px-3 min-h-10 font-medium text-xs rounded-full buddies-select"
             >
               <option value="">All profiles</option>
-              <option :for="prof in initialProfiles" :key="prof.id" :value="String(prof.id)" :text="prof.name"></option>
+              @foreach(initialProfiles as prof)
+                <option value="{{ prof.id }}">{{ prof.name }}</option>
+              @endforeach
             </select>
           </div>
 
