@@ -1,6 +1,7 @@
 import type { HarnessEvent } from '@buddy/contract'
 import type { HarnessState, ProfileState, SessionState, TurnState } from '@buddy/engine'
-import { describe, expect, it } from 'bun:test'
+import type { ViewProps } from '../src/views'
+import { describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +9,7 @@ import { apply, emptyState } from '@buddy/engine'
 import { ThreadMessageIndex } from '../src/thread-message-index'
 import { recentSearchThreads, searchThreadMentions, searchThreads, threadSearchPickQuery } from '../src/thread-search'
 import { THREAD_SEARCH_PICK_WINDOW_MS, ThreadSearchHistory } from '../src/thread-search-history'
-import { renderHarnessTemplate, renderHarnessView, viewProps } from '../src/views'
+import { insertResponses, renderHarnessTemplate, renderHarnessView, viewProps } from '../src/views'
 
 /**
  * A turn with every field the projection sets.
@@ -115,6 +116,99 @@ it('renders transcript markup in threads and keeps settled responses out of clie
     expect(values).toHaveLength(declared.length)
   }
   finally { process.chdir(previousCwd) }
+})
+
+it('writes each response into its own element and leaves the rest of the page alone', () => {
+  const element = (id: number, live = '') => `<div class="transcript-markdown" data-response${live} data-ssr-response="${id}"></div>`
+  const page = `<p title="a > b">one</p>${element(1)}<i>two</i>${element(2)}${element(3)}${element(4, ' data-live-response')}<p>end</p>`
+  const html = insertResponses(page, new Map([
+    ['1', { response: 'first $& $1', status: 'complete' }],
+    ['3', { response: 'full', finalResponse: 'answer', status: 'complete' }],
+    ['4', { response: '"a" & <b>&amp;', status: 'running' }],
+  ]), source => `<p>${Bun.escapeHTML(source)}</p>`)
+
+  expect(html).toContain('data-ssr-response="1"><p>first $&amp; $1</p></div><i>two</i>')
+  expect(html).toContain(element(2))
+  expect(html).toContain('data-ssr-response="3" data-response-variant="full"><p>full</p></div><div class="transcript-markdown" data-response data-response-variant="answer"><p>answer</p></div>')
+  expect(html.startsWith('<p title="a > b">one</p>')).toBe(true)
+  expect(html.endsWith('</div><p>end</p>')).toBe(true)
+
+  let source = ''
+  new HTMLRewriter().on('[data-live-response]', { element(live) { source = live.getAttribute('data-response-source')! } }).transform(html)
+  const decoded = source.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+  expect(JSON.parse(decoded)).toBe('"a" & <b>&amp;')
+  expect(insertResponses(page, new Map(), String)).toBe(page)
+})
+
+describe('the compiled thread page', () => {
+  const componentStyle = /<style data-stx-scoped[^>]*>[\s\S]*?<\/style>/g
+
+  /** What a reader gets. Which shared files hold the client code, and spaces inside tags, may differ. */
+  const visible = (html: string): string => html
+    .replace(/<script\b[^>]*data-stx-csp[^>]*>[\s\S]*?<\/script>/g, '')
+    .replace(/<link data-css="generated"[^>]*>/g, '')
+    .replace(componentStyle, '')
+    .replace(/<script\b[^>]* data-stx-modules[^>]* src="[^"]*"[^>]*><\/script>/g, '')
+    .replace(/<[a-z][^>]*>/gi, tag => tag.replace(/\s+/g, ' ').replace(/ (\/?>)$/, '$1'))
+    .replace(/\s*\n\s*/g, '\n')
+
+  const tools = [
+    { callId: 'a', name: 'Bash', detail: 'grep "<b>" & \'x\'', ok: true },
+    { callId: 'b', name: 'Edit', detail: 'src/parser.ts', ok: false },
+    { callId: 'c', name: 'Read', ok: null },
+  ]
+  const threads: Record<string, Partial<SessionState>> = {
+    'a running turn with tools': { turns: [turn({ toolCalls: tools })] },
+    'finished, stopped and failed turns': {
+      state: 'failed',
+      lastError: 'The agent stopped <unexpectedly>',
+      turns: [
+        turn({ status: 'complete', response: '# Done\n\n- `one`\n- {{ two }}', finalResponse: 'Done', toolCalls: tools.slice(0, 2), tokensIn: 1200, tokensOut: 80 }),
+        turn({ id: 2, status: 'interrupted', prompt: 'and {{ then }} @if(x)' }),
+        turn({ id: 3, status: 'failed', prompt: '<script>alert(1)</script>', response: '' }),
+      ],
+    },
+    'a question and queued messages': {
+      state: 'awaiting-input',
+      pendingInputs: [{ requestId: 'q', turnId: 1, outcome: 'pending', questions: [{ id: 'one', kind: 'choice', header: 'Scope', question: 'Which "parser"?', options: [{ label: 'Old', value: 'old', description: 'Keep it' }, { label: 'New', value: 'new', description: '' }] }] }],
+      followUps: { entries: [{ id: 'f', text: 'then run the tests' }], held: true },
+    },
+    'an empty thread in a worktree': { state: 'idle', turns: [], isolate: true, worktreePath: '/tmp/tree', branch: 'fix/parser' },
+  }
+
+  it('is the page a full render gives, for every kind of thread', async () => {
+    const previousCwd = process.cwd()
+    const warned = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      process.chdir(join(import.meta.dir, '../../..'))
+      const page = join(process.cwd(), 'resources/views/buddy.stx')
+      const pages: ViewProps[] = Object.values(threads).map((overrides) => {
+        const state = stateWith()
+        state.sessions.set(100, session(overrides))
+        return viewProps(state, { sessionId: 100, serverUrl: 'ws://localhost/ws' })
+      })
+      pages.push(viewProps(stateWith(), { workspaceId: 10, freshDraft: true, serverUrl: 'ws://localhost/ws' }))
+      // The build compiles the page for an install with nothing in it, and every other install fills that one in.
+      pages.unshift(viewProps(emptyState(), { serverUrl: 'ws://localhost/ws' }))
+      // The browser module is linked in the head, from a page that is first compiled without it.
+      pages.push({ ...pages[1]!, codecUrl: '/_stx/codec.1234abcd.js' })
+      for (const props of pages) {
+        const values = props as unknown as Record<string, unknown>
+        const planned = await renderHarnessTemplate(page, values, { externalizePageSetup: true, pagePlans: true, debug: true })
+        const full = await renderHarnessTemplate(page, values, { externalizePageSetup: true, pagePlans: false, debug: true })
+        expect(visible(planned)).toBe(visible(full))
+        // A compiled page may keep the style of a component this one does not show. It has all the others, in order.
+        const styles: string[] = full.match(componentStyle) ?? []
+        expect((planned.match(componentStyle) ?? []).filter(style => styles.includes(style))).toEqual(styles)
+      }
+      // Falling back to a full render would pass the comparison and lose the speed.
+      expect(warned.mock.calls.filter(([message]) => /plan:/.test(String(message)))).toEqual([])
+    }
+    finally {
+      warned.mockRestore()
+      process.chdir(previousCwd)
+    }
+  }, 60_000)
 })
 
 it('renders both handoff endpoints as text and retains the divider for old turns', async () => {

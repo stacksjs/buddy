@@ -570,27 +570,42 @@ export async function renderHarnessView(props: ViewProps): Promise<string | null
   if (!cachedMarkdownRenderer) {
     cachedMarkdownRenderer = (await import('./transcript-markdown')).renderTranscriptMarkdown
   }
-  const renderTranscriptMarkdown = cachedMarkdownRenderer
-  const byTurn = new Map(responses.map(turn => [String(turn.id), turn]))
-  return new HTMLRewriter().on('[data-ssr-response]', {
-    element(element) {
-      const turn = byTurn.get(element.getAttribute('data-ssr-response') ?? '')
-      if (!turn) return
-      if (turn.status === 'running' && element.hasAttribute('data-live-response')) {
-        // HTMLRewriter escapes the attribute's quotes. Encode existing
-        // ampersands so the browser preserves the original Markdown source.
-        element.setAttribute('data-response-source', JSON.stringify(turn.response).replaceAll('&', '&amp;').replaceAll('<', '&lt;'))
-      }
-      element.setInnerContent(renderTranscriptMarkdown(turn.response), { html: true })
-      if (turn.finalResponse) {
-        element.setAttribute('data-response-variant', 'full')
-        element.after(`<div class="transcript-markdown" data-response data-response-variant="answer">${renderTranscriptMarkdown(turn.finalResponse)}</div>`, { html: true })
-      }
-    },
-  }).transform(html)
+  return insertResponses(html, new Map(responses.map(turn => [String(turn.id), turn])), cachedMarkdownRenderer)
 }
 
-export async function renderHarnessTemplate(path: string, props: Record<string, unknown>, options: { autoShell?: boolean, externalizePageSetup?: boolean } = {}) {
+const RESPONSE_ELEMENT = ' data-ssr-response="'
+
+type RenderedResponse = NonNullable<ViewProps['activeSession']>['turns'][number]
+
+/** Write each response into the empty element the page keeps for it. */
+export function insertResponses(
+  html: string,
+  turns: ReadonlyMap<string, Pick<RenderedResponse, 'response' | 'finalResponse' | 'status'>>,
+  renderTranscriptMarkdown: (source: string) => string,
+): string {
+  const chunks: string[] = []
+  let copied = 0
+  let at = html.indexOf(RESPONSE_ELEMENT)
+  while (at !== -1) {
+    const idStart = at + RESPONSE_ELEMENT.length
+    const idEnd = html.indexOf('"', idStart)
+    const tagEnd = html.indexOf('>', idEnd)
+    const turn = turns.get(html.slice(idStart, idEnd))
+    if (turn?.response && html.startsWith('</div>', tagEnd + 1)) {
+      const isLive = turn.status === 'running' && html.slice(html.lastIndexOf('<', at), tagEnd).includes(' data-live-response')
+      const source = isLive ? ` data-response-source="${Bun.escapeHTML(JSON.stringify(turn.response))}"` : ''
+      const variant = turn.finalResponse ? ' data-response-variant="full"' : ''
+      chunks.push(html.slice(copied, tagEnd), source, variant, '>', renderTranscriptMarkdown(turn.response), '</div>')
+      if (turn.finalResponse)
+        chunks.push(`<div class="transcript-markdown" data-response data-response-variant="answer">${renderTranscriptMarkdown(turn.finalResponse)}</div>`)
+      copied = tagEnd + '></div>'.length
+    }
+    at = html.indexOf(RESPONSE_ELEMENT, idEnd)
+  }
+  return chunks.length ? chunks.join('') + html.slice(copied) : html
+}
+
+export async function renderHarnessTemplate(path: string, props: Record<string, unknown>, options: { autoShell?: boolean, externalizePageSetup?: boolean, pagePlans?: boolean, debug?: boolean } = {}) {
   if (!cachedRenderer) {
     // Socket-only hosts never need the renderer. Web requests load its STX
     // subpath directly so rendering does not also load the other SDK features.
@@ -605,6 +620,8 @@ export async function renderHarnessTemplate(path: string, props: Record<string, 
   }
   return cachedRenderer.renderView(path, props, {
     ...cachedRenderer.ui,
+    // Requests differ in little of a page, so it is compiled once and filled in.
+    pagePlans: true,
     ...options,
     stateDir: join(dataRoot(), 'storage/framework/stx'),
     buildMode: 'serve',
