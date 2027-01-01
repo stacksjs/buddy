@@ -47,7 +47,8 @@ describe('exit codes', () => {
     rmSync(project, { recursive: true, force: true })
   })
 
-  function declare(dependencies: Record<string, string>): void {
+  // Not `declare`: Bun 1.3 takes a call to that for a type declaration, and drops it.
+  function installs(dependencies: Record<string, string>): void {
     writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'project', dependencies }))
   }
 
@@ -84,7 +85,7 @@ describe('exit codes', () => {
 
   describe('with a registry that does not answer', () => {
     it.each(['scan', 'check left-pad', 'scan --packages left-pad', 'update --dry-run'])('failure case - %s fails', async (command) => {
-      declare({ 'left-pad': '^2.0.0' })
+      installs({ 'left-pad': '^2.0.0' })
       registry['left-pad'] = 503
 
       const { code, output } = await buddy(command.split(' '))
@@ -105,7 +106,7 @@ describe('exit codes', () => {
     })
 
     it('edge case - one package without an answer is named, not hidden', async () => {
-      declare({ 'left-pad': '^2.0.0', '@acme/private': '^1.0.0' })
+      installs({ 'left-pad': '^2.0.0', '@acme/private': '^1.0.0' })
       registry['@acme/private'] = 403
 
       const { code, output } = await buddy(['scan'])
@@ -117,7 +118,7 @@ describe('exit codes', () => {
   })
 
   it('success case - a package the registry does not have is an answer', async () => {
-    declare({ 'left-pad': '^2.0.0', 'unpublished': '^1.0.0' })
+    installs({ 'left-pad': '^2.0.0', 'unpublished': '^1.0.0' })
     registry.unpublished = 404
 
     const { code, output } = await buddy(['scan'])
@@ -127,7 +128,7 @@ describe('exit codes', () => {
   })
 
   it('failure case - update without a token fails instead of completing', async () => {
-    declare({ 'left-pad': '^1.0.0' })
+    installs({ 'left-pad': '^1.0.0' })
     configure({ repository: repository() })
 
     const { code, output } = await buddy(['update'])
@@ -138,7 +139,7 @@ describe('exit codes', () => {
   })
 
   it('failure case - update-check fails when a step does, after running the others', async () => {
-    declare({})
+    installs({})
     configure({ repository: repository() })
     Bun.spawnSync(['git', 'init', '-q'], { cwd: project })
     api.pulls = 403
@@ -152,7 +153,7 @@ describe('exit codes', () => {
   })
 
   it('success case - update-check with nothing to do passes', async () => {
-    declare({})
+    installs({})
     configure({ repository: repository() })
     Bun.spawnSync(['git', 'init', '-q'], { cwd: project })
 
@@ -181,7 +182,7 @@ describe('exit codes', () => {
   })
 
   it.each(['security', 'audit', 'scan'])('success case - %s reads the configuration it is pointed at', async (command) => {
-    declare({})
+    installs({})
     writeFileSync(join(project, 'other.ts'), `export default { packages: { strategy: 'minr' } }\n`)
     const { code, output } = await buddy([command, '--config', 'other.ts'])
 
@@ -191,7 +192,7 @@ describe('exit codes', () => {
   })
 
   it('success case - says as much as the configuration asks for', async () => {
-    declare({})
+    installs({})
     configure({ logLevel: 'silent', package: {} })
     expect((await buddy(['scan'])).output).toBe('⚠️ Configuration: `package` is not a setting and has no effect; did you mean `packages`?\n')
     expect((await buddy(['--verbose', 'scan'])).output).toContain('up to date')
