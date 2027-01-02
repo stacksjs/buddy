@@ -3,20 +3,22 @@
   "lockfileVersion": 2,
   "workspaces": {
     "": {
-      "name": "harness",
+      "name": "buddy",
       "dependencies": {
-        "@harness/ansi": "workspace:*",
-        "@stacksjs/components": "^0.2.986",
-        "@stacksjs/stx": "^0.2.986",
-        "bun-plugin-stx": "^0.2.986",
-        "stacks": "^0.75.755",
-        "ts-qr-codes": "0.1.9"
+        "@buddy/ansi": "workspace:*",
+        "@stacksjs/components": "^0.2.1122",
+        "@stacksjs/stx": "^0.2.1122",
+        "bun-plugin-stx": "^0.2.1122",
+        "stacks": "^0.76.54",
+        "ts-qr-codes": "0.1.10"
       },
       "devDependencies": {
-        "better-dx": "^0.2.17",
-        "craft-native": "0.0.555",
-        "pickier": "0.1.50",
-        "playwright-core": "^1.62.1"
+        "@stacksjs/bunpress": "^0.2.43",
+        "@stacksjs/ts-cloud": "^0.12.10",
+        "better-dx": "^0.2.47",
+        "craft-native": "0.0.627",
+        "pickier": "^0.4.6",
+        "playwright-core": "^1.65.2"
       },
       "system": {
         "bun.sh": "1.3.14",
@@ -25,32 +27,50 @@
       }
     },
     "packages/ansi": {
-      "name": "@harness/ansi",
+      "name": "@buddy/ansi",
       "version": "0.0.0",
       "dependencies": {
         "get-east-asian-width": "^1.7.0",
         "unicode-segmenter": "^0.17.3"
       }
     },
+    "packages/buddy": {
+      "name": "@buddysh/buddy",
+      "version": "0.13.1",
+      "dependencies": {
+        "@stacksjs/clapp": "^0.2.17",
+        "bunfig": "^0.15.23",
+        "ts-pantry": "^0.11.240"
+      },
+      "devDependencies": {
+        "@anthropic-ai/sdk": "^0.122.0",
+        "@stacksjs/clarity": "^0.3.34",
+        "bun-plugin-dtsx": "^0.11.38"
+      },
+      "peerDependencies": {
+        "@anthropic-ai/sdk": ">=0.117.1 <0.123.0"
+      },
+      "optionalPeers": ["@anthropic-ai/sdk"]
+    },
     "packages/client": {
-      "name": "@harness/client",
+      "name": "@buddy/client",
       "version": "0.0.0",
       "dependencies": {
-        "@harness/contract": "workspace:*",
-        "@harness/engine": "workspace:*"
+        "@buddy/contract": "workspace:*",
+        "@buddy/engine": "workspace:*"
       }
     },
     "packages/contract": {
-      "name": "@harness/contract",
+      "name": "@buddy/contract",
       "version": "0.0.0"
     },
     "packages/drivers": {
-      "name": "@harness/drivers",
+      "name": "@buddy/drivers",
       "version": "0.0.0",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "^0.2.141",
-        "@harness/contract": "workspace:*",
-        "@modelcontextprotocol/sdk": "^1.32.2",
+        "@buddy/contract": "workspace:*",
+        "@modelcontextprotocol/sdk": "^1.32.3",
         "jose": "^6.2.8",
         "proper-lockfile": "^4.1.2",
         "zod": "^4.6.7"
@@ -60,27 +80,31 @@
       }
     },
     "packages/engine": {
-      "name": "@harness/engine",
+      "name": "@buddy/engine",
       "version": "0.0.0",
       "dependencies": {
-        "@harness/contract": "workspace:*"
+        "@buddy/contract": "workspace:*"
       }
     },
     "packages/server": {
-      "name": "@harness/server",
+      "name": "@buddy/server",
       "version": "0.0.0",
       "dependencies": {
-        "@harness/ansi": "workspace:*",
-        "@harness/contract": "workspace:*",
-        "@harness/engine": "workspace:*",
-        "@stacksjs/stx": "^0.2.961",
+        "@anthropic-ai/sdk": "^0.122.0",
+        "@buddy/ansi": "workspace:*",
+        "@buddy/contract": "workspace:*",
+        "@buddy/engine": "workspace:*",
+        "@buddysh/buddy": "workspace:*",
+        "@stacksjs/components": "^0.2.1122",
+        "@stacksjs/path": "^0.76.54",
+        "@stacksjs/stx": "^0.2.1122",
         "ajv": "^8.20.0",
         "ajv-formats": "^3.0.1",
         "highlight.js": "^11.12.0",
-        "localtunnels": "0.2.12",
+        "localtunnels": "0.2.13",
         "markdown-it": "^15.0.3",
         "playwright-core": "^1.62.1",
-        "ts-qr-codes": "0.1.9"
+        "ts-qr-codes": "0.1.10"
       }
     },
     "storage/framework": {
@@ -91,7 +115,7 @@
       "name": "hello-world-fx",
       "version": "0.70.304",
       "devDependencies": {
-        "stacks": "^0.75.755"
+        "stacks": "^0.75.892"
       }
     }
   },
@@ -123,7 +147,8 @@
     "git-scm.org@2.53.0.1": {
       "name": "git-scm.org",
       "version": "2.53.0.1",
-      "source": "pantry"
+      "source": "pantry",
+      "resolved": "registry:git-scm.org@2.53.0.1"
     },
     "github.com/google/brotli@1.2.0.1": {
       "name": "github.com/google/brotli",
@@ -137,11 +162,35 @@
       "source": "pantry",
       "resolved": "registry:gnome.org/libxml2@2.13.9"
     },
+    "gnu.org/binutils@2.46.0.1": {
+      "name": "gnu.org/binutils",
+      "version": "2.46.0.1",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/binutils@2.46.0.1",
+      "artifacts": {
+        "linux-x86-64": "sha256:1d606968de9df44af1cd954d7cb91fafc55d1f723b179390d5ee751079819367"
+      }
+    },
+    "gnu.org/gcc/libstdcxx@14.3.0": {
+      "name": "gnu.org/gcc/libstdcxx",
+      "version": "14.3.0",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/gcc/libstdcxx@14.3.0"
+    },
     "gnu.org/gettext@0.21.1": {
       "name": "gnu.org/gettext",
       "version": "0.21.1",
       "source": "pantry",
       "resolved": "registry:gnu.org/gettext@0.21.1"
+    },
+    "gnu.org/gmp@6.3.0.1": {
+      "name": "gnu.org/gmp",
+      "version": "6.3.0.1",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/gmp@6.3.0.1",
+      "artifacts": {
+        "linux-x86-64": "sha256:afd4dfacafcea9fc680b290973b5ab09f6ff9929efc298217dbf6ed7ca6b42ba"
+      }
     },
     "gnu.org/libiconv@1.19.0.2": {
       "name": "gnu.org/libiconv",
@@ -161,21 +210,44 @@
       "source": "pantry",
       "resolved": "registry:gnu.org/libunistring@1.4.2.2"
     },
+    "gnu.org/mpc@1.3.1": {
+      "name": "gnu.org/mpc",
+      "version": "1.3.1",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/mpc@1.3.1"
+    },
+    "gnu.org/mpfr@4.2.2": {
+      "name": "gnu.org/mpfr",
+      "version": "4.2.2",
+      "source": "pantry",
+      "resolved": "registry:gnu.org/mpfr@4.2.2",
+      "artifacts": {
+        "linux-x86-64": "sha256:2fb31c1f3a8816ca5732caaa3c2089d8b3fd38d74e9d9332a0ad9527fdcd2ea9"
+      }
+    },
     "gnu.org/readline@8.3.0.1": {
       "name": "gnu.org/readline",
       "version": "8.3.0.1",
-      "source": "pantry"
+      "source": "pantry",
+      "resolved": "registry:gnu.org/readline@8.3.0.1"
     },
     "invisible-island.net/ncurses@6.6.0.1": {
       "name": "invisible-island.net/ncurses",
       "version": "6.6.0.1",
-      "source": "pantry"
+      "source": "pantry",
+      "resolved": "registry:invisible-island.net/ncurses@6.6.0.1"
     },
     "libexpat.github.io@2.7.5": {
       "name": "libexpat.github.io",
       "version": "2.7.5",
       "source": "pantry",
       "resolved": "registry:libexpat.github.io@2.7.5"
+    },
+    "libisl.sourceforge.io@0.27.0": {
+      "name": "libisl.sourceforge.io",
+      "version": "0.27.0",
+      "source": "pantry",
+      "resolved": "registry:libisl.sourceforge.io@0.27.0"
     },
     "lz4.org@1.11.1": {
       "name": "lz4.org",
@@ -216,7 +288,8 @@
     "zlib.net@1.3.2.1": {
       "name": "zlib.net",
       "version": "1.3.2.1",
-      "source": "pantry"
+      "source": "pantry",
+      "resolved": "registry:zlib.net@1.3.2.1"
     }
   }
 }

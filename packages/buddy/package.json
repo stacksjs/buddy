@@ -106,12 +106,12 @@
   "dependencies": {
     "@stacksjs/clapp": "^0.2.17",
     "bunfig": "^0.15.23",
-    "ts-pantry": "^0.11.64"
+    "ts-pantry": "^0.11.240"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^0.122.0",
-    "@stacksjs/clarity": "^0.3.33",
-    "bun-plugin-dtsx": "^0.11.13"
+    "@stacksjs/clarity": "^0.3.34",
+    "bun-plugin-dtsx": "^0.11.38"
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": ">=0.117.1 <0.123.0"
