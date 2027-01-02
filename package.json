@@ -95,11 +95,11 @@
   },
   "dependencies": {
     "@buddy/ansi": "workspace:*",
-    "@stacksjs/components": "^0.2.1120",
-    "@stacksjs/stx": "^0.2.1120",
-    "bun-plugin-stx": "^0.2.1120",
-    "stacks": "^0.76.20",
-    "ts-qr-codes": "0.1.9"
+    "@stacksjs/components": "^0.2.1122",
+    "@stacksjs/stx": "^0.2.1122",
+    "bun-plugin-stx": "^0.2.1122",
+    "stacks": "^0.76.54",
+    "ts-qr-codes": "0.1.10"
   },
   "workspaces": [
     "packages/*",
@@ -116,11 +116,11 @@
     "commit-msg": "./scripts/home-exec.sh x gitlint --edit \"$1\""
   },
   "devDependencies": {
-    "@stacksjs/bunpress": "^0.2.14",
+    "@stacksjs/bunpress": "^0.2.43",
     "@stacksjs/ts-cloud": "^0.12.10",
-    "better-dx": "^0.2.17",
-    "craft-native": "0.0.616",
+    "better-dx": "^0.2.47",
+    "craft-native": "0.0.627",
     "pickier": "^0.4.6",
-    "playwright-core": "^1.62.1"
+    "playwright-core": "^1.65.2"
   }
 }
